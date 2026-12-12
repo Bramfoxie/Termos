@@ -1,0 +1,43 @@
+import Foundation
+import TermosSSH
+
+// Test stand-in for the app. It connects through one jump host to a target
+// that wants a password after the key, prints "waiting" from the password
+// prompt and never answers, so a test can kill it while the jump master is
+// authenticated and the target's key is loaded.
+// Arguments: state directory, askpass path, jump port, target port, key file.
+
+let arguments = CommandLine.arguments
+guard arguments.count == 6, let jumpPort = Int(arguments[3]), let targetPort = Int(arguments[4]),
+    let pem = try? String(contentsOfFile: arguments[5], encoding: .utf8)
+else {
+    FileHandle.standardError.write(Data("usage: state askpass jump-port target-port key\n".utf8))
+    exit(2)
+}
+let user = ProcessInfo.processInfo.userName
+let transport = OpenSSHTransport(
+    configuration: OpenSSHConfiguration(stateDirectory: arguments[1], askpassPath: arguments[2]))
+let handler: SSHPromptHandler = { prompt in
+    switch prompt {
+    case .hostKeyUnknown, .hostKeyChanged:
+        return .accept
+    case .password:
+        FileHandle.standardOutput.write(Data("waiting\n".utf8))
+        try? await Task.sleep(for: .seconds(3600))
+        return .decline
+    default:
+        return .decline
+    }
+}
+_ = try? await transport.connect(
+    to: SSHEndpoint(host: "127.0.0.1", port: targetPort, username: user),
+    credentials: [
+        .privateKeyWithAdditionalAuthentication(pem: pem, passphrase: nil, authentication: .password(nil))
+    ],
+    jumpHosts: [
+        SSHJumpHost(
+            endpoint: SSHEndpoint(host: "127.0.0.1", port: jumpPort, username: user),
+            credentials: [.privateKey(pem: pem, passphrase: nil)])
+    ],
+    promptHandler: handler)
+FileHandle.standardOutput.write(Data("finished\n".utf8))
