@@ -197,7 +197,7 @@ final class TestServer: @unchecked Sendable {
     private let ipv6: Bool
 
     init(authorizedKeys: [String], preferredPort: Int? = nil, ipv6: Bool = false,
-         multipleAlgorithms: Bool = false) throws {
+         multipleAlgorithms: Bool = false, authenticationMethods: String = "any") throws {
         self.ipv6 = ipv6
         guard FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd") else {
             throw XCTSkip("sshd is not available at /usr/sbin/sshd")
@@ -232,6 +232,7 @@ final class TestServer: @unchecked Sendable {
             StrictModes no
             PasswordAuthentication yes
             KbdInteractiveAuthentication yes
+            AuthenticationMethods \(authenticationMethods)
             UsePAM no
             PubkeyAuthentication yes
             UseDNS no

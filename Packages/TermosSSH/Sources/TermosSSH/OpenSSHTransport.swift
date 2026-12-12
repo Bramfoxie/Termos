@@ -253,21 +253,16 @@ private struct Hop: Sendable {
 
     func authenticate(_ credentials: [SSHCredential]) async throws -> SupervisedChild {
         let choices = credentials.isEmpty ? [SSHCredential.none] : credentials
-        for (index, credential) in choices.enumerated() {
+        for credential in choices {
             try Task.checkCancellation()
             do {
                 switch credential {
                 case .agent:
-                    guard
-                        let agent = configuration.systemAgentSocket
-                            ?? ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
-                    else { continue }
-                    guard agent.hasPrefix("/"), !agent.utf8.contains(0),
-                        !agent.contains(where: { $0.isNewline })
-                    else {
-                        throw SSHError.unknown(text: "Invalid SSH socket path")
+                    if let agent = try systemAgent() { return try await publicKey(agent: agent) }
+                case .agentWithAdditionalAuthentication(let authentication):
+                    if let agent = try systemAgent() {
+                        return try await publicKey(agent: agent, additional: authentication)
                     }
-                    return try await master(method: "publickey", agent: agent)
                 case .none:
                     do {
                         return try await master(method: "keyboard-interactive")
@@ -276,43 +271,68 @@ private struct Hop: Sendable {
                     }
                 case .password(let secret):
                     return try await master(method: "password", password: secret)
+                case .keyboardInteractive:
+                    return try await master(method: "keyboard-interactive")
                 case .privateKey(let pem, let passphrase):
-                    let agent = paths.agentSocket(tag: UUID().uuidString.prefix(8).description)
-                    let service = try await SupervisedChild.launch(
-                        helper: configuration.askpassPath,
-                        argv: [configuration.agentPath, "-D", "-a", agent, "-t", "300"],
-                        environment: base, lease: lease)
-                    do {
-                        let end = ContinuousClock.now + .seconds(5)
-                        while !FileManager.default.fileExists(atPath: agent) {
-                            guard service.isRunning, ContinuousClock.now < end else {
-                                throw SSHError.authenticationFailed(endpoint: endpoint)
-                            }
-                            try await Task.sleep(for: .milliseconds(10))
-                        }
-                        try await load(pem, passphrase: passphrase, agent: agent)
-                        let child = try await master(method: "publickey", agent: agent)
-                        await service.stop()
-                        unlink(agent)
-                        return child
-                    } catch {
-                        await service.stop()
-                        unlink(agent)
-                        throw error
-                    }
+                    return try await privateKey(pem, passphrase: passphrase)
+                case .privateKeyWithAdditionalAuthentication(let pem, let passphrase, let authentication):
+                    return try await privateKey(pem, passphrase: passphrase, additional: authentication)
                 }
             } catch SSHError.authenticationFailed {
                 try Task.checkCancellation()
-                if index == choices.count - 1, case .password = credential {
-                    do {
-                        return try await master(method: "password")
-                    } catch SSHError.authenticationFailed {
-                        return try await master(method: "keyboard-interactive")
-                    }
-                }
             }
         }
         throw SSHError.authenticationFailed(endpoint: endpoint)
+    }
+
+    private func systemAgent() throws -> String? {
+        guard let agent = configuration.systemAgentSocket
+            ?? ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
+        else { return nil }
+        guard agent.hasPrefix("/"), !agent.utf8.contains(0),
+            !agent.contains(where: { $0.isNewline })
+        else { throw SSHError.unknown(text: "Invalid SSH socket path") }
+        return agent
+    }
+
+    private func publicKey(agent: String, additional: SSHAdditionalAuthentication? = nil)
+        async throws -> SupervisedChild
+    {
+        switch additional {
+        case .none:
+            try await master(method: "publickey", agent: agent)
+        case .password(let password):
+            try await master(method: "publickey,password", agent: agent, password: password)
+        case .keyboardInteractive:
+            try await master(method: "publickey,keyboard-interactive", agent: agent)
+        }
+    }
+
+    private func privateKey(
+        _ pem: String, passphrase: String?, additional: SSHAdditionalAuthentication? = nil
+    ) async throws -> SupervisedChild {
+        let agent = paths.agentSocket(tag: UUID().uuidString.prefix(8).description)
+        let service = try await SupervisedChild.launch(
+            helper: configuration.askpassPath,
+            argv: [configuration.agentPath, "-D", "-a", agent, "-t", "300"],
+            environment: base, lease: lease)
+        defer { unlink(agent) }
+        do {
+            let end = ContinuousClock.now + .seconds(5)
+            while !FileManager.default.fileExists(atPath: agent) {
+                guard service.isRunning, ContinuousClock.now < end else {
+                    throw SSHError.authenticationFailed(endpoint: endpoint)
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try await load(pem, passphrase: passphrase, agent: agent)
+            let child = try await publicKey(agent: agent, additional: additional)
+            await service.stop()
+            return child
+        } catch {
+            await service.stop()
+            throw error
+        }
     }
 
     func channel(_ phase: PromptPhase?, interactive: Bool = false) throws -> (
@@ -362,12 +382,12 @@ private struct Hop: Sendable {
         try Task.checkCancellation()
         try render(method: method, agent: agent)
         let phase: PromptPhase? =
-            switch method {
+            switch method.split(separator: ",").last {
             case "password": .password(endpoint, password)
             case "keyboard-interactive": .interactive(endpoint)
             default: nil
             }
-        let (server, env) = try channel(phase, interactive: method == "keyboard-interactive")
+        let (server, env) = try channel(phase, interactive: method.hasSuffix("keyboard-interactive"))
         var running: SupervisedChild?
         do {
             let proc = try await SupervisedChild.launch(

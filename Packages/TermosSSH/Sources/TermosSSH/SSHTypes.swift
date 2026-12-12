@@ -18,6 +18,17 @@ public enum SSHCredential: Sendable {
     case privateKey(pem: String, passphrase: String?)
     case agent
     case none
+    case keyboardInteractive
+    case privateKeyWithAdditionalAuthentication(
+        pem: String, passphrase: String?, authentication: SSHAdditionalAuthentication)
+    case agentWithAdditionalAuthentication(SSHAdditionalAuthentication)
+}
+
+/// Methods a server may request in the same handshake as public-key authentication.
+public enum SSHAdditionalAuthentication: Sendable {
+    /// Nil requests a password from the prompt handler.
+    case password(String?)
+    case keyboardInteractive
 }
 
 public struct SSHJumpHost: Sendable {
@@ -37,6 +48,7 @@ public enum SSHPrompt: Sendable {
         newFingerprint: String)
     case password(endpoint: SSHEndpoint)
     case passphrase(keyDescription: String)
+    /// OpenSSH askpass does not report the echo flag. The transport uses false.
     case keyboardInteractive(endpoint: SSHEndpoint, text: String, echo: Bool)
     case unknown(text: String)
 }

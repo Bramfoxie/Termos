@@ -344,7 +344,7 @@ struct SecurityTests {
         let seen = LockedArray<SSHPrompt>()
         await #expect(throws: SSHError.authenticationFailed(endpoint: ctx.endpoint)) {
             try await makeTransport(ctx).connect(
-                to: ctx.endpoint, credentials: [.password("invalid-test-password")],
+                to: ctx.endpoint, credentials: [.password("invalid-test-password"), .none],
                 jumpHosts: [], promptHandler: acceptHostKeys(seen: seen))
         }
         if !seen.all.contains(where: {
@@ -358,5 +358,31 @@ struct SecurityTests {
                 if case .password(let endpoint) = $0 { return endpoint == ctx.endpoint }
                 return false
             })
+    }
+
+    @Test func publicKeyCanContinueToPassword() async throws {
+        let keys = try SharedKeys.shared.get()
+        let server = try TestServer(
+            authorizedKeys: [keys.ed25519Pub], authenticationMethods: "publickey,password")
+        defer { server.stop() }
+        try server.start()
+        let state = try TestSupport.makeDirectory(named: "mfa")
+        defer { try? FileManager.default.removeItem(atPath: state) }
+        let endpoint = SSHEndpoint(host: "127.0.0.1", port: server.port, username: NSUserName())
+        let transport = OpenSSHTransport(configuration: .init(
+            stateDirectory: state, askpassPath: try TestSupport.askpassPath()))
+        let seen = LockedArray<SSHPrompt>()
+        await #expect(throws: SSHError.authenticationFailed(endpoint: endpoint)) {
+            try await transport.connect(
+                to: endpoint, credentials: [
+                    .privateKeyWithAdditionalAuthentication(
+                        pem: keys.ed25519PEM, passphrase: nil, authentication: .password(nil))
+                ], jumpHosts: [], promptHandler: acceptHostKeys(seen: seen))
+        }
+        #expect(seen.all.filter {
+            if case .password(let actual) = $0 { return actual == endpoint }
+            return false
+        }.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: state + "/kh"))
     }
 }

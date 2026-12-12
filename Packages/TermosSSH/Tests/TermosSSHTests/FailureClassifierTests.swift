@@ -57,6 +57,17 @@ struct FailureClassifierTests {
                 == .authenticationFailed(endpoint: endpoint))
     }
 
+    @Test func unrelatedDenialDoesNotAdvanceCredentials() {
+        for text in [
+            "ssh: Permission denied opening config",
+            "ssh: Too many authentication failures while loading configuration",
+            "tester@127.0.0.1: Permission denied (truncated",
+        ] {
+            #expect(SSHFailureClassifier.classify(exitCode: 255, stderr: text, endpoint: endpoint)
+                == .unknown(text: "SSH process failed"))
+        }
+    }
+
     @Test("Changed host key")
     func changedKey() {
         let stderr = """

@@ -59,6 +59,7 @@ enum SSHConfigBuilder {
             lines.append("  ControlMaster no")
             lines.append("  ControlPath none")
             lines.append("  NumberOfPasswordPrompts 1")
+            lines.append("  LogLevel ERROR")
             lines.append("  ConnectTimeout 10")
             lines.append("  ServerAliveInterval 15")
         }

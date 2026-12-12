@@ -8,10 +8,14 @@ enum SSHFailureClassifier {
     ) -> SSHError? {
         guard exitCode != 0 else { return nil }
         let text = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.contains("Too many authentication failures")
-            || text.split(whereSeparator: { $0.isNewline }).last?.hasPrefix(
-                "\(endpoint.username)@\(KnownHostsStore.normalized(endpoint.host)): Permission denied (")
-                == true
+        let lines = text.split(whereSeparator: { $0.isNewline })
+        let target = "\(endpoint.username)@\(KnownHostsStore.normalized(endpoint.host))"
+        if exitCode == 255,
+            lines.last.map({ $0.hasPrefix(target + ": Permission denied (") && $0.hasSuffix(").") })
+                == true || lines.suffix(2).contains(where: {
+                    $0.hasPrefix("Received disconnect from ")
+                        && $0.hasSuffix(":2: Too many authentication failures")
+                })
         {
             return .authenticationFailed(endpoint: endpoint)
         }
