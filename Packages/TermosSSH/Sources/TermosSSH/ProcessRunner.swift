@@ -8,10 +8,14 @@ struct CompletedProcess: Sendable {
 
 final class ChildStatus: @unchecked Sendable {
     let pid: pid_t
+    private let terminationSignal: Int32
     private let lock = NSLock()
     private var status: Int32?
 
-    init(_ pid: pid_t) { self.pid = pid }
+    init(_ pid: pid_t, terminationSignal: Int32 = SIGKILL) {
+        self.pid = pid
+        self.terminationSignal = terminationSignal
+    }
 
     func pollExit() -> Int32? {
         lock.withLock {
@@ -26,7 +30,7 @@ final class ChildStatus: @unchecked Sendable {
 
     func stop() {
         lock.withLock {
-            if status == nil { Darwin.kill(pid, SIGKILL) }
+            if status == nil { Darwin.kill(pid, terminationSignal) }
         }
     }
 
@@ -66,7 +70,8 @@ final class SpawnedProcess: @unchecked Sendable {
     init(
         path: String, arguments: [String], environment: [String: String]?,
         pipeStdout: Bool, pipeStderr: Bool, pipeStdin: Bool,
-        outputLimit: Int? = 65536, buffered: Bool = false, lease: RuntimeLease? = nil
+        outputLimit: Int? = 65536, buffered: Bool = false, lease: RuntimeLease? = nil,
+        terminationSignal: Int32 = SIGKILL
     ) throws {
         let failure = SSHError.unknown(text: "Could not launch process")
         let pipes = [pipeStdin, pipeStdout, pipeStderr].map { $0 ? Pipe() : nil }
@@ -116,7 +121,7 @@ final class SpawnedProcess: @unchecked Sendable {
         defer { for pointer in argv + envp { free(pointer) } }
         var pid: pid_t = 0
         guard posix_spawn(&pid, path, &actions, &attrs, &argv, &envp) == 0 else { throw failure }
-        child = ChildStatus(pid)
+        child = ChildStatus(pid, terminationSignal: terminationSignal)
         try? pipes[0]?.fileHandleForReading.close()
         try? pipes[1]?.fileHandleForWriting.close()
         try? pipes[2]?.fileHandleForWriting.close()
@@ -276,7 +281,8 @@ enum ProcessRunner {
     static func run(
         path: String, arguments: [String], environment: [String: String]? = nil,
         stdin: Data? = nil, timeout: TimeInterval? = 30, stdinTimeout: TimeInterval? = nil,
-        outputLimit: Int? = 1_048_576, started: (@Sendable (Int32) -> Void)? = nil
+        outputLimit: Int? = 1_048_576, supervision: ChildSupervision? = nil,
+        started: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> CompletedProcess {
         guard timeout?.isFinite != false, stdinTimeout?.isFinite != false else {
             throw SSHError.unknown(text: "Invalid timeout")
@@ -285,16 +291,20 @@ enum ProcessRunner {
         let deadline = [timeout, stdinTimeout].compactMap { $0 }.min().map {
             ContinuousClock.now + .seconds($0)
         }
-        return try await withTaskCancellationHandler {
+        let result: CompletedProcess = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 Thread.detachNewThread {
                     continuation.resume(
                         with: Result {
                             guard !flag.value else { throw SSHError.cancelled }
+                            let argv = arguments.first == path ? arguments : [path] + arguments
                             let proc = try SpawnedProcess(
-                                path: path, arguments: arguments, environment: environment,
+                                path: supervision?.helper ?? path,
+                                arguments: supervision?.arguments(argv) ?? argv,
+                                environment: environment,
                                 pipeStdout: true, pipeStderr: true, pipeStdin: stdin != nil,
-                                outputLimit: outputLimit, buffered: true)
+                                outputLimit: outputLimit, buffered: true, lease: supervision?.lease,
+                                terminationSignal: supervision == nil ? SIGKILL : SIGTERM)
                             started?(proc.pid)
                             do {
                                 return try proc.communicate(stdin ?? Data(), deadline: deadline) {
@@ -311,6 +321,17 @@ enum ProcessRunner {
         } onCancel: {
             flag.cancel()
         }
+        try Task.checkCancellation()
+        return result
+    }
+}
+
+struct ChildSupervision: Sendable {
+    let helper: String
+    let lease: RuntimeLease
+
+    func arguments(_ argv: [String]) -> [String] {
+        ["--supervise-io", String(getpid())] + argv
     }
 }
 

@@ -190,7 +190,8 @@ private struct Hop: Sendable {
         let probe = try await ProcessRunner.run(
             path: configuration.sshPath,
             arguments: ["-F", config, "-n", "--", "target", "true"], environment: environment,
-            timeout: configuration.masterTimeout, outputLimit: 65536)
+            timeout: configuration.masterTimeout, outputLimit: 65536,
+            supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease))
         guard let key = try? String(contentsOfFile: candidate, encoding: .utf8),
             key.split(separator: " ").count == 2, !key.contains(where: { $0.isNewline })
         else {
@@ -337,11 +338,14 @@ private struct Hop: Sendable {
         var env = original
         env["SSH_AUTH_SOCK"] = agent
         let peer = server
+        let addPath = configuration.addPath
+        let helper = configuration.askpassPath
         do {
             let result = try await ProcessRunner.run(
-                path: configuration.addPath, arguments: ["-q", "-t", "300", "-"],
+                path: addPath, arguments: ["-q", "-t", "300", "-"],
                 environment: env, stdin: Data(pem.utf8), timeout: configuration.promptTimeout,
-                started: { peer.bindChild($0, helper: configuration.askpassPath) })
+                supervision: ChildSupervision(helper: helper, lease: lease),
+                started: { peer.bindChild($0, helper: helper, supervisedExecutable: addPath) })
             guard result.exitCode == 0 else { throw SSHError.authenticationFailed(endpoint: endpoint) }
             await server.finish()
         } catch {

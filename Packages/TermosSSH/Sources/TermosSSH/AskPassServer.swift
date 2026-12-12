@@ -90,16 +90,18 @@ final class AskPassServer: @unchecked Sendable {
     let socketPath: String
     private var expected: ProcessIdentity?
     private var helper: String?
+    private var supervisedExecutable: String?
     private var consumed = false
     private let interactive: Bool
     private var clientFD: Int32 = -1
     private var pending: Task<Void, Never>?
     private let done = DispatchGroup()
 
-    func bindChild(_ pid: pid_t, helper: String) {
+    func bindChild(_ pid: pid_t, helper: String, supervisedExecutable: String? = nil) {
         lock.withLock {
             expected = ProcessIdentity.lookup(pid)
             self.helper = helper
+            self.supervisedExecutable = supervisedExecutable
         }
     }
 
@@ -108,6 +110,7 @@ final class AskPassServer: @unchecked Sendable {
     private let lock = NSLock()
     private var running = false
     private var responder: Responder
+    private var socketInode: ino_t?
 
     init(
         socketPath: String, interactive: Bool = false, token: String,
@@ -148,20 +151,16 @@ final class AskPassServer: @unchecked Sendable {
             Darwin.close(fd)
             throw SSHError.unknown(text: "askpass: bind failed")
         }
-        guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0, listen(fd, 16) == 0 else {
-            Darwin.close(fd)
-            throw SSHError.unknown(text: "askpass: listen failed")
-        }
-        Self.markCloseOnExec(fd)
-        do {
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600], ofItemAtPath: socketPath)
-        } catch {
+        var info = stat()
+        guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0,
+            chmod(socketPath, 0o600) == 0, lstat(socketPath, &info) == 0, listen(fd, 16) == 0
+        else {
             Darwin.close(fd)
             unlink(socketPath)
-            throw SSHError.unknown(text: "askpass: cannot restrict socket permissions")
+            throw SSHError.unknown(text: "askpass: listen failed")
         }
         lock.withLock {
+            socketInode = info.st_ino
             running = true
         }
         done.enter()
@@ -189,7 +188,11 @@ final class AskPassServer: @unchecked Sendable {
         let task = lock.withLock { () -> Task<Void, Never>? in
             guard running else { return nil }
             running = false
-            unlink(socketPath)
+            responder = { _, _ in nil }
+            var info = stat()
+            if lstat(socketPath, &info) == 0, info.st_ino == socketInode {
+                unlink(socketPath)
+            }
             if clientFD >= 0 { shutdown(clientFD, SHUT_RDWR) }
             return pending
         }
@@ -204,18 +207,18 @@ final class AskPassServer: @unchecked Sendable {
     }
 
     private func handle(client: Int32) {
-        Self.markCloseOnExec(client)
-        guard Self.disableSIGPIPE(client) else { return }
-        guard fcntl(client, F_SETFL, O_NONBLOCK) == 0 else { return }
-        var buffer = Data()
-        guard let request = readRequest(fd: client, into: &buffer), request.token == token,
-            request.kind.isEmpty, buffer.isEmpty
+        guard fcntl(client, F_SETFD, FD_CLOEXEC) == 0, Self.disableSIGPIPE(client),
+            fcntl(client, F_SETFL, O_NONBLOCK) == 0, let peer = peerIdentity(fd: client)
         else { return }
         let deadline = ContinuousClock.now + .seconds(2)
         while lock.withLock({ running && expected == nil }), ContinuousClock.now < deadline {
             usleep(1000)
         }
-        guard peerIsUs(fd: client) else { return }
+        var buffer = Data()
+        guard peerIsAuthorized(peer),
+            let request = readRequest(fd: client, into: &buffer), request.token == token,
+            request.kind.isEmpty, buffer.isEmpty
+        else { return }
         let answer = lock.withLock { () -> Responder? in
             guard running, !consumed else { return nil }
             consumed = !interactive
@@ -225,32 +228,40 @@ final class AskPassServer: @unchecked Sendable {
         }
         guard let answer else { return }
         let box = AnswerBox()
+        defer { box.close() }
         let semaphore = DispatchSemaphore(value: 0)
         let task = Task {
             let value = await answer(request.kind, request.text)
             if !Task.isCancelled { box.set(value) }
             semaphore.signal()
         }
-        lock.withLock { pending = task }
+        guard lock.withLock({
+            guard running else { return false }
+            pending = task
+            return true
+        }) else {
+            task.cancel()
+            return
+        }
         let end = DispatchTime.now() + answerTimeout
         while lock.withLock({ running }), DispatchTime.now() < end {
             if semaphore.wait(timeout: .now() + .milliseconds(20)) == .success {
-                guard lock.withLock({ running }), peerIsUs(fd: client) else { break }
+                guard lock.withLock({ running }), peerIsAuthorized(peer) else { break }
                 let answer = box.take()
-                guard (answer?.utf8.count ?? 0) <= AskPassFraming.maxBodyBytes else { return }
+                if let answer {
+                    // OpenSSH reads up to 1023 bytes and truncates at a line break.
+                    guard answer.utf8.count <= 1023, !answer.utf8.contains(0),
+                        !answer.contains(where: { $0.isNewline })
+                    else {
+                        writeAll(fd: client, AskPassFraming.formatAnswer(nil))
+                        return
+                    }
+                }
                 writeAll(fd: client, AskPassFraming.formatAnswer(answer))
                 return
             }
         }
         task.cancel()
-    }
-
-    /// Spawned ssh children must not inherit our sockets.
-    private static func markCloseOnExec(_ fd: Int32) {
-        let flags = fcntl(fd, F_GETFD)
-        if flags >= 0 {
-            _ = fcntl(fd, F_SETFD, flags | FD_CLOEXEC)
-        }
     }
 
     /// A peer that vanished mid-answer reports EPIPE instead of killing us.
@@ -259,18 +270,31 @@ final class AskPassServer: @unchecked Sendable {
         return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &off, socklen_t(MemoryLayout<Int32>.size)) == 0
     }
 
-    private func peerIsUs(fd: Int32) -> Bool {
+    private func peerIdentity(fd: Int32) -> ProcessIdentity? {
         var uid = uid_t.max
         var gid = gid_t.max
         guard getpeereid(fd, &uid, &gid) == 0, uid == geteuid() else {
-            return false
+            return nil
         }
-        guard let peer = peerPid(fd: fd), let identity = ProcessIdentity.lookup(peer),
-            let expected = lock.withLock({ self.expected }), let helper = lock.withLock({ self.helper }),
-            identity.parent == expected.pid, ProcessIdentity.lookup(expected.pid) == expected,
-            termos_executable_matches(peer, helper) != 0
+        return peerPid(fd: fd).flatMap(ProcessIdentity.lookup)
+    }
+
+    private func peerIsAuthorized(_ identity: ProcessIdentity) -> Bool {
+        let (expected, helper, executable) = lock.withLock {
+            (self.expected, self.helper, supervisedExecutable)
+        }
+        guard let expected, let helper,
+            ProcessIdentity.lookup(expected.pid) == expected,
+            ProcessIdentity.lookup(identity.pid) == identity,
+            termos_executable_matches(identity.pid, helper) != 0
         else { return false }
-        return true
+        if let executable {
+            guard let parent = ProcessIdentity.lookup(identity.parent), parent.parent == expected.pid
+            else { return false }
+            return termos_executable_matches(parent.pid, executable) != 0
+                && ProcessIdentity.lookup(parent.pid) == parent
+        }
+        return identity.parent == expected.pid
     }
 
     private func peerPid(fd: Int32) -> pid_t? {
@@ -307,7 +331,7 @@ final class AskPassServer: @unchecked Sendable {
             }
             if count == 0 { return nil }
             if count < 0 {
-                if errno == EINTR { continue }
+                if errno == EINTR || errno == EAGAIN { continue }
                 return nil
             }
             buffer.append(contentsOf: chunk[..<count])
@@ -343,14 +367,24 @@ final class AskPassServer: @unchecked Sendable {
 private final class AnswerBox: @unchecked Sendable {
     private let lock = NSLock()
     private var answer: String?
+    private var closed = false
     func set(_ answer: String?) {
-        lock.withLock { self.answer = answer }
+        lock.withLock {
+            if !closed { self.answer = answer }
+        }
     }
 
     func take() -> String? {
         lock.withLock {
             defer { answer = nil }
             return answer
+        }
+    }
+
+    func close() {
+        lock.withLock {
+            closed = true
+            answer = nil
         }
     }
 }

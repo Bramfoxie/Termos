@@ -11,13 +11,17 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     private var inFlightRead = false
     private let exitTask: Task<Int32, Never>
 
-    init(argv: [String], environment: [String: String], cols: Int, rows: Int) throws {
+    init(
+        argv: [String], environment: [String: String], cols: Int, rows: Int,
+        supervision: ChildSupervision? = nil
+    ) throws {
         guard (1...65535).contains(cols), (1...65535).contains(rows),
             !argv.isEmpty, !argv.contains(where: { $0.utf8.contains(0) })
         else {
             throw SSHError.unknown(text: "Invalid shell arguments")
         }
-        var args: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) }
+        let launch = supervision.map { [$0.helper] + $0.arguments(argv) } ?? argv
+        var args: [UnsafeMutablePointer<CChar>?] = launch.map { strdup($0) }
         args.append(nil)
         var env: [UnsafeMutablePointer<CChar>?] = environment.map { key, value in
             strdup("\(key)=\(value)")
@@ -28,7 +32,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
             env.withUnsafeMutableBufferPointer { envBuf in
                 termos_pty_spawn_env(
                     argvBuf.baseAddress!, envBuf.baseAddress!, &master, Int32(rows),
-                    Int32(cols))
+                    Int32(cols), supervision?.lease.descriptor ?? -1)
             }
         }
         for pointer in args { free(pointer) }
@@ -37,7 +41,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
             throw SSHError.unknown(text: "shell: forkpty failed")
         }
         self.fd = master
-        let status = ChildStatus(child)
+        let status = ChildStatus(child, terminationSignal: supervision == nil ? SIGKILL : SIGTERM)
         self.child = status
         exitTask = Task { await status.join() }
     }
@@ -138,7 +142,8 @@ extension OpenSSHConnection {
                 throw SSHError.connectionLost
             }
             return try lock.withLock {
-                guard alive && !finished && !closing else { throw SSHError.connectionLost }
+                try Task.checkCancellation()
+                guard alive && !finished && !closing, let lease else { throw SSHError.connectionLost }
                 var environment = baseEnvironment
                 environment["TERM"] = term
                 let shell = try OpenSSHShell(
@@ -147,7 +152,8 @@ extension OpenSSHConnection {
                         controlSocket: paths.controlSocket, alias: "target"),
                     environment: environment,
                     cols: cols,
-                    rows: rows)
+                    rows: rows,
+                    supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease))
                 shells.removeAll { $0.value == nil }
                 shells.append(ShellReference(shell))
                 return shell

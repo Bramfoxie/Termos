@@ -4,6 +4,24 @@ import Testing
 @testable import TermosSSH
 
 struct ProcessTests {
+  @Test func attachedChildDiesWithParent() async throws {
+    let root = try TestSupport.makeDirectory(named: "parent")
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let marker = root + "/pid"
+    let script = """
+      "$1" --supervise-io $$ /bin/sh -c 'echo $$ > "$1"; exec /bin/sleep 30' sh "$2" &
+      while [ ! -s "$2" ]; do :; done
+      kill -KILL $$
+      """
+    let result = try await ProcessRunner.run(
+      path: "/bin/sh", arguments: ["-c", script, "sh", try TestSupport.askpassPath(), marker],
+      timeout: 5)
+    #expect(result.exitCode == 128 + SIGKILL)
+    let text = try String(contentsOfFile: marker, encoding: .utf8)
+    let pid = try #require(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+    #expect(kill(pid, 0) == -1 && errno == ESRCH)
+  }
+
   @Test func simultaneousInputAndOverflow() async throws {
     await #expect(throws: SSHError.unknown(text: "Process exceeded output limit")) {
       try await ProcessRunner.run(
@@ -30,6 +48,25 @@ struct ProcessTests {
 }
 
 struct PTYTests {
+  @Test func closingSupervisedShellReapsChild() async throws {
+    let root = try TestSupport.makeDirectory(named: "pty")
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let lease = try RuntimeLease(directory: root + "/lease")
+    let shell = try OpenSSHShell(
+      argv: ["/bin/sh", "-c", "echo $$; exec /bin/sleep 30"], environment: [:],
+      cols: 80, rows: 24,
+      supervision: ChildSupervision(helper: try TestSupport.askpassPath(), lease: lease))
+    let first = await SessionTests.readSoon(shell, timeout: 5)
+    await shell.close()
+    guard case .chunk(let output) = first else {
+      Issue.record("Shell did not report the child PID")
+      return
+    }
+    let text = String(decoding: output, as: UTF8.self)
+    let pid = try #require(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+    #expect(kill(pid, 0) == -1 && errno == ESRCH)
+  }
+
   @Test func naturalEOF() async throws {
     let shell = try OpenSSHShell(argv: ["/usr/bin/true"], environment: [:], cols: 80, rows: 24)
     #expect(await shell.waitForExit() == 0)

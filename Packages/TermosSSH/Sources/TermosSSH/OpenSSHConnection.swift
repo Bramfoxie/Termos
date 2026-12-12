@@ -85,11 +85,13 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         }
         defer { _ = lock.withLock { operations.removeValue(forKey: id) } }
         do {
-            return try await withTaskCancellationHandler {
+            let value = try await withTaskCancellationHandler {
                 try await task.value
             } onCancel: {
                 task.cancel()
             }
+            try Task.checkCancellation()
+            return value
         } catch {
             if lock.withLock({ lost }) { throw SSHError.connectionLost }
             if error is CancellationError { throw SSHError.cancelled }
@@ -101,6 +103,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         -> ExecResult
     {
         try Task.checkCancellation()
+        guard let lease else { throw SSHError.connectionLost }
         let interval = timeout ?? configuration.execTimeout
         guard interval.isFinite, interval > 0, interval <= 86400 else {
             throw SSHError.timedOut(endpoint: endpoint)
@@ -127,7 +130,8 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
                 environment: baseEnvironment,
                 stdin: stdin,
                 timeout: seconds,
-                outputLimit: limit)
+                outputLimit: limit,
+                supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease))
         } catch is CancellationError {
             throw SSHError.cancelled
         } catch let error as SSHError {

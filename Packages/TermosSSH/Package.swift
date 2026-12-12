@@ -21,7 +21,7 @@ let package = Package(
             ],
             path: "Sources/TermosSSH"
         ),
-        .executableTarget(name: "TermosAskPass", path: "Sources/TermosAskPass"),
+        .executableTarget(name: "TermosAskPass", dependencies: ["TermosPTY"], path: "Sources/TermosAskPass"),
         .testTarget(
             name: "TermosSSHTests",
             dependencies: [

@@ -9,8 +9,10 @@ func fail(_ message: String) -> Never {
 }
 
 let args = CommandLine.arguments
-if args.count >= 4, args[1] == "--supervise", let owner = Int32(args[2]) {
-    supervise(Array(args.dropFirst(3)), owner: owner)
+if args.count >= 4, ["--supervise", "--supervise-io"].contains(args[1]),
+    let owner = Int32(args[2])
+{
+    supervise(Array(args.dropFirst(3)), owner: owner, attached: args[1] == "--supervise-io")
 }
 if args.count == 5, args[1] == "--candidate", let path = getenv("TERMOS_CANDIDATE") {
     if args[2] == "HOSTNAME" {
@@ -38,7 +40,8 @@ guard socketPath.utf8.count < 104,
     lstat((socketPath as NSString).deletingLastPathComponent, &directory) == 0,
     directory.st_mode & S_IFMT == S_IFDIR, directory.st_mode & 0o7777 == 0o700,
     directory.st_uid == geteuid(), lstat(socketPath, &socketInfo) == 0,
-    socketInfo.st_mode & S_IFMT == S_IFSOCK, socketInfo.st_uid == geteuid(),
+    socketInfo.st_mode & S_IFMT == S_IFSOCK, socketInfo.st_mode & 0o777 == 0o600,
+    socketInfo.st_uid == geteuid(),
     let owner = environment["TERMOS_LISTENER"].flatMap(Int32.init)
 else { exit(2) }
 alarm(5)
@@ -152,17 +155,14 @@ if header == "ERR" {
     Darwin.close(fd)
     Darwin.exit(1)
 }
-guard let length = Int(header), length >= 0, length <= 1_000_000,
+guard let length = Int(header), (0...1023).contains(length),
     let answer = readExactly(length)
 else {
     Darwin.close(fd)
     fail("termos-askpass: bad reply")
 }
 Darwin.close(fd)
-if answer.isEmpty {
-    Darwin.exit(1)
+let written = answer.withUnsafeBytes { bytes in
+    Darwin.write(STDOUT_FILENO, bytes.baseAddress, bytes.count)
 }
-answer.withUnsafeBytes {
-    _ = Darwin.write(STDOUT_FILENO, $0.baseAddress!, answer.count)
-}
-Darwin.exit(0)
+Darwin.exit(written == answer.count ? 0 : 1)
