@@ -39,6 +39,60 @@ struct SessionPipelineTests {
         await MainActor.run { session.stop() }
         #expect(!running)
     }
+
+    @Test("Title, directory and bell arrive through the delegate")
+    func delegateState() async throws {
+        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
+        let counter = ByteCounter()
+        let session = await MainActor.run {
+            TerminalSession(io: io, byteTap: { batch in
+                Task { await counter.add(batch.count) }
+            })
+        }
+        io.write(Data("\u{1B}]0;some-title\u{07}\n".utf8))
+        io.write(Data("\u{1B}]7;file:///tmp\u{07}\n".utf8))
+        io.write(Data("\u{07}\n".utf8))
+        let deadline = Date().addingTimeInterval(10)
+        while await MainActor.run(body: { session.title != "some-title" || session.currentDirectory == nil || session.bellCount == 0 }), Date() < deadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let total = await counter.total
+        let title = await MainActor.run { session.title }
+        let directory = await MainActor.run { session.currentDirectory }
+        let bells = await MainActor.run { session.bellCount }
+        await MainActor.run { session.stop() }
+        #expect(title == "some-title")
+        #expect(directory == "/tmp")
+        #expect(bells >= 1)
+    }
+
+    @Test("Scrollback stays within its limit")
+    func scrollbackLimit() async throws {
+        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
+        let counter = ByteCounter()
+        let session = await MainActor.run {
+            TerminalSession(io: io, scrollbackLimit: 100, byteTap: { batch in
+                Task { await counter.add(batch.count) }
+            })
+        }
+        for i in 0..<300 {
+            io.write(Data("scroll line \(i) padding padding padding\n".utf8))
+        }
+        let deadline = Date().addingTimeInterval(20)
+        var fed = 0
+        while fed < 12_000, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            fed = await counter.total
+        }
+        #expect(fed >= 12_000)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let rows = await MainActor.run {
+            session.terminalView.terminalContentSnapshot(region: .all, buffer: .normal)?.rows.count ?? -1
+        }
+        await MainActor.run { session.stop() }
+        #expect(rows >= 0)
+        #expect(rows <= 100 + 100)
+    }
 }
 
 private actor ByteCounter {

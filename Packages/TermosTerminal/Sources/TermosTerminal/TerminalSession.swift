@@ -275,7 +275,15 @@ public final class TerminalSession: TerminalViewDelegate {
     }
 
     public func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {
-        currentDirectory = directory
+        guard let directory else {
+            currentDirectory = nil
+            return
+        }
+        if let url = URL(string: directory), url.isFileURL {
+            currentDirectory = url.path
+        } else {
+            currentDirectory = directory
+        }
     }
 
     public func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
