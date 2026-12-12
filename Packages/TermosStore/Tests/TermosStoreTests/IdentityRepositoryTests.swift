@@ -323,3 +323,18 @@ private func keyInput() -> SecretInput {
         #expect(!rendered.contains("phrase-9"))
     }
 }
+
+@Test func identityCredentialsRequireStoredPassphrase() async throws {
+    let secrets = DropSecondSaveSecretStore()
+    let fixture = try StoreFixture(secrets: secrets)
+    let created = try await fixture.identities.create(NewIdentity(
+        name: "laptop", username: "root", kind: .key,
+        secret: keyInput(), passphrase: "phrase"))
+    #expect(try await fixture.identities.privateKey(for: created.id) == "private-key-material")
+    await #expect(throws: StoreError.secretMissing) {
+        try await fixture.identities.passphrase(for: created.id)
+    }
+    await #expect(throws: StoreError.secretMissing) {
+        try await fixture.identities.credentials(for: created.id)
+    }
+}

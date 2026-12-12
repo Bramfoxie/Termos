@@ -76,6 +76,48 @@ final class FailSecondWriteSecretStore: SecretStore, @unchecked Sendable {
     }
 }
 
+final class DropSecondSaveSecretStore: SecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [UUID: String] = [:]
+    private var dates: [UUID: Date] = [:]
+    private var saves = 0
+
+    func save(_ secret: String, ref: UUID) throws -> UUID {
+        lock.lock()
+        defer { lock.unlock() }
+        saves += 1
+        guard saves != 2 else { return ref }
+        values[ref] = secret
+        dates[ref] = Date()
+        return ref
+    }
+
+    func load(_ ref: UUID) throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[ref]
+    }
+
+    func delete(_ ref: UUID) throws {
+        lock.lock()
+        values.removeValue(forKey: ref)
+        dates.removeValue(forKey: ref)
+        lock.unlock()
+    }
+
+    func listReferences() throws -> Set<UUID> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(values.keys)
+    }
+
+    func creationDate(of ref: UUID) throws -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return dates[ref]
+    }
+}
+
 final class DeleteFailingSecretStore: SecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [UUID: String] = [:]
