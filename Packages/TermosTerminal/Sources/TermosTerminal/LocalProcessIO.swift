@@ -1,0 +1,418 @@
+import Darwin
+import Foundation
+import SwiftTerm
+import TermosTerminalPTY
+
+/// Failures from launching the local process.
+public enum LocalProcessError: Error, Sendable {
+    case spawnFailed(errno: Int32)
+}
+
+/// A `TerminalIO` that runs a local command under a PTY.
+///
+/// Used for tests, previews and benchmarks. Production SSH sessions adapt
+/// their shell to `TerminalIO` instead.
+///
+/// Flow control is real: output crosses a 1 MiB stage, and both an explicit
+/// pause (`setOutputPaused`) and a full stage suspend PTY reads. While reads
+/// are suspended the child throttles on a full kernel buffer instead of this
+/// process accumulating memory.
+public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
+    /// Bytes the stage holds before they reach `output`.
+    private static let stageCapBytes = 1 << 20
+    /// Bytes read per event before yielding back to the queue.
+    private static let readBudgetBytes = 1 << 18
+
+    public let output: AsyncStream<Data>
+
+    private let stage: OutputStage
+    private let gate = ReadGate()
+    private let ioQueue = DispatchQueue(label: "com.termos.terminal.localprocess.io")
+    private let ioKey = DispatchSpecificKey<Void>()
+    private let writeQueue = DispatchQueue(label: "com.termos.terminal.localprocess.write")
+    private let state = NSLock()
+    private var readSource: DispatchSourceRead?
+    private var readFD: Int32 = -1
+    private var writeFD: Int32 = -1
+    private var childPID: pid_t = -1
+    private var writeValid = false
+    private var closed = false
+    private var cols: Int
+    private var rows: Int
+    private var _exitCode: Int32?
+    private var _exited = false
+
+    /// The child exit status once reaped, nil while it runs.
+    public var exitCode: Int32? {
+        state.withLock { _exitCode }
+    }
+
+    /// False once the reaper has collected the child.
+    public var isRunning: Bool {
+        state.withLock { !_exited }
+    }
+
+    /// Launches `executable` under a PTY sized `cols` by `rows`.
+    ///
+    /// A nil environment inherits `Terminal.getEnvironmentVariables` with
+    /// `xterm-256color`, the same defaults SwiftTerm uses for local shells.
+    public init(
+        executable: String = "/bin/bash",
+        args: [String] = [],
+        environment: [String]? = nil,
+        currentDirectory: String? = nil,
+        cols: Int = 80,
+        rows: Int = 24
+    ) throws {
+        self.cols = cols
+        self.rows = rows
+        let stage = OutputStage(cap: Self.stageCapBytes)
+        self.stage = stage
+        let gate = gate
+        let stream = AsyncStream<Data> { continuation in
+            Task(priority: .userInitiated) { [stage, gate] in
+                while true {
+                    let (chunk, resume) = await stage.next()
+                    guard let chunk else { break }
+                    continuation.yield(chunk)
+                    if resume {
+                        gate.setFull(false)
+                    }
+                }
+                continuation.finish()
+            }
+        }
+        self.output = stream
+        ioQueue.setSpecific(key: ioKey, value: ())
+
+        let env = environment ?? Terminal.getEnvironmentVariables(termName: "xterm-256color")
+        var master: Int32 = -1
+        var pid: pid_t = -1
+        let rc = withCStrings([executable] + args) { argv in
+            withCStrings(env) { envp in
+                withCStringOrNil(currentDirectory) { cwd in
+                    tterm_pty_spawn(executable, argv, envp, cwd, Int32(rows), Int32(cols), &master, &pid)
+                }
+            }
+        }
+        guard rc == 0 else {
+            throw LocalProcessError.spawnFailed(errno: errno)
+        }
+        let writer = Darwin.dup(master)
+        guard writer >= 0 else {
+            Darwin.close(master)
+            throw LocalProcessError.spawnFailed(errno: errno)
+        }
+        state.withLock {
+            self.readFD = master
+            self.childPID = pid
+            self.writeFD = writer
+            self.writeValid = true
+        }
+        _ = Darwin.fcntl(master, F_SETFL, Darwin.fcntl(master, F_GETFL, 0) | O_NONBLOCK)
+        startReads(fd: master)
+        startReaper(pid: pid)
+    }
+
+    deinit {
+        let (source, readFD, writeFD, pid): (DispatchSourceRead?, Int32, Int32, pid_t) = state.withLock {
+            let source = readSource
+            readSource = nil
+            let readFD = self.readFD
+            self.readFD = -1
+            let writeFD = self.writeFD
+            self.writeFD = -1
+            let pid = childPID
+            childPID = -1
+            return (source, readFD, writeFD, pid)
+        }
+        if let source { source.cancel() }
+        if readFD >= 0 { Darwin.close(readFD) }
+        if writeFD >= 0 { Darwin.close(writeFD) }
+        if pid > 0 { Darwin.kill(pid, SIGKILL) }
+        let stage = stage
+        Task { await stage.finish() }
+    }
+
+    public func write(_ data: Data) {
+        guard !data.isEmpty else { return }
+        writeQueue.async { [weak self] in
+            guard let self else { return }
+            let (fd, valid) = self.state.withLock { (self.writeFD, self.writeValid) }
+            guard valid, fd >= 0 else { return }
+            data.withUnsafeBytes { raw in
+                var ptr = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                var left = raw.count
+                while left > 0 {
+                    let n = Darwin.write(fd, ptr, left)
+                    if n > 0 {
+                        ptr += n
+                        left -= n
+                    } else if n < 0, errno == EINTR {
+                        continue
+                    } else {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    public func resize(cols: Int, rows: Int) {
+        state.withLock {
+            self.cols = cols
+            self.rows = rows
+            if readFD >= 0 {
+                _ = tterm_pty_set_size(readFD, Int32(rows), Int32(cols))
+            }
+        }
+    }
+
+    public func setOutputPaused(_ paused: Bool) {
+        gate.setPaused(paused)
+    }
+
+    public func close() {
+        let already = state.withLock { () -> Bool in
+            let was = closed
+            closed = true
+            return was
+        }
+        guard !already else { return }
+        onIOQueue {
+            teardownReads()
+        }
+        writeQueue.sync {
+            state.withLock {
+                writeValid = false
+                if writeFD >= 0 {
+                    Darwin.close(writeFD)
+                    writeFD = -1
+                }
+            }
+        }
+        let pid = state.withLock { childPID }
+        if pid > 0 {
+            Darwin.kill(pid, SIGTERM)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, self.isRunning else { return }
+                let pid = self.state.withLock { self.childPID }
+                if pid > 0 { Darwin.kill(pid, SIGKILL) }
+            }
+        }
+        Task { [stage] in await stage.finish() }
+    }
+
+    private func onIOQueue(_ body: () -> Void) {
+        if DispatchQueue.getSpecific(key: ioKey) != nil {
+            body()
+        } else {
+            ioQueue.sync(execute: body)
+        }
+    }
+
+    private func startReads(fd: Int32) {
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: ioQueue)
+        source.setEventHandler { [weak self] in
+            self?.handleReads(fd: fd)
+        }
+        source.setCancelHandler {}
+        state.withLock { readSource = source }
+        gate.attach(source: source)
+        source.resume()
+    }
+
+    private func handleReads(fd: Int32) {
+        var chunk = Data()
+        chunk.reserveCapacity(1 << 16)
+        var budget = Self.readBudgetBytes
+        var eof = false
+        var atom = [UInt8](repeating: 0, count: 1 << 15)
+        while budget > 0 {
+            let n = atom.withUnsafeMutableBytes { raw -> Int in
+                Darwin.read(fd, raw.baseAddress!, min(raw.count, budget))
+            }
+            if n > 0 {
+                chunk.append(contentsOf: atom.prefix(n))
+                budget -= n
+            } else if n == 0 {
+                eof = true
+                break
+            } else if errno == EINTR {
+                continue
+            } else if errno == EAGAIN || errno == EWOULDBLOCK {
+                break
+            } else {
+                eof = true
+                break
+            }
+        }
+        if !chunk.isEmpty {
+            let bytes = chunk
+            Task { [stage, gate] in
+                let full = await stage.push(bytes)
+                gate.setFull(full)
+            }
+        }
+        if eof {
+            teardownReads()
+            Task { [stage] in await stage.finish() }
+        }
+    }
+
+    private func teardownReads() {
+        let (source, fd): (DispatchSourceRead?, Int32) = state.withLock {
+            let source = readSource
+            readSource = nil
+            let fd = readFD
+            readFD = -1
+            return (source, fd)
+        }
+        if let source { source.cancel() }
+        if fd >= 0 { Darwin.close(fd) }
+    }
+
+    private func startReaper(pid: pid_t) {
+        Thread.detachNewThread { [weak self, stage] in
+            var status: Int32 = 0
+            let result = Darwin.waitpid(pid, &status, 0)
+            var code: Int32?
+            if result == pid, (status & 0x7F) == 0 {
+                code = (status >> 8) & 0xFF
+            }
+            if let self {
+                self.state.withLock {
+                    self._exitCode = code
+                    self._exited = true
+                }
+            }
+            Task { await stage.finish() }
+        }
+    }
+}
+
+/// Suspends PTY reads while paused or the output stage is full.
+///
+/// All state changes under one lock, and suspend and resume calls balance
+/// through the `suspended` flag. `DispatchSource` suspend and resume are safe
+/// to call from any thread.
+private final class ReadGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paused = false
+    private var full = false
+    private var suspended = false
+    private weak var source: DispatchSourceRead?
+
+    func attach(source: DispatchSourceRead) {
+        lock.withLock {
+            self.source = source
+            apply()
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        lock.withLock {
+            self.paused = paused
+            apply()
+        }
+    }
+
+    func setFull(_ full: Bool) {
+        lock.withLock {
+            if self.full != full {
+                self.full = full
+                apply()
+            }
+        }
+    }
+
+    private func apply() {
+        let want = paused || full
+        if want, !suspended {
+            suspended = true
+            source?.suspend()
+        } else if !want, suspended {
+            suspended = false
+            source?.resume()
+        }
+    }
+}
+
+/// Bounded handoff between the PTY read handler and the `output` stream.
+///
+/// `push` reports when the stage reached capacity; `next` reports when it
+/// drained below half. Bytes are never dropped, only delayed.
+private actor OutputStage {
+    private var pending: [Data] = []
+    private var pendingBytes = 0
+    private var takers: [CheckedContinuation<Data?, Never>] = []
+    private var finished = false
+    private var full = false
+    let cap: Int
+
+    init(cap: Int) {
+        self.cap = cap
+    }
+
+    func push(_ data: Data) -> Bool {
+        guard !finished, !data.isEmpty else { return full }
+        if !takers.isEmpty {
+            takers.removeLast().resume(returning: data)
+            return false
+        }
+        pending.append(data)
+        pendingBytes += data.count
+        if pendingBytes >= cap {
+            full = true
+        }
+        return full
+    }
+
+    func next() async -> (Data?, Bool) {
+        if !pending.isEmpty {
+            let data = pending.removeFirst()
+            pendingBytes -= data.count
+            if full, pendingBytes < cap / 2 {
+                full = false
+                return (data, true)
+            }
+            return (data, false)
+        }
+        if finished {
+            return (nil, false)
+        }
+        let data = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+            takers.append(continuation)
+        }
+        return (data, false)
+    }
+
+    func finish() {
+        guard !finished else { return }
+        finished = true
+        var index = 0
+        while index < takers.count, !pending.isEmpty {
+            let data = pending.removeFirst()
+            pendingBytes -= data.count
+            takers[index].resume(returning: data)
+            index += 1
+        }
+        while index < takers.count {
+            takers[index].resume(returning: nil)
+            index += 1
+        }
+        takers.removeAll()
+    }
+}
+
+private func withCStrings<R>(_ values: [String], _ body: ([UnsafeMutablePointer<CChar>?]) -> R) -> R {
+    var owned: [UnsafeMutablePointer<CChar>?] = values.map { $0.withCString { strdup($0) } }
+    owned.append(nil)
+    defer { owned.compactMap { $0 }.forEach { free($0) } }
+    return body(owned)
+}
+
+private func withCStringOrNil<R>(_ value: String?, _ body: (UnsafePointer<CChar>?) -> R) -> R {
+    guard let value else { return body(nil) }
+    return value.withCString { body($0) }
+}

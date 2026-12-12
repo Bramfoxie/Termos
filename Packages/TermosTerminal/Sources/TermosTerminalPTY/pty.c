@@ -8,7 +8,8 @@
 #include <unistd.h>
 #include <util.h>
 
-int tterm_pty_spawn(const char *path, char *const *argv, int rows, int cols,
+int tterm_pty_spawn(const char *path, char *const *argv, char *const *envp,
+                    const char *cwd, int rows, int cols,
                     int *masterFD, pid_t *childPID) {
     if (path == NULL || argv == NULL || masterFD == NULL || childPID == NULL) {
         errno = EINVAL;
@@ -25,7 +26,16 @@ int tterm_pty_spawn(const char *path, char *const *argv, int rows, int cols,
         return -1;
     }
     if (pid == 0) {
-        execvp(path, argv);
+        if (cwd != NULL && cwd[0] != '\0') {
+            if (chdir(cwd) != 0) {
+                _exit(127);
+            }
+        }
+        if (envp != NULL) {
+            execve(path, argv, envp);
+        } else {
+            execvp(path, argv);
+        }
         _exit(127);
     }
     int flags = fcntl(master, F_GETFD, 0);
