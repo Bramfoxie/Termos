@@ -78,7 +78,10 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     var listingOverrides: [SFTPPath: [ListedEntry]] = [:]
     var extensions: [String: String] = [
         "posix-rename@openssh.com": "1", "fsync@openssh.com": "1", "statvfs@openssh.com": "2",
+        "limits@openssh.com": "1", "expand-path@openssh.com": "1", "hardlink@openssh.com": "1",
+        "copy-data": "1",
     ]
+    var limitValues: [UInt64] = [262_144, 65_536, 65_536, 1024]
     var intercept: (@Sendable (Request, MemoryServer) -> Reaction)?
     var readdirBatch = 100
     var maxReadChunk = Int.max
@@ -92,6 +95,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     private(set) var reads = 0
     private(set) var writeRequests: [(path: SFTPPath, offset: UInt64, count: Int)] = []
     private(set) var requestTypes: [UInt8] = []
+    private var lastBodies: [UInt8: Data] = [:]
     private(set) var channelWrites = 0
     private(set) var maxConcurrentChannelWrites = 0
     private(set) var channelClosed = false
@@ -103,6 +107,10 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     var openFileHandleCount: Int { lock.withLock { handles.values.filter { !$0.isDirectory }.count } }
     var openDirectoryHandleCount: Int { lock.withLock { handles.values.filter { $0.isDirectory }.count } }
     var heldCount: Int { lock.withLock { held.count } }
+
+    func lastBody(ofType type: UInt8) -> Data? {
+        lock.withLock { lastBodies[type] }
+    }
 
     func configure(_ body: (MemoryServer) -> Void) {
         lock.withLock { body(self) }
@@ -368,6 +376,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
         let firstPath = (try? first.readPath()).map { $0 }
         let request = Request(type: packet.type, id: id, body: body, firstPath: firstPath)
         requestTypes.append(packet.type)
+        lastBodies[packet.type] = body
         if let intercept {
             switch intercept(request, self) {
             case .handle:
@@ -656,6 +665,55 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
                 }
                 rename(id, from, to, replace: true)
             case "fsync@openssh.com":
+                status(id, .ok)
+            case "limits@openssh.com":
+                var writer = SFTPWriter()
+                writer.writeByte(SFTPPacketType.extendedReply.rawValue)
+                writer.writeUInt32(id)
+                for value in limitValues {
+                    writer.writeUInt64(value)
+                }
+                send(writer.data)
+            case "expand-path@openssh.com":
+                guard let path = try? reader.readPath() else {
+                    return status(id, .badMessage)
+                }
+                if path.bytes.first == 0x7E {
+                    sendName(id, SFTPPath(bytes: Data("/home/user".utf8) + path.bytes.dropFirst()))
+                } else {
+                    sendName(id, path)
+                }
+            case "hardlink@openssh.com":
+                guard let existing = try? reader.readPath(), let path = try? reader.readPath() else {
+                    return status(id, .badMessage)
+                }
+                guard let entry = nodes[existing] else {
+                    return status(id, .noSuchFile)
+                }
+                guard nodes[path] == nil else {
+                    return status(id, .failure, "exists")
+                }
+                nodes[path] = entry
+                status(id, .ok)
+            case "copy-data":
+                guard let source = readHandle(&reader), let offset = try? reader.readUInt64(),
+                    let length = try? reader.readUInt64(), let destination = readHandle(&reader),
+                    let destinationOffset = try? reader.readUInt64(),
+                    let from = handles[source], let to = handles[destination],
+                    case .file(let sourceData)? = nodes[from.path]?.kind,
+                    case .file(var targetData)? = nodes[to.path]?.kind
+                else {
+                    return status(id, .failure)
+                }
+                let start = min(Int(offset), sourceData.count)
+                let end = length == 0 ? sourceData.count : min(start + Int(length), sourceData.count)
+                let piece = sourceData[sourceData.startIndex + start..<sourceData.startIndex + end]
+                let target = Int(destinationOffset)
+                if targetData.count < target + piece.count {
+                    targetData.append(Data(count: target + piece.count - targetData.count))
+                }
+                targetData.replaceSubrange(target..<target + piece.count, with: piece)
+                nodes[to.path]?.kind = .file(targetData)
                 status(id, .ok)
             case "statvfs@openssh.com":
                 var writer = SFTPWriter()

@@ -305,6 +305,9 @@ public actor SFTPClient {
         return first.name
     }
 
+    /// Creates a link at path that points to target. The request carries the
+    /// target first, as OpenSSH servers expect. Servers that follow the draft
+    /// order create the link the wrong way round.
     public func symlink(at path: some SFTPPathConvertible, to target: some SFTPPathConvertible) async throws {
         // Wire order is target first, then the link, matching OpenSSH.
         try checked(
@@ -436,7 +439,7 @@ public actor SFTPClient {
         )
     }
 
-    nonisolated private func checked(_ response: SFTPResponse) throws {
+    nonisolated func checked(_ response: SFTPResponse) throws {
         switch response {
         case .status(_, let code, let message):
             if code != .ok {
@@ -447,7 +450,7 @@ public actor SFTPClient {
         }
     }
 
-    nonisolated private func requireHandle(_ response: SFTPResponse) throws -> SFTPHandle {
+    nonisolated func requireHandle(_ response: SFTPResponse) throws -> SFTPHandle {
         switch response {
         case .handle(_, let handle):
             return handle
@@ -461,7 +464,7 @@ public actor SFTPClient {
         }
     }
 
-    nonisolated private func requireName(_ response: SFTPResponse) throws -> [SFTPEntry] {
+    nonisolated func requireName(_ response: SFTPResponse) throws -> [SFTPEntry] {
         switch response {
         case .name(_, let entries):
             return entries
@@ -475,7 +478,7 @@ public actor SFTPClient {
         }
     }
 
-    nonisolated private func requireAttributes(_ response: SFTPResponse) throws -> SFTPAttributes {
+    nonisolated func requireAttributes(_ response: SFTPResponse) throws -> SFTPAttributes {
         switch response {
         case .attributes(_, let attributes):
             return attributes
@@ -489,7 +492,7 @@ public actor SFTPClient {
         }
     }
 
-    nonisolated private func requireExtendedReply(_ response: SFTPResponse) throws -> Data {
+    nonisolated func requireExtendedReply(_ response: SFTPResponse) throws -> Data {
         switch response {
         case .extendedReply(_, let payload):
             return payload
