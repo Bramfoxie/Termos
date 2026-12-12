@@ -52,9 +52,9 @@ func acceptHostKeys(
             if let want = expected[keyType] {
                 guard want == fingerprint else { return .decline }
             }
-            return .value("yes")
+            return .accept
         case .hostKeyChanged:
-            return .value("yes")
+            return .accept
         default:
             return .decline
         }
@@ -191,7 +191,7 @@ struct KeyAuthTests {
             promptHandler: { prompt in
                 seen.append(prompt)
                 switch prompt {
-                case .hostKeyUnknown: return .value("yes")
+                case .hostKeyUnknown: return .accept
                 case .passphrase: return .value(passphrase)
                 default: return .decline
                 }

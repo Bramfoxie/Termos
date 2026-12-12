@@ -43,9 +43,13 @@ public enum SSHPrompt: Sendable {
 
 public enum SSHPromptResponse: Sendable {
     case value(String)
+    case accept
     case decline
 }
 
+/// Answers a prompt. Host key prompts accept only accept or decline;
+/// any value answer counts as a decline. All other prompts take the
+/// secret as value, or decline to answer with an empty reply.
 public typealias SSHPromptHandler = @Sendable (SSHPrompt) async -> SSHPromptResponse
 
 public struct ExecResult: Sendable {
@@ -65,6 +69,12 @@ public struct ExecResult: Sendable {
 
     public var stderrText: String {
         String(data: stderr, encoding: .utf8) ?? ""
+    }
+}
+
+public enum SSHRemoteCommand {
+    public static func quote(_ argument: String) -> String {
+        "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }
 
@@ -91,9 +101,16 @@ public protocol SSHTransport: Sendable {
 }
 
 public protocol SSHConnection: Sendable {
+    /// Transitions are buffered, so subscribing right after a successful
+    /// connect still replays connecting, authenticating and connected.
+    /// Attach a single consumer; values are split across iterators.
     var state: AsyncStream<SSHConnectionState> { get }
+    /// Runs command through the remote user's login shell. Quote each
+    /// literal argument with SSHRemoteCommand.quote. Never interpolate
+    /// secrets into the string; pass them over stdin instead.
     func exec(_ command: String, stdin: Data?) async throws -> ExecResult
     func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell
+    /// Idempotent. Yields disconnected once, then finishes the state stream.
     func close() async
 }
 

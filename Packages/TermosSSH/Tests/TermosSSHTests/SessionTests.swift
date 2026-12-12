@@ -120,8 +120,8 @@ struct SessionTests {
             ],
             promptHandler: { prompt in
                 seen.append(prompt)
-                if case .hostKeyUnknown = prompt { return .value("yes") }
-                if case .hostKeyChanged = prompt { return .value("yes") }
+                if case .hostKeyUnknown = prompt { return .accept }
+                if case .hostKeyChanged = prompt { return .accept }
                 return .decline
             })
         let result = try await connection.exec("echo jump-ok", stdin: nil)

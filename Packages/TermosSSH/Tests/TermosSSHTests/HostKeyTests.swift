@@ -87,9 +87,9 @@ struct HostKeyTests {
                         old == oldFingerprint.fingerprint,
                         new == newFingerprint.fingerprint
                     else { return .decline }
-                    return .value("yes")
+                    return .accept
                 }
-                if case .hostKeyUnknown = prompt { return .value("yes") }
+                if case .hostKeyUnknown = prompt { return .accept }
                 return .decline
             })
         _ = try await second.exec("echo two", stdin: nil)
@@ -127,7 +127,7 @@ struct HostKeyTests {
                 jumpHosts: [],
                 promptHandler: { prompt in
                     if case .hostKeyChanged = prompt { return .decline }
-                    if case .hostKeyUnknown = prompt { return .value("yes") }
+                    if case .hostKeyUnknown = prompt { return .accept }
                     return .decline
                 })
             Issue.record("declined changed key must fail")

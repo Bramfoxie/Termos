@@ -8,6 +8,7 @@ struct SSHConnectionPaths: Sendable {
     var socketDirectory: String
     var controlSocket: String
     var configFile: String
+    var slaveConfigFile: String
     var askpassSocket: String
     var knownHosts: String
     var globalKnownHosts: String
@@ -27,6 +28,7 @@ struct SSHConnectionPaths: Sendable {
             socketDirectory: sockets,
             controlSocket: (sockets as NSString).appendingPathComponent("cm-\(short)"),
             configFile: (directory as NSString).appendingPathComponent("cfg"),
+            slaveConfigFile: (directory as NSString).appendingPathComponent("scfg"),
             askpassSocket: (sockets as NSString).appendingPathComponent("ap-\(short)"),
             knownHosts: (stateDirectory as NSString).appendingPathComponent("kh"),
             globalKnownHosts: (stateDirectory as NSString).appendingPathComponent("gh"))

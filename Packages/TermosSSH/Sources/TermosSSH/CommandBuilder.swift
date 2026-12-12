@@ -10,6 +10,8 @@ struct SSHHostBlock: Sendable {
     var preferredAuthentications: String?
     var proxyJump: String?
     var batchMode: Bool
+    var strictHostKeys: Bool = false
+    var slave: Bool = false
 }
 
 enum SSHConfigBuilder {
@@ -21,25 +23,41 @@ enum SSHConfigBuilder {
         var lines: [String] = []
         for host in hosts {
             lines.append("Host \(host.alias)")
-            lines.append("  HostName \(host.hostName)")
+            lines.append("  HostName \(SSHInputValidation.configValue(host.hostName))")
             lines.append("  Port \(host.port)")
-            lines.append("  User \(host.user)")
-            if let agent = host.identityAgent {
-                lines.append("  IdentityAgent \(agent)")
-            }
-            lines.append("  IdentitiesOnly \(host.identitiesOnly ? "yes" : "no")")
-            if let methods = host.preferredAuthentications {
-                lines.append("  PreferredAuthentications \(methods)")
-            }
-            if let jump = host.proxyJump {
-                lines.append("  ProxyJump \(jump)")
-            }
-            if host.batchMode {
+            lines.append("  User \(SSHInputValidation.configValue(host.user))")
+            if host.slave {
+                lines.append("  IdentityFile none")
+                lines.append("  IdentitiesOnly yes")
                 lines.append("  BatchMode yes")
+                lines.append("  PasswordAuthentication no")
+                lines.append("  KbdInteractiveAuthentication no")
+                lines.append("  PubkeyAuthentication no")
+                lines.append("  GSSAPIAuthentication no")
+                lines.append("  HostbasedAuthentication no")
+            } else {
+                if let agent = host.identityAgent {
+                    lines.append(
+                        "  IdentityAgent \(SSHInputValidation.configValue(agent, escapePercent: true))")
+                }
+                lines.append("  IdentityFile none")
+                lines.append("  IdentitiesOnly \(host.identitiesOnly ? "yes" : "no")")
+                if let methods = host.preferredAuthentications {
+                    lines.append("  PreferredAuthentications \(methods)")
+                }
+                if host.batchMode {
+                    lines.append("  BatchMode yes")
+                }
             }
-            lines.append("  UserKnownHostsFile \(knownHosts)")
-            lines.append("  GlobalKnownHostsFile \(globalKnownHosts)")
-            lines.append("  StrictHostKeyChecking ask")
+            if let jump = host.proxyJump, !host.slave {
+                lines.append("  ProxyJump \(SSHInputValidation.configValue(jump))")
+            }
+            lines.append(
+                "  UserKnownHostsFile \(SSHInputValidation.configValue(knownHosts, escapePercent: true))"
+            )
+            lines.append("  GlobalKnownHostsFile \(SSHInputValidation.configValue(globalKnownHosts))")
+            lines.append(
+                "  StrictHostKeyChecking \(host.strictHostKeys ? "yes" : "ask")")
             lines.append("  ControlMaster no")
             lines.append("  ControlPath none")
             lines.append("  NumberOfPasswordPrompts 1")
@@ -56,7 +74,7 @@ enum SSHCommandBuilder {
     ) -> [String] {
         [
             sshPath, "-F", configFile, "-N", "-n", "-o", "ControlMaster=yes", "-o",
-            "ControlPath=\(controlSocket)", alias,
+            "ControlPath=\(controlSocket)", "--", alias,
         ]
     }
 
@@ -65,7 +83,7 @@ enum SSHCommandBuilder {
     ) -> [String] {
         [
             sshPath, "-F", configFile, "-O", "check", "-o", "ControlPath=\(controlSocket)",
-            alias,
+            "--", alias,
         ]
     }
 
@@ -74,7 +92,7 @@ enum SSHCommandBuilder {
     ) -> [String] {
         [
             sshPath, "-F", configFile, "-O", "exit", "-o", "ControlPath=\(controlSocket)",
-            alias,
+            "--", alias,
         ]
     }
 
@@ -84,7 +102,7 @@ enum SSHCommandBuilder {
     ) -> [String] {
         [
             sshPath, "-F", configFile, "-o", "ControlPath=\(controlSocket)", "-o",
-            "ControlMaster=no", "-o", "BatchMode=yes", alias, command,
+            "ControlMaster=no", "-o", "BatchMode=yes", "--", alias, command,
         ]
     }
 
@@ -93,7 +111,7 @@ enum SSHCommandBuilder {
     ) -> [String] {
         [
             sshPath, "-F", configFile, "-o", "ControlPath=\(controlSocket)", "-o",
-            "ControlMaster=no", "-o", "BatchMode=yes", "-tt", alias,
+            "ControlMaster=no", "-o", "BatchMode=yes", "-tt", "--", alias,
         ]
     }
 

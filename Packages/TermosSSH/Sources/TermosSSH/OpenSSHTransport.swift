@@ -114,6 +114,10 @@ private final class ConnectionAttempt: @unchecked Sendable {
 
     func run() async throws -> OpenSSHConnection {
         try Task.checkCancellation()
+        for hop in jumpHosts {
+            try validateEndpoint(hop.endpoint)
+        }
+        try validateEndpoint(endpoint)
         let connection = OpenSSHConnection(configuration: configuration, endpoint: endpoint)
         do {
             try await prepare(connection: connection)
@@ -221,6 +225,21 @@ private final class ConnectionAttempt: @unchecked Sendable {
 
     private func tag() -> String {
         ((configuration.stateDirectory as NSString).lastPathComponent)
+    }
+
+    private func validateEndpoint(_ endpoint: SSHEndpoint) throws {
+        do {
+            try SSHInputValidation.validate(endpoint)
+        } catch let error as SSHValidationError {
+            switch error {
+            case .invalidHost(let host):
+                throw SSHError.unknown(text: "invalid SSH host: \(host)")
+            case .invalidUser(let user):
+                throw SSHError.unknown(text: "invalid SSH username: \(user)")
+            case .invalidPort(let port):
+                throw SSHError.unknown(text: "invalid SSH port: \(port)")
+            }
+        }
     }
 
     private func knownHostsFile() -> String {
@@ -569,7 +588,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 endpoint: changedEndpoint, keyType: resolvedKeyType, oldFingerprint: old,
                 newFingerprint: newFingerprint))
         {
-        case .value:
+        case .accept:
             lock.withLock { acceptedHostKey = (resolvedKeyType, newFingerprint) }
             if !lines.isEmpty {
                 try await KnownHostsStore.removeEntries(
@@ -582,7 +601,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 }
             }
             return true
-        case .decline:
+        case .value, .decline:
             throw SSHError.hostKeyChanged(endpoint: changedEndpoint)
         }
     }
@@ -712,10 +731,10 @@ private final class ConnectionAttempt: @unchecked Sendable {
                     newFingerprint: fingerprint)
                 : .hostKeyUnknown(endpoint: hop, keyType: keyType, fingerprint: fingerprint)
             switch askHandler(prompt) {
-            case .value:
+            case .accept:
                 lock.withLock { acceptedHostKey = (keyType, fingerprint) }
                 return "yes"
-            case .decline:
+            case .value, .decline:
                 lock.withLock {
                     if var pending = pendingHostKey {
                         pending.declined = true
@@ -732,7 +751,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
             switch askHandler(.passphrase(keyDescription: description)) {
             case .value(let secret):
                 return secret
-            case .decline:
+            case .accept, .decline:
                 return ""
             }
         case .password(let user, let host):
@@ -749,7 +768,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
             switch askHandler(.password(endpoint: resolvePasswordEndpoint(user: user, host: host))) {
             case .value(let secret):
                 return secret
-            case .decline:
+            case .accept, .decline:
                 return ""
             }
         case .keyboardInteractive:
@@ -760,14 +779,14 @@ private final class ConnectionAttempt: @unchecked Sendable {
             switch askHandler(.keyboardInteractive(endpoint: hop, text: text, echo: false)) {
             case .value(let secret):
                 return secret
-            case .decline:
+            case .accept, .decline:
                 return ""
             }
         case .unknown:
             switch askHandler(.unknown(text: text)) {
             case .value(let secret):
                 return secret
-            case .decline:
+            case .accept, .decline:
                 return ""
             }
         }
