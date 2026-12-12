@@ -187,8 +187,12 @@ public final class TerminalSession: TerminalViewDelegate {
         terminalView.clearSearch()
     }
 
-    /// Stops the pipeline and ends the IO. The view keeps its scrollback.
+    /// Stops the pipeline and ends the IO. Queued bytes are dropped;
+    /// only a natural EOF drains them first. The view keeps its scrollback.
     public func stop() {
+        Task { [pump] in
+            await pump.abort()
+        }
         pipeline.shutdown()
     }
 
@@ -197,12 +201,25 @@ public final class TerminalSession: TerminalViewDelegate {
         let pump = pump
         let timer = Self.makeFlushTimer(pump: pump, queue: pumpQueue)
         let task = Task.detached(priority: .userInitiated) { [weak self, io, pump] in
-            while !Task.isCancelled {
-                await pump.waitForRoom()
-                guard let chunk = try? await io.read() else { break }
-                await pump.append(chunk)
+            var graceful = false
+            do {
+                while !Task.isCancelled {
+                    try await pump.waitForRoom()
+                    guard let chunk = try await io.read() else {
+                        graceful = true
+                        break
+                    }
+                    await pump.append(chunk)
+                }
+            } catch {
+                graceful = false
             }
+            if graceful, !Task.isCancelled {
+                await pump.drainRemaining()
+            }
+            await pump.finish()
             await MainActor.run { [weak self] in
+                self?.pipeline.shutdown()
                 self?.noteOutputEnded()
             }
         }
