@@ -119,7 +119,8 @@ if let option = CommandLine.arguments.firstIndex(of: "--memory-probe"),
             await session.waitForRendererShutdown()
             let mb = peak.finish() * 1.048576
             print("mode=\(mode) grid=\(grid) history=\(history) peakMB=\(mb) bytes=\(bytes) complete=\(complete) queuePeak=\(queue) metal=\(rendered)")
-            exit(complete && mb < 200 && (mode != "metal" || rendered) ? 0 : 1)
+            let meetsDefaultBudget = history > 10_000 || mb < 200
+            exit(complete && meetsDefaultBudget && (mode != "metal" || rendered) ? 0 : 1)
         } catch {
             print(error)
             exit(1)

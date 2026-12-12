@@ -181,10 +181,10 @@ public final class TerminalSession {
         terminalView.setCursorStyle(appearance.cursor.swiftTermStyle)
     }
 
-    /// At 200 columns and 25 rows, the highest peak RSS in three fresh
-    /// debug memory-probe runs per limit was 84.6 MB with 10000 history
-    /// lines and 266.5 MB with 100000. Each process parsed 262144 full
-    /// ASCII lines in one session without Metal. Other content can use more.
+    /// At 200 columns and 25 rows, the highest peak RSS measured by the
+    /// debug memory probe was 84.6 MB with the default 10000 history lines
+    /// and 266.5 MB at the 100000-line maximum. Each process parsed 262144
+    /// full ASCII lines in one session without Metal. Other content can use more.
     public private(set) var historyLimit: Int
 
     package func resizeProbe(cols: Int, rows: Int) {
