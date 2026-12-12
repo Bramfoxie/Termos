@@ -1,0 +1,178 @@
+import Foundation
+
+public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
+    let configuration: OpenSSHConfiguration
+    let endpoint: SSHEndpoint
+    let paths: SSHConnectionPaths
+    let lock = NSLock()
+    private let stateStream: AsyncStream<SSHConnectionState>
+    private let stateContinuation: AsyncStream<SSHConnectionState>.Continuation
+    var finished = false
+    var alive = true
+    private var monitor: Task<Void, Never>?
+    private var shells: [OpenSSHShell] = []
+
+    var master: SpawnedProcess?
+    var agents: [AgentManager] = []
+    var server: AskPassServer?
+    var baseEnvironment: [String: String] = [:]
+    var askpassEnvironment: [String: String] = [:]
+
+    public var state: AsyncStream<SSHConnectionState> {
+        stateStream
+    }
+
+    init(configuration: OpenSSHConfiguration, endpoint: SSHEndpoint) {
+        self.configuration = configuration
+        self.endpoint = endpoint
+        self.paths = SSHConnectionPaths.make(
+            stateDirectory: configuration.stateDirectory, endpoint: endpoint)
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: SSHConnectionState.self, bufferingPolicy: .unbounded)
+        self.stateStream = stream
+        self.stateContinuation = continuation
+    }
+
+    func addAgent(_ agent: AgentManager) {
+        lock.withLock { agents.append(agent) }
+    }
+
+    func emit(_ value: SSHConnectionState) {
+        let continuation = lock.withLock { finished ? nil : stateContinuation }
+        continuation?.yield(value)
+    }
+
+    func finishConnect() {
+        lock.withLock { server }?.stop()
+        lock.withLock { server = nil }
+        startMonitor()
+    }
+
+    func discard() {
+        cleanup()
+        lock.withLock {
+            if !finished {
+                finished = true
+                stateContinuation.finish()
+            }
+        }
+    }
+
+    public func exec(_ command: String, stdin: Data?) async throws -> ExecResult {
+        guard lock.withLock({ alive && !finished }) else {
+            throw SSHError.connectionLost
+        }
+        let argv = SSHCommandBuilder.execArguments(
+            sshPath: configuration.sshPath, configFile: paths.configFile,
+            controlSocket: paths.controlSocket, alias: "target", command: command)
+        let result = try await ProcessRunner.run(
+            path: configuration.sshPath,
+            arguments: argv,
+            environment: baseEnvironment,
+            stdin: stdin,
+            timeout: nil)
+        if result.exitCode == 255, isControlFailure(text: slaveText(result)) {
+            noteDeadMaster()
+            throw SSHError.connectionLost
+        }
+        return ExecResult(
+            stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
+    }
+
+    public func close() async {
+        for shell in lock.withLock({ shells }) {
+            await shell.close()
+        }
+        let proc = lock.withLock { master }
+        if let proc, proc.isRunning {
+            _ = try? await ProcessRunner.run(
+                path: configuration.sshPath,
+                arguments: SSHCommandBuilder.stopArguments(
+                    sshPath: configuration.sshPath, configFile: paths.configFile,
+                    controlSocket: paths.controlSocket, alias: "target"),
+                environment: baseEnvironment,
+                timeout: 5)
+        }
+        cleanup()
+        lock.withLock {
+            if !finished {
+                finished = true
+                stateContinuation.yield(.disconnected(.closed))
+                stateContinuation.finish()
+            }
+        }
+    }
+
+    func trackShell(_ shell: OpenSSHShell) {
+        lock.withLock { shells.append(shell) }
+    }
+
+    func slaveText(_ result: CompletedProcess) -> String {
+        String(data: result.stderr, encoding: .utf8) ?? ""
+    }
+
+    func isControlFailure(text: String) -> Bool {
+        text.contains("Control socket connect")
+            || (text.contains("ControlPath") && text.contains("No such file"))
+    }
+
+    private func startMonitor() {
+        monitor = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                if Task.isCancelled { break }
+                let aliveNow = self.lock.withLock { self.alive && !self.finished }
+                guard aliveNow else { break }
+                let check = try? await ProcessRunner.run(
+                    path: self.configuration.sshPath,
+                    arguments: SSHCommandBuilder.checkArguments(
+                        sshPath: self.configuration.sshPath,
+                        configFile: self.paths.configFile,
+                        controlSocket: self.paths.controlSocket, alias: "target"),
+                    environment: self.lock.withLock { self.baseEnvironment },
+                    timeout: 10)
+                if check?.exitCode != 0 {
+                    self.noteDeadMaster()
+                    break
+                }
+            }
+        }
+    }
+
+    func noteDeadMaster() {
+        var continuation: AsyncStream<SSHConnectionState>.Continuation?
+        lock.withLock {
+            if alive && !finished {
+                alive = false
+                continuation = stateContinuation
+            }
+        }
+        if continuation != nil {
+            cleanup()
+            lock.withLock {
+                if !finished {
+                    finished = true
+                    stateContinuation.yield(.disconnected(.lost(.connectionLost)))
+                    stateContinuation.finish()
+                }
+            }
+        }
+    }
+
+    private func cleanup() {
+        monitor?.cancel()
+        monitor = nil
+        let proc = lock.withLock { master }
+        lock.withLock { master = nil }
+        proc?.terminate()
+        proc?.kill()
+        lock.withLock { server }?.stop()
+        lock.withLock { server = nil }
+        let running = lock.withLock { agents }
+        lock.withLock { agents = [] }
+        for agent in running {
+            agent.stop()
+        }
+        try? FileManager.default.removeItem(atPath: paths.directory)
+    }
+}

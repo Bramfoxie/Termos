@@ -178,7 +178,7 @@ enum ProcessRunner {
         arguments: [String],
         environment: [String: String]? = nil,
         stdin: Data? = nil,
-        timeout: TimeInterval = 30
+        timeout: TimeInterval? = 30
     ) async throws -> CompletedProcess {
         let box = ProcessBox()
         let cancelled = CancelFlag()
@@ -204,8 +204,8 @@ enum ProcessRunner {
                                 proc.writeStdin(stdin)
                             }
                             proc.closeStdin()
-                            let deadline = Date().addingTimeInterval(timeout)
-                            while proc.isRunning, Date() < deadline {
+                            let deadline = timeout.map { Date().addingTimeInterval($0) }
+                            while proc.isRunning, deadline.map({ Date() < $0 }) ?? true {
                                 Thread.sleep(forTimeInterval: 0.05)
                             }
                             if proc.isRunning {

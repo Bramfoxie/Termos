@@ -26,6 +26,52 @@ int termos_pty_spawn(char *const *argv, int *masterFD, int rows, int cols) {
     return (int)pid;
 }
 
+#include <crt_externs.h>
+
+int termos_pty_spawn_env(
+    char *const *argv, char *const *envp, int *masterFD, int rows, int cols)
+{
+    struct winsize ws;
+    memset(&ws, 0, sizeof(ws));
+    ws.ws_row = (unsigned short)rows;
+    ws.ws_col = (unsigned short)cols;
+    int m = -1;
+    pid_t pid = forkpty(&m, NULL, NULL, &ws);
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        char ***envpp = _NSGetEnviron();
+        char **e = envpp ? *envpp : NULL;
+        while (e && *e) {
+            char *eq = strchr(*e, '=');
+            if (!eq) {
+                e++;
+                continue;
+            }
+            size_t nlen = (size_t)(eq - *e);
+            char *name = strndup(*e, nlen);
+            if (name) {
+                unsetenv(name);
+                free(name);
+            }
+            e = envpp ? *envpp : NULL;
+        }
+        for (char *const *p = envp; p && *p; p++) {
+            char *eq = strchr(*p, '=');
+            if (!eq) continue;
+            size_t nlen = (size_t)(eq - *p);
+            char *name = strndup(*p, nlen);
+            if (name) {
+                setenv(name, eq + 1, 1);
+                free(name);
+            }
+        }
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    *masterFD = m;
+    return (int)pid;
+}
+
 int termos_pty_setwinsz(int fd, int rows, int cols) {
     struct winsize ws;
     memset(&ws, 0, sizeof(ws));

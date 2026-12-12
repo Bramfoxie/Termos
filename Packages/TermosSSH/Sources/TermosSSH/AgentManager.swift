@@ -1,7 +1,7 @@
 import Foundation
 
 final class AgentManager: @unchecked Sendable {
-    private let socketPath: String
+    let socketPath: String
     private let agentPath: String
     private let addPath: String
     private let lock = NSLock()
