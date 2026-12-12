@@ -21,12 +21,22 @@ public typealias TerminalByteTap = @Sendable (Data) -> Void
 /// adds a 64 KiB stage and 1 MiB input queue. A tap owns any copies it keeps.
 @MainActor
 @Observable
-public final class TerminalSession: TerminalViewDelegate {
+public final class TerminalSession {
     private let io: any TerminalIO
-    /// The SwiftTerm view this session owns. The session sets its delegate,
-    /// paste gate and handlers at creation: replacing them bypasses the link,
-    /// clipboard and paste policy, so hosts must go through the session.
-    public let terminalView: TermosTerminalView
+    let terminalView: TermosTerminalView
+    let bridge = Bridge()
+
+    public var dimensions: (cols: Int, rows: Int) {
+        let grid = terminalView.terminalDimensions
+        return (grid.cols, grid.rows)
+    }
+
+    public var visibleRows: [String] {
+        terminalView.visibleRowsText(0..<dimensions.rows)
+    }
+
+    package var renderedFrames: Int { terminalView.diagnostics.renders }
+    package var queuedPeak: Int { get async { await pump.highWater } }
 
     public var appearance: TerminalAppearance {
         didSet { applyAppearance() }
@@ -39,10 +49,13 @@ public final class TerminalSession: TerminalViewDelegate {
     /// `maxKittyImageBytesPerScreen` requires a new session. All other
     /// rules are consulted per request and apply immediately.
     public var policy: TerminalSecurityPolicy
-    public var securityDelegate: (any TerminalSecurityDelegate)?
+    public var securityDelegate: (any TerminalSecurityDelegate)? {
+        didSet { approval?.cancel() }
+    }
     public var byteTap: TerminalByteTap? {
         didSet { pushTap() }
-    }    /// Receives file URLs dropped on the terminal. The app decides the drop
+    }
+    /// Receives file URLs dropped on the terminal. The app decides the drop
     /// meaning; the session never touches the files itself.
     public var onDropURLs: (([URL]) -> Void)?
 
@@ -72,14 +85,9 @@ public final class TerminalSession: TerminalViewDelegate {
 
     /// Coalesces hidden-output badges so one frame's feeds notify once.
     private let unseenTracker = UnseenTracker()
-    /// Approval tasks awaiting a user dialog. Cancelled by `dispose`.
-    private var approvalTasks: [Task<Void, Never>] = []
-    /// Whether a clipboard approval dialog is already pending. New OSC 52
-    /// writes are denied while one waits, so concurrent requests cannot
-    /// pile unbounded text in approval tasks.
-    private var clipboardApprovalPending = false
-    /// Permanent disposal already ran. Temporary hiding uses `setViewVisible`.
-    private var disposed = false
+    private(set) var approval: Task<Void, Never>?
+    var checkedOpen: (TerminalLinkRequest, String) -> Void = { $0.openDefault($1) }
+    private(set) var disposed = false
     private let log = AppLog(category: .terminal)
 
     public init(
@@ -124,15 +132,11 @@ public final class TerminalSession: TerminalViewDelegate {
             }
         }
 
-        view.terminalDelegate = self
+        bridge.owner = self
+        view.terminalDelegate = bridge
         view.notifyUpdateChanges = true
         view.suspendsRenderingWhenNotVisible = true
-        view.pasteGate = { [weak self] text, commit in
-            // A gone session denies: returning false would fall through to
-            // an ungated paste of unapproved bytes.
-            guard let self else { return true }
-            return self.deferPasteIfNeeded(text: text, commit: commit)
-        }
+        view.pasteGate = { [weak self] in self?.paste($0) }
         view.dropHandler = { [weak self] urls in
             self?.onDropURLs?(urls)
         }
@@ -248,11 +252,10 @@ public final class TerminalSession: TerminalViewDelegate {
         guard !disposed else { return }
         disposed = true
         unseenTracker.reset()
-        for task in approvalTasks {
-            task.cancel()
-        }
-        approvalTasks.removeAll()
-        clipboardApprovalPending = false
+        bridge.owner = nil
+        approval?.cancel()
+        approval = nil
+        securityDelegate = nil
         onUpdate = nil
         onDropURLs = nil
         byteTap = nil
@@ -330,28 +333,75 @@ public final class TerminalSession: TerminalViewDelegate {
         appearance = next
     }
 
-    private func deferPasteIfNeeded(text: String, commit: @escaping () -> Void) -> Bool {
-        guard policy.pasteNeedsConfirmation(text) else { return false }
-        // No delegate means no approval: consume the paste and send nothing.
-        // Falling through would hand unapproved bytes to the shell.
-        guard let delegate = securityDelegate else { return true }
-        let task = Task { [weak self] in
-            guard let self else { return }
-            let approved = await delegate.confirmPaste(text: text)
-            guard approved, !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                guard let self, !self.disposed else { return }
-                commit()
-            }
+    /// Sends the captured UTF-8 bytes, framed only when bracketed paste is active.
+    public func paste(_ text: String) {
+        guard !disposed, approval == nil, !text.isEmpty,
+              text.utf8.count <= Self.maxClipboardApprovalBytes - 12 else { return }
+        if !policy.pasteNeedsConfirmation(text) {
+            commitPaste(text)
+            return
         }
-        trackApproval(task)
-        return true
+        approve({ await $0.confirmPaste(text: text) }) { $0.commitPaste(text) }
     }
 
-    /// Tracks an approval dialog task so `dispose` can cancel it.
-    private func trackApproval(_ task: Task<Void, Never>) {
-        approvalTasks.removeAll(where: \.isCancelled)
-        approvalTasks.append(task)
+    private func commitPaste(_ text: String) {
+        let bracketed = terminalView.terminalStateSnapshot().bracketedPasteMode
+        let payload = bracketed ? "\u{1b}[200~\(text)\u{1b}[201~" : text
+        send(Data(payload.utf8))
+    }
+
+    private func send(_ bytes: Data) {
+        guard !disposed else { return }
+        if !io.write(bytes) { transportError = TerminalIOError.inputRejected }
+    }
+
+    private func approve(
+        _ ask: @escaping @MainActor (any TerminalSecurityDelegate) async -> Bool,
+        commit: @escaping @MainActor (TerminalSession) -> Void
+    ) {
+        guard !disposed, approval == nil, let delegate = securityDelegate else { return }
+        approval = Task { [weak self] in
+            defer { self?.approval = nil }
+            guard !Task.isCancelled, await ask(delegate), !Task.isCancelled,
+                  let self, !self.disposed else { return }
+            commit(self)
+        }
+    }
+
+    private func openCheckedLink(_ request: TerminalLinkRequest) {
+        let link = request.link
+        guard !disposed, approval == nil, securityDelegate != nil,
+              link.utf8.count <= 8192,
+              let url = URL(string: link, encodingInvalidCharacters: false),
+              let scheme = url.scheme?.lowercased(),
+              ["https", "http", "ssh", "mailto"].contains(scheme),
+              url.absoluteString == link,
+              request.isAllowedByDefaultPolicy(link) else { return }
+        switch policy.linkApproval(for: link) {
+        case .denied: return
+        case .allowed: checkedOpen(request, link)
+        case .needsApproval:
+            approve({ await $0.confirmLinkOpen(url: url) }) { session in
+                guard session.policy.linkApproval(for: link) == .needsApproval,
+                      request.isAllowedByDefaultPolicy(link) else { return }
+                session.checkedOpen(request, link)
+            }
+        }
+    }
+
+    private func copy(_ content: Data) {
+        guard !disposed, approval == nil, securityDelegate != nil,
+              content.count <= Self.maxClipboardApprovalBytes,
+              policy.clipboardWriteApproval() != .denied,
+              let text = String(data: content, encoding: .utf8) else { return }
+        if policy.clipboardWriteApproval() == .allowed {
+            terminalView.clipboard.write(text)
+        } else {
+            approve({ await $0.confirmClipboardWrite(text: text) }) { session in
+                guard session.policy.clipboardWriteApproval() == .needsApproval else { return }
+                session.terminalView.clipboard.write(text)
+            }
+        }
     }
 
     private static func resolveFont(name: String, size: CGFloat) -> NSFont {
@@ -361,198 +411,103 @@ public final class TerminalSession: TerminalViewDelegate {
         return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
 
-    // MARK: - TerminalViewDelegate
+    @MainActor final class Bridge: TerminalViewDelegate {
+        weak var owner: TerminalSession?
 
-    public func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {
-        cols = newCols
-        rows = newRows
-        io.resize(cols: newCols, rows: newRows)
-    }
 
-    public func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {
-        self.title = title
-    }
-
-    public func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {
-        guard let directory else {
-            currentDirectory = nil
-            return
+        func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {
+            owner?.cols = newCols
+            owner?.rows = newRows
+            owner?.io.resize(cols: newCols, rows: newRows)
         }
-        if let url = URL(string: directory), url.isFileURL {
-            currentDirectory = url.path
-        } else {
-            currentDirectory = directory
+
+        func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {
+            owner?.title = title
         }
-    }
 
-    public func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
-        if !io.write(Data(data)) { transportError = TerminalIOError.inputRejected }
-    }
-
-    public func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
-
-    public func requestOpenLink(source: SwiftTerm.TerminalView, request: TerminalLinkRequest) {
-        openCheckedLink(request)
-    }
-
-    public func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
-        openLegacyLink(link)
-    }
-
-    /// Opens a link through SwiftTerm's checked opener. SwiftTerm blocks
-    /// unsafe local files and confirms unusual targets; the session adds
-    /// its own scheme policy and host approval on top. Without a delegate,
-    /// anything needing approval is denied.
-    private func openCheckedLink(_ request: TerminalLinkRequest) {
-        let link = request.link
-        switch policy.linkApproval(for: link) {
-        case .denied:
-            return
-        case .allowed:
-            guard request.isAllowedByDefaultPolicy(link) else { return }
-            request.openDefault()
-        case .needsApproval:
-            guard let url = URL(string: link),
-                  let delegate = securityDelegate,
-                  request.isAllowedByDefaultPolicy(link)
-            else { return }
-            let task = Task { [weak self] in
-                guard let self else { return }
-                let approved = await delegate.confirmLinkOpen(url: url)
-                guard approved, !Task.isCancelled else { return }
-                await MainActor.run { [weak self, request] in
-                    guard let self, !self.disposed else { return }
-                    // Revalidate against both policies: neither may have
-                    // widened while the dialog stood open.
-                    guard self.policy.linkApproval(for: link) == .needsApproval,
-                          request.isAllowedByDefaultPolicy(link)
-                    else { return }
-                    request.openDefault()
-                }
+        func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {
+            guard let directory else {
+                owner?.currentDirectory = nil
+                return
             }
-            trackApproval(task)
-        }
-    }
-
-    /// Deprecated-path entry: the caller already carries a checked URL
-    /// (SwiftTerm hands the approved target back through this method), so
-    /// the session applies its own scheme policy before opening.
-    private func openLegacyLink(_ link: String) {
-        openLink(link)
-    }
-
-    private func openLink(_ link: String) {
-        switch policy.linkApproval(for: link) {
-        case .allowed:
-            if let url = URL(string: link) {
-                NSWorkspace.shared.open(url)
+            if let url = URL(string: directory), url.isFileURL {
+                owner?.currentDirectory = url.path
+            } else {
+                owner?.currentDirectory = directory
             }
-        case .needsApproval:
-            guard let url = URL(string: link), let delegate = securityDelegate else { return }
-            Task {
-                if await delegate.confirmLinkOpen(url: url) {
-                    NSWorkspace.shared.open(url)
-                }
-            }
-        case .denied:
-            break
         }
-    }
 
-    public func bell(source: SwiftTerm.TerminalView) {
-        bellCount += 1
-        NSSound.beep()
-    }
-
-    public func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
-        guard let text = String(data: content, encoding: .utf8) else { return }
-        switch policy.clipboardWriteApproval() {
-        case .allowed:
-            writeClipboard(text)
-        case .denied:
-            break
-        case .needsApproval:
-            // No delegate means no approval: deny rather than writing blind.
-            guard let delegate = securityDelegate else { return }
-            // One pending approval at a time, and bounded text: concurrent
-            // OSC 52 writes must not pile unbounded payloads in tasks.
-            guard !clipboardApprovalPending,
-                  text.utf8.count <= Self.maxClipboardApprovalBytes
-            else { return }
-            clipboardApprovalPending = true
-            let task = Task { [weak self] in
-                guard let self else { return }
-                let approved = await delegate.confirmClipboardWrite(text: text)
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.clipboardApprovalPending = false
-                    guard approved, !Task.isCancelled, !self.disposed else { return }
-                    // Revalidate: the policy may have tightened to deny
-                    // while the dialog stood open.
-                    guard self.policy.clipboardWriteApproval() == .needsApproval else { return }
-                    self.writeClipboard(text)
-                }
-            }
-            trackApproval(task)
+        func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
+            owner?.send(Data(data))
         }
-    }
 
-    private func writeClipboard(_ text: String) {
-        let board = NSPasteboard.general
-        board.clearContents()
-        board.setString(text, forType: .string)
-    }
+        func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
 
-    public func clipboardRead(source: SwiftTerm.TerminalView) -> Data? {
-        nil
-    }
-
-    public func kittyClipboardCapabilities(source: SwiftTerm.TerminalView) -> KittyClipboardCapabilities {
-        []
-    }
-
-    public func kittyClipboardAvailableMimeTypes(
-        source: SwiftTerm.TerminalView,
-        location: KittyClipboardLocation
-    ) -> [String]? {
-        nil
-    }
-
-    public func kittyClipboardRead(
-        source: SwiftTerm.TerminalView,
-        location: KittyClipboardLocation,
-        mimeType: String
-    ) -> KittyClipboardReadResult? {
-        nil
-    }
-
-    public func kittyClipboardWrite(
-        source: SwiftTerm.TerminalView,
-        location: KittyClipboardLocation,
-        content: KittyClipboardWriteContent
-    ) -> KittyClipboardWriteResult {
-        .unsupported
-    }
-
-    public func kittyClipboardRequestPermission(
-        source: SwiftTerm.TerminalView,
-        request: KittyClipboardPermissionRequest
-    ) -> KittyClipboardPermissionResult {
-        .deny
-    }
-
-    public func iTermContent(source: SwiftTerm.TerminalView, content: ArraySlice<UInt8>) {}
-
-    public func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {
-        if !viewVisible {
-            hasUnseenOutput = true
+        func requestOpenLink(source: SwiftTerm.TerminalView, request: TerminalLinkRequest) {
+            owner?.openCheckedLink(request)
         }
-        onUpdate?()
+
+        func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
+        }
+
+        func bell(source: SwiftTerm.TerminalView) {
+            guard let owner else { return }
+            owner.bellCount += 1
+            NSSound.beep()
+        }
+
+        func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
+            owner?.copy(content)
+        }
+
+        func clipboardRead(source: SwiftTerm.TerminalView) -> Data? {
+            nil
+        }
+
+        func kittyClipboardCapabilities(source: SwiftTerm.TerminalView) -> KittyClipboardCapabilities {
+            []
+        }
+
+        func kittyClipboardAvailableMimeTypes(
+            source: SwiftTerm.TerminalView,
+            location: KittyClipboardLocation
+        ) -> [String]? {
+            nil
+        }
+
+        func kittyClipboardRead(
+            source: SwiftTerm.TerminalView,
+            location: KittyClipboardLocation,
+            mimeType: String
+        ) -> KittyClipboardReadResult? {
+            nil
+        }
+
+        func kittyClipboardWrite(
+            source: SwiftTerm.TerminalView,
+            location: KittyClipboardLocation,
+            content: KittyClipboardWriteContent
+        ) -> KittyClipboardWriteResult {
+            .unsupported
+        }
+
+        func kittyClipboardRequestPermission(
+            source: SwiftTerm.TerminalView,
+            request: KittyClipboardPermissionRequest
+        ) -> KittyClipboardPermissionResult {
+            .deny
+        }
+
+        func iTermContent(source: SwiftTerm.TerminalView, content: ArraySlice<UInt8>) {}
+
+        func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {
+            owner?.onUpdate?()
+        }
+
+        func notification(source: SwiftTerm.TerminalView, title: String, body: String) {}
+
+        func progressReport(source: SwiftTerm.TerminalView, report: Terminal.ProgressReport) {}
     }
-
-    public func notification(source: SwiftTerm.TerminalView, title: String, body: String) {}
-
-    public func progressReport(source: SwiftTerm.TerminalView, report: Terminal.ProgressReport) {}
 }
 
 /// Coalesces hidden-output badges so one frame's feeds notify once.

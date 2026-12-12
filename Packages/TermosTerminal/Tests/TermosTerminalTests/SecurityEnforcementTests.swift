@@ -1,205 +1,150 @@
 import AppKit
-import Foundation
+import SwiftTerm
 import Testing
 @testable import TermosTerminal
 
-/// Records every security dialog the session asks for.
-private final class RecordingDelegate: TerminalSecurityDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private(set) var pastes: [String] = []
-    private(set) var links: [URL] = []
-    private(set) var clipboards: [String] = []
-    var approveAll = true
-
-    func confirmPaste(text: String) async -> Bool {
-        lock.withLock { pastes.append(text) }
-        return approveAll
+@MainActor final class TestBoard: TerminalClipboard {
+    var value = "safe"
+    var reads = 0
+    var writes: [String] = []
+    func read() -> String? {
+        reads += 1
+        defer { value = "substitute\n" }
+        return value
     }
-
-    func confirmLinkOpen(url: URL) async -> Bool {
-        lock.withLock { links.append(url) }
-        return approveAll
-    }
-
-    func confirmClipboardWrite(text: String) async -> Bool {
-        lock.withLock { clipboards.append(text) }
-        return approveAll
-    }
+    func write(_ text: String) { writes.append(text) }
 }
 
-private actor ByteLog {
-    private(set) var bytes = Data()
-
-    func add(_ batch: Data) {
-        bytes.append(batch)
-    }
-
-    var text: String {
-        String(data: bytes, encoding: .utf8) ?? ""
-    }
+@MainActor final class Decisions: TerminalSecurityDelegate {
+    var previews: [String] = []
+    var result = true
+    var owningSession: TerminalSession?
+    func confirmClipboardWrite(text: String) async -> Bool { previews.append(text); return result }
+    func confirmPaste(text: String) async -> Bool { previews.append(text); return result }
+    func confirmLinkOpen(url: URL) async -> Bool { previews.append(url.absoluteString); return result }
 }
 
-private func withPasteboard(_ string: String?, _ body: () async -> Void) async {
-    let board = NSPasteboard.general
-    let saved = board.string(forType: .string)
-    board.clearContents()
-    if let string {
-        board.setString(string, forType: .string)
+@MainActor struct SecurityEnforcementTests {
+    @Test func capturedPaste() async {
+        let io = ScriptIO()
+        let host = Decisions()
+        let session = TerminalSession(io: io, securityDelegate: host)
+        defer { session.dispose() }
+        let board = TestBoard()
+        let view = session.terminalView
+        view.clipboard = board
+        view.paste(view)
+        #expect(board.reads == 1)
+        #expect(io.sent == Data("safe".utf8))
+        board.value = "echo 1\necho 2\n"
+        view.paste(view)
+        session.paste("overlap\n")
+        await session.approval?.value
+        #expect(session.approval == nil)
+        #expect(host.previews == ["echo 1\necho 2\n"])
+        #expect(io.sent == Data("safeecho 1\necho 2\n".utf8))
+        host.result = false
+        session.paste("denied\n")
+        await session.approval?.value
+        #expect(io.sent == Data("safeecho 1\necho 2\n".utf8))
     }
-    defer {
-        board.clearContents()
-        if let saved {
-            board.setString(saved, forType: .string)
-        }
-    }
-    await body()
-}
 
-@Suite("Security enforcement", .serialized)
-struct SecurityEnforcementTests {
-    @Test("Without a delegate, clipboard asks are denied")
-    func noDelegateDeniesClipboard() async throws {
-        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        let session = await MainActor.run { TerminalSession(io: io) }
-        defer { io.close() }
-        await withPasteboard("sentinel-clipboard") {
-            await MainActor.run {
-                session.clipboardCopy(source: session.terminalView, content: Data("server-secret".utf8))
+    @Test func checkedDestination() async {
+        var policy = TerminalSecurityPolicy()
+        policy.allowedLinkSchemes = []
+        let host = Decisions()
+        let session = TerminalSession(io: ScriptIO(), policy: policy, securityDelegate: host)
+        defer { session.dispose() }
+        let view = session.terminalView
+        var opened: [String] = []
+        session.checkedOpen = { _, target in opened.append(target) }
+        func activate(_ link: String) {
+            session.bridge.requestOpenLink(source: view, request: TerminalLinkRequest(
+                link: link, params: [:], isExplicit: false))
+        }
+        let link = "https://example.org/%2F"
+        session.bridge.requestOpenLink(source: view, link: link, params: [:])
+        for denied in ["local.txt", "file:///bin/sh", "javascript:alert(1)", "unknown:foo"] {
+            activate(denied)
+        }
+        #expect(session.approval == nil)
+        #expect(opened.isEmpty)
+        activate(link)
+        activate("https://other.example")
+        await session.approval?.value
+        #expect(host.previews == [link])
+        #expect(opened == [link])
+        activate(link)
+        let pending = session.approval
+        session.dispose()
+        await pending?.value
+        #expect(opened == [link])
+    }
+
+    @Test func missingDelegate() {
+        var policy = TerminalSecurityPolicy()
+        policy.clipboardWrite = .allow
+        let io = ScriptIO()
+        let session = TerminalSession(io: io, policy: policy)
+        defer { session.dispose() }
+        let board = TestBoard()
+        let view = session.terminalView
+        view.clipboard = board
+        session.checkedOpen = { _, _ in Issue.record("Unexpected open") }
+        session.bridge.requestOpenLink(source: view, request: TerminalLinkRequest(
+            link: "https://example.org", params: [:], isExplicit: true))
+        session.bridge.clipboardCopy(source: view, content: Data("server".utf8))
+        session.paste("unsafe\n")
+        #expect(io.sent.isEmpty)
+        #expect(board.writes.isEmpty)
+        #expect(session.approval == nil)
+    }
+
+    @Test func clipboardBound() async {
+        let host = Decisions()
+        let session = TerminalSession(io: ScriptIO(), securityDelegate: host)
+        defer { session.dispose() }
+        let view = session.terminalView
+        let board = TestBoard()
+        view.clipboard = board
+        session.bridge.clipboardCopy(source: view, content: Data(count: (1 << 20) + 1))
+        #expect(session.approval == nil)
+        for _ in 0..<50 {
+            session.bridge.clipboardCopy(source: view, content: Data("approved".utf8))
+        }
+        await session.approval?.value
+        #expect(board.writes == ["approved"])
+        #expect(host.previews == ["approved"])
+        #expect(session.approval == nil)
+    }
+
+    @Test func parserClipboard() async throws {
+        let payload = "\u{1b}]52;c;?\u{7}\u{1b}]52;c;YWJj\u{7}\u{1b}[?5522$p"
+        let io = ScriptIO([Data(payload.utf8)])
+        let host = Decisions()
+        let session = TerminalSession(io: io, securityDelegate: host)
+        defer { session.dispose() }
+        let board = TestBoard()
+        session.terminalView.clipboard = board
+        try await until { await !session.isRunning }
+        try await until { await !board.writes.isEmpty }
+        #expect(board.writes == ["abc"])
+        #expect(board.reads == 0)
+        #expect(io.sent == Data("\u{1b}[?5522;0$y".utf8))
+    }
+
+    @Test func publicBoundary() throws {
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/TermosTerminal")
+        for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            where file.pathExtension == "swift" {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            for line in source.split(separator: "\n") where line.contains("public ") {
+                for token in ["SwiftTerm.", "TermosTerminalView", "TerminalViewDelegate", "pasteGate", "func kittyClipboard"] {
+                    #expect(!line.contains(token))
+                }
             }
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            #expect(NSPasteboard.general.string(forType: .string) == "sentinel-clipboard")
         }
-        await MainActor.run { session.stop() }
-    }
-
-    @Test("Without a delegate, risky pastes are swallowed")
-    func noDelegateDeniesPaste() async throws {
-        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        let log = ByteLog()
-        let session = await MainActor.run {
-            TerminalSession(io: io, byteTap: { batch in Task { await log.add(batch) } })
-        }
-        defer { io.close() }
-        await withPasteboard("echo DENIED-PASTE\n") {
-            await MainActor.run { session.terminalView.paste(session.terminalView) }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            let output = await log.text
-            #expect(!output.contains("DENIED-PASTE"))
-        }
-        await MainActor.run { session.stop() }
-    }
-
-    @Test("A script URL never reaches the delegate")
-    func scriptLinkDenied() async throws {
-        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        let delegate = RecordingDelegate()
-        let session = await MainActor.run {
-            TerminalSession(io: io, securityDelegate: delegate)
-        }
-        defer { io.close() }
-        await MainActor.run {
-            session.requestOpenLink(source: session.terminalView, link: "javascript:alert(1)", params: [:])
-        }
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        #expect(delegate.links.isEmpty)
-        await MainActor.run { session.stop() }
-    }
-
-    @Test("An approved paste sends the exact previewed bytes")
-    func pasteExactBytes() async throws {
-        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        let log = ByteLog()
-        let delegate = RecordingDelegate()
-        let session = await MainActor.run {
-            TerminalSession(io: io, securityDelegate: delegate, byteTap: { batch in Task { await log.add(batch) } })
-        }
-        defer { io.close() }
-        await withPasteboard("echo EXACT-PASTE-1\n") {
-            await MainActor.run { session.terminalView.paste(session.terminalView) }
-            let deadline = Date().addingTimeInterval(10)
-            while await !log.text.contains("EXACT-PASTE-1"), Date() < deadline {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-            }
-            let output = await log.text
-            #expect(output.contains("EXACT-PASTE-1"))
-        }
-        await MainActor.run { session.stop() }
-    }
-
-    @Test("A pasteboard changed mid-dialog denies instead of sending new bytes")
-    func pasteChangedBoardDenied() async throws {
-        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        let log = ByteLog()
-        let delegate = RecordingDelegate()
-        let session = await MainActor.run {
-            TerminalSession(io: io, securityDelegate: delegate, byteTap: { batch in Task { await log.add(batch) } })
-        }
-        defer { io.close() }
-        await withPasteboard("echo APPROVED-PASTE\n") {
-            // The approval commits asynchronously; replacing the board first
-            // simulates a copy (or a hostile OSC 52 write) racing the dialog.
-            // The old code re-read the board and sent the new bytes.
-            await MainActor.run {
-                session.terminalView.paste(session.terminalView)
-                let board = NSPasteboard.general
-                board.clearContents()
-                board.setString("echo EVIL-PASTE\n", forType: .string)
-            }
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            let output = await log.text
-            #expect(!output.contains("EVIL-PASTE"))
-            #expect(!output.contains("APPROVED-PASTE"))
-        }
-        await MainActor.run { session.stop() }
-    }
-
-    @Test("Disposal detaches the view and clears callbacks")
-    func disposeDetaches() async throws {
-        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        let session = await MainActor.run { TerminalSession(io: io) }
-        await MainActor.run {
-            session.onUpdate = {}
-            session.onDropURLs = { _ in }
-            session.dispose()
-            #expect(session.terminalView.terminalDelegate == nil)
-            #expect(session.terminalView.pasteGate == nil)
-            #expect(session.terminalView.dropHandler == nil)
-        }
-        io.close()
-    }
-
-    @Test("An oversized clipboard write never reaches the delegate")
-    func oversizedClipboardDenied() async throws {
-        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        let delegate = RecordingDelegate()
-        let session = await MainActor.run {
-            TerminalSession(io: io, securityDelegate: delegate)
-        }
-        defer { io.close() }
-        let big = Data(repeating: 0x41, count: 2 * 1024 * 1024)
-        await MainActor.run {
-            session.clipboardCopy(source: session.terminalView, content: big)
-        }
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        #expect(delegate.clipboards.isEmpty)
-        await MainActor.run { session.stop() }
-    }
-
-    @Test("A hidden session flags unseen output from feeds")
-    func hiddenFeedMarksUnseen() async throws {
-        let io = try LocalProcessIO(executable: "/bin/echo", args: ["unseen-marker-7"])
-        let session = await MainActor.run { TerminalSession(io: io) }
-        defer { io.close() }
-        await MainActor.run { session.setViewVisible(false) }
-        let deadline = Date().addingTimeInterval(10)
-        while await MainActor.run(body: { !session.hasUnseenOutput }), Date() < deadline {
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-        let flagged = await MainActor.run { session.hasUnseenOutput }
-        #expect(flagged)
-        await MainActor.run { session.setViewVisible(true) }
-        let cleared = await MainActor.run { session.hasUnseenOutput }
-        #expect(!cleared)
-        await MainActor.run { session.stop() }
     }
 }

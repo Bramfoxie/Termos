@@ -109,11 +109,6 @@ final class Benchmark {
         session.onUpdate = {
             updates.record()
         }
-        // Workload runs measure the pipeline cadence, not compositing: with
-        // suspension disabled the frame driver ticks on the display link even
-        // when this launch context never shows the window. The hidden probe
-        // keeps the shipped default and asserts the opposite.
-        session.terminalView.suspendsRenderingWhenNotVisible = !renderWhileHidden
         return session
     }
 
@@ -153,7 +148,7 @@ final class Benchmark {
         let session = makeSession(io: io, meter: meter, renderWhileHidden: true)
         show(session: session)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let dims = session.terminalView.terminalDimensions
+        let dims = session.dimensions
         io.resize(cols: dims.cols, rows: dims.rows)
         frames.reset()
         updates.reset()
@@ -243,8 +238,8 @@ final class Benchmark {
         var found: Date?
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {
-            let dims = session.terminalView.terminalDimensions
-            let texts = session.terminalView.visibleRowsText(0..<max(1, dims.rows))
+            let dims = session.dimensions
+            let texts = session.visibleRows
             if texts.joined().contains(marker) {
                 found = Date()
                 break
@@ -274,16 +269,14 @@ final class Benchmark {
             return (false, -1)
         }
         let session = makeSession(io: io)
-        session.terminalView.isHidden = true
         session.setViewVisible(false)
         let before = frames.stats().count
         io.write(Data("HIDDENTEXT-1\n".utf8))
         try? await Task.sleep(nanoseconds: 800_000_000)
-        let dims = session.terminalView.terminalDimensions
-        let texts = session.terminalView.visibleRowsText(0..<max(1, dims.rows)).joined()
+        let dims = session.dimensions
+        let texts = session.visibleRows.joined()
         let parsed = texts.contains("HIDDENTEXT-1")
         let during = frames.stats().count - before
-        session.terminalView.isHidden = false
         io.close()
         session.stop()
         print("hidden parsed=\(parsed) framesWhileHidden=\(during)")
