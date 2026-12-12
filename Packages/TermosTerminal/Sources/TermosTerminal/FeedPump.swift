@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Runs the output pipeline between one `TerminalIO` and one terminal.
 ///
@@ -13,7 +14,29 @@ actor FeedPump {
     private var tap: TerminalByteTap?
     private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
     private var finished = false
-    private var tickInFlight = false
+    private nonisolated let inFlight = Mutex(false)
+    private nonisolated let stopped = Mutex(false)
+    var waiting: Bool { !waiters.isEmpty }
+    private(set) var highWater = 0
+    private nonisolated var cancelled: Bool { stopped.withLock { $0 } }
+
+    nonisolated func cancel() {
+        stopped.withLock { $0 = true }
+        Task { await abort() }
+    }
+
+    @discardableResult nonisolated func scheduleTick() -> Bool {
+        guard !cancelled, inFlight.withLock({ busy in
+            guard !busy else { return false }
+            busy = true
+            return true
+        }) else { return false }
+        Task {
+            await flushTick()
+            inFlight.withLock { $0 = false }
+        }
+        return true
+    }
 
     init(coalescer: FeedCoalescer = FeedCoalescer(), sink: @escaping Sink, tap: TerminalByteTap? = nil) {
         self.coalescer = coalescer
@@ -40,14 +63,17 @@ actor FeedPump {
     }
 
     func append(_ chunk: Data) {
+        guard !finished, !cancelled, !coalescer.pauseRequested, chunk.count <= terminalChunkLimit else { return }
         coalescer.append(chunk)
+        highWater = max(highWater, bufferedBytes)
     }
 
     /// Parks the reader while the queue is full. Returns immediately
     /// otherwise, so the reader only pulls when there is room. Throws when
     /// the pump is aborted, and promptly when the waiting task is cancelled.
     func waitForRoom() async throws {
-        guard coalescer.pauseRequested, !finished else { return }
+        guard !finished, !cancelled else { throw CancellationError() }
+        guard coalescer.pauseRequested else { return }
         try Task.checkCancellation()
         let id = UUID()
         try await withTaskCancellationHandler {
@@ -74,8 +100,10 @@ actor FeedPump {
     /// Marks the pipeline finished and wakes every parked reader. After
     /// this, ticks are ignored and reads must end.
     func abort() {
-        guard !finished else { return }
+        stopped.withLock { $0 = true }
         finished = true
+        coalescer = FeedCoalescer()
+        tap = nil
         resumeWaiters(with: CancellationError())
     }
 
@@ -100,30 +128,13 @@ actor FeedPump {
         }
     }
 
-    /// Tries to claim the single in-flight tick for a flush.
-    /// Returns false while another tick runs, telling the caller to skip
-    /// instead of queueing behind it.
-    func claimTick() -> Bool {
-        guard !tickInFlight else { return false }
-        tickInFlight = true
-        return true
-    }
-
-    /// Releases a claimed tick. Only the claim holder calls this.
-    func endTick() {
-        tickInFlight = false
-    }
-
-    /// Feeds at most one batch to the terminal, on the caller's thread.
-    /// Late ticks after `finish` or `abort` do nothing.
     func flushTick() {
-        guard !finished, claimTick() else { return }
-        defer { endTick() }
+        guard !finished, !cancelled else { return }
         guard let batch = coalescer.flush() else { return }
         if let tap {
             tap(batch)
         }
-        sink(batch)
+        if !cancelled { sink(batch) }
         if !coalescer.pauseRequested, !waiters.isEmpty {
             resumeWaiters(with: nil)
         }
@@ -132,11 +143,8 @@ actor FeedPump {
     /// Feeds everything still queued, ignoring the frame cadence. Runs at
     /// end of stream so no byte is left behind.
     func drainRemaining() {
-        while let batch = coalescer.flush() {
-            if let tap {
-                tap(batch)
-            }
-            sink(batch)
+        while !finished, !cancelled, !coalescer.isEmpty {
+            flushTick()
         }
     }
 }

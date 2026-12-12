@@ -16,15 +16,13 @@ public typealias TerminalByteTap = @Sendable (Data) -> Void
 /// view is hidden; rendering suspends on its own through
 /// `suspendsRenderingWhenNotVisible`.
 ///
-/// Memory under a flood stays bounded: the PTY stage holds at most 1 MiB,
-/// the feed queue at most 8 MiB plus one in flight source chunk, and one
-/// frame batch at most 4 MiB. A full queue stops the reader, so the child
-/// throttles on a full kernel buffer instead of this process accumulating
-/// memory.
+/// Per session the feed queue holds at most 1 MiB plus one 64 KiB
+/// read. Each flush copies up to 256 KiB into the parser. The local PTY
+/// adds a 64 KiB stage and 1 MiB input queue. A tap owns any copies it keeps.
 @MainActor
 @Observable
 public final class TerminalSession: TerminalViewDelegate {
-    public let io: any TerminalIO
+    private let io: any TerminalIO
     /// The SwiftTerm view this session owns. The session sets its delegate,
     /// paste gate and handlers at creation: replacing them bypasses the link,
     /// clipboard and paste policy, so hosts must go through the session.
@@ -63,9 +61,10 @@ public final class TerminalSession: TerminalViewDelegate {
     public private(set) var isRunning = true
     public private(set) var usesMetalRenderer = false
 
+    public private(set) var transportError: (any Error)?
     private let pump: FeedPump
     private let pumpQueue = DispatchQueue(label: "com.termos.terminal.pump", qos: .userInitiated)
-    nonisolated(unsafe) private let pipeline = PipelineBox()
+    nonisolated private let pipeline = PipelineBox()
     private var viewVisible = false
     /// Largest OSC 52 clipboard write held for approval. Larger writes are
     /// denied outright instead of piling unbounded text in approval tasks.
@@ -150,8 +149,7 @@ public final class TerminalSession: TerminalViewDelegate {
     }
 
     deinit {
-        let pump = pump
-        Task { await pump.abort() }
+        pump.cancel()
         pipeline.shutdown()
     }
 
@@ -237,9 +235,8 @@ public final class TerminalSession: TerminalViewDelegate {
     /// Temporary hiding uses `setViewVisible`; permanent tab closure uses
     /// `dispose`, which also releases delegates and pending approvals.
     public func stop() {
-        Task { [pump] in
-            await pump.abort()
-        }
+        pump.cancel()
+        isRunning = false
         pipeline.shutdown()
     }
 
@@ -273,26 +270,28 @@ public final class TerminalSession: TerminalViewDelegate {
         let pump = pump
         let timer = Self.makeFlushTimer(pump: pump, queue: pumpQueue)
         let task = Task.detached(priority: .userInitiated) { [weak self, io, pump] in
-            var graceful = false
+            var cause: (any Error)?
             do {
                 while !Task.isCancelled {
                     try await pump.waitForRoom()
-                    guard let chunk = try await io.read() else {
-                        graceful = true
-                        break
+                    guard let chunk = try await io.read() else { break }
+                    guard !chunk.isEmpty, chunk.count <= terminalChunkLimit else {
+                        throw TerminalIOError.oversizedChunk
                     }
                     await pump.append(chunk)
                 }
             } catch {
-                graceful = false
+                cause = error
             }
-            if graceful, !Task.isCancelled {
-                await pump.drainRemaining()
-            }
+            guard !Task.isCancelled else { return }
+            await pump.drainRemaining()
             await pump.finish()
+            let failure = cause
             await MainActor.run { [weak self] in
-                self?.pipeline.shutdown()
-                self?.noteOutputEnded()
+                guard let self, self.isRunning else { return }
+                self.pipeline.outputEnded()
+                if let failure { self.transportError = failure }
+                self.noteOutputEnded()
             }
         }
         pipeline.start(io: io, timer: timer, task: task)
@@ -304,7 +303,7 @@ public final class TerminalSession: TerminalViewDelegate {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1 / 60, repeating: 1 / 60, leeway: .milliseconds(2))
         timer.setEventHandler {
-            Task { await pump.flushTick() }
+            pump.scheduleTick()
         }
         timer.resume()
         return timer
@@ -387,7 +386,7 @@ public final class TerminalSession: TerminalViewDelegate {
     }
 
     public func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
-        io.write(Data(data))
+        if !io.write(Data(data)) { transportError = TerminalIOError.inputRejected }
     }
 
     public func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
@@ -599,6 +598,14 @@ private final class PipelineBox: @unchecked Sendable {
             self.io = io
             self.timer = timer
             self.task = task
+        }
+    }
+
+    func outputEnded() {
+        lock.withLock {
+            timer?.cancel()
+            timer = nil
+            task = nil
         }
     }
 

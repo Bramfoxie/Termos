@@ -26,38 +26,30 @@ struct FeedPumpTests {
         let pump = FeedPump(
             coalescer: FeedCoalescer(maxBatchBytes: 64 * 1024, queueCapBytes: cap),
             sink: { sink.feed($0) })
-        let producer = Task {
-            for _ in 0..<chunkCount {
-                try? await pump.waitForRoom()
-                await pump.append(chunk)
+        for _ in 0..<chunkCount {
+            if await pump.pauseRequested {
+                await pump.flushTick()
+                await pump.flushTick()
             }
+            try? await pump.waitForRoom()
+            await pump.append(chunk)
         }
-        var maxBuffered = 0
-        var ticks = 0
-        let totalExpected = chunk.count * chunkCount
-        while sink.total < totalExpected, ticks < chunkCount * 4 {
-            await pump.flushTick()
-            ticks += 1
-            maxBuffered = max(maxBuffered, await pump.bufferedBytes)
-            if ticks % 16 == 0 { await Task.yield() }
-        }
-        await producer.value
-        var drainTicks = 0
-        while await pump.bufferedBytes > 0, drainTicks < chunkCount * 2 {
-            await pump.flushTick()
-            drainTicks += 1
-        }
-        #expect(sink.total == totalExpected)
-        #expect(maxBuffered <= cap + chunk.count)
+        await pump.drainRemaining()
+        #expect(sink.total == chunk.count * chunkCount)
+        #expect(await pump.highWater == cap)
     }
 
     @Test("Abort wakes a parked reader")
-    func abortWakesReader() async {
+    func abortWakesReader() async throws {
         let pump = FeedPump(coalescer: FeedCoalescer(maxBatchBytes: 64, queueCapBytes: 128), sink: { _ in })
         await pump.append(Data(repeating: 0x41, count: 128))
         let waiter = Task { try await pump.waitForRoom() }
-        await Task.yield()
+        try await until { await pump.waiting }
         await pump.abort()
+        await pump.append(Data([1]))
+        await pump.drainRemaining()
+        #expect(await pump.bufferedBytes == 0)
+        await #expect(throws: CancellationError.self) { try await pump.waitForRoom() }
         await #expect(throws: CancellationError.self) {
             try await waiter.value
         }
@@ -94,25 +86,49 @@ struct FeedPumpTests {
     }
 
     @Test("Cancelling wakes a parked reader")
-    func cancelWakesReader() async {
+    func cancelWakesReader() async throws {
         let pump = FeedPump(coalescer: FeedCoalescer(maxBatchBytes: 64, queueCapBytes: 128), sink: { _ in })
         await pump.append(Data(repeating: 0x41, count: 128))
         let waiter = Task { try await pump.waitForRoom() }
-        await Task.yield()
+        try await until { await pump.waiting }
         waiter.cancel()
         await #expect(throws: CancellationError.self) {
             try await waiter.value
         }
     }
 
-    @Test("A claimed tick makes the next tick skip")
-    func singleTickInFlight() async {
+    @Test func fullQueueResumesAtHalf() async throws {
         let pump = FeedPump(sink: { _ in })
-        #expect(await pump.claimTick())
-        #expect(!(await pump.claimTick()))
-        await pump.endTick()
-        #expect(await pump.claimTick())
-        await pump.endTick()
+        let chunk = Data(count: terminalChunkLimit)
+        for _ in 0..<16 { await pump.append(chunk) }
+        let waiter = Task { try await pump.waitForRoom() }
+        defer { waiter.cancel() }
+        try await until { await pump.waiting }
+        await pump.flushTick()
+        #expect(await pump.waiting)
+        await pump.flushTick()
+        #expect(await !pump.waiting)
+        try await waiter.value
+        #expect(await pump.highWater == 1 << 20)
+    }
+
+    @Test func singleTickInFlight() async throws {
+        let release = DispatchSemaphore(value: 0)
+        let entered = LockedBox(false)
+        let sink = FedSink()
+        let pump = FeedPump(sink: { sink.feed($0) }, tap: { _ in
+            entered.set(true)
+            release.wait()
+        })
+        await pump.append(Data([1]))
+        #expect(pump.scheduleTick())
+        defer { release.signal() }
+        try await until { entered.get() }
+        for _ in 0..<100 { #expect(!pump.scheduleTick()) }
+        pump.cancel()
+        release.signal()
+        try await until { await pump.isFinished }
+        #expect(sink.total == 0)
     }
 }
 
