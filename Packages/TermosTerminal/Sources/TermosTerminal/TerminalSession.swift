@@ -120,16 +120,21 @@ public final class TerminalSession: TerminalViewDelegate {
 
     /// Enables the Metal renderer once the view joins a window. SwiftTerm
     /// requires the window for drawable setup; enabling earlier leaves the
-    /// frame driver without a present path.
-    private func enableMetalIfPossible() {
-        guard !usesMetalRenderer else { return }
+    /// frame driver without a present path. Retries a few times because the
+    /// first join can race drawable creation.
+    private func enableMetalIfPossible(attempt: Int = 0) {        guard !usesMetalRenderer else { return }
         guard terminalView.window != nil else { return }
         do {
             try terminalView.setUseMetal(true)
             usesMetalRenderer = terminalView.isUsingMetalRenderer
         } catch {
             usesMetalRenderer = false
-            log.logger.info("Metal renderer unavailable, using CoreGraphics")
+            log.logger.info("Metal renderer unavailable, using CoreGraphics: \(error, privacy: .public)")
+        }
+        if !usesMetalRenderer, attempt < 3 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.enableMetalIfPossible(attempt: attempt + 1)
+            }
         }
     }
 

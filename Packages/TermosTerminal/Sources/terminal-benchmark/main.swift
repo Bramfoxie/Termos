@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hidden = await bench.probeHidden()
 
-        let usesMetal = bench.runs.first?.note == "metal"
+        let usesMetal = bench.runs.first?.note.hasPrefix("metal") == true
         bench.report(usesMetal: usesMetal, hidden: hidden)
         try? FileManager.default.removeItem(at: Workloads.directory())
     }
