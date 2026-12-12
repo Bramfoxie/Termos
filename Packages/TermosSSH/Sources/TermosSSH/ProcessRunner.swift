@@ -79,7 +79,7 @@ final class ChildStatus: @unchecked Sendable {
     private func kill(group: ProcessIdentity?) {
         lock.withLock {
             guard status == nil else { return }
-            if let group, ProcessIdentity.lookup(group.pid) == group {
+            if let group, group.isAlive {
                 Darwin.kill(-group.pid, SIGKILL)
             }
             if getpgid(pid) == pid { Darwin.kill(-pid, SIGKILL) }

@@ -91,10 +91,21 @@ struct ProcessIdentity: Codable, Equatable, Sendable {
         let time = info.kp_proc.p_un.__p_starttime
         return Self(pid: pid, parent: info.kp_eproc.e_ppid, seconds: time.tv_sec, micros: time.tv_usec)
     }
+
+    /// True while the recorded process runs. A recycled PID has another
+    /// start time; the parent is ignored because reparenting changes it.
+    var isAlive: Bool {
+        guard let current = Self.lookup(pid) else { return false }
+        return current.seconds == seconds && current.micros == micros
+    }
 }
 
 enum SSHStaleSweep {
-    static func sweep(stateDirectory: String) {
+    /// A directory without an owner marker is younger than this while its
+    /// creator may still be publishing the marker.
+    static let unmarkedAge: TimeInterval = 86400
+
+    static func sweep(stateDirectory: String, now: Date = Date()) {
         guard SSHRuntimeValidation.isPrivate(stateDirectory),
             let names = try? FileManager.default.contentsOfDirectory(atPath: stateDirectory)
         else { return }
@@ -103,13 +114,17 @@ enum SSHStaleSweep {
             guard SSHRuntimeValidation.isPrivate(directory) else { continue }
             let path = directory + "/owner"
             let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard fd >= 0 else { continue }
+            guard fd >= 0 else {
+                if errno == ENOENT, abandonedWithoutMarker(directory, now: now) {
+                    try? FileManager.default.removeItem(atPath: directory)
+                }
+                continue
+            }
             defer { close(fd) }
             guard flock(fd, LOCK_EX | LOCK_NB) == 0,
                 let (record, info) = readMarker(LeaseRecord.self, fd: fd),
                 record.directory == directory, record.inode == info.st_ino,
-                record.owner.pid > 1, record.owner.seconds > 0, kill(record.owner.pid, 0) == -1,
-                errno == ESRCH,
+                record.owner.pid > 1, record.owner.seconds > 0, !record.owner.isAlive,
                 let files = try? FileManager.default.contentsOfDirectory(atPath: directory),
                 files.filter({ $0.hasPrefix("child-") }).allSatisfy({ file in
                     let marker = open(directory + "/" + file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
@@ -118,12 +133,25 @@ enum SSHStaleSweep {
                     guard let (child, _) = readMarker(ProcessIdentity.self, fd: marker),
                         child.pid > 1, child.seconds > 0, file == "child-" + String(child.pid)
                     else { return false }
-                    return kill(child.pid, 0) == -1 && errno == ESRCH
+                    return !child.isAlive
                 })
             else { continue }
             // Supervisors hold the lease until their children exit.
             try? FileManager.default.removeItem(atPath: directory)
         }
+    }
+
+    /// The creator died between mkdir and publishing the marker: the
+    /// directory is old and no process holds the lock on the unpublished one.
+    private static func abandonedWithoutMarker(_ directory: String, now: Date) -> Bool {
+        var info = stat()
+        guard lstat(directory, &info) == 0,
+            now.timeIntervalSince1970 - TimeInterval(info.st_mtimespec.tv_sec) > unmarkedAge
+        else { return false }
+        let fd = open(directory + "/.owner", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if fd < 0 { return errno == ENOENT }
+        defer { close(fd) }
+        return flock(fd, LOCK_EX | LOCK_NB) == 0
     }
 
     private static func readMarker<Record: Decodable>(_ type: Record.Type, fd: Int32) -> (Record, stat)? {

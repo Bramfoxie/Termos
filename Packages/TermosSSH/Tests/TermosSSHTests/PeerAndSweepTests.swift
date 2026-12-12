@@ -196,6 +196,56 @@ struct StaleSweepTests {
     }
 }
 
+extension StaleSweepTests {
+    @Test func recycledPIDsDoNotKeepDirectories() async throws {
+        let state = try TestSupport.makeDirectory(named: "recycled")
+        defer { try? FileManager.default.removeItem(atPath: state) }
+        let directory = state + "/c-recycledpid00000"
+        try SSHRuntimeValidation.prepareSocketDirectory(directory)
+        let live = try #require(ProcessIdentity.lookup(getpid()))
+        let recycled = ProcessIdentity(pid: live.pid, parent: live.parent, seconds: 1, micros: 0)
+        let marker = directory + "/owner"
+        let fd = open(marker, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        try #require(fd >= 0)
+        var info = stat()
+        try #require(fstat(fd, &info) == 0)
+        try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(
+            contentsOf: JSONEncoder().encode(LeaseRecord(directory: directory, owner: recycled, inode: info.st_ino)))
+        Darwin.close(fd)
+        try JSONEncoder().encode(live).write(to: URL(fileURLWithPath: directory + "/child-\(live.pid)"))
+        SSHStaleSweep.sweep(stateDirectory: state)
+        #expect(FileManager.default.fileExists(atPath: marker), "a live child keeps the directory")
+        try JSONEncoder().encode(recycled).write(to: URL(fileURLWithPath: directory + "/child-\(live.pid)"))
+        SSHStaleSweep.sweep(stateDirectory: state)
+        #expect(!FileManager.default.fileExists(atPath: directory))
+    }
+
+    @Test func oldUnmarkedDirectoriesAreRecovered() async throws {
+        let state = try TestSupport.makeDirectory(named: "unmarked")
+        defer { try? FileManager.default.removeItem(atPath: state) }
+        func make(_ name: String, age: TimeInterval) throws -> String {
+            let directory = state + "/" + name
+            try SSHRuntimeValidation.prepareSocketDirectory(directory)
+            try Data("x".utf8).write(to: URL(fileURLWithPath: directory + "/.owner"))
+            var times = [timeval](repeating: timeval(tv_sec: time(nil) - Int(age), tv_usec: 0), count: 2)
+            try #require(utimes(directory, &times) == 0)
+            return directory
+        }
+        let fresh = try make("c-freshunmarked000", age: 60)
+        let old = try make("c-oldunmarked00000", age: 2 * 86400)
+        let held = try make("c-heldunmarked0000", age: 2 * 86400)
+        let lock = open(held + "/.owner", O_RDONLY | O_CLOEXEC)
+        try #require(lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0)
+        defer { Darwin.close(lock) }
+        var times = [timeval](repeating: timeval(tv_sec: time(nil) - 2 * 86400, tv_usec: 0), count: 2)
+        try #require(utimes(held, &times) == 0)
+        SSHStaleSweep.sweep(stateDirectory: state)
+        #expect(FileManager.default.fileExists(atPath: fresh))
+        #expect(!FileManager.default.fileExists(atPath: old))
+        #expect(FileManager.default.fileExists(atPath: held))
+    }
+}
+
 private func unixConnect(path: String) throws -> Int32 {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { throw TestError.socket }
