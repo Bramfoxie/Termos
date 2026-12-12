@@ -23,7 +23,7 @@ import Testing
         #expect(session.dimensions.rows == session.rows)
     }
 
-    @Test func rebind() throws {
+    @Test func rebind() async throws {
         let first = ScriptIO()
         let second = ScriptIO()
         let a = TerminalSession(io: first)
@@ -44,6 +44,7 @@ import Testing
         wrapper.session = b
         wrapper.bind(box, coordinator: coordinator)
         (box.hostedView as? TermosTerminalView)?.send(txt: "B")
+        try await until { !first.sent.isEmpty && !second.sent.isEmpty }
         #expect(first.sent == Data("A".utf8))
         #expect(second.sent == Data("B".utf8))
         #expect(focus == [ObjectIdentifier(a.terminalView), ObjectIdentifier(b.terminalView)])

@@ -224,7 +224,7 @@ final class Benchmark {
 
         let marker = "LAT\(Int.random(in: 100_000...999_999))"
         let t0 = Date()
-        io.write(Data((marker + "\n").utf8))
+        try? await io.write(Data((marker + "\n").utf8))
         var found: Date?
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {
@@ -282,8 +282,8 @@ final class Benchmark {
         front.setFrameSize(NSSize(width: 880, height: 620))
         front.layoutSubtreeIfNeeded()
         let peerFrames = other.renderedFrames
-        peer.write(Data("active\n".utf8))
-        io.write(Data("HIDDENTEXT-1\n".utf8))
+        try? await peer.write(Data("active\n".utf8))
+        try? await io.write(Data("HIDDENTEXT-1\n".utf8))
         let parsed = await waitFor {
             session.hasUnseenOutput && session.visibleRows.joined().contains("HIDDENTEXT-1")
                 && other.renderedFrames > peerFrames

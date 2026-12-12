@@ -93,7 +93,7 @@ struct LocalProcessIOTests {
         let reader = Task { try await collect(io) }
         defer { reader.cancel() }
         try await until { channel.queue.sync { channel.parked } }
-        #expect(io.write(Data("go\n".utf8)))
+        try await io.write(Data("go\n".utf8))
         #expect(try await reader.value == Data("tail".utf8))
     }
 
@@ -160,7 +160,7 @@ struct LocalProcessIOTests {
         #expect(io.channel.queue.sync { io.channel.parked })
         reader.cancel()
         await #expect(throws: CancellationError.self) { try await reader.value }
-        #expect(io.write(Data("after-pause\n".utf8)))
+        try await io.write(Data("after-pause\n".utf8))
         let marker = Data("after-pause\r\n".utf8)
         #expect(try await collect(io, minimum: marker.count).starts(with: marker))
     }
@@ -178,26 +178,32 @@ struct LocalProcessIOTests {
             }
         }
         let blob = Data((0..<(1 << 18)).map { UInt8(truncatingIfNeeded: $0) })
-        #expect(io.write(blob))
-        #expect(channel.queue.sync { channel.blockedWrites > 0 })
+        let first = Task { try await io.write(blob) }
+        defer { first.cancel() }
+        try await until { channel.queue.sync { channel.blockedWrites > 0 } }
         let queued = channel.queue.sync { channel.pending }
-        #expect(queued.startIndex == 0)
-        #expect(queued.count < blob.count && !queued.isEmpty)
-        #expect(queued == blob.suffix(queued.count))
-        #expect(!io.write(Data(count: 1 << 20)))
+        #expect(queued.count < terminalChunkLimit && !queued.isEmpty)
+        #expect(queued == blob.prefix(terminalChunkLimit).suffix(queued.count))
+        let marker = Data("next".utf8)
+        let second = Task { try await io.write(marker) }
+        defer { second.cancel() }
         channel.queue.sync { if channel.pid > 0 { kill(channel.pid, SIGCONT) } }
-        #expect(try await collect(io, minimum: blob.count) == blob)
+        #expect(try await collect(io, minimum: blob.count + marker.count) == blob + marker)
+        try await first.value
+        try await second.value
     }
 
     @Test func releaseBlockedWriter() async throws {
         var io: LocalProcessIO? = try LocalProcessIO(executable: "/bin/sh", args: ["-c", "stty raw -echo; printf R; exec /bin/sleep 30"])
         _ = try await collect(io!, minimum: 1)
-        weak var owner = io
+        weak let owner = io
         let channel = io!.channel
-        #expect(io!.write(Data(count: 1 << 20)))
-        #expect(channel.queue.sync { channel.blockedWrites > 0 })
+        let writer = Task { try await channel.write(Data(count: 1 << 20)) }
+        defer { writer.cancel() }
+        try await until { channel.queue.sync { channel.blockedWrites > 0 } }
         io = nil
         #expect(owner == nil)
+        await #expect(throws: TerminalIOError.closed) { try await writer.value }
         try await until { channel.queue.sync { channel.pid == -1 } }
     }
 }

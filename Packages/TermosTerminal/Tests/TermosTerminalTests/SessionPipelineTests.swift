@@ -24,10 +24,9 @@ final class ScriptIO: TerminalIO, @unchecked Sendable {
         }
     }
 
-    func write(_ data: Data) -> Bool {
-        lock.withLock { writes.append(data) }
-        return true
-    }
+    func write(_ data: Data) async throws { record(data) }
+
+    func record(_ data: Data) { lock.withLock { writes.append(data) } }
 
     func resize(cols: Int, rows: Int) {}
     func close() { lock.withLock { closed = true } }
@@ -39,7 +38,7 @@ struct SessionPipelineTests {
         let io = try LocalProcessIO(executable: "/bin/echo", args: ["pipeline-marker-1"])
         try await until { !io.isRunning }
         let tapped = ScriptIO()
-        let session = TerminalSession(io: io, byteTap: { _ = tapped.write($0) })
+        let session = TerminalSession(io: io, byteTap: { tapped.record($0) })
         defer { session.dispose() }
         try await until { await !session.isRunning }
         #expect(tapped.sent == Data("pipeline-marker-1\r\n".utf8))
@@ -81,9 +80,9 @@ struct SessionPipelineTests {
                 Task { await counter.add(batch.count) }
             })
         }
-        io.write(Data("\u{1B}]0;some-title\u{07}\n".utf8))
-        io.write(Data("\u{1B}]7;file:///tmp\u{07}\n".utf8))
-        io.write(Data("\u{07}\n".utf8))
+        try await io.write(Data("\u{1B}]0;some-title\u{07}\n".utf8))
+        try await io.write(Data("\u{1B}]7;file:///tmp\u{07}\n".utf8))
+        try await io.write(Data("\u{07}\n".utf8))
         let deadline = Date().addingTimeInterval(10)
         while await MainActor.run(body: { session.title != "some-title" || session.currentDirectory == nil || session.bellCount == 0 }), Date() < deadline {
             try? await Task.sleep(nanoseconds: 50_000_000)

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftTerm
 import Testing
 @testable import TermosTerminal
@@ -17,15 +18,17 @@ import Testing
 
 @MainActor final class Decisions: TerminalSecurityDelegate {
     var previews: [String] = []
+    var refusals: [TerminalRequestRefusal] = []
     var result = true
     var owningSession: TerminalSession?
     func confirmClipboardWrite(text: String) async -> Bool { previews.append(text); return result }
     func confirmPaste(text: String) async -> Bool { previews.append(text); return result }
     func confirmLinkOpen(url: URL) async -> Bool { previews.append(url.absoluteString); return result }
+    func terminalRequestRefused(_ refusal: TerminalRequestRefusal) { refusals.append(refusal) }
 }
 
 @MainActor struct SecurityEnforcementTests {
-    @Test func capturedPaste() async {
+    @Test func capturedPaste() async throws {
         let io = ScriptIO()
         let host = Decisions()
         let session = TerminalSession(io: io, securityDelegate: host)
@@ -36,6 +39,7 @@ import Testing
         view.pasteText("unchecked\n")
         view.paste(view)
         #expect(board.reads == 1)
+        try await until { io.sent.count == 4 }
         #expect(io.sent == Data("safe".utf8))
         board.value = "echo 1\necho 2\n"
         view.paste(view)
@@ -43,11 +47,60 @@ import Testing
         await session.approval?.value
         #expect(session.approval == nil)
         #expect(host.previews == ["echo 1\necho 2\n"])
+        #expect(host.refusals == [.approvalPending(.paste)])
+        try await until { io.sent.count == 18 }
         #expect(io.sent == Data("safeecho 1\necho 2\n".utf8))
         host.result = false
         session.paste("denied\n")
         await session.approval?.value
         #expect(io.sent == Data("safeecho 1\necho 2\n".utf8))
+    }
+
+    @Test func largePasteThroughSlowPTY() async throws {
+        let size = 8 << 20
+        let text = String(repeating: "foo🐱", count: size / 7) + String(repeating: "z", count: size % 7)
+        var digest = SHA256()
+        digest.update(data: Data("\u{1b}[200~".utf8))
+        digest.update(data: Data(text.utf8))
+        digest.update(data: Data("\u{1b}[201~K".utf8))
+        let expected = digest.finalize().description.split(separator: " ").last!
+        let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c", #"""
+            stty raw -echo
+            printf '\033[?2004hREADY'
+            exec /usr/bin/perl -MDigest::SHA -e '
+                my $digest = Digest::SHA->new(256);
+                my $remaining = $ARGV[0];
+                while ($remaining) {
+                    my $n = sysread(STDIN, my $chunk, $remaining < 8192 ? $remaining : 8192);
+                    die "short input" unless $n;
+                    $digest->add($chunk);
+                    $remaining -= $n;
+                    select undef, undef, undef, 0.0005;
+                }
+                print "\r\n", $digest->hexdigest, "\r\n";
+            ' "$1"
+            """#, "paste-test", String(size + 13)])
+        let session = TerminalSession(io: io)
+        defer { session.dispose() }
+        try await until { await session.visibleRows.joined().contains("READY") }
+        session.paste(text)
+        session.terminalView.send(txt: "K")
+        try await until { await !session.isRunning }
+        #expect(session.visibleRows.joined().contains(expected))
+        #expect(session.transportError == nil)
+        #expect(io.channel.queue.sync { io.channel.peakPending } == terminalChunkLimit)
+        #expect(io.channel.queue.sync { io.channel.blockedWrites } > 0)
+    }
+
+    @Test func oversizedPasteIsReported() {
+        let io = ScriptIO()
+        let host = Decisions()
+        let session = TerminalSession(io: io, securityDelegate: host)
+        defer { session.dispose() }
+        session.paste(String(repeating: "x", count: (64 << 20) + 1))
+        #expect(host.refusals == [.pasteTooLarge(maximumBytes: 64 << 20)])
+        #expect(host.previews.isEmpty)
+        #expect(io.sent.isEmpty)
     }
 
     @Test func checkedDestination() async {
@@ -76,6 +129,7 @@ import Testing
         }
         #expect(host.previews == targets)
         #expect(opened == targets)
+        #expect(host.refusals == Array(repeating: .approvalPending(.link), count: targets.count))
         host.result = false
         activate(link)
         await session.approval?.value
@@ -122,6 +176,7 @@ import Testing
         await session.approval?.value
         #expect(board.writes == ["approved"])
         #expect(host.previews == ["approved"])
+        #expect(host.refusals == Array(repeating: .approvalPending(.clipboardWrite), count: 49))
         #expect(session.approval == nil)
     }
 
@@ -135,6 +190,7 @@ import Testing
         session.terminalView.clipboard = board
         try await until { await !session.isRunning }
         try await until { await !board.writes.isEmpty }
+        try await until { !io.sent.isEmpty }
         #expect(board.writes == ["abc"])
         #expect(board.reads == 0)
         #expect(io.sent == Data("\u{1b}[?5522;0$y".utf8))

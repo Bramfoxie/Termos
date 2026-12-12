@@ -18,7 +18,7 @@ public typealias TerminalByteTap = @Sendable (Data) -> Void
 ///
 /// Per session the feed queue holds at most 1 MiB plus one 64 KiB
 /// read. Each flush copies up to 256 KiB into the parser. The local PTY
-/// adds a 64 KiB stage and 1 MiB input queue. A tap owns any copies it keeps.
+/// adds a 64 KiB stage and a single 64 KiB input chunk. A tap owns any copies it keeps.
 @MainActor
 @Observable
 public final class TerminalSession {
@@ -67,12 +67,15 @@ public final class TerminalSession {
 
     public private(set) var transportError: (any Error)?
     private let pump: FeedPump
+    private let input: AsyncStream<PendingInput>.Continuation
+    private var inputTask: Task<Void, Never>?
     private let pumpQueue = DispatchQueue(label: "com.termos.terminal.pump", qos: .userInitiated)
     nonisolated private let pipeline = PipelineBox()
     private var viewVisible = false
     /// Largest OSC 52 clipboard write held for approval. Larger writes are
     /// denied outright instead of piling unbounded text in approval tasks.
     private static let maxClipboardApprovalBytes = ParserLimits.oscBytes
+    private static let maximumPasteBytes = 64 << 20
 
     /// Coalesces hidden-output badges so one frame's feeds notify once.
     let unseenTracker = UnseenTracker()
@@ -93,6 +96,8 @@ public final class TerminalSession {
         self.appearance = appearance
         self.policy = policy
         self.securityDelegate = securityDelegate
+        let (inputStream, input) = AsyncStream.makeStream(of: PendingInput.self)
+        self.input = input
 
         let options = ParserLimits.options(history: scrollbackLimit)
         historyLimit = options.scrollback
@@ -137,6 +142,18 @@ public final class TerminalSession {
         applyAppearance()
 
         startPipeline()
+        inputTask = Task.detached { [weak self, io] in
+            do {
+                for await message in inputStream {
+                    try Task.checkCancellation()
+                    try await message.write(to: io)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                input.finish()
+                await self?.noteInputError(error)
+            }
+        }
     }
 
     isolated deinit {
@@ -248,6 +265,8 @@ public final class TerminalSession {
     /// `dispose`, which also releases delegates and pending approvals.
     public func stop() {
         pump.cancel()
+        input.finish()
+        inputTask?.cancel()
         isRunning = false
         pipeline.shutdown()
     }
@@ -353,8 +372,12 @@ public final class TerminalSession {
 
     /// Sends the captured UTF-8 bytes, framed only when bracketed paste is active.
     public func paste(_ text: String) {
-        guard !disposed, approval == nil, !text.isEmpty,
-              text.utf8.count <= (1 << 20) - 12 else { return }
+        guard !disposed, !text.isEmpty else { return }
+        guard text.utf8.count <= Self.maximumPasteBytes else {
+            securityDelegate?.terminalRequestRefused(.pasteTooLarge(maximumBytes: Self.maximumPasteBytes))
+            return
+        }
+        guard canRequest(.paste) else { return }
         if !policy.pasteNeedsConfirmation(text) {
             commitPaste(text)
             return
@@ -364,13 +387,22 @@ public final class TerminalSession {
 
     private func commitPaste(_ text: String) {
         let bracketed = terminalView.terminalStateSnapshot().bracketedPasteMode
-        let payload = bracketed ? "\u{1b}[200~\(text)\u{1b}[201~" : text
-        send(Data(payload.utf8))
+        input.yield(.paste(text, bracketed: bracketed))
     }
 
     private func send(_ bytes: Data) {
         guard !disposed else { return }
-        if !io.write(bytes) { transportError = TerminalIOError.inputRejected }
+        input.yield(.bytes(bytes))
+    }
+
+    private func noteInputError(_ error: any Error) {
+        if !disposed { transportError = error }
+    }
+
+    private func canRequest(_ request: TerminalApprovalRequest) -> Bool {
+        guard approval != nil else { return true }
+        securityDelegate?.terminalRequestRefused(.approvalPending(request))
+        return false
     }
 
     private func approve(
@@ -388,7 +420,7 @@ public final class TerminalSession {
 
     private func openCheckedLink(_ request: TerminalLinkRequest) {
         let link = request.link
-        guard !disposed, approval == nil, securityDelegate != nil,
+        guard !disposed, canRequest(.link), securityDelegate != nil,
               link.utf8.count <= 8192,
               let url = policy.linkCandidate(link),
               request.isAllowedByDefaultPolicy(link) else { return }
@@ -400,7 +432,7 @@ public final class TerminalSession {
     }
 
     private func copy(_ content: Data) {
-        guard !disposed, approval == nil, securityDelegate != nil,
+        guard !disposed, canRequest(.clipboardWrite), securityDelegate != nil,
               content.count <= Self.maxClipboardApprovalBytes,
               policy.clipboardWriteApproval() != .denied,
               let text = String(data: content, encoding: .utf8) else { return }
@@ -592,6 +624,29 @@ private final class PipelineBox: @unchecked Sendable {
         timer?.cancel()
         task?.cancel()
         io?.close()
+    }
+}
+
+private enum PendingInput: Sendable {
+    case bytes(Data)
+    case paste(String, bracketed: Bool)
+
+    func write(to io: any TerminalIO) async throws {
+        switch self {
+        case .bytes(let bytes):
+            try await io.write(bytes)
+        case .paste(let text, let bracketed):
+            if bracketed { try await io.write(Data("\u{1b}[200~".utf8)) }
+            let bytes = text.utf8
+            var start = bytes.startIndex
+            while start != bytes.endIndex {
+                try Task.checkCancellation()
+                let end = bytes.index(start, offsetBy: terminalChunkLimit, limitedBy: bytes.endIndex) ?? bytes.endIndex
+                try await io.write(Data(bytes[start..<end]))
+                start = end
+            }
+            if bracketed { try await io.write(Data("\u{1b}[201~".utf8)) }
+        }
     }
 }
 

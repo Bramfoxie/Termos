@@ -105,7 +105,7 @@ if let option = CommandLine.arguments.firstIndex(of: "--memory-probe"),
             let session = TerminalSession(io: io, scrollbackLimit: history, byteTap: { meter.add($0.count) })
             if mode == "metal" { bench.show(session: session, width: 1600, height: 400) }
             session.resizeProbe(cols: 200, rows: 25)
-            guard io.write(Data([10])) else { exit(1) }
+            try await io.write(Data([10]))
             let deadline = ContinuousClock.now + .seconds(300)
             while session.isRunning && ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))

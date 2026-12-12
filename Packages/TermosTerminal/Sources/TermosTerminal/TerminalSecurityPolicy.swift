@@ -84,6 +84,17 @@ public enum ClipboardWriteRule: Sendable, Equatable, Hashable {
     case allow
 }
 
+public enum TerminalApprovalRequest: Sendable, Equatable {
+    case paste
+    case link
+    case clipboardWrite
+}
+
+public enum TerminalRequestRefusal: Sendable, Equatable {
+    case pasteTooLarge(maximumBytes: Int)
+    case approvalPending(TerminalApprovalRequest)
+}
+
 /// Shows the app's own dialogs for terminal security decisions.
 ///
 /// Called on behalf of untrusted terminal output. Implementations present a
@@ -95,4 +106,10 @@ public protocol TerminalSecurityDelegate: Sendable {
     func confirmLinkOpen(url: URL) async -> Bool
     /// The user pasted text that could run as commands.
     func confirmPaste(text: String) async -> Bool
+    /// The host can show the reason a paste or approval request was skipped.
+    @MainActor func terminalRequestRefused(_ refusal: TerminalRequestRefusal)
+}
+
+public extension TerminalSecurityDelegate {
+    @MainActor func terminalRequestRefused(_ refusal: TerminalRequestRefusal) {}
 }

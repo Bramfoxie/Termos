@@ -14,7 +14,7 @@ public enum LocalProcessError: Error, Sendable {
 /// their shell to `TerminalIO` instead.
 ///
 /// The master stages up to 64 KiB before suspending reads.
-/// Pending input occupies at most 1 MiB. Both directions share one FD.
+/// Pending input occupies at most one 64 KiB chunk. Both directions share one FD.
 public final class LocalProcessIO: TerminalIO {
     private static let launchLock = NSLock()
     let channel: PTYChannel
@@ -54,8 +54,8 @@ public final class LocalProcessIO: TerminalIO {
         try await channel.next()
     }
 
-    @discardableResult public func write(_ data: Data) -> Bool {
-        channel.queue.sync { channel.enqueue(data) }
+    public func write(_ data: Data) async throws {
+        try await channel.write(data)
     }
 
     public func resize(cols: Int, rows: Int) {
@@ -93,6 +93,10 @@ final class PTYChannel: @unchecked Sendable {
     private var failure: TerminalIOError?
     private(set) var pending = Data()
     private(set) var blockedWrites = 0
+    private(set) var peakPending = 0
+    private var writer: UUID?
+    private var waitingWriters: [(UUID, CheckedContinuation<Void, Error>)] = []
+    private var writeCompletion: CheckedContinuation<Void, Error>?
     var parked: Bool { reader != nil }
 
     init(fd: Int32, pid: pid_t) {
@@ -207,15 +211,84 @@ final class PTYChannel: @unchecked Sendable {
         if !eof && staged.count < terminalChunkLimit && failure == nil { reads.suspend() }
         failure = error
         complete(.failure(error))
+        completeWrite(.failure(error))
     }
 
-    func enqueue(_ data: Data) -> Bool {
-        guard !closed, failure == nil, data.count <= (1 << 20) - pending.count else { return false }
-        guard !data.isEmpty else { return true }
-        if pending.isEmpty { writes.resume() }
-        pending.append(data)
-        flush()
-        return failure == nil
+    func write(_ data: Data) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await claimWriter(id)
+            defer { queue.sync { releaseWriter() } }
+            var offset = data.startIndex
+            while offset < data.endIndex {
+                let end = offset + min(terminalChunkLimit, data.endIndex - offset)
+                try await writeChunk(data[offset..<end])
+                offset = end
+            }
+        } onCancel: {
+            self.queue.sync {
+                if let index = self.waitingWriters.firstIndex(where: { $0.0 == id }) {
+                    self.waitingWriters.remove(at: index).1.resume(throwing: CancellationError())
+                } else if self.writer == id {
+                    self.completeWrite(.failure(CancellationError()))
+                }
+            }
+        }
+    }
+
+    private func claimWriter(_ id: UUID) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.sync {
+                if let error = outputError() {
+                    continuation.resume(throwing: error)
+                } else if writer == nil {
+                    writer = id
+                    continuation.resume()
+                } else {
+                    waitingWriters.append((id, continuation))
+                }
+            }
+        }
+    }
+
+    private func releaseWriter() {
+        guard !waitingWriters.isEmpty else {
+            writer = nil
+            return
+        }
+        let (id, continuation) = waitingWriters.removeFirst()
+        writer = id
+        continuation.resume()
+    }
+
+    private func outputError() -> (any Error)? {
+        if Task.isCancelled { return CancellationError() }
+        if closed { return TerminalIOError.closed }
+        return failure
+    }
+
+    private func writeChunk(_ data: Data) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.sync {
+                if let error = outputError() {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                pending = data
+                peakPending = max(peakPending, pending.count)
+                writeCompletion = continuation
+                writes.resume()
+                flush()
+            }
+        }
+    }
+
+    private func completeWrite(_ result: Result<Void, Error>) {
+        guard let completion = writeCompletion else { return }
+        writeCompletion = nil
+        pending = Data()
+        writes.suspend()
+        completion.resume(with: result)
     }
 
     private func flush() {
@@ -225,18 +298,14 @@ final class PTYChannel: @unchecked Sendable {
             if n > 0 {
                 pending.removeFirst(n)
             } else if n < 0 && errno == EAGAIN {
-                if pending.startIndex != 0 {
-                    pending = pending.subdata(in: pending.startIndex..<pending.endIndex)
-                }
                 blockedWrites += 1
                 return
             } else if n == 0 || errno != EINTR {
-                fail("write", errno)
-                break
+                fail("write", n == 0 ? EIO : errno)
+                return
             }
         }
-        pending = Data()
-        writes.suspend()
+        completeWrite(.success(()))
     }
 
     func close() {
@@ -246,8 +315,11 @@ final class PTYChannel: @unchecked Sendable {
         if staged.count == terminalChunkLimit || eof || failure != nil { reads.resume() }
         staged = Data()
         reads.cancel()
-        if pending.isEmpty { writes.resume() }
-        pending = Data()
+        completeWrite(.failure(TerminalIOError.closed))
+        let waiting = waitingWriters
+        waitingWriters.removeAll()
+        for (_, continuation) in waiting { continuation.resume(throwing: TerminalIOError.closed) }
+        writes.resume()
         writes.cancel()
         reap()
         if pid > 0 { _ = signal(pid, SIGKILL) }
