@@ -10,8 +10,38 @@
 #include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
 #include <util.h>
 #include <crt_externs.h>
+
+static pthread_mutex_t spawn_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void termos_spawn_lock(void) { pthread_mutex_lock(&spawn_lock); }
+void termos_spawn_unlock(void) { pthread_mutex_unlock(&spawn_lock); }
+
+static int close_on_exec(int fd) {
+    if (fd >= 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        int error = errno;
+        close(fd);
+        errno = error;
+        return -1;
+    }
+    return fd;
+}
+
+int termos_local_socket(void) {
+    termos_spawn_lock();
+    int fd = close_on_exec(socket(AF_UNIX, SOCK_STREAM, 0));
+    termos_spawn_unlock();
+    return fd;
+}
+
+int termos_local_accept(int listener) {
+    termos_spawn_lock();
+    int fd = close_on_exec(accept(listener, NULL, NULL));
+    termos_spawn_unlock();
+    return fd;
+}
 
 int termos_pty_spawn_env(
     char *const *argv, char *const *envp, int *masterFD, int rows, int cols, int leaseFD)
@@ -21,11 +51,16 @@ int termos_pty_spawn_env(
     ws.ws_row = (unsigned short)rows;
     ws.ws_col = (unsigned short)cols;
     int m = -1;
+    termos_spawn_lock();
     pid_t pid = forkpty(&m, NULL, NULL, &ws);
-    if (pid < 0) return -1;
     if (pid == 0) {
         if (leaseFD >= 0 &&
             (dup2(leaseFD, 3) < 0 || fcntl(3, F_SETFD, 0) < 0)) _exit(127);
+        // Descriptors opened by other libraries in this process may still lack
+        // close-on-exec; none of them may reach the shell supervisor.
+        int first = leaseFD >= 0 ? 4 : 3;
+        int limit = getdtablesize();
+        for (int fd = first; fd < limit; fd++) close(fd);
         signal(SIGWINCH, SIG_DFL);
         {
             sigset_t unblock;
@@ -36,9 +71,12 @@ int termos_pty_spawn_env(
         execve(argv[0], argv, envp);
         _exit(127);
     }
-    if (fcntl(m, F_SETFD, FD_CLOEXEC) < 0 || fcntl(m, F_SETFL, O_NONBLOCK) < 0 ||
+    int private_fd = pid > 0 ? close_on_exec(m) : -1;
+    termos_spawn_unlock();
+    if (pid < 0) return -1;
+    if (private_fd < 0 || fcntl(m, F_SETFL, O_NONBLOCK) < 0 ||
         fcntl(m, F_SETNOSIGPIPE, 1) < 0) {
-        close(m);
+        if (private_fd >= 0) close(m);
         kill(pid, SIGKILL);
         while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
         return -1;

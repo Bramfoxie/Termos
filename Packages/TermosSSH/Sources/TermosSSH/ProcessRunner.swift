@@ -1,4 +1,5 @@
 import Foundation
+import TermosPTY
 
 struct CompletedProcess: Sendable {
     var exitCode: Int32
@@ -74,7 +75,14 @@ final class SpawnedProcess: @unchecked Sendable {
         terminationSignal: Int32 = SIGKILL
     ) throws {
         let failure = SSHError.unknown(text: "Could not launch process")
+        termos_spawn_lock()
+        defer { termos_spawn_unlock() }
         let pipes = [pipeStdin, pipeStdout, pipeStderr].map { $0 ? Pipe() : nil }
+        for pipe in pipes.compactMap({ $0 }) {
+            guard fcntl(pipe.fileHandleForReading.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0,
+                fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0
+            else { throw failure }
+        }
         input = pipes[0]?.fileHandleForWriting
         output = pipes[1]?.fileHandleForReading
         errors = pipes[2]?.fileHandleForReading

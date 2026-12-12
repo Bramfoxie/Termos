@@ -128,7 +128,7 @@ final class AskPassServer: @unchecked Sendable {
         guard socketPath.utf8.count < 104,
             SSHRuntimeValidation.isPrivate((socketPath as NSString).deletingLastPathComponent)
         else { throw SSHError.unknown(text: "Unsafe askpass path") }
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let fd = termos_local_socket()
         guard fd >= 0 else {
             throw SSHError.unknown(text: "askpass: socket failed")
         }
@@ -152,7 +152,7 @@ final class AskPassServer: @unchecked Sendable {
             throw SSHError.unknown(text: "askpass: bind failed")
         }
         var info = stat()
-        guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0,
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0,
             chmod(socketPath, 0o600) == 0, lstat(socketPath, &info) == 0, listen(fd, 16) == 0
         else {
             Darwin.close(fd)
@@ -171,9 +171,18 @@ final class AskPassServer: @unchecked Sendable {
             }
             while lock.withLock({ running }) {
                 guard waitReadable(fd, ms: 20) else { continue }
-                let client = accept(fd, nil, nil)
+                let client = termos_local_accept(fd)
                 guard client >= 0 else { continue }
-                lock.withLock { clientFD = client }
+                // A client accepted after stop is closed here, because stop
+                // could not see it to shut it down.
+                guard lock.withLock({ () -> Bool in
+                    guard running else { return false }
+                    clientFD = client
+                    return true
+                }) else {
+                    Darwin.close(client)
+                    break
+                }
                 handle(client: client)
                 lock.withLock {
                     clientFD = -1
@@ -207,7 +216,7 @@ final class AskPassServer: @unchecked Sendable {
     }
 
     private func handle(client: Int32) {
-        guard fcntl(client, F_SETFD, FD_CLOEXEC) == 0, Self.disableSIGPIPE(client),
+        guard Self.disableSIGPIPE(client),
             fcntl(client, F_SETFL, O_NONBLOCK) == 0, let peer = peerIdentity(fd: client)
         else { return }
         let deadline = ContinuousClock.now + .seconds(2)

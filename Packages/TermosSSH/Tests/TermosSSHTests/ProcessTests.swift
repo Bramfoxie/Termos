@@ -93,6 +93,41 @@ struct PTYTests {
     await shell.close()
   }
 
+  @Test func childrenInheritOnlyStandardDescriptors() async throws {
+    let leaked = (0..<3).map { index -> Int32 in
+      let fd = open("/dev/null", O_RDONLY)
+      defer { close(fd) }
+      return fcntl(fd, F_DUPFD, 40 + Int32(index) * 7)
+    }
+    defer { for fd in leaked { close(fd) } }
+    try #require(leaked.allSatisfy { $0 >= 40 })
+    func listed(_ output: String) -> Set<Int32> {
+      Set(output.split(whereSeparator: { $0.isWhitespace }).compactMap { Int32($0) })
+    }
+    let spawned = try await ProcessRunner.run(path: "/bin/ls", arguments: ["/dev/fd"], timeout: 5)
+    #expect(listed(String(decoding: spawned.stdout, as: UTF8.self)).isDisjoint(with: leaked))
+    let shells = try await withThrowingTaskGroup(of: String.self) { group in
+      for _ in 0..<8 {
+        group.addTask {
+          let shell = try OpenSSHShell(argv: ["/bin/ls", "/dev/fd"], environment: [:], cols: 80, rows: 24)
+          var output = Data()
+          let end = ContinuousClock.now + .seconds(5)
+          while ContinuousClock.now < end, case .chunk(let data) = await SessionTests.readSoon(shell, timeout: 5) {
+            output.append(data)
+          }
+          await shell.close()
+          return String(decoding: output, as: UTF8.self)
+        }
+      }
+      return try await group.reduce(into: [String]()) { $0.append($1) }
+    }
+    for output in shells {
+      let fds = listed(output)
+      #expect(fds.contains(0))
+      #expect(fds.isDisjoint(with: leaked))
+    }
+  }
+
   @Test func invalidDimensions() {
     for n in [0, 65536, Int.max] {
       #expect(throws: SSHError.self) {
