@@ -198,58 +198,79 @@ final class TestServer: @unchecked Sendable {
     let logPath: String
     private var daemon: SpawnedProcess?
     private let ipv6: Bool
+    private var hostKeys: [String]
+    private let options: [String]
 
+    /// `hostKeys` names ssh-keygen key types; each gets a host_<type> file.
     init(authorizedKeys: [String], preferredPort: Int? = nil, ipv6: Bool = false,
-         multipleAlgorithms: Bool = false, authenticationMethods: String = "any",
-         allowTCPForwarding: Bool = true) throws {
+         multipleAlgorithms: Bool = false, hostKeys: [String]? = nil,
+         authenticationMethods: String = "any", allowTCPForwarding: Bool = true,
+         extraOptions: [String] = []) throws {
         self.ipv6 = ipv6
         guard FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd") else {
             throw XCTSkip("sshd is not available at /usr/sbin/sshd")
         }
-        directory = try TestSupport.makeDirectory(named: "sshd")
-        port = try preferredPort ?? TestSupport.freePort()
+        self.hostKeys = hostKeys ?? (multipleAlgorithms ? ["ecdsa", "ed25519"] : ["ed25519"])
+        options = [
+            "AuthenticationMethods \(authenticationMethods)",
+            "AllowTcpForwarding \(allowTCPForwarding ? "yes" : "no")",
+        ] + extraOptions
+        let directory = try TestSupport.makeDirectory(named: "sshd")
+        self.directory = directory
         logPath = "\(directory)/sshd.log"
+        do {
+            port = try preferredPort ?? TestSupport.freePort()
+            for type in self.hostKeys { try Self.generateHostKey(type, in: directory) }
+            try authorizedKeys.joined(separator: "\n").write(
+                toFile: "\(directory)/authorized_keys", atomically: true, encoding: .utf8)
+            try writeConfig()
+        } catch {
+            try? FileManager.default.removeItem(atPath: directory)
+            throw error
+        }
+    }
+
+    private static func generateHostKey(_ type: String, in directory: String) throws {
+        let name = "\(directory)/host_\(type == "ed25519" ? "ed" : type == "ecdsa" ? "ec" : type)"
+        for file in [name, name + ".pub"] { try? FileManager.default.removeItem(atPath: file) }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
-        task.arguments = ["-t", "ed25519", "-f", "\(directory)/host_ed", "-N", "", "-q"]
+        task.arguments = ["-t", type, "-f", name, "-N", "", "-q"]
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
         try task.run()
         task.waitUntilExit()
-        try authorizedKeys.joined(separator: "\n").write(
-            toFile: "\(directory)/authorized_keys", atomically: true, encoding: .utf8)
-        if multipleAlgorithms {
-            let alternate = Process()
-            alternate.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
-            alternate.arguments = ["-t", "ecdsa", "-f", "\(directory)/host_ec", "-N", "", "-q"]
-            try alternate.run()
-            alternate.waitUntilExit()
-            guard alternate.terminationStatus == 0 else { throw TestError.socket }
-        }
-        let config = """
-            Port \(port)
-            ListenAddress \(ipv6 ? "::1" : "127.0.0.1")
-            \(multipleAlgorithms ? "HostKey " + directory + "/host_ec" : "")
-            HostKey \(directory)/host_ed
-            PidFile \(directory)/sshd.pid
-            AuthorizedKeysFile \(directory)/authorized_keys
-            StrictModes no
-            PasswordAuthentication yes
-            KbdInteractiveAuthentication yes
-            AuthenticationMethods \(authenticationMethods)
-            AllowTcpForwarding \(allowTCPForwarding ? "yes" : "no")
-            UsePAM no
-            PubkeyAuthentication yes
-            UseDNS no
-            Subsystem sftp internal-sftp
+        guard task.terminationStatus == 0 else { throw TestError.socket }
+    }
 
-            """
+    private func writeConfig() throws {
+        let keys = hostKeys.map {
+            "HostKey \(directory)/host_\($0 == "ed25519" ? "ed" : $0 == "ecdsa" ? "ec" : $0)"
+        }
+        let config = ([
+            "Port \(port)",
+            "ListenAddress \(ipv6 ? "::1" : "127.0.0.1")",
+        ] + keys + [
+            "PidFile \(directory)/sshd.pid",
+            "AuthorizedKeysFile \(directory)/authorized_keys",
+            "StrictModes no",
+            "PasswordAuthentication yes",
+            "KbdInteractiveAuthentication yes",
+            "UsePAM no",
+            "PubkeyAuthentication yes",
+            "UseDNS no",
+            "Subsystem sftp internal-sftp",
+        ] + options).joined(separator: "\n") + "\n"
         try config.write(toFile: "\(directory)/sshd_config", atomically: true, encoding: .utf8)
     }
 
+    /// The port changes only on the first start; a restart that cannot bind
+    /// the same port fails instead of moving the endpoint under test.
     func start() throws {
         let config = "\(directory)/sshd_config"
+        let movable = daemon == nil && !started
         for attempt in 0..<5 {
+            try? FileManager.default.removeItem(atPath: "\(directory)/sshd.pid")
             let proc = try SpawnedProcess(path: "/usr/sbin/sshd",
                 arguments: ["-D", "-f", config, "-E", logPath], environment: nil,
                 pipeStdout: false, pipeStderr: false, pipeStdin: false)
@@ -258,19 +279,26 @@ final class TestServer: @unchecked Sendable {
             while proc.isRunning, Date() < deadline {
                 if let pid = try? String(contentsOfFile: "\(directory)/sshd.pid", encoding: .utf8),
                     pid.trimmingCharacters(in: .whitespacesAndNewlines) == String(proc.pid),
-                    (ipv6 ? TestSupport.acceptsIPv6(port) : TestSupport.waitForPort(port, timeout: 0.2)), proc.isRunning { return }
+                    (ipv6 ? TestSupport.acceptsIPv6(port) : TestSupport.waitForPort(port, timeout: 0.2)), proc.isRunning
+                {
+                    started = true
+                    return
+                }
                 Thread.sleep(forTimeInterval: 0.01)
             }
             killDaemon()
             guard attempt < 4, logTail().contains("Address already in use") else { break }
-            let old = port
-            port = try TestSupport.freePort()
-            try String(contentsOfFile: config, encoding: .utf8)
-                .replacingOccurrences(of: "Port \(old)", with: "Port \(port)")
-                .write(toFile: config, atomically: true, encoding: .utf8)
+            if movable {
+                port = try TestSupport.freePort()
+                try writeConfig()
+            } else {
+                Thread.sleep(forTimeInterval: 0.2)
+            }
         }
         throw TestError.socket
     }
+
+    private var started = false
 
     deinit { stop() }
 
@@ -281,17 +309,16 @@ final class TestServer: @unchecked Sendable {
 
     func rotateHostKey() throws {
         killDaemon()
-        for name in ["host_ed", "host_ed.pub"] {
-            try? FileManager.default.removeItem(atPath: "\(directory)/\(name)")
-        }
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
-        task.arguments = ["-t", "ed25519", "-f", "\(directory)/host_ed", "-N", "", "-q"]
-        task.standardOutput = FileHandle.nullDevice
-        task.standardError = FileHandle.nullDevice
-        try task.run()
-        task.waitUntilExit()
-        guard task.terminationStatus == 0 else { throw TestError.socket }
+        try Self.generateHostKey("ed25519", in: directory)
+        try start()
+    }
+
+    /// Restarts the daemon with these host key types, generating missing keys.
+    func setHostKeys(_ types: [String]) throws {
+        killDaemon()
+        for type in types where !hostKeys.contains(type) { try Self.generateHostKey(type, in: directory) }
+        hostKeys = types
+        try writeConfig()
         try start()
     }
 
