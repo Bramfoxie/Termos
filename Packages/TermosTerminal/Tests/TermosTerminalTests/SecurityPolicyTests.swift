@@ -145,14 +145,6 @@ struct ParserLimitTests {
         #expect(trimmed?.rows.count == 5000 + session.dimensions.rows)
     }
 
-    @MainActor @Test func viewSize() {
-        let session = TerminalSession(io: ScriptIO())
-        defer { session.dispose() }
-        let view = session.terminalView
-        view.setFrameSize(CGSize(width: 99999, height: 99999))
-        #expect(view.frame.width <= 2048 && view.frame.height <= 1200)
-    }
-
     @MainActor @Test func runningParser() async throws {
         let oversized = "\u{1b}]0;" + String(repeating: "x", count: 65536) + "\u{7}"
         let payload = oversized + "\u{1b}Pq~\u{1b}\\\u{1b}_Gi=1,a=q;AAAA\u{1b}\\done"

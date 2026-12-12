@@ -3,6 +3,26 @@ import Testing
 @testable import TermosTerminal
 
 @MainActor struct HostingTests {
+    @Test func largeWindowLayout() {
+        let session = TerminalSession(io: ScriptIO())
+        defer { session.dispose() }
+        let wrapper = TerminalView(session: session, wantsFocus: false)
+        let coordinator = wrapper.makeCoordinator()
+        defer { coordinator.detach() }
+        let box = PaddedContainer(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        wrapper.bind(box, coordinator: coordinator)
+        let initial = session.dimensions
+
+        box.setFrameSize(NSSize(width: 3072, height: 1728))
+        box.layoutSubtreeIfNeeded()
+        let padding = session.appearance.padding
+        #expect(session.terminalView.frame == box.bounds.insetBy(dx: padding, dy: padding))
+        #expect(session.dimensions.cols > initial.cols * 4)
+        #expect(session.dimensions.rows > initial.rows * 4)
+        #expect(session.dimensions.cols == session.cols)
+        #expect(session.dimensions.rows == session.rows)
+    }
+
     @Test func rebind() throws {
         let first = ScriptIO()
         let second = ScriptIO()
