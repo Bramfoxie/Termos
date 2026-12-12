@@ -16,6 +16,7 @@ public enum LocalProcessError: Error, Sendable {
 /// The master stages up to 64 KiB before suspending reads.
 /// Pending input occupies at most 1 MiB. Both directions share one FD.
 public final class LocalProcessIO: TerminalIO {
+    private static let launchLock = NSLock()
     let channel: PTYChannel
     public var exitCode: Int32? { channel.queue.sync { channel.exitCode } }
     public var isRunning: Bool { channel.queue.sync { channel.pid > 0 } }
@@ -31,15 +32,17 @@ public final class LocalProcessIO: TerminalIO {
         let env = environment ?? Terminal.getEnvironmentVariables(termName: "xterm-256color")
         var master: Int32 = -1
         var pid: pid_t = -1
-        let rc = withCStrings([executable] + args) { argv in
-            withCStrings(env) { envp in
-                withCStringOrNil(currentDirectory) { cwd in
-                    tterm_pty_spawn(executable, argv, envp, cwd, Int32(rows), Int32(cols), &master, &pid)
+        let rc = Self.launchLock.withLock {
+            withCStrings([executable] + args) { argv in
+                withCStrings(env) { envp in
+                    withCStringOrNil(currentDirectory) { cwd in
+                        tterm_pty_spawn(executable, argv, envp, cwd, Int32(rows), Int32(cols), &master, &pid)
+                    }
                 }
             }
         }
         guard rc == 0 else {
-            throw LocalProcessError.spawnFailed(errno: errno)
+            throw LocalProcessError.spawnFailed(errno: rc)
         }
         channel = PTYChannel(fd: master, pid: pid)
         channel.start()

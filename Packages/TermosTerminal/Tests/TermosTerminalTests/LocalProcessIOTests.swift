@@ -37,6 +37,29 @@ private func collect(_ io: LocalProcessIO, minimum: Int = .max) async throws -> 
 }
 
 struct LocalProcessIOTests {
+    @Test func concurrentLaunch() async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0..<16 {
+                group.addTask {
+                    let marker = "pty-\(index)"
+                    let io = try LocalProcessIO(executable: "/bin/sh", args: [
+                        "-c", """
+                        for file in /dev/fd/*; do
+                            fd=${file##*/}
+                            if [ "$fd" -gt 2 ] && [ -t "$fd" ]; then exit 1; fi
+                        done
+                        test -t 0 && test -t 1 && test -t 2 && printf %s "$1"
+                        """, "test", marker
+                    ])
+                    defer { io.close() }
+                    let bytes = try await collect(io)
+                    #expect(bytes == Data(marker.utf8))
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
+
     @Test func reapBeforePull() async throws {
         let io = try LocalProcessIO(executable: "/bin/echo", args: ["last"])
         try await until { !io.isRunning }

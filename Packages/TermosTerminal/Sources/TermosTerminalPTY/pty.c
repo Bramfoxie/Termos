@@ -12,8 +12,7 @@ int tterm_pty_spawn(const char *path, char *const *argv, char *const *envp,
                     const char *cwd, int rows, int cols,
                     int *masterFD, pid_t *childPID) {
     if (path == NULL || argv == NULL || masterFD == NULL || childPID == NULL) {
-        errno = EINVAL;
-        return -1;
+        return EINVAL;
     }
     struct winsize ws;
     memset(&ws, 0, sizeof(ws));
@@ -21,10 +20,11 @@ int tterm_pty_spawn(const char *path, char *const *argv, char *const *envp,
     ws.ws_col = (unsigned short)cols;
 
     int master = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
-    if (master < 0) return -1;
+    if (master < 0) return errno;
     char name[128];
     int slave = -1;
-    if (grantpt(master) || unlockpt(master) || ioctl(master, TIOCPTYGNAME, name))
+    if (ioctl(master, TIOCPTYGRANT) || ioctl(master, TIOCPTYUNLK) ||
+        ioctl(master, TIOCPTYGNAME, name))
         goto failed;
     slave = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (slave < 0 || ioctl(slave, TIOCSWINSZ, &ws)) goto failed;
@@ -51,8 +51,7 @@ failed: {
     int error = errno;
     if (slave >= 0) close(slave);
     close(master);
-    errno = error;
-    return -1;
+    return error;
 }
 }
 
