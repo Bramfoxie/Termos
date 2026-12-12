@@ -56,6 +56,7 @@ public enum SFTPError: Error, Sendable, Equatable {
     case unsupportedServerVersion(UInt32)
     case pathEscapesBase(path: String)
     case directoryTooDeep(path: String)
+    case typeMismatch(path: String)
     case unexpectedEndOfFile
 
     /// Text supplied by the server, present only for serverStatus.
@@ -81,6 +82,7 @@ extension SFTPError: DomainError {
         case .unsupportedServerVersion: return "sftp.unsupportedServerVersion"
         case .pathEscapesBase: return "sftp.pathEscapesBase"
         case .directoryTooDeep: return "sftp.directoryTooDeep"
+        case .typeMismatch: return "sftp.typeMismatch"
         case .unexpectedEndOfFile: return "sftp.unexpectedEndOfFile"
         }
     }
@@ -98,6 +100,7 @@ extension SFTPError: DomainError {
         case .unsupportedServerVersion: return "sftp.error.unsupportedServerVersion"
         case .pathEscapesBase: return "sftp.error.pathEscapesBase"
         case .directoryTooDeep: return "sftp.error.directoryTooDeep"
+        case .typeMismatch: return "sftp.error.typeMismatch"
         case .unexpectedEndOfFile: return "sftp.error.unexpectedEndOfFile"
         }
     }
