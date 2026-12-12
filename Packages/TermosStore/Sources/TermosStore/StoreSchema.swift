@@ -7,7 +7,7 @@ public enum TermosStoreSchemaV1: VersionedSchema {
     }
 
     public static var models: [any PersistentModel.Type] {
-        [Folder.self, Identity.self, Host.self, Forward.self]
+        [Folder.self, Identity.self, Host.self, Forward.self, SecretLedgerEntry.self]
     }
 }
 

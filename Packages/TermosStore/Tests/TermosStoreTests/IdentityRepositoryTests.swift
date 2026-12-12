@@ -199,3 +199,39 @@ private func keyInput() -> SecretInput {
     #expect(rotatedAgain.hasPassphrase)
     #expect(try await fixture.identities.passphrase(for: created.id) == "new")
 }
+
+@Test func identityCreateCleansUpAfterSecondWriteFailure() async throws {
+    let secrets = FailSecondWriteSecretStore()
+    let fixture = try StoreFixture(secrets: secrets)
+    await #expect(throws: StoreError.secretWriteFailed) {
+        try await fixture.identities.create(NewIdentity(
+            name: "x", kind: .key, secret: keyInput(), passphrase: "phrase"))
+    }
+    #expect(try await fixture.identities.list().isEmpty)
+    #expect(try secrets.listReferences().isEmpty)
+}
+
+@Test func identityUpdateReportsFailedRetiredDelete() async throws {
+    let secrets = DeleteFailingSecretStore()
+    let fixture = try StoreFixture(secrets: secrets)
+    let created = try await fixture.identities.create(NewIdentity(
+        name: "ops", kind: .password, secret: .password("old")))
+    await #expect(throws: StoreError.secretDeleteFailed) {
+        try await fixture.identities.update(created.id, IdentityEdit(
+            name: "ops", kind: .password, secret: .set(.password("new"))))
+    }
+    #expect(try await fixture.identities.password(for: created.id) == "new")
+    #expect(try secrets.listReferences().count == 2)
+}
+
+@Test func identityDeleteReportsFailedCleanup() async throws {
+    let secrets = DeleteFailingSecretStore()
+    let fixture = try StoreFixture(secrets: secrets)
+    let created = try await fixture.identities.create(NewIdentity(
+        name: "ops", kind: .password, secret: .password("pw")))
+    await #expect(throws: StoreError.secretDeleteFailed) {
+        try await fixture.identities.delete(created.id)
+    }
+    #expect(try await fixture.identities.list().isEmpty)
+    #expect(try secrets.listReferences().count == 1)
+}

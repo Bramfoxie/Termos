@@ -116,26 +116,12 @@ public struct LiveIdentityRepository: IdentityRepository {
         let name = try StoreValidation.label(input.name)
         let username = try StoreValidation.username(input.username)
         try checkConsistency(kind: input.kind, secret: input.secret, passphrase: input.passphrase != nil)
-        var stagedSecret: SecretReference?
-        var passphraseRef: UUID?
-        do {
-            if let secret = input.secret {
-                stagedSecret = try StoreSupport.stageSecret(secret, store: secrets)
-            }
-            if let passphrase = input.passphrase {
-                passphraseRef = try StoreSupport.stagePassphrase(passphrase, store: secrets)
-            }
-        } catch {
-            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
-            if let passphraseRef { try? secrets.delete(passphraseRef) }
-            throw error
-        }
         let identities = try context.fetch(FetchDescriptor<Identity>())
         guard !identities.contains(where: { $0.id == input.id }) else {
-            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
-            if let passphraseRef { try? secrets.delete(passphraseRef) }
             throw StoreError.saveFailed
         }
+        let (stagedSecret, stagedPassphrase) = try stageNewSecrets(
+            secret: input.secret, passphrase: input.passphrase, in: context)
         let keyInfo: ImportedKey?
         switch input.secret {
         case .privateKey(_, let info): keyInfo = info
@@ -147,17 +133,18 @@ public struct LiveIdentityRepository: IdentityRepository {
             username: username,
             kind: input.kind,
             secret: stagedSecret,
-            passphraseRef: passphraseRef,
+            passphraseRef: stagedPassphrase,
             publicKeyFingerprint: keyInfo?.fingerprint,
             keyType: keyInfo?.keyType,
             sortIndex: StoreSupport.nextSortIndex(identities.map(\.sortIndex))
         )
         context.insert(identity)
+        if let stagedSecret { try StoreSupport.removeLedger([stagedSecret.ref], in: context) }
+        if let stagedPassphrase { try StoreSupport.removeLedger([stagedPassphrase], in: context) }
         do {
             try StoreSupport.save(context)
         } catch {
-            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
-            if let passphraseRef { try? secrets.delete(passphraseRef) }
+            discard(stagedSecret: stagedSecret, stagedPassphrase: stagedPassphrase, in: context)
             throw error
         }
         return IdentitySnapshot(identity)
@@ -194,20 +181,17 @@ public struct LiveIdentityRepository: IdentityRepository {
            edit.secret == nil, identity.publicKeyFingerprint == nil {
             throw StoreError.keyInfoRequired
         }
-        var stagedSecret: SecretReference?
-        var stagedPassphrase: UUID?
-        do {
-            if case .set(let input) = edit.secret {
-                stagedSecret = try StoreSupport.stageSecret(input, store: secrets)
-            }
-            if case .set(let passphrase) = edit.passphrase {
-                stagedPassphrase = try StoreSupport.stagePassphrase(passphrase, store: secrets)
-            }
-        } catch {
-            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
-            if let stagedPassphrase { try? secrets.delete(stagedPassphrase) }
-            throw error
-        }
+        let setSecret: SecretInput? = {
+            if case .set(let input) = edit.secret { return input }
+            return nil
+        }()
+        let setPassphrase: String? = {
+            if case .set(let passphrase) = edit.passphrase { return passphrase }
+            return nil
+        }()
+        let (stagedSecret, stagedPassphrase) = try stageNewSecrets(
+            secret: setSecret, passphrase: setPassphrase, in: context)
+        let stagedRefs = [stagedSecret?.ref, stagedPassphrase].compactMap { $0 }
         let replacedSecret = identity.secret
         let replacedPassphrase = identity.passphraseRef
         identity.name = name
@@ -237,29 +221,53 @@ public struct LiveIdentityRepository: IdentityRepository {
             identity.secret = nil
             identity.passphraseRef = nil
         }
+        var retired: [UUID] = []
+        if stagedSecret != nil, let replacedSecret { retired.append(replacedSecret.ref) }
+        if stagedPassphrase != nil, let replacedPassphrase { retired.append(replacedPassphrase) }
+        if case .remove = edit.secret, let replacedSecret { retired.append(replacedSecret.ref) }
+        if case .remove = edit.passphrase, let replacedPassphrase { retired.append(replacedPassphrase) }
+        if !retired.isEmpty {
+            StoreSupport.insertLedger(retired, state: .retired, in: context)
+        }
+        try StoreSupport.removeLedger(stagedRefs, in: context)
         do {
             try StoreSupport.save(context)
         } catch {
-            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
-            if let stagedPassphrase { try? secrets.delete(stagedPassphrase) }
+            discard(stagedSecret: stagedSecret, stagedPassphrase: stagedPassphrase, in: context)
             throw error
         }
-        if stagedSecret != nil, let replacedSecret { try secrets.delete(replacedSecret.ref) }
-        if stagedPassphrase != nil, let replacedPassphrase { try secrets.delete(replacedPassphrase) }
-        if case .remove = edit.secret, let replacedSecret { try secrets.delete(replacedSecret.ref) }
-        if case .remove = edit.passphrase, let replacedPassphrase { try secrets.delete(replacedPassphrase) }
+        do {
+            for ref in retired {
+                try secrets.delete(ref)
+            }
+        } catch {
+            if let error = error as? StoreError { throw error }
+            throw StoreError.secretDeleteFailed
+        }
+        try StoreSupport.removeLedger(retired, in: context)
+        try StoreSupport.save(context)
         return IdentitySnapshot(identity)
     }
 
     public func delete(_ id: UUID) throws {
         let context = ModelContext(container)
         let identity = try StoreSupport.identity(in: context, id: id)
-        let secret = identity.secret
-        let passphraseRef = identity.passphraseRef
+        let retired = [identity.secret?.ref, identity.passphraseRef].compactMap { $0 }
+        if !retired.isEmpty {
+            StoreSupport.insertLedger(retired, state: .retired, in: context)
+        }
         context.delete(identity)
         try StoreSupport.save(context)
-        if let secret { try secrets.delete(secret.ref) }
-        if let passphraseRef { try secrets.delete(passphraseRef) }
+        do {
+            for ref in retired {
+                try secrets.delete(ref)
+            }
+        } catch {
+            if let error = error as? StoreError { throw error }
+            throw StoreError.secretDeleteFailed
+        }
+        try StoreSupport.removeLedger(retired, in: context)
+        try StoreSupport.save(context)
     }
 
     public func reorder(_ ids: [UUID]) throws -> [IdentitySnapshot] {
@@ -329,10 +337,63 @@ public struct LiveIdentityRepository: IdentityRepository {
         return removed
     }
 
+    @StoreActor
+    private func stageNewSecrets(
+        secret: SecretInput?,
+        passphrase: String?,
+        in context: ModelContext
+    ) throws -> (SecretReference?, UUID?) {
+        var secretRef: SecretReference?
+        switch secret {
+        case .password: secretRef = .password(UUID())
+        case .privateKey: secretRef = .privateKey(UUID())
+        case nil: break
+        }
+        let passphraseRef: UUID? = passphrase == nil ? nil : UUID()
+        let refs = [secretRef?.ref, passphraseRef].compactMap { $0 }
+        if !refs.isEmpty {
+            StoreSupport.insertLedger(refs, state: .staged, in: context)
+            do {
+                try StoreSupport.save(context)
+            } catch {
+                throw StoreError.saveFailed
+            }
+        }
+        do {
+            switch (secret, secretRef) {
+            case (.password(let value), .password(let ref)):
+                try secrets.save(value, ref: ref)
+            case (.privateKey(let text, _), .privateKey(let ref)):
+                try secrets.save(text, ref: ref)
+            case (nil, nil):
+                break
+            default:
+                throw StoreError.secretNotAllowed
+            }
+            if let passphrase, let passphraseRef {
+                try secrets.save(passphrase, ref: passphraseRef)
+            }
+        } catch {
+            discard(stagedSecret: secretRef, stagedPassphrase: passphraseRef, in: context)
+            if let error = error as? StoreError { throw error }
+            throw StoreError.secretWriteFailed
+        }
+        return (secretRef, passphraseRef)
+    }
+
+    @StoreActor
+    private func discard(stagedSecret: SecretReference?, stagedPassphrase: UUID?, in context: ModelContext) {
+        let refs = [stagedSecret?.ref, stagedPassphrase].compactMap { $0 }
+        for ref in refs {
+            try? secrets.delete(ref)
+        }
+        try? StoreSupport.removeLedger(refs, in: context)
+        try? StoreSupport.save(context)
+    }
+
     private func checkConsistency(kind: IdentityKind, secret: SecretInput?, passphrase: Bool) throws {
         try checkConsistency(kind: kind, secretKind: secret?.kind, passphrase: passphrase)
     }
-
     private func checkConsistency(kind: IdentityKind, secretKind: IdentityKind?, passphrase: Bool) throws {
         switch kind {
         case .password:

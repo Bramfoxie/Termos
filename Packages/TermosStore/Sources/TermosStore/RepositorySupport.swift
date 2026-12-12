@@ -64,6 +64,26 @@ enum StoreSupport {
     }
 
     @StoreActor
+    static func insertLedger(_ refs: [UUID], state: SecretLedgerState, in context: ModelContext) {
+        for ref in refs {
+            context.insert(SecretLedgerEntry(ref: ref, state: state))
+        }
+    }
+
+    @StoreActor
+    static func removeLedger(_ refs: [UUID], in context: ModelContext) throws {
+        let rows = try context.fetch(FetchDescriptor<SecretLedgerEntry>())
+        for row in rows where refs.contains(row.ref) {
+            context.delete(row)
+        }
+    }
+
+    @StoreActor
+    static func ledgerEntries(in context: ModelContext) throws -> [SecretLedgerEntry] {
+        try context.fetch(FetchDescriptor<SecretLedgerEntry>())
+    }
+
+    @StoreActor
     static func reorder<T>(
         _ items: [T],
         ids: [UUID],
@@ -78,38 +98,6 @@ enum StoreSupport {
         for (index, id) in ids.enumerated() {
             setIndex(byID[id]!, index)
         }
-    }
-
-    static func stageSecret(_ input: SecretInput, store: any SecretStore) throws -> SecretReference {
-        let ref = UUID()
-        do {
-            switch input {
-            case .password(let value):
-                try store.save(value, ref: ref)
-            case .privateKey(let text, _):
-                try store.save(text, ref: ref)
-            }
-        } catch let error as StoreError {
-            throw error
-        } catch {
-            throw StoreError.secretWriteFailed
-        }
-        switch input {
-        case .password: return .password(ref)
-        case .privateKey: return .privateKey(ref)
-        }
-    }
-
-    static func stagePassphrase(_ value: String, store: any SecretStore) throws -> UUID {
-        let ref = UUID()
-        do {
-            try store.save(value, ref: ref)
-        } catch let error as StoreError {
-            throw error
-        } catch {
-            throw StoreError.secretWriteFailed
-        }
-        return ref
     }
 
     static func credentials(for identity: Identity, store: any SecretStore) throws -> IdentityCredentials {

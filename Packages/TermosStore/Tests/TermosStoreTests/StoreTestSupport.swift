@@ -6,13 +6,13 @@ import Testing
 
 struct StoreFixture {
     let container: ModelContainer
-    let secrets: InMemorySecretStore
+    let secrets: any SecretStore
     let folders: LiveFolderRepository
     let identities: LiveIdentityRepository
     let hosts: LiveHostRepository
     let forwards: LiveForwardRepository
 
-    init(secrets: InMemorySecretStore = InMemorySecretStore()) throws {
+    init(secrets: any SecretStore = InMemorySecretStore()) throws {
         let container = try makeStoreContainer(inMemory: true)
         self.container = container
         self.secrets = secrets
@@ -32,6 +32,84 @@ struct FailingSecretStore: SecretStore {
     func delete(_ ref: UUID) throws {}
     func listReferences() throws -> Set<UUID> { [] }
     func creationDate(of ref: UUID) throws -> Date? { nil }
+}
+
+final class FailSecondWriteSecretStore: SecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [UUID: String] = [:]
+    private var dates: [UUID: Date] = [:]
+    private var writes = 0
+
+    func save(_ secret: String, ref: UUID) throws -> UUID {
+        lock.lock()
+        defer { lock.unlock() }
+        writes += 1
+        guard writes < 2 else { throw StoreError.secretWriteFailed }
+        values[ref] = secret
+        dates[ref] = Date()
+        return ref
+    }
+
+    func load(_ ref: UUID) throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[ref]
+    }
+
+    func delete(_ ref: UUID) throws {
+        lock.lock()
+        values.removeValue(forKey: ref)
+        dates.removeValue(forKey: ref)
+        lock.unlock()
+    }
+
+    func listReferences() throws -> Set<UUID> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(values.keys)
+    }
+
+    func creationDate(of ref: UUID) throws -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return dates[ref]
+    }
+}
+
+final class DeleteFailingSecretStore: SecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [UUID: String] = [:]
+    private var dates: [UUID: Date] = [:]
+
+    func save(_ secret: String, ref: UUID) throws -> UUID {
+        lock.lock()
+        values[ref] = secret
+        dates[ref] = Date()
+        lock.unlock()
+        return ref
+    }
+
+    func load(_ ref: UUID) throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[ref]
+    }
+
+    func delete(_ ref: UUID) throws {
+        throw StoreError.secretDeleteFailed
+    }
+
+    func listReferences() throws -> Set<UUID> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(values.keys)
+    }
+
+    func creationDate(of ref: UUID) throws -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return dates[ref]
+    }
 }
 
 func workspaceTempDirectory() throws -> URL {
