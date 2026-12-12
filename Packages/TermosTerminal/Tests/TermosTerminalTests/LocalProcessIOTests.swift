@@ -50,6 +50,30 @@ struct LocalProcessIOTests {
         io.close()
     }
 
+    @Test func reapBetweenReadAndDelivery() async throws {
+        let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c",
+            "stty -echo; printf R; read line; printf tail"])
+        defer { io.close() }
+        #expect(try await collect(io, minimum: 1) == Data([82]))
+        let channel = io.channel
+        channel.queue.sync {
+            channel.readBytes = { [unowned channel] fd, address, capacity in
+                let count = Darwin.read(fd, address, capacity)
+                if count > 0 {
+                    let deadline = ContinuousClock.now + .seconds(2)
+                    while channel.pid > 0 && ContinuousClock.now < deadline { channel.reap() }
+                    #expect(channel.pid == -1)
+                }
+                return count
+            }
+        }
+        let reader = Task { try await collect(io) }
+        defer { reader.cancel() }
+        try await until { channel.queue.sync { channel.parked } }
+        #expect(io.write(Data("go\n".utf8)))
+        #expect(try await reader.value == Data("tail".utf8))
+    }
+
     @Test func fullStageAtExit() async throws {
         let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c",
             "exec /bin/dd if=/dev/zero bs=65537 count=1 2>/dev/null"])

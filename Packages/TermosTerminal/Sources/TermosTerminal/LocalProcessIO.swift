@@ -115,7 +115,8 @@ final class PTYChannel: @unchecked Sendable {
         queue.sync { reap() }
     }
 
-    private func reap() {
+    func reap() {
+        dispatchPrecondition(condition: .onQueue(queue))
         guard pid > 0 else { return }
         var status: Int32 = 0
         var result: pid_t
