@@ -18,14 +18,14 @@ public enum StoreValidation {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw StoreError.invalidHostname }
         guard !containsControlCharacters(trimmed) else { throw StoreError.invalidHostname }
-        if trimmed.contains(":") {
-            guard isIPv6(trimmed) else { throw StoreError.invalidHostname }
+        if trimmed.contains(":") || trimmed.hasPrefix("[") || trimmed.hasSuffix("]") {
+            return try canonicalIPv6(trimmed, as: StoreError.invalidHostname)
         } else if trimmed.allSatisfy({ $0.isNumber || $0 == "." }) {
             guard isIPv4(trimmed) else { throw StoreError.invalidHostname }
+            return trimmed
         } else {
-            guard isDNSName(trimmed) else { throw StoreError.invalidHostname }
+            return try canonicalDNS(trimmed, as: StoreError.invalidHostname)
         }
-        return trimmed
     }
 
     @discardableResult
@@ -46,14 +46,14 @@ public enum StoreValidation {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw StoreError.invalidBindAddress }
         guard !containsControlCharacters(trimmed) else { throw StoreError.invalidBindAddress }
-        if trimmed.contains(":") {
-            guard isIPv6(trimmed) else { throw StoreError.invalidBindAddress }
+        if trimmed.contains(":") || trimmed.hasPrefix("[") || trimmed.hasSuffix("]") {
+            return try canonicalIPv6(trimmed, as: StoreError.invalidBindAddress)
         } else if trimmed.allSatisfy({ $0.isNumber || $0 == "." }) {
             guard isIPv4(trimmed) else { throw StoreError.invalidBindAddress }
+            return trimmed
         } else {
-            guard isDNSName(trimmed) else { throw StoreError.invalidBindAddress }
+            return try canonicalDNS(trimmed, as: StoreError.invalidBindAddress)
         }
-        return trimmed
     }
 
     public static func tint(_ value: Int?) throws -> Int? {
@@ -155,36 +155,146 @@ public enum StoreValidation {
             for part in parts {
                 guard !part.isEmpty, part.count <= 3, part.allSatisfy(\.isNumber),
                       let value = Int(part), value <= 255 else { return false }
+                if part.count > 1, part.hasPrefix("0") { return false }
             }
             return true
         }
         return false
     }
 
-    static func isIPv6(_ string: String) -> Bool {
-        let address = string.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false)
-        guard address.count <= 2 else { return false }
-        if address.count == 2 {
-            guard !address[1].isEmpty, !containsControlCharacters(String(address[1])) else { return false }
+    static func canonicalIPv6(_ string: String, as error: StoreError) throws -> String {
+        var literal = string
+        if literal.hasPrefix("[") || literal.hasSuffix("]") {
+            guard literal.hasPrefix("["),
+                  literal.hasSuffix("]"),
+                  literal.count > 2 else {
+                throw error
+            }
+            literal = String(literal.dropFirst().dropLast())
+            guard !literal.contains("[") && !literal.contains("]") else {
+                throw error
+            }
         }
-        let literal = String(address[0])
-        guard literal.contains(":") else { return false }
-        var addr = in6_addr()
-        return literal.withCString { inet_pton(AF_INET6, $0, &addr) } == 1
+        let parts = literal.split(separator: "%", omittingEmptySubsequences: false)
+        guard parts.count <= 2 else { throw error }
+        var zone = ""
+        if parts.count == 2 {
+            guard isZoneID(parts[1]) else { throw error }
+            zone = "%" + parts[1]
+        }
+        let address = String(parts[0])
+        guard address.contains(":") else { throw error }
+        var parsed = in6_addr()
+        let valid = address.withCString { inet_pton(AF_INET6, $0, &parsed) } == 1
+        guard valid else { throw error }
+        var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        guard inet_ntop(AF_INET6, &parsed, &text, socklen_t(INET6_ADDRSTRLEN)) != nil else {
+            throw error
+        }
+        return String(cString: text) + zone
     }
 
-    static func isDNSName(_ string: String) -> Bool {
+    private static func isZoneID(_ zone: Substring) -> Bool {
+        guard (1...16).contains(zone.count) else { return false }
+        return zone.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
+    }
+
+    static func canonicalDNS(_ string: String, as error: StoreError) throws -> String {
         var name = string
         if name.hasSuffix(".") { name.removeLast() }
-        guard !name.isEmpty, name.count <= 253 else { return false }
-        return name.split(separator: ".", omittingEmptySubsequences: false).allSatisfy(isDNSLabel)
+        guard !name.isEmpty else { throw error }
+        var ascii: [String] = []
+        ascii.reserveCapacity(4)
+        for label in name.split(separator: ".", omittingEmptySubsequences: false) {
+            let converted = try toASCII(String(label), as: error)
+            guard !converted.isEmpty, converted.count <= 63,
+                  converted.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
+                  !converted.hasPrefix("-"), !converted.hasSuffix("-") else {
+                throw error
+            }
+            ascii.append(converted)
+        }
+        let joined = ascii.joined(separator: ".")
+        guard joined.count <= 253 else { throw error }
+        return joined
     }
 
-    private static func isDNSLabel(_ label: Substring) -> Bool {
-        guard !label.isEmpty, label.count <= 63 else { return false }
-        guard label.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else { return false }
-        guard let first = label.first, let last = label.last,
-              first != "-", last != "-" else { return false }
-        return true
+    private static func toASCII(_ label: String, as error: StoreError) throws -> String {
+        let lower = label.lowercased()
+        guard lower.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else {
+            throw error
+        }
+        if lower.allSatisfy(\.isASCII) { return lower }
+        let encoded = "xn--" + punycodeEncode(Array(lower.unicodeScalars.map(\.value)))
+        guard encoded.count <= 63 else { throw error }
+        return encoded
+    }
+
+    static func punycodeEncode(_ input: [UInt32]) -> String {
+        let base: UInt32 = 36
+        let tmin: UInt32 = 1
+        let tmax: UInt32 = 26
+        var output = ""
+        for scalar in input where scalar < 0x80 {
+            output.append(Character(UnicodeScalar(scalar)!))
+        }
+        let initial = output.count
+        var handled = initial
+        if initial > 0 { output.append("-") }
+        var code: UInt32 = 0x80
+        var delta: UInt32 = 0
+        var bias = 72
+        while handled < input.count {
+            var least = UInt32.max
+            for scalar in input where scalar >= code {
+                least = min(least, scalar)
+            }
+            delta += (least - code) * UInt32(handled + 1)
+            code = least
+            for scalar in input {
+                if scalar < code {
+                    delta += 1
+                } else if scalar == code {
+                    var quotient = delta
+                    var threshold = base
+                    while true {
+                        let limit: UInt32
+                        if threshold <= UInt32(bias) + tmin {
+                            limit = tmin
+                        } else if threshold >= UInt32(bias) + tmax {
+                            limit = tmax
+                        } else {
+                            limit = threshold - UInt32(bias)
+                        }
+                        if quotient < limit { break }
+                        output.append(punycodeDigit(limit + (quotient - limit) % (base - limit)))
+                        quotient = (quotient - limit) / (base - limit)
+                        threshold += base
+                    }
+                    output.append(punycodeDigit(quotient))
+                    bias = punycodeAdapt(delta: delta, count: handled + 1, first: handled == initial)
+                    delta = 0
+                    handled += 1
+                }
+            }
+            delta += 1
+            code += 1
+        }
+        return output
+    }
+
+    private static func punycodeDigit(_ value: UInt32) -> Character {
+        Character(UnicodeScalar(value + (value < 26 ? 97 : 22))!)
+    }
+
+    private static func punycodeAdapt(delta: UInt32, count: Int, first: Bool) -> Int {
+        var delta = first ? delta / 700 : delta / 2
+        delta += delta / UInt32(count)
+        var threshold = 0
+        while delta > 455 {
+            delta /= 35
+            threshold += 36
+        }
+        return threshold + Int((36 * delta) / (delta + 38))
     }
 }

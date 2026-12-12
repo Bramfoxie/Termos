@@ -5,10 +5,10 @@ import Testing
 
 @Test func acceptsValidHostnames() async throws {
     for host in [
-        "example.com", "host", "localhost", "a.b.c", "example.com.",
+        "example.com", "host", "localhost", "a.b.c",
         "a-1.example.com", "xn--mnchen-3ya.de",
         "192.168.1.1", "10.0.0.1", "255.255.255.255",
-        "::1", "2001:db8::1", "fe80::1%en0", "0:0:0:0:0:0:0:1",
+        "::1", "2001:db8::1", "fe80::1%en0",
     ] {
         #expect(try StoreValidation.hostname(host) == host, "expected \(host) to validate")
     }
@@ -19,7 +19,10 @@ import Testing
         "", "   ", "exa mple.com", "999.999.999.999", "256.1.1.1", "1.2.3.4.5",
         "1.2.3", "abc:def", ":::", "host_name", "-bad.com", "bad-.com",
         "a..b", String(repeating: "a", count: 64) + ".com", "host\nname", "ok\u{07}",
-        "exa$mple.com",
+        "exa$mple.com", "01.2.3.4", "1.02.3.4", "00.0.0.0",
+        "[example.com]", "[1.2.3.4]", "[::1", "::1]", "[]",
+        "fe80::1%en0%extra", "fe80::1%eth 0", "fe80::1%",
+        String(repeating: "\u{FC}", count: 63) + ".com",
     ] {
         #expect(throws: StoreError.self, "expected \(host) to fail") {
             try StoreValidation.hostname(host)
@@ -170,4 +173,21 @@ import Testing
     }
     #expect(try StoreValidation.jumpHost(
         hostID: carol, jumpHostID: bob, links: [(alice, bob), (bob, nil)]) == bob)
+}
+
+@Test func canonicalizesHostnames() throws {
+    #expect(try StoreValidation.hostname("example.com.") == "example.com")
+    #expect(try StoreValidation.hostname("0:0:0:0:0:0:0:1") == "::1")
+    #expect(try StoreValidation.hostname("[::1]") == "::1")
+    #expect(try StoreValidation.hostname("[2001:DB8::1]") == "2001:db8::1")
+    #expect(try StoreValidation.hostname("FE80::1") == "fe80::1")
+    #expect(try StoreValidation.hostname("Example.COM") == "example.com")
+    #expect(try StoreValidation.hostname("m\u{FC}nchen.de") == "xn--mnchen-3ya.de")
+    #expect(try StoreValidation.hostname("B\u{FC}cher.de") == "xn--bcher-kva.de")
+    #expect(try StoreValidation.hostname("fe80::1%1") == "fe80::1%1")
+}
+
+@Test func canonicalizesBindAddresses() throws {
+    #expect(try StoreValidation.bindAddress("[::]") == "::")
+    #expect(try StoreValidation.bindAddress("LOCALHOST") == "localhost")
 }
