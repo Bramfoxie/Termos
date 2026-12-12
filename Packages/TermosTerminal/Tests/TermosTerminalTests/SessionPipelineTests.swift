@@ -66,6 +66,48 @@ struct SessionPipelineTests {
         #expect(bells >= 1)
     }
 
+    @Test("Appearance applies live without recreating the view")
+    func appearanceLiveUpdate() async throws {
+        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
+        let session = await MainActor.run { TerminalSession(io: io) }
+        let view = await MainActor.run { session.terminalView }
+        let before = await MainActor.run { session.terminalView.font.pointSize }
+        await MainActor.run {
+            var appearance = session.appearance
+            appearance.fontSize = 18
+            appearance.palette = .solarizedLight
+            session.appearance = appearance
+        }
+        let sameView = await MainActor.run { session.terminalView === view }
+        let after = await MainActor.run { session.terminalView.font.pointSize }
+        await MainActor.run { session.stop() }
+        #expect(sameView)
+        #expect(after == 18)
+        #expect(before != after)
+    }
+
+    @Test("Font shortcuts and drops reach the app")
+    func viewCallbacks() async throws {
+        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
+        let session = await MainActor.run { TerminalSession(io: io) }
+        let baseSize = await MainActor.run { session.appearance.fontSize }
+        await MainActor.run { session.terminalView.fontSizeHandler?(1) }
+        let grown = await MainActor.run { session.appearance.fontSize }
+        await MainActor.run { session.terminalView.fontSizeHandler?(0) }
+        let reset = await MainActor.run { session.appearance.fontSize }
+        let dropped = LockedBox<[URL]>([])
+        await MainActor.run {
+            session.onDropURLs = { urls in
+                dropped.set(urls)
+            }
+            session.terminalView.dropHandler?([URL(fileURLWithPath: "/tmp/x.txt")])
+        }
+        await MainActor.run { session.stop() }
+        #expect(grown == min(max(baseSize + 1, 9), 22))
+        #expect(reset == 13)
+        #expect(dropped.get().count == 1)
+    }
+
     @Test("Scrollback stays within its limit")
     func scrollbackLimit() async throws {
         let io = try LocalProcessIO(executable: "/bin/cat", args: [])
@@ -100,5 +142,22 @@ private actor ByteCounter {
 
     func add(_ n: Int) {
         total += n
+    }
+}
+
+private final class LockedBox<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
+
+    func set(_ value: Value) {
+        lock.withLock { self.value = value }
+    }
+
+    func get() -> Value {
+        lock.withLock { value }
     }
 }
