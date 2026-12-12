@@ -20,335 +20,289 @@ public struct TermosAIServerConfiguration: Sendable {
         executorConfiguration: AIToolExecutor.Configuration = AIToolExecutor.Configuration()
     ) {
         self.port = port
-        self.maxConnections = maxConnections
-        self.readTimeout = readTimeout
-        self.idleTimeout = idleTimeout
+        self.maxConnections = min(max(maxConnections, 1), 8)
+        self.readTimeout = Self.timeout(readTimeout, fallback: 30)
+        self.idleTimeout = Self.timeout(idleTimeout, fallback: 120)
         self.tokenProvider = tokenProvider
         self.executorConfiguration = executorConfiguration
+    }
+
+    private static func timeout(_ seconds: TimeInterval, fallback: TimeInterval) -> TimeInterval {
+        seconds.isFinite && seconds > 0 ? min(seconds, 3600) : fallback
     }
 }
 
 public final class TermosAIServer: @unchecked Sendable {
-    private static let authFailureLimit = 8
-    private static let authBaseDelay: TimeInterval = 0.005
-    private static let authMaxDelay: TimeInterval = 0.2
-
     private final class Connection: @unchecked Sendable {
-        enum Phase {
-            case head
-            case body(head: AIHTTPHead, length: Int)
-        }
-
         let id = UUID()
-        let nw: NWConnection
+        let socket: NWConnection
         var buffer = Data()
-        var phase = Phase.head
-        var authFailures = 0
+        var body: (length: Int, keepAlive: Bool)?
+        var remoteEOF = false
         var closed = false
-        var busy = false
-        var generation = 0
+        var idle = false
+        var timer: DispatchSourceTimer?
 
-        init(nw: NWConnection) {
-            self.nw = nw
-        }
+        init(_ socket: NWConnection) { self.socket = socket }
     }
 
     private let configuration: TermosAIServerConfiguration
     private let dispatcher: AIRPCDispatcher
     private let queue = DispatchQueue(label: "com.termos.app.ai-server")
-    private let lock = NSLock()
+    private let queueKey = DispatchSpecificKey<Bool>()
     private var listener: NWListener?
     private var connections: [UUID: Connection] = [:]
+    private var work: [UUID: Task<Void, Never>] = [:]
     private var boundPort: UInt16?
-    private var running = false
+    private var failures = 0
+    private var lastFailure: ContinuousClock.Instant?
 
     public init(configuration: TermosAIServerConfiguration, dependencies: AIToolDependencies) {
         self.configuration = configuration
         self.dispatcher = AIRPCDispatcher(executor: AIToolExecutor(
             dependencies: dependencies, configuration: configuration.executorConfiguration))
+        queue.setSpecific(key: queueKey, value: true)
     }
 
-    public var actualPort: UInt16? {
-        lock.withLock { boundPort }
-    }
+    public var actualPort: UInt16? { onQueue { boundPort } }
+    public var isRunning: Bool { actualPort != nil }
+    public var activeConnectionCount: Int { onQueue { connections.count } }
 
-    public var isRunning: Bool {
-        lock.withLock { running }
-    }
-
-    public var activeConnectionCount: Int {
-        lock.withLock { connections.count }
+    private func onQueue<T>(_ operation: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: queueKey) == true { return operation() }
+        return queue.sync(execute: operation)
     }
 
     public func start() {
         queue.async { [self] in
             guard listener == nil else { return }
             let parameters = NWParameters.tcp
-            parameters.requiredInterfaceType = .loopback
-            let endpoint: NWEndpoint.Port = configuration.port == 0
-                ? .any : (NWEndpoint.Port(rawValue: configuration.port) ?? .any)
-            guard let listener = try? NWListener(using: parameters, on: endpoint) else { return }
+            let port = NWEndpoint.Port(rawValue: configuration.port) ?? .any
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
+            guard let listener = try? NWListener(using: parameters) else { return }
             self.listener = listener
-            listener.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                guard let self, let listener, self.listener === listener else { return }
                 switch state {
-                case .ready:
-                    self.lock.withLock {
-                        self.boundPort = listener.port?.rawValue
-                        self.running = true
-                    }
-                case .failed, .cancelled:
-                    self.lock.withLock {
-                        self.running = false
-                        self.boundPort = nil
-                    }
-                default:
-                    break
+                case .ready: self.boundPort = listener.port?.rawValue
+                case .failed, .cancelled: self.stop()
+                default: break
                 }
             }
-            listener.newConnectionHandler = { [weak self] nwConnection in
-                self?.accept(nwConnection)
+            listener.newConnectionHandler = { [weak self, weak listener] socket in
+                guard let self, let listener, self.listener === listener else {
+                    socket.cancel()
+                    return
+                }
+                self.accept(socket)
             }
-            listener.start(queue: self.queue)
+            listener.start(queue: queue)
         }
     }
 
     public func stop() {
-        queue.sync { [self] in
+        onQueue {
             listener?.cancel()
             listener = nil
-            lock.withLock {
-                running = false
-                boundPort = nil
-            }
-            for connection in connections.values { close(connection) }
-            connections.removeAll()
+            boundPort = nil
+            for connection in Array(connections.values) { close(connection) }
+            for task in work.values { task.cancel() }
         }
     }
 
-    private func accept(_ nw: NWConnection) {
-        let admitted = lock.withLock { () -> Bool in
-            guard connections.count < configuration.maxConnections else { return false }
-            return true
-        }
-        guard admitted else {
-            nw.cancel()
+    private func accept(_ socket: NWConnection) {
+        guard connections.count < min(max(configuration.maxConnections, 1), 8) else {
+            socket.cancel()
             return
         }
-        let connection = Connection(nw: nw)
-        lock.withLock { connections[connection.id] = connection }
-        nw.stateUpdateHandler = { [weak self, weak connection] state in
+        let connection = Connection(socket)
+        connections[connection.id] = connection
+        socket.stateUpdateHandler = { [weak self, weak connection] state in
             guard let self, let connection else { return }
-            if state == .cancelled || state == .failed(NWError.posix(.ECANCELED)) {
-                self.queue.async { [weak self] in self?.forget(connection.id) }
+            switch state {
+            case .failed, .cancelled: self.close(connection)
+            default: break
             }
         }
-        nw.start(queue: queue)
-        armDeadline(connection, after: configuration.readTimeout)
-        receive(connection)
-    }
-
-    private func forget(_ id: UUID) {
-        if let connection = lock.withLock({ connections.removeValue(forKey: id) }) {
-            connection.closed = true
-            connection.generation += 1
-        }
+        socket.start(queue: queue)
+        deadline(connection, seconds: configuration.readTimeout, fallback: 30)
+        pump(connection)
     }
 
     private func close(_ connection: Connection) {
         guard !connection.closed else { return }
         connection.closed = true
-        connection.generation += 1
-        connection.nw.cancel()
-        _ = lock.withLock { connections.removeValue(forKey: connection.id) }
+        connection.timer?.cancel()
+        connection.socket.cancel()
+        connections.removeValue(forKey: connection.id)
+        work[connection.id]?.cancel()
     }
 
-    private func receive(_ connection: Connection) {
-        connection.nw.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) {
-            [weak self] data, _, complete, error in
-            guard let self else { return }
+    private func receive(_ connection: Connection, limit: Int) {
+        guard !connection.remoteEOF else { close(connection); return }
+        connection.socket.receive(minimumIncompleteLength: 1, maximumLength: limit) {
+            [weak self, weak connection] data, _, complete, error in
+            guard let self, let connection, !connection.closed else { return }
+            guard error == nil else { self.close(connection); return }
             if let data, !data.isEmpty {
+                if connection.idle {
+                    connection.idle = false
+                    self.deadline(connection, seconds: self.configuration.readTimeout, fallback: 30)
+                }
                 connection.buffer.append(data)
-                connection.generation += 1
             }
-            if error != nil || complete, connection.buffer.isEmpty {
-                self.close(connection)
-                return
-            }
+            connection.remoteEOF = complete
             self.pump(connection)
-            if !connection.closed {
-                self.receive(connection)
-            }
         }
     }
 
     private func pump(_ connection: Connection) {
-        guard !connection.closed, !connection.busy else { return }
-        switch connection.phase {
-        case .head:
-            switch AIHTTPParser.parseHead(from: connection.buffer) {
-            case .needMore:
-                armDeadline(connection, after: configuration.readTimeout)
-                return
-            case .failure(let status, let message):
-                connection.busy = true
-                send(connection, status: status, message: message, keepAlive: false)
-            case .head(let head, let headerBytes):
-                if head.method != "POST" {
-                    connection.buffer.removeAll()
-                    connection.busy = true
-                    send(connection, status: 405, message: "Use POST",
-                         extraHeaders: [("Allow", "POST")], keepAlive: false)
-                    return
-                }
-                switch AIHTTPParser.bodyPlan(for: head) {
-                case .reject(let status, let message):
-                    connection.buffer.removeAll()
-                    connection.busy = true
-                    send(connection, status: status, message: message, keepAlive: false)
-                case .length(let length):
-                    connection.phase = .body(head: head, length: length)
-                    connection.buffer.removeFirst(min(headerBytes, connection.buffer.count))
-                    armDeadline(connection, after: configuration.readTimeout)
-                    pump(connection)
-                }
-            }
-        case .body(let head, let length):
-            guard connection.buffer.count >= length else {
-                armDeadline(connection, after: configuration.readTimeout)
+        guard !connection.closed else { return }
+        if let body = connection.body {
+            let remaining = body.length - connection.buffer.count
+            if remaining > 0 {
+                receive(connection, limit: min(remaining, 64 * 1024))
                 return
             }
-            let body = connection.buffer.prefix(length)
-            connection.buffer.removeFirst(length)
-            connection.phase = .head
-            connection.busy = true
-            process(connection, head: head, body: Data(body))
+            let data = Data(connection.buffer.prefix(body.length))
+            connection.buffer.removeFirst(body.length)
+            connection.body = nil
+            dispatch(connection, body: data, keepAlive: body.keepAlive)
+            return
+        }
+        switch AIHTTPParser.parseHead(from: connection.buffer) {
+        case .needMore:
+            receive(connection, limit: AIHTTPParser.maxHeaderBytes + 4 - connection.buffer.count)
+        case .failure(let status, let message):
+            sendError(connection, status: status, message: message)
+        case .head(let head, let bytes):
+            connection.buffer.removeFirst(bytes)
+            checkHead(connection, head: head)
         }
     }
 
-    private func process(_ connection: Connection, head: AIHTTPHead, body: Data) {
-        if head.path != "/mcp" {
-            send(connection, status: 404, message: "Not found", keepAlive: false)
+    private func checkHead(_ connection: Connection, head: AIHTTPHead) {
+        guard let boundPort, AIRequestPolicy.allowsHost(head.header("host"), port: boundPort) else {
+            sendError(connection, status: 400, message: "Invalid Host")
             return
         }
         if let origin = head.header("origin"), !AIRequestPolicy.isLoopbackOrigin(origin) {
-            send(connection, status: 403, message: "Forbidden", keepAlive: true)
+            sendError(connection, status: 403, message: "Forbidden")
             return
         }
-        if !AIRequestPolicy.acceptsJSON(head.header("accept")) {
-            send(connection, status: 406, message: "Accept application/json", keepAlive: true)
+        guard head.path == "/mcp" else {
+            sendError(connection, status: 404, message: "Not found")
+            return
+        }
+        guard head.method == "POST" else {
+            sendError(connection, status: 405, message: "Use POST", headers: [("Allow", "POST")])
+            return
+        }
+        guard AIRequestPolicy.acceptsJSON(head.header("accept")) else {
+            sendError(connection, status: 406, message: "Accept application/json")
             return
         }
         if let version = head.header("mcp-protocol-version"),
            !AIRPCDispatcher.supportedVersions.contains(version) {
-            send(connection, status: 400, message: "Unsupported MCP-Protocol-Version", keepAlive: true)
+            sendError(connection, status: 400, message: "Unsupported MCP-Protocol-Version")
             return
         }
-        let presented: String = {
-            let auth = head.header("authorization") ?? ""
-            guard auth.hasPrefix("Bearer ") else { return "" }
-            return String(auth.dropFirst(7))
-        }()
-        let token = configuration.tokenProvider()
-        guard AIRequestPolicy.constantTimeEquals(presented, token) else {
-            connection.authFailures += 1
-            let failures = connection.authFailures
-            if failures >= Self.authFailureLimit {
-                send(connection, status: 401, message: "Unauthorized", keepAlive: false)
+        switch AIHTTPParser.bodyPlan(for: head) {
+        case .reject(let status, let message):
+            sendError(connection, status: status, message: message)
+        case .length(let length):
+            let presented = AIRequestPolicy.bearer(head.header("authorization"))
+            let token = configuration.tokenProvider()
+            guard !connection.closed else { return }
+            guard AIRequestPolicy.constantTimeEquals(presented, token) else {
+                rejectAuthentication(connection)
                 return
             }
-            let delay = min(Self.authBaseDelay * pow(2.0, Double(failures - 1)), Self.authMaxDelay)
-            let id = connection.id
-            let generation = connection.generation
-            Task {
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                self.queue.async { [weak self] in
-                    guard let self, let current = self.lock.withLock({ self.connections[id] }),
-                          current.generation == generation, !current.closed else { return }
-                    self.send(current, status: 401, message: "Unauthorized", keepAlive: true)
-                }
-            }
+            connection.body = (length, AIHTTPParser.keepAlive(head: head, responseConnection: nil))
+            pump(connection)
+        }
+    }
+
+    private func rejectAuthentication(_ connection: Connection) {
+        let now = ContinuousClock.now
+        if let lastFailure, lastFailure.duration(to: now) > .seconds(10) { failures = 0 }
+        lastFailure = now
+        failures = min(failures + 1, 7)
+        let delay = 5 * (1 << (failures - 1))
+        connection.timer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        connection.timer = timer
+        timer.schedule(deadline: .now() + .milliseconds(min(delay, 200)))
+        timer.setEventHandler { [weak self, weak connection] in
+            guard let self, let connection, !connection.closed else { return }
+            self.sendError(connection, status: 401, message: "Unauthorized",
+                           headers: [("WWW-Authenticate", "Bearer")])
+        }
+        timer.resume()
+    }
+
+    private func dispatch(_ connection: Connection, body: Data, keepAlive: Bool) {
+        guard work.count < 8 else {
+            sendError(connection, status: 503, message: "Server busy")
             return
         }
-        connection.authFailures = 0
-        let id = connection.id
+        deadline(connection, seconds: 240, fallback: 240)
         let dispatcher = dispatcher
-        Task {
-            let (status, responseBody) = await dispatcher.handle(body: body)
-            self.queue.async { [weak self] in
-                guard let self, let current = self.lock.withLock({ self.connections[id] }),
-                      !current.closed else { return }
-                let keepAlive = AIHTTPParser.keepAlive(head: head, responseConnection: nil)
-                self.sendJSON(current, status: status, body: responseBody, keepAlive: keepAlive)
+        let id = connection.id
+        work[id] = Task { [weak self] in
+            let (status, payload) = await dispatcher.handle(body: body)
+            self?.queue.async { [weak self] in
+                guard let self else { return }
+                self.work.removeValue(forKey: id)
+                guard let connection = self.connections[id] else { return }
+                self.send(connection, status: status, body: payload,
+                          headers: [("Content-Type", "application/json")], keepAlive: keepAlive)
             }
         }
     }
 
-    private func reason(for status: Int) -> String {
-        switch status {
-        case 200: return "OK"
-        case 202: return "Accepted"
-        case 400: return "Bad Request"
-        case 401: return "Unauthorized"
-        case 403: return "Forbidden"
-        case 404: return "Not Found"
-        case 405: return "Method Not Allowed"
-        case 406: return "Not Acceptable"
-        case 411: return "Length Required"
-        case 413: return "Content Too Large"
-        case 431: return "Request Header Fields Too Large"
-        default: return "Error"
-        }
+    private func sendError(
+        _ connection: Connection, status: Int, message: String, headers: [(String, String)] = []
+    ) {
+        send(connection, status: status, body: Data(message.utf8),
+             headers: [("Content-Type", "text/plain; charset=utf-8")] + headers, keepAlive: false)
     }
 
     private func send(
-        _ connection: Connection, status: Int, message: String,
-        extraHeaders: [(String, String)] = [], keepAlive: Bool
+        _ connection: Connection, status: Int, body: Data?,
+        headers: [(String, String)], keepAlive: Bool
     ) {
-        let body = Data(message.utf8)
-        let data = AIHTTPParser.response(
-            status: status, reason: reason(for: status),
-            headers: [("Content-Type", "text/plain; charset=utf-8")] + extraHeaders,
-            body: body, version: "HTTP/1.1", keepAlive: keepAlive)
-        transmit(connection, data: data, keepAlive: keepAlive)
-    }
-
-    private func sendJSON(_ connection: Connection, status: Int, body: Data?, keepAlive: Bool) {
-        let data = AIHTTPParser.response(
-            status: status, reason: reason(for: status),
-            headers: [("Content-Type", "application/json")],
-            body: body, version: "HTTP/1.1", keepAlive: keepAlive)
-        transmit(connection, data: data, keepAlive: keepAlive)
-    }
-
-    private func transmit(_ connection: Connection, data: Data, keepAlive: Bool) {
-        connection.nw.send(content: data, completion: .contentProcessed { [weak self, weak connection] _ in
-            guard let self, let connection else { return }
-            self.queue.async { [weak self, weak connection] in
-                guard let self, let connection, !connection.closed else { return }
-                connection.busy = false
-                if keepAlive {
-                    connection.generation += 1
-                    self.armDeadline(connection, after: self.configuration.idleTimeout)
-                    self.pump(connection)
-                } else {
-                    self.close(connection)
-                }
-            }
+        let keepAlive = keepAlive && (!connection.remoteEOF || !connection.buffer.isEmpty)
+        let reasons = [
+            200: "OK", 202: "Accepted", 400: "Bad Request", 401: "Unauthorized",
+            403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+            406: "Not Acceptable", 411: "Length Required", 413: "Content Too Large",
+            431: "Request Header Fields Too Large", 503: "Service Unavailable",
+        ]
+        let data = AIHTTPParser.response(status: status, reason: reasons[status] ?? "Error",
+                                         headers: headers, body: body, version: "HTTP/1.1", keepAlive: keepAlive)
+        deadline(connection, seconds: configuration.readTimeout, fallback: 30)
+        connection.socket.send(content: data, completion: .contentProcessed { [weak self, weak connection] error in
+            guard let self, let connection, !connection.closed else { return }
+            guard keepAlive, error == nil else { self.close(connection); return }
+            connection.idle = connection.buffer.isEmpty
+            self.deadline(connection, seconds: connection.idle ? self.configuration.idleTimeout
+                                                              : self.configuration.readTimeout,
+                          fallback: connection.idle ? 120 : 30)
+            self.pump(connection)
         })
     }
 
-    private func armDeadline(_ connection: Connection, after interval: TimeInterval) {
-        let id = connection.id
-        let generation = connection.generation
-        Task {
-            try? await Task.sleep(nanoseconds: UInt64(max(interval, 0.05) * 1_000_000_000))
-            self.queue.async { [weak self] in
-                guard let self else { return }
-                guard let current = self.lock.withLock({ self.connections[id] }),
-                      !current.closed, !current.busy, current.generation == generation else { return }
-                self.close(current)
-            }
+    private func deadline(_ connection: Connection, seconds: TimeInterval, fallback: TimeInterval) {
+        let bounded = seconds.isFinite && seconds > 0 ? min(seconds, 3600) : fallback
+        connection.timer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        connection.timer = timer
+        timer.schedule(deadline: .now() + .milliseconds(max(1, Int(bounded * 1000))))
+        timer.setEventHandler { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            self.close(connection)
         }
+        timer.resume()
     }
 }

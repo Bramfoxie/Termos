@@ -5,8 +5,13 @@ import Testing
 @testable import TermosAI
 
 final class TokenBox: @unchecked Sendable {
-    var value: String
-    init(_ value: String) { self.value = value }
+    private let lock = NSLock()
+    private var token: String
+    var value: String {
+        get { lock.withLock { token } }
+        set { lock.withLock { token = newValue } }
+    }
+    init(_ value: String) { token = value }
 }
 
 struct RunningServer: Sendable {
@@ -164,8 +169,11 @@ func authHeaders(_ token: String) -> [String: String] {
 
 final class RawSocket {
     let fd: Int32
+    let port: UInt16
+    private var buffer = Data()
 
     init(port: UInt16) throws {
+        self.port = port
         let candidate = socket(AF_INET, SOCK_STREAM, 0)
         guard candidate >= 0 else { throw NSError(domain: "test", code: 10) }
         fd = candidate
@@ -195,7 +203,6 @@ final class RawSocket {
     }
 
     func readResponse() -> (status: Int, body: Data)? {
-        var buffer = Data()
         func fill(until predicate: (Data) -> Bool) -> Bool {
             var chunk = [UInt8](repeating: 0, count: 4096)
             while !predicate(buffer) {
@@ -224,7 +231,14 @@ final class RawSocket {
         }
         let total = range.upperBound + length
         guard fill(until: { $0.count >= total }) else { return nil }
-        return (status, buffer[range.upperBound..<total])
+        let body = Data(buffer[range.upperBound..<total])
+        buffer = Data(buffer.dropFirst(total))
+        return (status, body)
+    }
+
+    func didReachEOF() -> Bool {
+        var byte: UInt8 = 0
+        return recv(fd, &byte, 1, 0) == 0
     }
 
     func closeSocket() { close(fd) }
@@ -233,7 +247,7 @@ final class RawSocket {
 func rawRequest(
     _ socket: RawSocket, body: String, extraHeaders: [String] = []
 ) -> (status: Int, body: Data)? {
-    var text = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+    var text = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(socket.port)\r\nAccept: application/json\r\n"
     text += "Content-Length: \(body.utf8.count)\r\n"
     for header in extraHeaders { text += "\(header)\r\n" }
     text += "\r\n\(body)"
@@ -261,17 +275,18 @@ func rawRequest(
 
     let chunked = try RawSocket(port: bound)
     defer { chunked.closeSocket() }
-    chunked.writeText("POST /mcp HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")
+    let prefix = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(bound)\r\nAccept: application/json\r\n"
+    chunked.writeText(prefix + "Transfer-Encoding: chunked\r\n\r\n")
     #expect(chunked.readResponse()?.status == 400)
 
     let noLength = try RawSocket(port: bound)
     defer { noLength.closeSocket() }
-    noLength.writeText("POST /mcp HTTP/1.1\r\nHost: x\r\n\r\n")
+    noLength.writeText(prefix + "\r\n")
     #expect(noLength.readResponse()?.status == 411)
 
     let huge = try RawSocket(port: bound)
     defer { huge.closeSocket() }
-    huge.writeText("POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 2097152\r\n\r\n")
+    huge.writeText(prefix + "Content-Length: 2097152\r\n\r\n")
     #expect(huge.readResponse()?.status == 413)
 
     var big = "POST /mcp HTTP/1.1\r\n"
@@ -291,14 +306,32 @@ func rawRequest(
 @Test func repeatedAuthFailuresCloseTheConnection() async throws {
     let running = try await startServer()
     defer { running.server.stop() }
-    let socket = try RawSocket(port: running.port)
-    defer { socket.closeSocket() }
     for _ in 0..<8 {
-        let response = rawRequest(socket, body: "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}",
+        let socket = try RawSocket(port: running.port)
+        defer { socket.closeSocket() }
+        let response = rawRequest(socket, body: "",
                                  extraHeaders: ["Authorization: Bearer wrong"])
         #expect(response?.status == 401)
+        #expect(socket.didReachEOF())
     }
-    #expect(socket.readResponse() == nil)
+}
+
+@Test func rawPipelinePreservesResponsesAcrossTokenRotation() async throws {
+    let running = try await startServer()
+    defer { running.server.stop() }
+    let socket = try RawSocket(port: running.port)
+    defer { socket.closeSocket() }
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+    func request(_ token: String) -> String {
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(running.port)\r\nAccept: application/json\r\n"
+            + "Authorization: bearer \(token)\r\nContent-Length: \(body.utf8.count)\r\n\r\n" + body
+    }
+    socket.writeText(request(running.token.value) + request(running.token.value))
+    #expect(socket.readResponse()?.status == 200)
+    #expect(socket.readResponse()?.status == 200)
+    running.token.value = "rotated"
+    socket.writeText(request("rotated"))
+    #expect(socket.readResponse()?.status == 200)
 }
 
 @Test func connectionCapIsEnforced() async throws {

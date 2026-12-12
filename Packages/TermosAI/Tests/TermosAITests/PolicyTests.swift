@@ -123,12 +123,42 @@ private func head(_ text: String) -> Data { Data(text.utf8) }
 }
 
 @Test func acceptHeaderCheck() {
-    #expect(AIRequestPolicy.acceptsJSON(nil))
+    #expect(!AIRequestPolicy.acceptsJSON(nil))
+    #expect(!AIRequestPolicy.acceptsJSON("application/json;q=0, */*"))
+    #expect(!AIRequestPolicy.acceptsJSON("*/json"))
+    #expect(AIRequestPolicy.acceptsJSON("application/json; q=0.5"))
     #expect(AIRequestPolicy.acceptsJSON("application/json"))
     #expect(AIRequestPolicy.acceptsJSON("application/json, text/event-stream"))
     #expect(AIRequestPolicy.acceptsJSON("*/*"))
     #expect(!AIRequestPolicy.acceptsJSON("text/html"))
     #expect(!AIRequestPolicy.acceptsJSON("text/event-stream"))
+}
+
+@Test func strictHTTPFramingAndAuthorities() {
+    for headers in [
+        "Content-Length : 0", "Content-Length: 0\r\nContent-Length:",
+        "Host: localhost\r\nHost: elsewhere", "Origin: http://localhost\nX: value",
+    ] {
+        guard case .failure = AIHTTPParser.parseHead(from: head("POST /mcp HTTP/1.1\r\n\(headers)\r\n\r\n")) else {
+            Issue.record("Malformed headers were accepted")
+            continue
+        }
+    }
+    for headers in [
+        ["content-length": "+3"], ["content-length": "0,"],
+        ["content-length": "0", "transfer-encoding": "gzip"],
+    ] {
+        let request = AIHTTPHead(method: "POST", target: "/mcp", version: "HTTP/1.1", headers: headers)
+        guard case .reject = AIHTTPParser.bodyPlan(for: request) else {
+            Issue.record("Ambiguous framing was accepted")
+            continue
+        }
+    }
+    #expect(AIRequestPolicy.allowsHost("127.0.0.1:1234", port: 1234))
+    #expect(!AIRequestPolicy.allowsHost("127.0.0.1:1235", port: 1234))
+    #expect(!AIRequestPolicy.allowsHost("foreign.invalid:1234", port: 1234))
+    #expect(!AIRequestPolicy.isLoopbackOrigin("http://localhost/path"))
+    #expect(!AIRequestPolicy.isLoopbackOrigin("http://user@localhost"))
 }
 
 @Test func constantTimeAuth() {
