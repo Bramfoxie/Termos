@@ -1,0 +1,124 @@
+@testable import TermosSSH
+import Foundation
+import Testing
+
+@Suite("Command building")
+struct CommandBuilderTests {
+    let endpoint = SSHEndpoint(host: "127.0.0.1", port: 22239, username: "tester")
+    let secretPassword = "s3cr3t-pw-value"
+    let secretPassphrase = "pp-9182-secret"
+    let secretPEM = "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRETKEYDATA\n-----END KEY-----"
+
+    @Test("Master argv carries control socket and no secrets")
+    func masterArguments() {
+        let argv = SSHCommandBuilder.masterArguments(
+            sshPath: "/usr/bin/ssh", configFile: "/tmp/x/cfg", controlSocket: "/tmp/x/cm",
+            alias: "target")
+        #expect(argv.first == "/usr/bin/ssh")
+        #expect(argv.contains("-N"))
+        #expect(argv.contains("ControlMaster=yes"))
+        #expect(argv.contains("ControlPath=/tmp/x/cm"))
+        #expect(argv.last == "target")
+        assertNoSecrets(argv.joined(separator: " "))
+    }
+
+    @Test("Remote command stays one argv string")
+    func execSingleCommandString() {
+        let command = "sh -c 'echo on-out; echo on-err >&2; exit 41'"
+        let argv = SSHCommandBuilder.execArguments(
+            sshPath: "/usr/bin/ssh", configFile: "/tmp/x/cfg", controlSocket: "/tmp/x/cm",
+            alias: "target", command: command)
+        #expect(argv.last == command)
+        #expect(argv.contains("BatchMode=yes"))
+    }
+
+    @Test("Shell argv requests a forced tty through the master")
+    func shellArguments() {
+        let argv = SSHCommandBuilder.shellArguments(
+            sshPath: "/usr/bin/ssh", configFile: "/tmp/x/cfg", controlSocket: "/tmp/x/cm",
+            alias: "target")
+        #expect(argv.contains("-tt"))
+        #expect(argv.contains("ControlMaster=no"))
+        #expect(argv.last == "target")
+    }
+
+    @Test("Environment is hermetic and English")
+    func environment() {
+        let base = SSHCommandBuilder.baseEnvironment(home: "/tmp/state", sshDirectory: "/usr/bin")
+        #expect(base["LC_ALL"] == "C")
+        #expect(base["HOME"] == "/tmp/state")
+        #expect(base["SSH_AUTH_SOCK"] == "")
+        #expect(base["DISPLAY"] == nil)
+        #expect(base["SSH_ASKPASS"] == nil)
+        let full = SSHCommandBuilder.askpassEnvironment(
+            base: base, askpassPath: "/tmp/termos-askpass", socketPath: "/tmp/x/ap.sock")
+        #expect(full["SSH_ASKPASS_REQUIRE"] == "force")
+        #expect(full["TERMOS_ASKPASS_SOCK"] == "/tmp/x/ap.sock")
+        for (_, value) in full {
+            assertNoSecrets(value)
+        }
+    }
+
+    @Test("Config chains jumps and keeps secrets out")
+    func configWithJumps() {
+        let hosts = [
+            SSHHostBlock(
+                alias: "jh-0", hostName: "127.0.0.1", port: 22240, user: "hopper",
+                identityAgent: "/tmp/x/agent-0.sock", identitiesOnly: false,
+                preferredAuthentications: "publickey", proxyJump: nil, batchMode: false),
+            SSHHostBlock(
+                alias: "target", hostName: "127.0.0.1", port: 22239, user: "tester",
+                identityAgent: "/tmp/x/agent-1.sock", identitiesOnly: false,
+                preferredAuthentications: "publickey", proxyJump: "jh-0", batchMode: false),
+        ]
+        let config = SSHConfigBuilder.config(
+            hosts: hosts, knownHosts: "/tmp/state/known_hosts",
+            globalKnownHosts: "/tmp/state/global_hosts")
+        #expect(config.contains("ProxyJump jh-0"))
+        #expect(config.contains("IdentityAgent /tmp/x/agent-0.sock"))
+        #expect(config.contains("UserKnownHostsFile /tmp/state/known_hosts"))
+        #expect(config.contains("GlobalKnownHostsFile /tmp/state/global_hosts"))
+        #expect(config.contains("-F /dev/null") == false)
+        #expect(config.contains("StrictHostKeyChecking ask"))
+        assertNoSecrets(config)
+    }
+
+    func assertNoSecrets(_ text: String) {
+        #expect(!text.contains(secretPassword))
+        #expect(!text.contains(secretPassphrase))
+        #expect(!text.contains(secretPEM))
+    }
+}
+
+@Suite("Control paths")
+struct ControlPathTests {
+    let endpoint = SSHEndpoint(host: "127.0.0.1", port: 22239, username: "tester")
+
+    @Test("Socket path stays short")
+    func shortSocketPath() {
+        let paths = SSHConnectionPaths.make(
+            stateDirectory: "/tmp/termos-state", endpoint: endpoint)
+        #expect(paths.controlSocket.count < 104)
+        #expect(paths.askpassSocket.count < 104)
+        #expect(paths.agentSocket(index: 3).count < 104)
+    }
+
+    @Test("Names are unique and filesystem-safe")
+    func uniqueNames() {
+        let first = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
+        let second = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
+        #expect(first.directory != second.directory)
+        #expect(first.controlSocket != second.controlSocket)
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-/_ .")
+        for path in [first.controlSocket, first.configFile, first.askpassSocket] {
+            #expect(path.unicodeScalars.allSatisfy { allowed.contains($0) })
+        }
+    }
+
+    @Test("Known hosts live outside the per-connection directory")
+    func sharedKnownHosts() {
+        let paths = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
+        #expect(paths.knownHosts == "/tmp/s/known_hosts")
+        #expect(!paths.knownHosts.hasPrefix(paths.directory))
+    }
+}
