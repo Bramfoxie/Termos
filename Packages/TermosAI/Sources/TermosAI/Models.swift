@@ -5,6 +5,7 @@ public enum AICommandPolicy: String, Sendable, Codable, Equatable, CaseIterable 
     case autoRun
 }
 
+/// A host as the AI sees it. It carries no credential field of any kind.
 public struct AIHost: Sendable, Equatable, Identifiable {
     public let id: UUID
     public var label: String
@@ -15,7 +16,6 @@ public struct AIHost: Sendable, Equatable, Identifiable {
     public var groupName: String?
     public var operatingSystem: String
     public var commandPolicy: AICommandPolicy
-    public var exposedToAI: Bool
 
     public init(
         id: UUID = UUID(),
@@ -26,8 +26,7 @@ public struct AIHost: Sendable, Equatable, Identifiable {
         groupID: UUID? = nil,
         groupName: String? = nil,
         operatingSystem: String = "",
-        commandPolicy: AICommandPolicy = .confirmEach,
-        exposedToAI: Bool = false
+        commandPolicy: AICommandPolicy = .confirmEach
     ) {
         self.id = id
         self.label = label
@@ -38,7 +37,6 @@ public struct AIHost: Sendable, Equatable, Identifiable {
         self.groupName = groupName
         self.operatingSystem = operatingSystem
         self.commandPolicy = commandPolicy
-        self.exposedToAI = exposedToAI
     }
 }
 
@@ -64,12 +62,34 @@ public struct AINewHost: Sendable, Equatable {
     }
 }
 
+public struct AICreatedHost: Sendable, Equatable {
+    public var host: AIHost
+    /// Whether the new host is visible to AI. The user decides in the app, so this is normally false.
+    public var exposedToAI: Bool
+
+    public init(host: AIHost, exposedToAI: Bool) {
+        self.host = host
+        self.exposedToAI = exposedToAI
+    }
+}
+
+public enum AICreateHostOutcome: Sendable, Equatable {
+    case created(AICreatedHost)
+    case groupNotFound
+}
+
+public enum AIGroupChange: Sendable, Equatable {
+    case unchanged
+    case ungroup
+    case group(UUID)
+}
+
 public struct AIHostEdit: Sendable, Equatable {
     public var label: String?
     public var hostname: String?
     public var port: Int?
     public var username: String?
-    public var groupID: UUID??
+    public var group: AIGroupChange
     public var operatingSystem: String?
 
     public init(
@@ -77,27 +97,40 @@ public struct AIHostEdit: Sendable, Equatable {
         hostname: String? = nil,
         port: Int? = nil,
         username: String? = nil,
-        groupID: UUID?? = nil,
+        group: AIGroupChange = .unchanged,
         operatingSystem: String? = nil
     ) {
         self.label = label
         self.hostname = hostname
         self.port = port
         self.username = username
-        self.groupID = groupID
+        self.group = group
         self.operatingSystem = operatingSystem
     }
+
+    /// True when the edit names a different connection target. A stored credential must not
+    /// follow the host to a new target.
+    public var changesEndpoint: Bool { hostname != nil || port != nil || username != nil }
+}
+
+public enum AIHostEditOutcome: Sendable, Equatable {
+    case updated(AIHost)
+    case hostNotFound
+    case groupNotFound
 }
 
 public struct AIGroup: Sendable, Equatable, Identifiable {
     public let id: UUID
     public var name: String
     public var symbol: String
+    /// Number of AI-visible hosts in the group.
+    public var visibleHostCount: Int
 
-    public init(id: UUID = UUID(), name: String, symbol: String = "folder.fill") {
+    public init(id: UUID = UUID(), name: String, symbol: String = "folder.fill", visibleHostCount: Int = 0) {
         self.id = id
         self.name = name
         self.symbol = symbol
+        self.visibleHostCount = visibleHostCount
     }
 }
 
@@ -129,12 +162,9 @@ public enum AIForwardDirection: String, Sendable, Codable, Equatable, CaseIterab
         }
     }
 
-    public static func parse(_ text: String) -> AIForwardDirection? {
-        switch text.lowercased() {
-        case "local_to_remote", "local", "l": return .localToRemote
-        case "remote_to_local", "remote", "r": return .remoteToLocal
-        default: return nil
-        }
+    public init?(wireValue: String) {
+        guard let match = Self.allCases.first(where: { $0.wireValue == wireValue }) else { return nil }
+        self = match
     }
 }
 
@@ -192,6 +222,11 @@ public struct AIForward: Sendable, Equatable, Identifiable {
     }
 }
 
+public enum AICreateForwardOutcome: Sendable, Equatable {
+    case created(AIForward)
+    case hostNotFound
+}
+
 public struct AISessionInfo: Sendable, Equatable, Identifiable {
     public let id: UUID
     public var hostID: UUID
@@ -206,51 +241,77 @@ public struct AISessionInfo: Sendable, Equatable, Identifiable {
     }
 }
 
-public struct AICommandOutput: Sendable, Equatable {
-    public var output: String
-    public var exitCode: Int?
-    public var isError: Bool
+/// What the package needs to know about a session at the moment it acts.
+public struct AISessionAuthority: Sendable, Equatable {
+    public var session: AISessionInfo
+    public var policy: AICommandPolicy
+    /// Changes whenever the host's AI visibility or command policy changes or the session is
+    /// replaced. The package only compares it for equality.
+    public var revision: UInt64
 
-    public init(output: String, exitCode: Int? = nil, isError: Bool = false) {
-        self.output = output
-        self.exitCode = exitCode
-        self.isError = isError
+    public init(session: AISessionInfo, policy: AICommandPolicy, revision: UInt64) {
+        self.session = session
+        self.policy = policy
+        self.revision = revision
     }
 }
 
-public enum AIApprovalKind: Sendable, Equatable {
-    case command(sessionID: UUID, command: String)
-    case transfer(sessionID: UUID, detail: String, localPath: String?)
+public enum AIConnectOutcome: Sendable, Equatable {
+    case connected(AISessionInfo)
+    case hostNotFound
+    case failed(AIServiceFailure)
 }
 
-public struct AIApprovalRequest: Sendable, Equatable, Identifiable {
-    public let id: UUID
-    public var hostLabel: String
-    public var kind: AIApprovalKind
+public struct AIRunRequest: Sendable, Equatable {
+    public var sessionID: UUID
+    public var command: String
+    public var revision: UInt64
 
-    public init(id: UUID = UUID(), hostLabel: String, kind: AIApprovalKind) {
-        self.id = id
-        self.hostLabel = hostLabel
-        self.kind = kind
-    }
-
-    public var descriptor: String {
-        switch kind {
-        case .command(_, let command): return command
-        case .transfer(_, let detail, _): return detail
-        }
-    }
-
-    public var sessionID: UUID {
-        switch kind {
-        case .command(let id, _): return id
-        case .transfer(let id, _, _): return id
-        }
+    public init(sessionID: UUID, command: String, revision: UInt64) {
+        self.sessionID = sessionID
+        self.command = command
+        self.revision = revision
     }
 }
 
-public enum AIApprovalDecision: Sendable, Equatable {
-    case allowOnce
-    case allowSession
-    case reject
+public enum AIRunOutcome: Sendable, Equatable {
+    case finished(exitCode: Int?)
+    case notFound
+    /// The authority revision no longer matches. Nothing was run.
+    case stale
+    case failed(AIServiceFailure)
+}
+
+public struct AIUploadRequest: Sendable, Equatable {
+    public var sessionID: UUID
+    public var remotePath: String
+    public var revision: UInt64
+    public var byteCount: Int64?
+
+    public init(sessionID: UUID, remotePath: String, revision: UInt64, byteCount: Int64?) {
+        self.sessionID = sessionID
+        self.remotePath = remotePath
+        self.revision = revision
+        self.byteCount = byteCount
+    }
+}
+
+public struct AIDownloadRequest: Sendable, Equatable {
+    public var sessionID: UUID
+    public var remotePath: String
+    public var revision: UInt64
+
+    public init(sessionID: UUID, remotePath: String, revision: UInt64) {
+        self.sessionID = sessionID
+        self.remotePath = remotePath
+        self.revision = revision
+    }
+}
+
+public enum AITransferOutcome: Sendable, Equatable {
+    case completed(bytes: Int64)
+    case notFound
+    /// The authority revision no longer matches. Nothing was transferred.
+    case stale
+    case failed(AIServiceFailure)
 }

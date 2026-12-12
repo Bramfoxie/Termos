@@ -1,52 +1,118 @@
 import Foundation
 
+// Contract for every protocol below: the AI view of the app. A host, group, forward or session
+// that is not visible to AI is indistinguishable from one that does not exist, in the return
+// value and in side effects. The implementation checks visibility and acts in the same
+// isolation step, so no change can fall between the check and the action. The package calls each
+// protocol method once per tool call and never combines a lookup with a later mutation.
+// Implementations must honor task cancellation. Errors are the categories in
+// `AIServiceFailure`; no error text crosses this boundary.
+
 public protocol AIHostDirectory: Sendable {
-    func listHosts() async throws -> [AIHost]
-    func getHost(id: UUID) async throws -> AIHost?
-    func createHost(_ draft: AINewHost) async throws -> AIHost
-    func updateHost(id: UUID, edit: AIHostEdit) async throws -> AIHost?
-    func deleteHost(id: UUID) async throws -> Bool
-    func moveHost(id: UUID, groupID: UUID?) async throws -> AIHost?
+    /// AI-visible hosts only.
+    func listHosts() async throws(AIServiceFailure) -> [AIHost]
+
+    /// Nil for a missing host and for a host hidden from AI.
+    func host(id: UUID) async throws(AIServiceFailure) -> AIHost?
+
+    /// The host has no stored credential and uses no credential of any other host or of the
+    /// user's agent. It starts hidden from AI unless the app decides otherwise, and the result
+    /// says which. A group that is missing or not AI-assignable gives `.groupNotFound`.
+    func createHost(_ draft: AINewHost) async throws(AIServiceFailure) -> AICreateHostOutcome
+
+    /// When `edit.changesEndpoint` is true the implementation must drop every stored credential
+    /// of the host, or refuse the edit, so a credential never follows the host to a new target.
+    /// A host that is missing or hidden gives `.hostNotFound`; a group that is missing or not
+    /// AI-assignable gives `.groupNotFound`. Nothing changes in either case.
+    func updateHost(id: UUID, edit: AIHostEdit) async throws(AIServiceFailure) -> AIHostEditOutcome
+
+    /// False for a missing or hidden host. Nothing changes in that case.
+    func deleteHost(id: UUID) async throws(AIServiceFailure) -> Bool
+
+    /// Same outcomes as `updateHost` with a group-only edit.
+    func moveHost(id: UUID, group: AIGroupChange) async throws(AIServiceFailure) -> AIHostEditOutcome
 }
 
 public protocol AIGroupDirectory: Sendable {
-    func listGroups() async throws -> [AIGroup]
-    func createGroup(_ draft: AINewGroup) async throws -> AIGroup
-    func deleteGroup(id: UUID) async throws -> Bool
+    /// Groups that contain at least one AI-visible host, plus groups created through this API
+    /// and not yet released. An AI-created group becomes assignable at creation.
+    func listGroups() async throws(AIServiceFailure) -> [AIGroup]
+
+    func createGroup(_ draft: AINewGroup) async throws(AIServiceFailure) -> AIGroup
+
+    /// Ungroups the AI-visible members only. The group record is deleted only when no member is
+    /// left; a group that still holds hidden hosts stays for the user and merely stops being
+    /// visible to AI. False for a group that is not visible to AI.
+    func deleteGroup(id: UUID) async throws(AIServiceFailure) -> Bool
 }
 
 public protocol AIForwardDirectory: Sendable {
-    func listForwards() async throws -> [AIForward]
-    func createForward(_ draft: AINewForward) async throws -> AIForward
-    func deleteForward(id: UUID) async throws -> Bool
-    func setForwardEnabled(id: UUID, enabled: Bool) async throws -> AIForward?
+    /// Forwards of AI-visible hosts only.
+    func listForwards() async throws(AIServiceFailure) -> [AIForward]
+
+    func createForward(_ draft: AINewForward) async throws(AIServiceFailure) -> AICreateForwardOutcome
+
+    /// False for a missing forward and for one whose host is hidden from AI.
+    func deleteForward(id: UUID) async throws(AIServiceFailure) -> Bool
+
+    func setForwardEnabled(id: UUID, enabled: Bool) async throws(AIServiceFailure) -> AIForward?
 }
 
+/// AI sessions only. A session id is created by `connect`, is never reused, and never names a
+/// session the user opened. The service closes a host's sessions when the host is hidden.
 public protocol AISessionService: Sendable {
-    func connect(hostID: UUID) async throws -> AISessionInfo
-    func run(sessionID: UUID, command: String) async throws -> AICommandOutput
-    func disconnect(sessionID: UUID) async throws
+    /// Opens a session after checking the host is visible to AI. The user answers host key
+    /// prompts in the app. The service must not offer a stored credential that is bound to a
+    /// different hostname, port or username than the host has now.
+    func connect(hostID: UUID) async -> AIConnectOutcome
+
+    /// Nil when the session is closed, missing, or belongs to a host hidden from AI.
+    func authority(for sessionID: UUID) async -> AISessionAuthority?
+
+    /// Runs `request.command` unchanged, only if the session is still visible and its revision
+    /// equals `request.revision`, and writes output to `output` as it arrives. A sudo password
+    /// is delivered on standard input by the service and never appears in the command or in the
+    /// output sink. The package may call this concurrently for one session; the service must
+    /// serialize or refuse overlapping commands.
+    func run(_ request: AIRunRequest, output: any AIOutputSink) async -> AIRunOutcome
+
+    /// False when the session is not visible to AI. Pending work on the session is cancelled.
+    func disconnect(sessionID: UUID) async -> Bool
+
+    /// AI sessions of AI-visible hosts.
     func listSessions() async -> [AISessionInfo]
+
+    /// Closes every AI session. Called when the server stops.
+    func disconnectAll() async
 }
 
 public protocol AITransferService: Sendable {
-    func upload(sessionID: UUID, remotePath: String, contents: [UInt8]) async throws -> Int
-    func download(sessionID: UUID, remotePath: String, maxBytes: Int?) async throws -> [UInt8]
+    /// Streams `source` to `request.remotePath` after the same visibility and revision check as
+    /// `run`. Reads in chunks of its own choosing and never holds the whole content.
+    func upload(_ request: AIUploadRequest, source: any AIByteSource) async -> AITransferOutcome
+
+    /// Streams the remote file into `sink` after the same check. Stops and reports
+    /// `.failed(.limitExceeded)` when `sink.write` throws or when the remote size exceeds
+    /// `sink.maximumByteCount`.
+    func download(_ request: AIDownloadRequest, sink: any AIByteSink) async -> AITransferOutcome
 }
 
+/// Shows approval cards to the user.
 public protocol AIApprovalGate: Sendable {
-    func requestApproval(_ request: AIApprovalRequest) async -> AIApprovalDecision
+    /// Shows `request` at once and returns the user's decision. The package cancels the calling
+    /// task when the request expires, is revoked, or the server stops; the implementation must
+    /// then dismiss the card and return. A request is presented once and never re-presented.
+    func present(_ request: AIApprovalRequest) async -> AIApprovalDecision
 }
 
+/// Supplies the strings that must never reach an AI client for output of a host, such as a sudo
+/// password. The package replaces them in command output while it arrives.
 public protocol AISecretRedactor: Sendable {
-    func redact(_ text: String) -> String
+    func secrets(forHost hostID: UUID) async -> [String]
 }
 
-public struct AIPassThroughRedactor: AISecretRedactor, Sendable {
-    public init() {}
-    public func redact(_ text: String) -> String { text }
-}
-
+/// Returns the current bearer token. Called for every request: it must be fast, thread-safe and
+/// return a snapshot. An empty string never authenticates.
 public typealias AITokenProvider = @Sendable () -> String
 
 public struct AIToolDependencies: Sendable {
@@ -65,7 +131,7 @@ public struct AIToolDependencies: Sendable {
         sessions: any AISessionService,
         transfers: any AITransferService,
         approvals: any AIApprovalGate,
-        redactor: any AISecretRedactor = AIPassThroughRedactor()
+        redactor: any AISecretRedactor
     ) {
         self.hosts = hosts
         self.groups = groups

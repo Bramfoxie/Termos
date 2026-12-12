@@ -1,0 +1,295 @@
+import Foundation
+
+extension AIToolExecutor {
+    private func authority(for sessionID: UUID) async -> AISessionAuthority? {
+        guard let authority = await dependencies.sessions.authority(for: sessionID) else {
+            await broker.revoke(sessionID: sessionID)
+            return nil
+        }
+        return authority
+    }
+
+    /// Nil when the operation may proceed, otherwise the result to return to the client.
+    private func requireApproval(
+        _ operation: AIOperation, _ authority: AISessionAuthority, approvalID: UUID?,
+        details: [String: AIJSONValue]
+    ) async -> AIToolResult? {
+        let outcome = await broker.authorize(
+            operation, policy: authority.policy, revision: authority.revision,
+            hostLabel: authority.session.hostLabel, approvalID: approvalID)
+        switch outcome {
+        case .approved:
+            return Task.isCancelled ? .failure("The request was cancelled.") : nil
+        case .awaiting(let request):
+            var payload = details
+            payload["status"] = "awaiting_user_approval"
+            payload["message"] = "Waiting for the user to approve the request in the app."
+            payload["approval_id"] = .string(request.id.uuidString)
+            payload["expires_at"] = .string(ISO8601DateFormatter().string(from: request.expiresAt))
+            return Self.ok(.object(payload))
+        case .rejected: return .failure("The user rejected the request.")
+        case .expired: return .failure("The approval expired with no answer from the user. Call again to ask again.")
+        case .revoked: return .failure("The approval is no longer valid. Call again to ask again.")
+        case .mismatch: return .failure("The approval_id belongs to a different request.")
+        case .busy: return .failure("The approval is already in use by another call.")
+        case .tooManyPending: return .failure("Too many approvals are waiting for the user.")
+        case .cancelled: return .failure("The request was cancelled.")
+        }
+    }
+
+    func sshConnect(_ a: AIArguments) async -> AIToolResult {
+        guard let hostID = a.uuid("host_id") else { return .failure("host_id is required") }
+        switch await dependencies.sessions.connect(hostID: hostID) {
+        case .hostNotFound:
+            return Self.notFound("host")
+        case .failed(let failure):
+            return AIToolResult(AIJSONValue.object([
+                "connected": false, "state": "failed", "reason": .string(failure.wireName),
+                "error": .string(failure.message),
+            ]).encodedString, isError: true)
+        case .connected(let info):
+            return Self.ok([
+                "session_id": .string(info.id.uuidString), "connected": true, "state": .string(info.state),
+            ])
+        }
+    }
+
+    func sshRun(_ a: AIArguments) async -> AIToolResult {
+        guard let sessionID = a.uuid("session_id"), let command = a.string("command") else {
+            return .failure("session_id and command are required")
+        }
+        guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
+        let hostID = authority.session.hostID
+        let operation = AIOperation(hostID: hostID, sessionID: sessionID, kind: .command(command))
+        if let response = await requireApproval(
+            operation, authority, approvalID: a.uuid("approval_id"), details: ["command": .string(command)]) {
+            return response
+        }
+        let collector = AIOutputCollector(
+            limit: configuration.maxOutputBytes,
+            secrets: await dependencies.redactor.secrets(forHost: hostID))
+        let outcome = await dependencies.sessions.run(
+            AIRunRequest(sessionID: sessionID, command: command, revision: authority.revision),
+            output: collector)
+        switch outcome {
+        case .notFound: return Self.notFound("session")
+        case .stale: return .failure("The host settings changed. Call again.")
+        case .failed(let failure): return Self.failure(failure)
+        case .finished(let exitCode):
+            let output = collector.finish()
+            let isError = exitCode != 0
+            var payload: [String: AIJSONValue] = [
+                "output": .string(output.text), "is_error": .bool(isError),
+                "exit_code": exitCode.map { .integer(Int64($0)) } ?? .null,
+            ]
+            if output.truncated {
+                payload["truncated"] = true
+                payload["omitted_bytes"] = .integer(Int64(output.omittedBytes))
+            }
+            return AIToolResult(AIJSONValue.object(payload).encodedString, isError: isError)
+        }
+    }
+
+    private enum UploadSource {
+        case inline(Data)
+        case local(AILocalFile)
+    }
+
+    private func inlineUploadBytes(_ a: AIArguments) throws(AIToolFailure) -> Data {
+        let data: Data
+        if let text = a.string("content") {
+            data = Data(text.utf8)
+        } else if let encoded = a.string("content_base64") {
+            guard let decoded = Data(base64Encoded: encoded) else {
+                throw AIToolFailure(result: .failure("content_base64 is not valid base64"))
+            }
+            data = decoded
+        } else {
+            throw AIToolFailure(result: .failure("Provide exactly one of 'content', 'content_base64', or 'local_path'."))
+        }
+        guard data.count <= configuration.maxInlineBytes else {
+            throw AIToolFailure(result: .failure(
+                "File exceeds the \(configuration.maxInlineBytes)-byte inline transfer limit."))
+        }
+        return data
+    }
+
+    func sshUpload(_ a: AIArguments) async -> AIToolResult {
+        guard let sessionID = a.uuid("session_id"), let remotePath = a.string("remote_path") else {
+            return .failure("session_id and remote_path are required")
+        }
+        guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
+        let source: UploadSource
+        let operationSource: AIOperation.Source
+        var details: [String: AIJSONValue] = ["operation": "upload", "remote_path": .string(remotePath)]
+        if let localPath = a.string("local_path") {
+            let file = (try? await AIFileIO.run { AILocalPaths.resolveSource(localPath) })
+                ?? AILocalFile(path: localPath)
+            source = .local(file)
+            operationSource = .localFile(file)
+            details["local_path"] = .string(file.path)
+            if let size = file.byteCount { details["bytes"] = .integer(size) }
+        } else {
+            do throws(AIToolFailure) {
+                let data = try inlineUploadBytes(a)
+                source = .inline(data)
+                operationSource = .inline(byteCount: data.count, sha256: AIOperation.digest(data))
+                details["bytes"] = .integer(Int64(data.count))
+            } catch {
+                return error.result
+            }
+        }
+        let operation = AIOperation(
+            hostID: authority.session.hostID, sessionID: sessionID,
+            kind: .upload(remotePath: remotePath, source: operationSource))
+        if let response = await requireApproval(
+            operation, authority, approvalID: a.uuid("approval_id"), details: details) {
+            return response
+        }
+        let reader: any AIByteSource
+        var closeReader: (@Sendable () -> Void)?
+        let byteCount: Int64
+        switch source {
+        case .inline(let data):
+            reader = AIMemorySource(data)
+            byteCount = Int64(data.count)
+        case .local(let file):
+            do throws(AILocalFileError) {
+                let opened = try AILocalPaths.openSource(file)
+                reader = opened
+                closeReader = { opened.close() }
+                byteCount = file.byteCount ?? 0
+            } catch {
+                return .failure(error == .changed
+                    ? "The local file changed after approval."
+                    : "Could not read the local file.")
+            }
+        }
+        defer { closeReader?() }
+        let outcome = await dependencies.transfers.upload(
+            AIUploadRequest(
+                sessionID: sessionID, remotePath: remotePath,
+                revision: authority.revision, byteCount: byteCount),
+            source: reader)
+        switch outcome {
+        case .notFound: return Self.notFound("session")
+        case .stale: return .failure("The host settings changed. Call again.")
+        case .failed(let failure): return Self.failure(failure)
+        case .completed(let bytes):
+            return Self.ok(["ok": true, "remote_path": .string(remotePath), "bytes": .integer(bytes)])
+        }
+    }
+
+    static func inlineText(_ data: Data) -> String? {
+        guard let text = String(validating: data, as: UTF8.self) else { return nil }
+        let allowed: Set<Unicode.Scalar> = ["\n", "\r", "\t"]
+        for scalar in text.unicodeScalars
+        where scalar.properties.generalCategory == .control && !allowed.contains(scalar) {
+            return nil
+        }
+        return text
+    }
+
+    func sshDownload(_ a: AIArguments) async -> AIToolResult {
+        guard let sessionID = a.uuid("session_id"), let remotePath = a.string("remote_path") else {
+            return .failure("session_id and remote_path are required")
+        }
+        guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
+        let destination: AIOperation.Destination
+        var details: [String: AIJSONValue] = ["operation": "download", "remote_path": .string(remotePath)]
+        if let localPath = a.string("local_path") {
+            let file = (try? await AIFileIO.run { AILocalPaths.resolveDestination(localPath) })
+                ?? AILocalFile(path: localPath)
+            destination = .localFile(file)
+            details["local_path"] = .string(file.path)
+            details["replaces_existing"] = .bool(file.replacesExisting)
+        } else {
+            destination = .inline
+        }
+        let operation = AIOperation(
+            hostID: authority.session.hostID, sessionID: sessionID,
+            kind: .download(remotePath: remotePath, destination: destination))
+        if let response = await requireApproval(
+            operation, authority, approvalID: a.uuid("approval_id"), details: details) {
+            return response
+        }
+        let request = AIDownloadRequest(
+            sessionID: sessionID, remotePath: remotePath, revision: authority.revision)
+        switch destination {
+        case .inline: return await downloadInline(request)
+        case .localFile(let file): return await downloadToFile(request, file: file)
+        }
+    }
+
+    private func downloadInline(_ request: AIDownloadRequest) async -> AIToolResult {
+        let sink = AIMemorySink(limit: configuration.maxInlineBytes)
+        let outcome = await dependencies.transfers.download(request, sink: sink)
+        guard !sink.overflowed else {
+            return .failure("File exceeds the \(configuration.maxInlineBytes)-byte inline limit. Use local_path to save it.")
+        }
+        switch outcome {
+        case .notFound: return Self.notFound("session")
+        case .stale: return .failure("The host settings changed. Call again.")
+        case .failed(let failure): return Self.failure(failure)
+        case .completed(let bytes):
+            let data = sink.contents
+            guard bytes == Int64(data.count) else { return Self.failure(.unavailable) }
+            if let text = Self.inlineText(data) {
+                return Self.ok(["content": .string(text), "encoding": "utf8", "bytes": .integer(bytes)])
+            }
+            return Self.ok([
+                "content_base64": .string(data.base64EncodedString()), "encoding": "base64",
+                "bytes": .integer(bytes),
+            ])
+        }
+    }
+
+    private func downloadToFile(_ request: AIDownloadRequest, file: AILocalFile) async -> AIToolResult {
+        let writer: AIFileWriter
+        do throws(AILocalFileError) {
+            writer = try AILocalPaths.openDestination(file)
+        } catch {
+            return .failure("Could not write the local file.")
+        }
+        defer { writer.abort() }
+        let outcome = await dependencies.transfers.download(request, sink: writer)
+        switch outcome {
+        case .notFound: return Self.notFound("session")
+        case .stale: return .failure("The host settings changed. Call again.")
+        case .failed(let failure): return Self.failure(failure)
+        case .completed(let bytes):
+            guard bytes == writer.bytesWritten else { return Self.failure(.unavailable) }
+            do throws(AILocalFileError) {
+                try await writer.commit()
+            } catch {
+                return .failure(error == .changed
+                    ? "The destination changed after approval. Nothing was saved."
+                    : "Could not write the local file.")
+            }
+            return Self.ok([
+                "ok": true, "saved_to": .string(file.path), "bytes": .integer(bytes),
+                "replaced": .bool(file.replacesExisting),
+            ])
+        }
+    }
+
+    func sshDisconnect(_ a: AIArguments) async -> AIToolResult {
+        guard let sessionID = a.uuid("session_id") else { return .failure("session_id is required") }
+        guard await dependencies.sessions.disconnect(sessionID: sessionID) else {
+            return Self.notFound("session")
+        }
+        await broker.revoke(sessionID: sessionID)
+        return Self.ok(["ok": true, "message": "Session closed."])
+    }
+
+    func listSSHSessions() async -> AIToolResult {
+        let sessions = await dependencies.sessions.listSessions()
+            .sorted { $0.id.uuidString < $1.id.uuidString }
+        return Self.ok(.array(sessions.map { session in
+            [
+                "session_id": .string(session.id.uuidString), "host": .string(session.hostLabel),
+                "state": .string(session.state),
+            ]
+        }))
+    }
+}

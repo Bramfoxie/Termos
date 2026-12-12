@@ -16,7 +16,7 @@ final class TokenBox: @unchecked Sendable {
 
 struct RunningServer: Sendable {
     var server: TermosAIServer
-    var fixtures: TestFixtures
+    var harness: Harness
     var token: TokenBox
     var port: UInt16
 }
@@ -26,17 +26,14 @@ func startServer(
     readTimeout: TimeInterval = 30,
     idleTimeout: TimeInterval = 120
 ) async throws -> RunningServer {
-    let fixtures = TestFixtures.make(executorConfiguration: executorConfiguration)
-    _ = await seedHost(fixtures, label: "web", policy: .autoRun)
+    let harness = Harness.make(configuration: executorConfiguration)
+    await harness.app.addHost(label: "web", policy: .autoRun)
     let token = TokenBox("test-token")
     let server = TermosAIServer(
         configuration: TermosAIServerConfiguration(
             port: 0, readTimeout: readTimeout, idleTimeout: idleTimeout,
             tokenProvider: { token.value }),
-        dependencies: AIToolDependencies(
-            hosts: fixtures.store, groups: fixtures.store, forwards: fixtures.store,
-            sessions: fixtures.sessions, transfers: fixtures.sessions,
-            approvals: fixtures.gate, redactor: AIPassThroughRedactor()))
+        dependencies: harness.dependencies)
     server.start()
     var port: UInt16?
     for _ in 0..<500 {
@@ -44,7 +41,7 @@ func startServer(
         try await Task.sleep(nanoseconds: 10_000_000)
     }
     let bound = try #require(port)
-    return RunningServer(server: server, fixtures: fixtures, token: token, port: bound)
+    return RunningServer(server: server, harness: harness, token: token, port: bound)
 }
 
 func post(
@@ -260,10 +257,7 @@ func rawRequest(
     let server = TermosAIServer(
         configuration: TermosAIServerConfiguration(
             port: 0, readTimeout: 5, idleTimeout: 5, tokenProvider: { box.value }),
-        dependencies: AIToolDependencies(
-            hosts: FakeStore(), groups: FakeStore(), forwards: FakeStore(),
-            sessions: FakeSessions(), transfers: FakeSessions(),
-            approvals: FakeGate(), redactor: AIPassThroughRedactor()))
+        dependencies: Harness.make().dependencies)
     server.start()
     defer { server.stop() }
     var port: UInt16?

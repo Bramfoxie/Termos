@@ -1,260 +1,580 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import TermosAI
 
-final actor FakeStore: AIHostDirectory, AIGroupDirectory, AIForwardDirectory {
-    var hosts: [UUID: AIHost] = [:]
-    var groups: [UUID: AIGroup] = [:]
-    var forwards: [UUID: AIForward] = [:]
-
-    func insertHost(_ host: AIHost) { hosts[host.id] = host }
-
-    func insertForward(_ forward: AIForward) { forwards[forward.id] = forward }
-
-    func listHosts() async throws -> [AIHost] { Array(hosts.values) }
-
-    func getHost(id: UUID) async throws -> AIHost? { hosts[id] }
-
-    func createHost(_ draft: AINewHost) async throws -> AIHost {
-        let host = AIHost(
-            label: draft.label, hostname: draft.hostname, port: draft.port,
-            username: draft.username, groupID: draft.groupID,
-            groupName: draft.groupID.flatMap { groups[$0]?.name },
-            exposedToAI: true)
-        hosts[host.id] = host
-        return host
+/// A clock that only moves when a test advances it.
+final class ManualClock: AIClock, Sendable {
+    private struct Sleeper {
+        var id: UUID
+        var deadline: Duration
+        var continuation: CheckedContinuation<Void, Error>
     }
 
-    func updateHost(id: UUID, edit: AIHostEdit) async throws -> AIHost? {
-        guard var host = hosts[id] else { return nil }
-        if let label = edit.label { host.label = label }
-        if let hostname = edit.hostname { host.hostname = hostname }
-        if let port = edit.port { host.port = port }
-        if let username = edit.username { host.username = username }
-        if let groupID = edit.groupID {
-            host.groupID = groupID
-            host.groupName = groupID.flatMap { groups[$0]?.name }
+    private struct State {
+        var elapsed: Duration = .zero
+        var sleepers: [Sleeper] = []
+        var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    }
+
+    private let state = Mutex(State())
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func now() -> Date {
+        state.withLock { start.addingTimeInterval(Double($0.elapsed.components.seconds)) }
+    }
+
+    func sleep(for duration: Duration) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let ready = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+                    state.sleepers.append(Sleeper(
+                        id: id, deadline: state.elapsed + duration, continuation: continuation))
+                    let ready = state.waiters.filter { state.sleepers.count >= $0.count }
+                    state.waiters.removeAll { state.sleepers.count >= $0.count }
+                    return ready.map(\.continuation)
+                }
+                ready.forEach { $0.resume() }
+            }
+        } onCancel: {
+            let cancelled = state.withLock { state -> Sleeper? in
+                guard let index = state.sleepers.firstIndex(where: { $0.id == id }) else { return nil }
+                return state.sleepers.remove(at: index)
+            }
+            cancelled?.continuation.resume(throwing: CancellationError())
         }
-        if let operatingSystem = edit.operatingSystem { host.operatingSystem = operatingSystem }
-        hosts[id] = host
+    }
+
+    /// Moves time forward and wakes every sleeper whose deadline has passed.
+    func advance(by duration: Duration) {
+        let due = state.withLock { state -> [Sleeper] in
+            state.elapsed += duration
+            let due = state.sleepers.filter { $0.deadline <= state.elapsed }
+            state.sleepers.removeAll { $0.deadline <= state.elapsed }
+            return due
+        }
+        due.forEach { $0.continuation.resume() }
+    }
+
+    var sleeperCount: Int { state.withLock { $0.sleepers.count } }
+
+    /// Returns once at least `count` tasks are waiting on the clock.
+    func waitForSleepers(_ count: Int = 1) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let ready = state.withLock { state -> Bool in
+                if state.sleepers.count >= count { return true }
+                state.waiters.append((count, continuation))
+                return false
+            }
+            if ready { continuation.resume() }
+        }
+    }
+}
+
+/// Approval gate driven by the test: it holds every request until `resolve` is called.
+final actor FakeGate: AIApprovalGate {
+    private(set) var received: [AIApprovalRequest] = []
+    private(set) var cancelled: Set<UUID> = []
+    private var waiting: [UUID: CheckedContinuation<AIApprovalDecision, Never>] = [:]
+    private var arrivals: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    var automatic: AIApprovalDecision?
+
+    func setAutomatic(_ decision: AIApprovalDecision?) { automatic = decision }
+
+    func present(_ request: AIApprovalRequest) async -> AIApprovalDecision {
+        received.append(request)
+        let ready = arrivals.filter { received.count >= $0.count }
+        arrivals.removeAll { received.count >= $0.count }
+        ready.forEach { $0.continuation.resume() }
+        if let automatic { return automatic }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { waiting[request.id] = $0 }
+        } onCancel: {
+            Task { await self.markCancelled(request.id) }
+        }
+    }
+
+    private func markCancelled(_ id: UUID) {
+        cancelled.insert(id)
+        waiting.removeValue(forKey: id)?.resume(returning: .reject)
+    }
+
+    func resolve(_ id: UUID, _ decision: AIApprovalDecision) {
+        waiting.removeValue(forKey: id)?.resume(returning: decision)
+    }
+
+    func waitForRequests(_ count: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            if received.count >= count {
+                continuation.resume()
+            } else {
+                arrivals.append((count, continuation))
+            }
+        }
+    }
+
+    func waitForCancellations(_ count: Int) async {
+        while cancelled.count < count { await Task.yield() }
+    }
+}
+
+/// Holds a call until the test releases it.
+final actor Latch {
+    private var open = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var arrivalWaiters: [CheckedContinuation<Void, Never>] = []
+    private var arrived = 0
+
+    func pass() async {
+        arrived += 1
+        arrivalWaiters.forEach { $0.resume() }
+        arrivalWaiters.removeAll()
+        if open { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func waitForArrival(_ count: Int = 1) async {
+        while arrived < count {
+            await withCheckedContinuation { arrivalWaiters.append($0) }
+        }
+    }
+
+    func release() {
+        open = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
+    }
+}
+
+struct FakeFailure: Error {}
+
+/// One actor plays the whole app, so every visibility check and action is one isolated step, as
+/// the protocol contract requires.
+final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISessionService,
+    AITransferService, AISecretRedactor
+{
+    struct HostEntry {
+        var host: AIHost
+        var exposed: Bool
+        var revision: UInt64 = 1
+        var credentialsDetached = false
+    }
+
+    struct GroupEntry {
+        var group: AIGroup
+        var assignable: Bool
+    }
+
+    struct Session {
+        var hostID: UUID
+        var commands: [String] = []
+    }
+
+    private(set) var hostEntries: [UUID: HostEntry] = [:]
+    private(set) var groupEntries: [UUID: GroupEntry] = [:]
+    private(set) var forwards: [UUID: AIForward] = [:]
+    private(set) var sessions: [UUID: Session] = [:]
+    private(set) var log: [String] = []
+    private var revisionCounter: UInt64 = 1
+
+    var createdHostsExposed = false
+    var secrets: [String] = []
+    var runChunks: [Data] = [Data("ok".utf8)]
+    var exitCode: Int? = 0
+    var runFailure: AIServiceFailure?
+    var runLatch: Latch?
+    var connectFailure: AIServiceFailure?
+    var downloadContent = Data("hello".utf8)
+    var downloadChunkSize = 4
+    var downloadIgnoresSinkErrors = false
+    var downloadReportsBytes: Int64?
+    var uploadChunkSize = 64 * 1024
+    var transferLatch: Latch?
+    private(set) var uploads: [(request: AIUploadRequest, data: Data, reads: [Int])] = []
+    private(set) var downloads: [AIDownloadRequest] = []
+    private(set) var disconnectAllCount = 0
+
+    // MARK: Test controls
+
+    func configure(_ change: @Sendable (isolated FakeApp) -> Void) { change(self) }
+
+    @discardableResult
+    func addHost(
+        label: String = "web", policy: AICommandPolicy = .confirmEach, exposed: Bool = true,
+        group: UUID? = nil
+    ) -> AIHost {
+        let host = AIHost(
+            label: label, hostname: "example.com", groupID: group,
+            groupName: group.flatMap { groupEntries[$0]?.group.name }, commandPolicy: policy)
+        hostEntries[host.id] = HostEntry(host: host, exposed: exposed)
         return host
     }
 
-    func deleteHost(id: UUID) async throws -> Bool {
-        hosts.removeValue(forKey: id) != nil
-    }
-
-    func moveHost(id: UUID, groupID: UUID?) async throws -> AIHost? {
-        guard var host = hosts[id] else { return nil }
-        host.groupID = groupID
-        host.groupName = groupID.flatMap { groups[$0]?.name }
-        hosts[id] = host
-        return host
-    }
-
-    func listGroups() async throws -> [AIGroup] { Array(groups.values) }
-
-    func createGroup(_ draft: AINewGroup) async throws -> AIGroup {
-        let group = AIGroup(name: draft.name, symbol: draft.symbol)
-        groups[group.id] = group
+    @discardableResult
+    func addGroup(name: String = "g", assignable: Bool = false) -> AIGroup {
+        let group = AIGroup(name: name)
+        groupEntries[group.id] = GroupEntry(group: group, assignable: assignable)
         return group
     }
 
-    func deleteGroup(id: UUID) async throws -> Bool {
-        guard groups.removeValue(forKey: id) != nil else { return false }
-        for key in hosts.keys where hosts[key]?.groupID == id {
-            hosts[key]?.groupID = nil
-            hosts[key]?.groupName = nil
-        }
-        return true
-    }
-
-    func listForwards() async throws -> [AIForward] { Array(forwards.values) }
-
-    func createForward(_ draft: AINewForward) async throws -> AIForward {
-        let forward = AIForward(
-            name: draft.name, direction: draft.direction, hostID: draft.hostID,
-            status: "inactive", rules: draft.rules)
+    func addForward(host: UUID, name: String = "f") -> AIForward {
+        let forward = AIForward(name: name, hostID: host)
         forwards[forward.id] = forward
         return forward
     }
 
-    func deleteForward(id: UUID) async throws -> Bool {
-        forwards.removeValue(forKey: id) != nil
+    func setExposed(_ host: UUID, _ exposed: Bool) {
+        hostEntries[host]?.exposed = exposed
+        bump(host)
+        if !exposed { sessions = sessions.filter { $0.value.hostID != host } }
     }
 
-    func setForwardEnabled(id: UUID, enabled: Bool) async throws -> AIForward? {
-        guard var forward = forwards[id] else { return nil }
+    func setPolicy(_ host: UUID, _ policy: AICommandPolicy) {
+        hostEntries[host]?.host.commandPolicy = policy
+        bump(host)
+    }
+
+    private func bump(_ host: UUID) {
+        revisionCounter += 1
+        hostEntries[host]?.revision = revisionCounter
+    }
+
+    func snapshot() -> (hosts: [UUID: AIHost], groups: [UUID: AIGroup], forwards: [UUID: AIForward]) {
+        (hostEntries.mapValues(\.host), groupEntries.mapValues(\.group), forwards)
+    }
+
+    func commands(for session: UUID) -> [String] { sessions[session]?.commands ?? [] }
+
+    func clearLog() { log.removeAll() }
+
+    func openSession(host: UUID) -> UUID {
+        let id = UUID()
+        sessions[id] = Session(hostID: host)
+        return id
+    }
+
+    private func visible(_ id: UUID) -> HostEntry? {
+        hostEntries[id].flatMap { $0.exposed ? $0 : nil }
+    }
+
+    private func isVisible(group id: UUID) -> Bool {
+        guard let entry = groupEntries[id] else { return false }
+        return entry.assignable || hostEntries.values.contains { $0.exposed && $0.host.groupID == id }
+    }
+
+    private func visibleCount(_ group: UUID) -> Int {
+        hostEntries.values.filter { $0.exposed && $0.host.groupID == group }.count
+    }
+
+    // MARK: Hosts
+
+    func listHosts() async throws(AIServiceFailure) -> [AIHost] {
+        log.append("listHosts")
+        return hostEntries.values.filter(\.exposed).map(\.host)
+    }
+
+    func host(id: UUID) async throws(AIServiceFailure) -> AIHost? {
+        log.append("host")
+        return visible(id)?.host
+    }
+
+    func createHost(_ draft: AINewHost) async throws(AIServiceFailure) -> AICreateHostOutcome {
+        log.append("createHost")
+        if let group = draft.groupID, !isVisible(group: group) { return .groupNotFound }
+        let host = AIHost(
+            label: draft.label, hostname: draft.hostname, port: draft.port, username: draft.username,
+            groupID: draft.groupID, groupName: draft.groupID.flatMap { groupEntries[$0]?.group.name })
+        hostEntries[host.id] = HostEntry(host: host, exposed: createdHostsExposed)
+        return .created(AICreatedHost(host: host, exposedToAI: createdHostsExposed))
+    }
+
+    private func apply(group change: AIGroupChange, to host: inout AIHost) -> Bool {
+        switch change {
+        case .unchanged: return true
+        case .ungroup:
+            host.groupID = nil
+            host.groupName = nil
+            return true
+        case .group(let id):
+            guard isVisible(group: id) else { return false }
+            host.groupID = id
+            host.groupName = groupEntries[id]?.group.name
+            return true
+        }
+    }
+
+    func updateHost(id: UUID, edit: AIHostEdit) async throws(AIServiceFailure) -> AIHostEditOutcome {
+        log.append("updateHost")
+        guard var entry = visible(id) else { return .hostNotFound }
+        guard apply(group: edit.group, to: &entry.host) else { return .groupNotFound }
+        if let label = edit.label { entry.host.label = label }
+        if let hostname = edit.hostname { entry.host.hostname = hostname }
+        if let port = edit.port { entry.host.port = port }
+        if let username = edit.username { entry.host.username = username }
+        if let os = edit.operatingSystem { entry.host.operatingSystem = os }
+        if edit.changesEndpoint { entry.credentialsDetached = true }
+        hostEntries[id] = entry
+        return .updated(entry.host)
+    }
+
+    func deleteHost(id: UUID) async throws(AIServiceFailure) -> Bool {
+        log.append("deleteHost")
+        guard visible(id) != nil else { return false }
+        hostEntries[id] = nil
+        sessions = sessions.filter { $0.value.hostID != id }
+        return true
+    }
+
+    func moveHost(id: UUID, group: AIGroupChange) async throws(AIServiceFailure) -> AIHostEditOutcome {
+        log.append("moveHost")
+        guard var entry = visible(id) else { return .hostNotFound }
+        guard apply(group: group, to: &entry.host) else { return .groupNotFound }
+        hostEntries[id] = entry
+        return .updated(entry.host)
+    }
+
+    // MARK: Groups
+
+    func listGroups() async throws(AIServiceFailure) -> [AIGroup] {
+        log.append("listGroups")
+        return groupEntries.keys.filter(isVisible(group:)).compactMap { id in
+            groupEntries[id].map { entry in
+                var group = entry.group
+                group.visibleHostCount = visibleCount(id)
+                return group
+            }
+        }
+    }
+
+    func createGroup(_ draft: AINewGroup) async throws(AIServiceFailure) -> AIGroup {
+        log.append("createGroup")
+        let group = AIGroup(name: draft.name, symbol: draft.symbol)
+        groupEntries[group.id] = GroupEntry(group: group, assignable: true)
+        return group
+    }
+
+    func deleteGroup(id: UUID) async throws(AIServiceFailure) -> Bool {
+        log.append("deleteGroup")
+        guard isVisible(group: id) else { return false }
+        for key in hostEntries.keys where hostEntries[key]?.host.groupID == id && hostEntries[key]?.exposed == true {
+            hostEntries[key]?.host.groupID = nil
+            hostEntries[key]?.host.groupName = nil
+        }
+        if hostEntries.values.contains(where: { $0.host.groupID == id }) {
+            groupEntries[id]?.assignable = false
+        } else {
+            groupEntries[id] = nil
+        }
+        return true
+    }
+
+    // MARK: Forwards
+
+    func listForwards() async throws(AIServiceFailure) -> [AIForward] {
+        log.append("listForwards")
+        return forwards.values.filter { visible($0.hostID) != nil }
+    }
+
+    func createForward(_ draft: AINewForward) async throws(AIServiceFailure) -> AICreateForwardOutcome {
+        log.append("createForward")
+        guard visible(draft.hostID) != nil else { return .hostNotFound }
+        let forward = AIForward(
+            name: draft.name, direction: draft.direction, hostID: draft.hostID, rules: draft.rules)
+        forwards[forward.id] = forward
+        return .created(forward)
+    }
+
+    func deleteForward(id: UUID) async throws(AIServiceFailure) -> Bool {
+        log.append("deleteForward")
+        guard let forward = forwards[id], visible(forward.hostID) != nil else { return false }
+        forwards[id] = nil
+        return true
+    }
+
+    func setForwardEnabled(id: UUID, enabled: Bool) async throws(AIServiceFailure) -> AIForward? {
+        log.append("setForwardEnabled")
+        guard var forward = forwards[id], visible(forward.hostID) != nil else { return nil }
         forward.enabled = enabled
         forwards[id] = forward
         return forward
     }
-}
 
-final actor FakeSessions: AISessionService, AITransferService {
-    struct Session {
-        var hostID: UUID
-        var label: String
-        var commands: [String] = []
+    // MARK: Sessions
+
+    func connect(hostID: UUID) async -> AIConnectOutcome {
+        log.append("connect")
+        guard let entry = visible(hostID) else { return .hostNotFound }
+        if let connectFailure { return .failed(connectFailure) }
+        let info = AISessionInfo(hostID: hostID, hostLabel: entry.host.label)
+        sessions[info.id] = Session(hostID: hostID)
+        return .connected(info)
     }
 
-    var sessions: [UUID: Session] = [:]
-    var output = AICommandOutput(output: "ok", exitCode: 0)
-    var runError: String?
-    var connectError: String?
-    var downloadBytes: [UInt8] = Array("hello".utf8)
-    var downloadError: String?
-    var uploaded: [(sessionID: UUID, remotePath: String, bytes: [UInt8])] = []
-    var downloaded: [(sessionID: UUID, remotePath: String, maxBytes: Int?)] = []
-
-    func setOutput(_ output: AICommandOutput) { self.output = output }
-
-    func setConnectError(_ message: String?) { connectError = message }
-
-    func setDownloadBytes(_ bytes: [UInt8]) { downloadBytes = bytes }
-
-    func setDownloadError(_ message: String?) { downloadError = message }
-
-    func commands(for id: UUID) -> [String]? { sessions[id]?.commands }
-
-    func connect(hostID: UUID) async throws -> AISessionInfo {
-        if let connectError { throw NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: connectError]) }
-        let info = AISessionInfo(hostID: hostID, hostLabel: "host", state: "connected")
-        sessions[info.id] = Session(hostID: hostID, label: "host")
-        return info
+    func authority(for sessionID: UUID) async -> AISessionAuthority? {
+        log.append("authority")
+        guard let session = sessions[sessionID], let entry = visible(session.hostID) else { return nil }
+        return AISessionAuthority(
+            session: AISessionInfo(id: sessionID, hostID: entry.host.id, hostLabel: entry.host.label),
+            policy: entry.host.commandPolicy, revision: entry.revision)
     }
 
-    func run(sessionID: UUID, command: String) async throws -> AICommandOutput {
-        guard var session = sessions[sessionID] else {
-            throw NSError(domain: "test", code: 2, userInfo: [NSLocalizedDescriptionKey: "no session"])
+    func run(_ request: AIRunRequest, output: any AIOutputSink) async -> AIRunOutcome {
+        log.append("run")
+        if let runLatch { await runLatch.pass() }
+        guard let session = sessions[request.sessionID], let entry = visible(session.hostID) else {
+            return .notFound
         }
-        session.commands.append(command)
-        sessions[sessionID] = session
-        if let runError {
-            throw NSError(domain: "test", code: 3, userInfo: [NSLocalizedDescriptionKey: runError])
-        }
-        return output
+        guard entry.revision == request.revision else { return .stale }
+        sessions[request.sessionID]?.commands.append(request.command)
+        for chunk in runChunks { output.write(chunk) }
+        if let runFailure { return .failed(runFailure) }
+        return .finished(exitCode: exitCode)
     }
 
-    func disconnect(sessionID: UUID) async throws {
-        sessions.removeValue(forKey: sessionID)
+    func disconnect(sessionID: UUID) async -> Bool {
+        log.append("disconnect")
+        guard let session = sessions[sessionID], visible(session.hostID) != nil else { return false }
+        sessions[sessionID] = nil
+        return true
     }
 
     func listSessions() async -> [AISessionInfo] {
-        sessions.map { AISessionInfo(id: $0.key, hostID: $0.value.hostID, hostLabel: $0.value.label) }
-    }
-
-    func upload(sessionID: UUID, remotePath: String, contents: [UInt8]) async throws -> Int {
-        uploaded.append((sessionID, remotePath, contents))
-        return contents.count
-    }
-
-    func download(sessionID: UUID, remotePath: String, maxBytes: Int?) async throws -> [UInt8] {
-        downloaded.append((sessionID, remotePath, maxBytes))
-        if let downloadError {
-            throw NSError(domain: "test", code: 4, userInfo: [NSLocalizedDescriptionKey: downloadError])
+        log.append("listSessions")
+        return sessions.compactMap { id, session in
+            visible(session.hostID).map { AISessionInfo(id: id, hostID: session.hostID, hostLabel: $0.host.label) }
         }
-        if let maxBytes { return Array(downloadBytes.prefix(maxBytes)) }
-        return downloadBytes
     }
+
+    func disconnectAll() async {
+        disconnectAllCount += 1
+        sessions.removeAll()
+    }
+
+    // MARK: Transfers
+
+    func upload(_ request: AIUploadRequest, source: any AIByteSource) async -> AITransferOutcome {
+        log.append("upload")
+        if let transferLatch { await transferLatch.pass() }
+        guard let session = sessions[request.sessionID], let entry = visible(session.hostID) else {
+            return .notFound
+        }
+        guard entry.revision == request.revision else { return .stale }
+        var data = Data()
+        var reads: [Int] = []
+        do throws(AIServiceFailure) {
+            while true {
+                let chunk = try await source.read(maxLength: uploadChunkSize)
+                if chunk.isEmpty { break }
+                reads.append(chunk.count)
+                data.append(chunk)
+            }
+        } catch {
+            return .failed(error)
+        }
+        uploads.append((request, data, reads))
+        return .completed(bytes: Int64(data.count))
+    }
+
+    func download(_ request: AIDownloadRequest, sink: any AIByteSink) async -> AITransferOutcome {
+        log.append("download")
+        downloads.append(request)
+        if let transferLatch { await transferLatch.pass() }
+        guard let session = sessions[request.sessionID], let entry = visible(session.hostID) else {
+            return .notFound
+        }
+        guard entry.revision == request.revision else { return .stale }
+        var offset = 0
+        var failure: AIServiceFailure?
+        while offset < downloadContent.count {
+            let end = min(downloadContent.count, offset + downloadChunkSize)
+            do throws(AIServiceFailure) {
+                try await sink.write(downloadContent[offset..<end])
+            } catch {
+                failure = error
+                if !downloadIgnoresSinkErrors { break }
+            }
+            offset = end
+        }
+        if let failure, !downloadIgnoresSinkErrors { return .failed(failure) }
+        return .completed(bytes: downloadReportsBytes ?? Int64(downloadContent.count))
+    }
+
+    // MARK: Redactor
+
+    func secrets(forHost hostID: UUID) async -> [String] { secrets }
 }
 
-final actor FakeGate: AIApprovalGate {
-    enum Mode: Sendable {
-        case auto(AIApprovalDecision)
-        case manual
-    }
-
-    var mode: Mode = .auto(.allowOnce)
-    var received: [AIApprovalRequest] = []
-    var continuations: [UUID: CheckedContinuation<AIApprovalDecision, Never>] = [:]
-
-    func requestApproval(_ request: AIApprovalRequest) async -> AIApprovalDecision {
-        received.append(request)
-        switch mode {
-        case .auto(let decision):
-            return decision
-        case .manual:
-            return await withCheckedContinuation { continuations[request.id] = $0 }
-        }
-    }
-
-    func resolve(_ id: UUID, _ decision: AIApprovalDecision) async {
-        for _ in 0..<500 {
-            if continuations[id] != nil { break }
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
-        continuations[id]?.resume(returning: decision)
-        continuations.removeValue(forKey: id)
-    }
-
-    func setMode(_ mode: Mode) { self.mode = mode }
-
-    func waitForRequestCount(_ count: Int) async {
-        for _ in 0..<200 {
-            if received.count >= count { return }
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
-    }
-}
-
-struct MappingRedactor: AISecretRedactor, Sendable {
-    var secret: String
-    func redact(_ text: String) -> String {
-        text.replacingOccurrences(of: secret, with: "[redacted]")
-    }
-}
-
-struct TestFixtures: Sendable {
-    var store: FakeStore
-    var sessions: FakeSessions
+struct Harness: Sendable {
+    var app: FakeApp
     var gate: FakeGate
+    var clock: ManualClock
     var executor: AIToolExecutor
 
     static func make(
-        executorConfiguration: AIToolExecutor.Configuration = AIToolExecutor.Configuration(),
-        redactor: any AISecretRedactor = AIPassThroughRedactor()
-    ) -> TestFixtures {
-        let store = FakeStore()
-        let sessions = FakeSessions()
+        configuration: AIToolExecutor.Configuration = AIToolExecutor.Configuration()
+    ) -> Harness {
+        let app = FakeApp()
         let gate = FakeGate()
+        let clock = ManualClock()
         let executor = AIToolExecutor(
             dependencies: AIToolDependencies(
-                hosts: store, groups: store, forwards: store,
-                sessions: sessions, transfers: sessions,
-                approvals: gate, redactor: redactor),
-            configuration: executorConfiguration)
-        return TestFixtures(store: store, sessions: sessions, gate: gate, executor: executor)
+                hosts: app, groups: app, forwards: app, sessions: app, transfers: app,
+                approvals: gate, redactor: app),
+            configuration: configuration, clock: clock)
+        return Harness(app: app, gate: gate, clock: clock, executor: executor)
+    }
+
+    var dependencies: AIToolDependencies {
+        AIToolDependencies(
+            hosts: app, groups: app, forwards: app, sessions: app, transfers: app,
+            approvals: gate, redactor: app)
+    }
+
+    /// Opens a session on a new host with the given policy.
+    func session(
+        policy: AICommandPolicy = .confirmEach, label: String = "web"
+    ) async -> (host: AIHost, session: UUID) {
+        let host = await app.addHost(label: label, policy: policy)
+        let session = await app.openSession(host: host.id)
+        return (host, session)
     }
 }
 
-func call(
-    _ executor: AIToolExecutor, _ name: String, _ arguments: [String: Any] = [:]
-) async throws -> AIToolResult {
-    let data = try JSONSerialization.data(withJSONObject: arguments)
-    return await executor.callTool(name: name, arguments: data)
+func json(_ value: Any) throws -> AIJSONValue {
+    try AIJSONParser.parse(JSONSerialization.data(withJSONObject: value))
 }
 
-func payload(_ result: AIToolResult) throws -> Any {
-    try JSONSerialization.jsonObject(with: Data(result.text.utf8))
+func call(
+    _ harness: Harness, _ name: String, _ arguments: [String: Any] = [:]
+) async throws -> AIToolResult {
+    switch await harness.executor.call(name: name, arguments: try json(arguments)) {
+    case .result(let result): return result
+    case .invalidParams(let message):
+        Issue.record("invalid params for \(name): \(message)")
+        return .failure(message)
+    }
+}
+
+func callOutcome(
+    _ harness: Harness, _ name: String, _ arguments: [String: Any] = [:]
+) async throws -> AIToolCallOutcome {
+    await harness.executor.call(name: name, arguments: try json(arguments))
 }
 
 func object(_ result: AIToolResult) throws -> [String: Any] {
-    let value = try payload(result)
+    let value = try JSONSerialization.jsonObject(with: Data(result.text.utf8))
     return try #require(value as? [String: Any])
 }
 
 func array(_ result: AIToolResult) throws -> [[String: Any]] {
-    let value = try payload(result)
+    let value = try JSONSerialization.jsonObject(with: Data(result.text.utf8))
     return try #require(value as? [[String: Any]])
 }
 
-func seedHost(
-    _ fixtures: TestFixtures, label: String = "web",
-    policy: AICommandPolicy = .confirmEach, exposed: Bool = true
-) async -> AIHost {
-    let host = AIHost(label: label, hostname: "example.com", commandPolicy: policy, exposedToAI: exposed)
-    await fixtures.store.insertHost(host)
-    return host
+func approvalID(_ result: AIToolResult) throws -> UUID {
+    let fields = try object(result)
+    #expect(fields["status"] as? String == "awaiting_user_approval")
+    return try #require(UUID(uuidString: fields["approval_id"] as? String ?? ""))
 }

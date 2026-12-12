@@ -1,7 +1,7 @@
 import Foundation
 
 enum AIToolCatalogue {
-    static let hardInlineBytes = 8 * 1024 * 1024
+    static let hardInlineBytes = AIToolExecutor.Configuration.hardInlineBytes
     static let maxForwardRules = 64
 
     private static func uuid(_ name: String, _ description: String, required: Bool = true) -> AIProperty {
@@ -40,7 +40,7 @@ enum AIToolCatalogue {
             ]),
         AIToolSchema(
             name: "update_host",
-            description: "Update a host's non-secret fields (label, hostname, port, username, os, group). Changing hostname, port or username detaches stored credentials.",
+            description: "Update a host's label, hostname, port, username, os or group. Changing hostname, port or username detaches stored credentials.",
             properties: [
                 uuid("host_id", "Host UUID"),
                 text("label", "Display name"),

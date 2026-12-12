@@ -4,9 +4,9 @@ import Testing
 @testable import TermosAI
 
 private func dispatcher(
-    _ fixtures: TestFixtures? = nil
-) -> (AIRPCDispatcher, TestFixtures) {
-    let owned = fixtures ?? TestFixtures.make()
+    _ harness: Harness? = nil
+) -> (AIRPCDispatcher, Harness) {
+    let owned = harness ?? Harness.make()
     return (AIRPCDispatcher(executor: owned.executor), owned)
 }
 
@@ -138,11 +138,11 @@ private func responseObject(_ outcome: (status: Int, body: Data?)) throws -> [St
     ])
 }
 
-@Test func unknownToolIsAnErrorResult() async throws {
+@Test func unknownToolIsInvalidParams() async throws {
     let (handler, _) = dispatcher()
     let outcome = await handler.handle(body: rpc(
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\",\"arguments\":{}}}"))
     let object = try responseObject(outcome)
-    let result = try #require(object["result"] as? [String: Any])
-    #expect(result["isError"] as? Bool == true)
+    let error = try #require(object["error"] as? [String: Any])
+    #expect(error["code"] as? Int == -32602)
 }

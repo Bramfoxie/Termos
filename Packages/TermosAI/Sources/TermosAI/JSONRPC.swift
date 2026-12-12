@@ -54,7 +54,7 @@ struct AIRPCDispatcher: Sendable {
                                    "result": [:] as [String: Any]]))
         case "tools/list":
             return (200, envelope(["jsonrpc": "2.0", "id": id ?? NSNull(), "result": [
-                "tools": AIToolExecutor.toolDescriptors(),
+                "tools": AIToolCatalogue.descriptors().compactMap { try? JSONSerialization.jsonObject(with: $0.encoded()) },
             ]]))
         case "tools/call":
             guard let name = params["name"] as? String else {
@@ -67,14 +67,19 @@ struct AIRPCDispatcher: Sendable {
                                        "error": ["code": AIRPCError.invalidParams,
                                                  "message": "arguments must be an object"]]))
             }
-            let argumentsData = (params["arguments"] as? [String: Any]).flatMap {
-                try? JSONSerialization.data(withJSONObject: $0)
+            let arguments = (params["arguments"] as? [String: Any])
+                .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+                .flatMap { try? AIJSONParser.parse($0) }
+            switch await executor.call(name: name, arguments: arguments ?? [:]) {
+            case .invalidParams(let message):
+                return (200, envelope(["jsonrpc": "2.0", "id": id ?? NSNull(),
+                                       "error": ["code": AIRPCError.invalidParams, "message": message]]))
+            case .result(let result):
+                return (200, envelope(["jsonrpc": "2.0", "id": id ?? NSNull(), "result": [
+                    "content": [["type": "text", "text": result.text]],
+                    "isError": result.isError,
+                ] as [String: Any]]))
             }
-            let result = await executor.callTool(name: name, arguments: argumentsData)
-            return (200, envelope(["jsonrpc": "2.0", "id": id ?? NSNull(), "result": [
-                "content": [["type": "text", "text": result.text]],
-                "isError": result.isError,
-            ] as [String: Any]]))
         default:
             return (200, envelope(["jsonrpc": "2.0", "id": id ?? NSNull(),
                                    "error": ["code": AIRPCError.methodNotFound,
