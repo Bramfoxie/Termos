@@ -63,7 +63,6 @@ public struct OpenSSHTransport: SSHTransport {
         emit(.connecting)
         do {
             try Task.checkCancellation()
-            let paths = connection.paths
             let route = jumpHosts + [SSHJumpHost(endpoint: endpoint, credentials: credentials)]
             for hop in route { try SSHInputValidation.validate(hop.endpoint) }
             for path in [
@@ -76,7 +75,7 @@ public struct OpenSSHTransport: SSHTransport {
                     throw SSHError.unknown(text: "Invalid SSH path")
                 }
             }
-            guard paths.controlSocket.utf8.count <= SSHConnectionPaths.maxControlSocketLength,
+            guard connection.paths.controlSocket.utf8.count <= SSHConnectionPaths.maxControlSocketLength,
                 [configuration.promptTimeout, configuration.masterTimeout, configuration.execTimeout]
                     .allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 86400 })
             else {
@@ -85,7 +84,10 @@ public struct OpenSSHTransport: SSHTransport {
             try SSHRuntimeValidation.prepareSocketDirectory(configuration.stateDirectory)
             await SSHStaleSweep.sweep(
                 stateDirectory: configuration.stateDirectory, configuration: configuration)
-            let lease = try RuntimeLease(directory: paths.directory)
+            let (paths, lease) = try RuntimeLease.reserve {
+                SSHConnectionPaths.make(stateDirectory: configuration.stateDirectory, endpoint: endpoint)
+            }
+            connection.paths = paths
             connection.lease = lease
             let base = SSHCommandBuilder.baseEnvironment(
                 home: configuration.stateDirectory, sshDirectory: configuration.sshDirectory)

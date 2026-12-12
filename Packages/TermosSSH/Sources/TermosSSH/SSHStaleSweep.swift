@@ -7,30 +7,56 @@ private struct LeaseRecord: Codable {
 }
 
 final class RuntimeLease: Sendable {
+    private struct Collision: Error {}
     private let directory: String
     let descriptor: Int32
     private let inode: ino_t
 
+    static func reserve(
+        makePaths: () -> SSHConnectionPaths
+    ) throws -> (SSHConnectionPaths, RuntimeLease) {
+        for _ in 0..<8 {
+            let paths = makePaths()
+            do {
+                return (paths, try RuntimeLease(directory: paths.directory))
+            } catch is Collision {
+                continue
+            }
+        }
+        throw SSHError.unknown(text: "Cannot reserve SSH runtime")
+    }
+
     init(directory: String) throws {
         let failure = SSHError.unknown(text: "Cannot reserve SSH runtime")
-        guard mkdir(directory, 0o700) == 0 else { throw failure }
+        guard mkdir(directory, 0o700) == 0 else {
+            if errno == EEXIST { throw Collision() }
+            throw failure
+        }
         let path = directory + "/owner"
         let fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        var reserved = false
+        defer {
+            if !reserved {
+                if fd >= 0 {
+                    unlink(path)
+                    close(fd)
+                }
+                rmdir(directory)
+            }
+        }
         var info = stat()
         guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0, fstat(fd, &info) == 0,
             let owner = ProcessIdentity.lookup(getpid())
-        else {
-            if fd >= 0 { close(fd) }
+        else { throw failure }
+        let marker = try JSONEncoder().encode(
+            LeaseRecord(directory: directory, owner: owner, inode: info.st_ino))
+        guard marker.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == marker.count else {
             throw failure
         }
         descriptor = fd
         self.directory = directory
         inode = info.st_ino
-        let marker = try JSONEncoder().encode(
-            LeaseRecord(directory: directory, owner: owner, inode: inode))
-        guard marker.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == marker.count else {
-            throw failure
-        }
+        reserved = true
     }
 
     func record(_ child: ProcessIdentity) throws {

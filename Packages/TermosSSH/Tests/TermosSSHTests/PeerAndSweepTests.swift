@@ -4,6 +4,22 @@ import Testing
 
 @Suite("Askpass peers", .serialized)
 struct AskPassServerTests {
+    @Test func reserveSkipsOccupiedDirectory() throws {
+        let root = try TestSupport.makeDirectory(named: "lease")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let endpoint = SSHEndpoint(host: "localhost", username: "test")
+        let occupied = SSHConnectionPaths.make(stateDirectory: root, endpoint: endpoint, id: "first")
+        let available = SSHConnectionPaths.make(stateDirectory: root, endpoint: endpoint, id: "second")
+        let first = try RuntimeLease(directory: occupied.directory)
+        var candidates = [occupied, available].makeIterator()
+        let (reserved, second) = try RuntimeLease.reserve { candidates.next()! }
+        #expect(reserved.directory == available.directory)
+        withExtendedLifetime((first, second)) {
+            #expect(FileManager.default.fileExists(atPath: occupied.directory + "/owner"))
+            #expect(FileManager.default.fileExists(atPath: available.directory + "/owner"))
+        }
+    }
+
     @Test func helperChecksListenerAndConsumesOnlyOnce() async throws {
         let directory = try TestSupport.makeDirectory(named: "peer")
         defer { try? FileManager.default.removeItem(atPath: directory) }
@@ -107,7 +123,7 @@ struct StaleSweepTests {
         try SSHRuntimeValidation.prepareSocketDirectory(unknown)
         let live = state + "/c-1234567890123456"
         let lease = try RuntimeLease(directory: live)
-        #expect(throws: SSHError.self) { try RuntimeLease(directory: live) }
+        #expect(throws: (any Error).self) { try RuntimeLease(directory: live) }
         let configuration = OpenSSHConfiguration(stateDirectory: state, askpassPath: "/unused")
         await SSHStaleSweep.sweep(stateDirectory: state, configuration: configuration)
         withExtendedLifetime(lease) {
