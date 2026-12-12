@@ -10,7 +10,7 @@ import Testing
             let size: UInt64 = 5 * 1024 * 1024 * 1024
             let local = dir.appendingPathComponent("sparse.bin")
             try createSparseFile(at: local, size: size)
-            let markers = markerPlan(size: size)
+            let markers = markerPlan(size: size, stride: 128 * 1024)
             try writeMarkers(at: local, markers: markers)
             let channel = try ProcessSFTPChannel(
                 executableURL: URL(fileURLWithPath: "/usr/libexec/sftp-server")
@@ -25,15 +25,14 @@ import Testing
                     remotePath: remoteChild(dir, "warm"),
                     to: dir.appendingPathComponent("warm-back.bin")
                 )
-                let before = peakRSS()
+                let sampler = ResidentSizeSampler()
                 try await client.upload(localURL: local, to: remoteChild(dir, "big"))
                 let back = dir.appendingPathComponent("back.bin")
                 try await client.download(remotePath: remoteChild(dir, "big"), to: back)
-                let after = peakRSS()
+                let growth = sampler.stop()
                 #expect(try fileSize(of: back) == size)
                 try checkMarkers(at: back, markers: markers)
-                let growth = after >= before ? after - before : 0
-                recordPerf("fiveGiB_peakGrowthMiB=\(growth / 1024 / 1024)")
+                recordPerf("fiveGiB_residentGrowthMiB=\(growth / 1024 / 1024)")
                 #expect(growth < 64 * 1024 * 1024)
             } catch {
                 await client.close()
@@ -50,7 +49,7 @@ import Testing
             let size: UInt64 = 1024 * 1024 * 1024
             let local = dir.appendingPathComponent("source.bin")
             try createSparseFile(at: local, size: size)
-            let markers = markerPlan(size: size)
+            let markers = markerPlan(size: size, stride: 32 * 1024)
             try writeMarkers(at: local, markers: markers)
             let channel = try ProcessSFTPChannel(
                 executableURL: URL(fileURLWithPath: "/usr/libexec/sftp-server")
@@ -72,6 +71,8 @@ import Testing
                 let downloadMBps = Double(size) / 1_000_000 / downloadElapsed.seconds
                 recordPerf("upload_1GiB_MBps=\(uploadMBps)")
                 recordPerf("download_1GiB_MBps=\(downloadMBps)")
+                #expect(uploadMBps > 100)
+                #expect(downloadMBps > 100)
             } catch {
                 await client.close()
                 await channel.close()
@@ -88,22 +89,16 @@ private struct Marker: Sendable {
     var bytes: [UInt8]
 }
 
-private func markerPlan(size: UInt64) -> [Marker] {
-    let tag: [UInt8] = [0x53, 0x46, 0x54, 0x50, 0x21, 0x23, 0x42, 0x5a]
-    var offsets = [UInt64(0)]
-    for candidate in [UInt64(1) << 30, UInt64(3) << 30] {
-        if candidate + 8 <= size {
-            offsets.append(candidate)
-        }
-    }
+/// An 8 byte marker at every multiple of stride that holds its own offset, so
+/// a chunk written at the wrong place shows up as a marker at the wrong
+/// offset. The last 8 bytes carry a marker as well.
+private func markerPlan(size: UInt64, stride: UInt64) -> [Marker] {
+    var offsets = Array(Swift.stride(from: UInt64(0), to: size, by: Int(stride)))
     if size > 16 {
         offsets.append(size - 8)
     }
     return offsets.map { offset in
-        Marker(
-            offset: offset,
-            bytes: tag.map { $0 &+ UInt8(truncatingIfNeeded: offset) }
-        )
+        Marker(offset: offset, bytes: (0..<8).map { UInt8(truncatingIfNeeded: (offset >> UInt64(8 * (7 - $0))) &+ 0x5A) })
     }
 }
 
@@ -157,12 +152,51 @@ private func fileSize(of url: URL) throws -> UInt64 {
     return (values[.size] as? NSNumber)?.uint64Value ?? 0
 }
 
-private func peakRSS() -> UInt64 {
-    var usage = rusage()
-    guard getrusage(RUSAGE_SELF, &usage) == 0 else {
-        return 0
+/// Samples the resident size of this process while a transfer runs and
+/// reports the largest increase over the size at the start. The sftp-server
+/// child is not included.
+private final class ResidentSizeSampler: @unchecked Sendable {
+    private let lock = NSLock()
+    private let baseline = ResidentSizeSampler.residentSize()
+    private var highest: UInt64 = 0
+    private var running = true
+
+    init() {
+        highest = baseline
+        let sampler = self
+        let worker = Thread {
+            while sampler.isRunning {
+                sampler.record(ResidentSizeSampler.residentSize())
+                usleep(5_000)
+            }
+        }
+        worker.start()
     }
-    return UInt64(max(usage.ru_maxrss, 0))
+
+    private var isRunning: Bool {
+        lock.withLock { running }
+    }
+
+    private func record(_ value: UInt64) {
+        lock.withLock { highest = max(highest, value) }
+    }
+
+    func stop() -> UInt64 {
+        record(ResidentSizeSampler.residentSize())
+        lock.withLock { running = false }
+        return lock.withLock { highest > baseline ? highest - baseline : 0 }
+    }
+
+    static func residentSize() -> UInt64 {
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? UInt64(info.resident_size) : 0
+    }
 }
 
 private func recordPerf(_ line: String) {

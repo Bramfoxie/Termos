@@ -276,7 +276,11 @@ import Testing
     @Test func serverStatusComparesByValue() async throws {
         try await withSFTPClient { client, dir in
             let error = await failure(of: { _ = try await client.stat(remoteChild(dir, "missing")) })
-            #expect(error?.serverMessage != nil)
+            let message = try #require(error?.serverMessage)
+            #expect(!message.isEmpty)
+            #expect(error == SFTPError.serverStatus(code: .noSuchFile, message: message))
+            #expect(error != SFTPError.serverStatus(code: .permissionDenied, message: message))
+            #expect(error != SFTPError.serverStatus(code: .noSuchFile, message: message + "x"))
             #expect(error != SFTPError.connectionLost)
         }
     }

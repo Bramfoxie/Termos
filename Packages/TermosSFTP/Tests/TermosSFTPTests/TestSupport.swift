@@ -26,11 +26,30 @@ func sftpTestsRoot() throws -> URL {
     )
 }
 
+/// A run that was killed leaves its directories behind. They are removed
+/// once per process when they are older than an hour, so no other run is
+/// affected.
+private let removeStaleTestDirectories: Void = {
+    guard let root = try? sftpTestsRoot() else {
+        return
+    }
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+    for name in names {
+        let url = root.appendingPathComponent(name)
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+        if let modified = values?.contentModificationDate, Date().timeIntervalSince(modified) > 3600 {
+            _ = try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+}()
+
 func withTemporaryDirectory(
     _ name: String, perform body: (URL) async throws -> Void
 ) async throws {
     let root = try sftpTestsRoot()
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    _ = removeStaleTestDirectories
     let dir = root.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
