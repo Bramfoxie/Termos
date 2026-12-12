@@ -179,10 +179,19 @@ final class PTYChannel: @unchecked Sendable {
     private func pull() {
         guard !closed, staged.count < terminalChunkLimit, !eof, failure == nil else { return }
         var data = Data(count: terminalChunkLimit - staged.count)
-        var count: Int
-        repeat {
-            count = data.withUnsafeMutableBytes { readBytes(fd, $0.baseAddress!, $0.count) }
-        } while count < 0 && errno == EINTR
+        var count = 0
+        var terminalRead: Int32?
+        data.withUnsafeMutableBytes { buffer in
+            while count < buffer.count {
+                let n = readBytes(fd, buffer.baseAddress! + count, buffer.count - count)
+                if n > 0 {
+                    count += n
+                } else if n == 0 || errno != EINTR {
+                    terminalRead = n == 0 ? 0 : errno
+                    break
+                }
+            }
+        }
         if count > 0 {
             data.count = count
             if reader != nil {
@@ -191,10 +200,11 @@ final class PTYChannel: @unchecked Sendable {
                 staged.append(data)
                 if staged.count == terminalChunkLimit { reads.suspend() }
             }
-        } else if count == 0 {
+        }
+        if terminalRead == 0 {
             endOutput()
-        } else if errno != EAGAIN {
-            fail("read", errno)
+        } else if let terminalRead, terminalRead != EAGAIN {
+            fail("read", terminalRead)
         }
     }
 

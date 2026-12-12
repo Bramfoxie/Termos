@@ -49,8 +49,8 @@ final class ControlStringFilter: @unchecked Sendable {
 
     func filter(_ data: Data) -> [UInt8] {
         if state == .text && !escape && continuations == 0
-            && data.allSatisfy({ $0 < 128 && $0 != 27 }) {
-            return Array(data)
+            && data.withUnsafeBytes(Self.isPlainASCII) {
+            return data.withUnsafeBytes { Array($0) }
         }
 
         var output: [UInt8] = []
@@ -134,6 +134,21 @@ final class ControlStringFilter: @unchecked Sendable {
             }
         }
         return output
+    }
+
+    private static func isPlainASCII(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        guard let address = bytes.baseAddress else { return true }
+        var offset = 0
+        while offset + 8 <= bytes.count {
+            let word = bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+            if word & 0x8080_8080_8080_8080 != 0 { return false }
+            offset += 8
+        }
+        while offset < bytes.count {
+            if bytes[offset] >= 128 { return false }
+            offset += 1
+        }
+        return memchr(address, 27, bytes.count) == nil
     }
 
     private func append(_ byte: UInt8, to output: inout [UInt8]) {

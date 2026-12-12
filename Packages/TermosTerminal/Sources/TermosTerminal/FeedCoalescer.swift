@@ -1,10 +1,9 @@
 import Foundation
 
-/// Coalesces terminal output bytes into frame sized batches.
+/// Coalesces terminal output bytes into bounded parser slices.
 ///
 /// Bytes arrive off the main thread in arbitrary chunks. The session appends
-/// each chunk and drains at most one batch per display frame, so the
-/// terminal parses once per frame instead of once per network packet. When
+/// each chunk and delivers slices while the frame budget allows. When
 /// buffered bytes reach the cap the reader waits; it resumes once the
 /// buffer drains below half. No decoding happens here: the queue holds raw
 /// bytes end to end.
@@ -41,8 +40,14 @@ struct FeedCoalescer {
     mutating func flush() -> Data? {
         guard bufferedBytes > 0 else { return nil }
         let size = min(bufferedBytes, maxBatchBytes)
-        let batch = storage.subdata(in: 0..<size)
-        storage = size == bufferedBytes ? Data() : storage.subdata(in: size..<bufferedBytes)
+        let batch: Data
+        if size == bufferedBytes {
+            batch = storage
+            storage = Data()
+        } else {
+            batch = storage.subdata(in: 0..<size)
+            storage.removeSubrange(0..<size)
+        }
         if pauseRequested, bufferedBytes <= queueCapBytes / 2 {
             pauseRequested = false
         }

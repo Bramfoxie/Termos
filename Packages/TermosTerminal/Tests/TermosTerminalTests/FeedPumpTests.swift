@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import TermosTerminal
 
@@ -98,7 +99,15 @@ struct FeedPumpTests {
     }
 
     @Test func fullQueueResumesAtHalf() async throws {
-        let pump = FeedPump(sink: { _ in })
+        let ticks = Mutex(UInt64(0))
+        let pump = FeedPump(
+            coalescer: FeedCoalescer(maxBatchBytes: 256 * 1024),
+            now: {
+                ticks.withLock { elapsed in
+                    elapsed += 4_000_000
+                    return elapsed
+                }
+            }, sink: { _ in })
         let chunk = Data(count: terminalChunkLimit)
         for _ in 0..<16 { await pump.append(chunk) }
         let waiter = Task { try await pump.waitForRoom() }
@@ -110,6 +119,24 @@ struct FeedPumpTests {
         #expect(await !pump.waiting)
         try await waiter.value
         #expect(await pump.highWater == 1 << 20)
+    }
+
+    @Test func frameBudgetStopsBetweenSlices() async {
+        let time = Mutex(UInt64(0))
+        let sink = FedSink()
+        let pump = FeedPump(
+            coalescer: FeedCoalescer(maxBatchBytes: 4), now: { time.withLock { $0 } },
+            sink: { bytes in
+                sink.feed(bytes)
+                time.withLock { $0 += 1_500_000 }
+            })
+        let input = Data(0..<20)
+        await pump.append(input)
+        await pump.flushTick()
+        #expect(sink.total == 12)
+        #expect(await pump.bufferedBytes == 8)
+        await pump.flushTick()
+        #expect(Data(sink.batches.joined()) == input)
     }
 
     @Test func singleTickInFlight() async throws {

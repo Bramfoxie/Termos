@@ -4,8 +4,8 @@ import TermosCore
 
 /// Receives coalesced output batches before they reach the terminal.
 ///
-/// Runs off the main thread on the feed queue. Called at most once per
-/// display frame with up to one batch. Reserved for a future opt-in prompt
+/// Runs off the main thread on the feed queue. A display frame can deliver
+/// multiple slices of up to 256 KiB. Reserved for a future opt-in prompt
 /// detector; the session itself never decodes bytes.
 public typealias TerminalByteTap = @Sendable (Data) -> Void
 
@@ -17,7 +17,7 @@ public typealias TerminalByteTap = @Sendable (Data) -> Void
 /// `suspendsRenderingWhenNotVisible`.
 ///
 /// Per session the feed queue holds at most 1 MiB plus one 64 KiB
-/// read. Each flush copies up to 256 KiB into the parser. The local PTY
+/// read. Each slice copies up to 256 KiB into the parser. The local PTY
 /// adds a 64 KiB stage and a single 64 KiB input chunk. A tap owns any copies it keeps.
 @MainActor
 @Observable
