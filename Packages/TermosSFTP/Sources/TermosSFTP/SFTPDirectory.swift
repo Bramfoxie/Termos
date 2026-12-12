@@ -1,0 +1,164 @@
+import Foundation
+
+/// Reads a remote directory one server batch at a time, so memory stays at
+/// one batch however large the directory is. The handle closes when the
+/// listing ends, fails, is cancelled, is closed, or the reader is released.
+public final class SFTPDirectoryReader: @unchecked Sendable {
+    private let client: SFTPClient
+    private let path: SFTPPath
+    private var handle: SFTPHandle?
+    private var finished = false
+
+    init(client: SFTPClient, path: SFTPPath) {
+        self.client = client
+        self.path = path
+    }
+
+    deinit {
+        if let handle, !finished {
+            let client = client
+            Task.detached {
+                await client.closeQuietly(handle)
+            }
+        }
+    }
+
+    /// The next batch of entries without "." and "..", or nil at the end.
+    /// Throws pathEscapesBase for a name with a slash or NUL, or an empty one.
+    public func nextBatch() async throws -> [SFTPEntry]? {
+        while !finished {
+            do {
+                if handle == nil {
+                    handle = try await client.openDirectory(path)
+                }
+                guard let entries = try await client.readDirectory(handle!) else {
+                    await close()
+                    return nil
+                }
+                var kept: [SFTPEntry] = []
+                kept.reserveCapacity(entries.count)
+                for entry in entries {
+                    if entry.name.bytes == Data([0x2E]) || entry.name.bytes == Data([0x2E, 0x2E]) {
+                        continue
+                    }
+                    guard entry.name.isSingleComponent else {
+                        throw SFTPError.pathEscapesBase(path: path.appending(entry.name).string)
+                    }
+                    kept.append(entry)
+                }
+                if !kept.isEmpty {
+                    return kept
+                }
+            } catch {
+                await close()
+                throw error
+            }
+        }
+        return nil
+    }
+
+    /// Closes the handle. Safe to call more than once and after the end.
+    public func close() async {
+        finished = true
+        if let handle {
+            self.handle = nil
+            await client.closeQuietly(handle)
+        }
+    }
+}
+
+/// Entries of a remote directory in server order. Leaving the loop early,
+/// by break or by cancellation, closes the remote handle.
+public struct SFTPDirectoryListing: AsyncSequence, Sendable {
+    public typealias Element = SFTPEntry
+
+    let client: SFTPClient
+    let path: SFTPPath
+
+    public func makeAsyncIterator() -> Iterator {
+        Iterator(reader: SFTPDirectoryReader(client: client, path: path))
+    }
+
+    public final class Iterator: AsyncIteratorProtocol, @unchecked Sendable {
+        private let reader: SFTPDirectoryReader
+        private var batch: [SFTPEntry] = []
+        private var index = 0
+
+        init(reader: SFTPDirectoryReader) {
+            self.reader = reader
+        }
+
+        public func next() async throws -> SFTPEntry? {
+            while index >= batch.count {
+                guard let next = try await reader.nextBatch() else {
+                    return nil
+                }
+                batch = next
+                index = 0
+            }
+            defer { index += 1 }
+            return batch[index]
+        }
+
+        /// Closes the remote handle before the loop ends.
+        public func close() async {
+            batch = []
+            index = 0
+            await reader.close()
+        }
+    }
+}
+
+/// Entries of a remote directory in the batches the server sends.
+public struct SFTPDirectoryBatches: AsyncSequence, Sendable {
+    public typealias Element = [SFTPEntry]
+
+    let client: SFTPClient
+    let path: SFTPPath
+
+    public func makeAsyncIterator() -> Iterator {
+        Iterator(reader: SFTPDirectoryReader(client: client, path: path))
+    }
+
+    public final class Iterator: AsyncIteratorProtocol, @unchecked Sendable {
+        private let reader: SFTPDirectoryReader
+
+        init(reader: SFTPDirectoryReader) {
+            self.reader = reader
+        }
+
+        public func next() async throws -> [SFTPEntry]? {
+            try await reader.nextBatch()
+        }
+
+        public func close() async {
+            await reader.close()
+        }
+    }
+}
+
+extension SFTPClient {
+    public nonisolated func directoryEntries(at path: some SFTPPathConvertible) -> SFTPDirectoryListing {
+        SFTPDirectoryListing(client: self, path: path.sftpPath)
+    }
+
+    public nonisolated func directoryBatches(at path: some SFTPPathConvertible) -> SFTPDirectoryBatches {
+        SFTPDirectoryBatches(client: self, path: path.sftpPath)
+    }
+
+    /// Loads a whole directory. Use directoryEntries for large ones.
+    public func contentsOfDirectory(at path: some SFTPPathConvertible) async throws -> [SFTPEntry] {
+        var entries: [SFTPEntry] = []
+        for try await entry in directoryEntries(at: path) {
+            entries.append(entry)
+        }
+        return entries
+    }
+}
+
+func validatedEntryName(_ name: String, in directory: String) throws -> String {
+    guard SFTPPath(name).isSingleComponent else {
+        throw SFTPError.pathEscapesBase(path: directory + "/" + name)
+    }
+    return name
+}

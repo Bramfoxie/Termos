@@ -1,0 +1,145 @@
+import Foundation
+import Testing
+
+@testable import TermosSFTP
+
+@Suite(.timeLimit(.minutes(1))) struct SFTPDirectoryTests {
+    private func populated(_ count: Int, batch: Int = 100) -> MemoryServer {
+        let server = MemoryServer()
+        server.setDirectory("/d")
+        for index in 0..<count {
+            server.setFile("/d/f\(String(format: "%03d", index))", Data("x".utf8))
+        }
+        server.configure { $0.readdirBatch = batch }
+        return server
+    }
+
+    @Test func breakingOutOfTheLoopClosesTheHandle() async throws {
+        try await withMemoryClient(populated(10, batch: 2)) { client, server in
+            for try await entry in client.directoryEntries(at: "/d") {
+                #expect(entry.filename == "f000")
+                break
+            }
+            await server.waitUntil { $0.openHandleCount == 0 }
+            #expect(server.opendirs == 1)
+            #expect(server.closes == 1)
+        }
+    }
+
+    @Test func cancellingTheConsumerClosesTheHandle() async throws {
+        let server = populated(10, batch: 2)
+        server.configure {
+            $0.intercept = { request, server in
+                request.type == SFTPPacketType.readdir.rawValue && server.readdirs >= 1
+                    ? .hold : .handle
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            let task = Task {
+                var count = 0
+                for try await _ in client.directoryEntries(at: "/d") {
+                    count += 1
+                }
+                return count
+            }
+            await server.waitUntil { $0.heldCount == 1 }
+            task.cancel()
+            await expectCancellation { _ = try await task.value }
+            await server.waitUntil { $0.openHandleCount == 0 }
+            #expect(server.closes == 1)
+        }
+    }
+
+    @Test func aFailureInTheMiddleClosesTheHandle() async throws {
+        let server = populated(10, batch: 2)
+        server.configure {
+            $0.intercept = { request, server in
+                request.type == SFTPPacketType.readdir.rawValue && server.readdirs >= 2
+                    ? .reply([server.statusPacket(request.id, .permissionDenied)]) : .handle
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            do {
+                _ = try await client.contentsOfDirectory(at: "/d")
+                Issue.record("Expected a failure")
+            } catch let error as SFTPError {
+                #expect(error.code == "sftp.permissionDenied")
+            }
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func aFailingCloseDoesNotFailACompleteListing() async throws {
+        let server = populated(3)
+        server.configure {
+            $0.intercept = { request, server in
+                request.type == SFTPPacketType.close.rawValue
+                    ? .reply([server.statusPacket(request.id, .failure)]) : .handle
+            }
+        }
+        try await withMemoryClient(server) { client, _ in
+            let entries = try await client.contentsOfDirectory(at: "/d")
+            #expect(entries.count == 3)
+        }
+    }
+
+    @Test func listingReadsOneBatchAtATime() async throws {
+        try await withMemoryClient(populated(10, batch: 2)) { client, server in
+            var iterator = client.directoryEntries(at: "/d").makeAsyncIterator()
+            _ = try await iterator.next()
+            #expect(server.readdirs == 1)
+            _ = try await iterator.next()
+            #expect(server.readdirs == 1)
+            _ = try await iterator.next()
+            #expect(server.readdirs == 2)
+            await iterator.close()
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func batchesFollowTheServer() async throws {
+        try await withMemoryClient(populated(5, batch: 2)) { client, _ in
+            var sizes: [Int] = []
+            for try await batch in client.directoryBatches(at: "/d") {
+                sizes.append(batch.count)
+            }
+            #expect(sizes == [2, 2, 1])
+        }
+    }
+
+    @Test func dotEntriesAreHiddenAndHostileNamesFail() async throws {
+        for hostile in ["a/b", "", "a\0b"] {
+            let server = MemoryServer()
+            server.setDirectory("/d")
+            server.configure {
+                $0.listingOverrides["/d"] = [
+                    .init(name: ".", attributes: SFTPAttributes()),
+                    .init(name: "..", attributes: SFTPAttributes()),
+                    .init(name: SFTPPath(hostile), attributes: SFTPAttributes()),
+                ]
+            }
+            try await withMemoryClient(server) { client, server in
+                do {
+                    _ = try await client.contentsOfDirectory(at: "/d")
+                    Issue.record("Expected pathEscapesBase for \(hostile.debugDescription)")
+                } catch let error as SFTPError {
+                    #expect(error.code == "sftp.pathEscapesBase")
+                }
+                #expect(server.openHandleCount == 0)
+            }
+        }
+    }
+
+    @Test func namesThatAreNotUTF8SurviveTheListing() async throws {
+        let raw = SFTPPath(bytes: Data([0x63, 0x61, 0x66, 0xE9]))
+        let server = MemoryServer()
+        server.setDirectory("/d")
+        server.configure {
+            $0.listingOverrides["/d"] = [.init(name: raw, attributes: SFTPAttributes(size: 3))]
+        }
+        try await withMemoryClient(server) { client, _ in
+            let entries = try await client.contentsOfDirectory(at: "/d")
+            #expect(entries.map(\.name) == [raw])
+        }
+    }
+}
