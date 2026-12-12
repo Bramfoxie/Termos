@@ -150,6 +150,18 @@ private final class ConnectionAttempt: @unchecked Sendable {
         await SSHStaleSweep.sweep(
             stateDirectory: configuration.stateDirectory, configuration: configuration)
         let connection = OpenSSHConnection(configuration: configuration, endpoint: endpoint)
+        // Runtime paths carry only 24 random bits; never share a live
+        // connection's directory, sockets or pid files.
+        var collisions = 0
+        while OpenSSHConnection.liveDirectories().contains(connection.paths.directory),
+            collisions < 16
+        {
+            connection.regeneratePaths()
+            collisions += 1
+        }
+        guard !OpenSSHConnection.liveDirectories().contains(connection.paths.directory) else {
+            throw SSHError.unknown(text: "could not reserve a runtime directory")
+        }
         do {
             try await prepare(connection: connection)
             connection.emit(.connecting)

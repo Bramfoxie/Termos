@@ -509,6 +509,23 @@ struct SessionTests {
         await connection.close()
     }
 
+    @Test("Wrong password falls back to the key")
+    func passwordFallbackToKey() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [
+                .password("wrong-password"),
+                .privateKey(pem: context.keys.ed25519PEM, passphrase: nil),
+            ],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let result = try await connection.exec("echo fallback-ok", stdin: nil)
+        #expect(result.stdoutText == "fallback-ok\n")
+        await connection.close()
+    }
+
     @Test("Exec through one jump host")
     func jumpHost() async throws {
         let askpass = try skipIfMissingAskpass()

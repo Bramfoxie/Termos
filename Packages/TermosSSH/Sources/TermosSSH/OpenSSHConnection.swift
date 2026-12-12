@@ -18,7 +18,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
 
     let configuration: OpenSSHConfiguration
     let endpoint: SSHEndpoint
-    let paths: SSHConnectionPaths
+    var paths: SSHConnectionPaths
     let lock = NSLock()
     private let stateStream: AsyncStream<SSHConnectionState>
     private let stateContinuation: AsyncStream<SSHConnectionState>.Continuation
@@ -49,6 +49,11 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             of: SSHConnectionState.self, bufferingPolicy: .unbounded)
         self.stateStream = stream
         self.stateContinuation = continuation
+    }
+
+    func regeneratePaths() {
+        paths = SSHConnectionPaths.make(
+            stateDirectory: configuration.stateDirectory, endpoint: endpoint)
     }
 
     func addAgent(_ agent: AgentManager) {
