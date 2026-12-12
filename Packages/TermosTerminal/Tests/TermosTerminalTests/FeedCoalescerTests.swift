@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Synchronization
 @testable import TermosTerminal
 
 private struct DeterministicBytes {
@@ -30,6 +31,21 @@ private struct DeterministicBytes {
 
 @Suite("Feed coalescer")
 struct FeedCoalescerTests {
+    @Test func consumedStorageIsReleased() {
+        let released = Mutex(false)
+        var feed = FeedCoalescer(maxBatchBytes: terminalChunkLimit)
+        let bytes = UnsafeMutableRawPointer.allocate(byteCount: terminalChunkLimit, alignment: 1)
+        bytes.initializeMemory(as: UInt8.self, repeating: 65, count: terminalChunkLimit)
+        feed.append(Data(bytesNoCopy: bytes, count: terminalChunkLimit, deallocator: .custom { pointer, _ in
+            pointer.deallocate()
+            released.withLock { $0 = true }
+        }))
+        feed.append(Data([66]))
+        _ = feed.flush()
+        #expect(released.withLock { $0 })
+        #expect(feed.flush() == Data([66]))
+    }
+
     @Test("Appends between ticks feed once per frame")
     func framePacing() {
         var feed = FeedCoalescer()
