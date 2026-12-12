@@ -190,10 +190,11 @@ public actor SFTPClient {
     }
 
     public func symlink(at path: String, to target: String) async throws {
+        // Wire order is target first, then the link, matching OpenSSH.
         try checked(
             try await exchange(type: .symlink) { writer in
-                writer.writeString(path)
                 writer.writeString(target)
+                writer.writeString(path)
             }
         )
     }
