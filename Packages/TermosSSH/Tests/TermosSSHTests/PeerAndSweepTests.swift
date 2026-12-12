@@ -133,43 +133,61 @@ struct AskPassServerTests {
         #expect(reply.isEmpty)
     }
 
-    @Test("Wrong token gets no answer")
+    /// Authorizes the test process itself as the server's bound child, so
+    /// a test can hold a raw connection open and watch when it closes.
+    private func bindSelf(_ server: AskPassServer) throws {
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard proc_pidpath(getpid(), &path, UInt32(path.count)) > 0 else { throw TestError.socket }
+        server.bindChild(getppid(), helper: String(cString: path))
+    }
+
+    @Test("Only the right token from an authorized peer gets an answer")
     func badToken() async throws {
         let directory = try TestSupport.makeDirectory(named: "askpass")
         defer { try? FileManager.default.removeItem(atPath: directory) }
+        let calls = LockedArray<String>()
         let server = AskPassServer(
             socketPath: "\(directory)/sock", token: "s3cret",
-            answerTimeout: .seconds(10)) { _, _ in "hunter2" }
+            answerTimeout: .seconds(10)) { _, text in
+            calls.append(text)
+            return "hunter2"
+        }
         try server.start()
         defer { server.stop() }
-        let fd = try unixConnect(path: "\(directory)/sock")
-        defer { Darwin.close(fd) }
-        let request = AskPassFraming.formatRequest(token: "wrong", kind: "", text: "prompt")
-        try writeAll(fd: fd, request)
-        let reply = try readUntilEOF(fd: fd, timeout: 5)
-        #expect(reply.isEmpty)
+        try bindSelf(server)
+        let wrong = try unixConnect(path: "\(directory)/sock")
+        defer { Darwin.close(wrong) }
+        try writeAll(fd: wrong, AskPassFraming.formatRequest(token: "wrong", kind: "", text: "prompt"))
+        #expect(try readUntilEOF(fd: wrong, timeout: 2).isEmpty)
+        #expect(calls.all.isEmpty)
+        let right = try unixConnect(path: "\(directory)/sock")
+        defer { Darwin.close(right) }
+        try writeAll(fd: right, AskPassFraming.formatRequest(token: "s3cret", kind: "", text: "prompt"))
+        #expect(try readUntilEOF(fd: right, timeout: 2) == AskPassFraming.formatAnswer("hunter2"))
+        #expect(calls.all == ["prompt"])
     }
 
-    @Test("Oversize frame is refused without an answer")
+    @Test("Oversize frame is refused from its header while the writer stays open")
     func oversizeFrame() async throws {
         let directory = try TestSupport.makeDirectory(named: "askpass")
         defer { try? FileManager.default.removeItem(atPath: directory) }
+        let calls = LockedArray<String>()
         let server = AskPassServer(
             socketPath: "\(directory)/sock", token: "s3cret",
-            answerTimeout: .seconds(10)) { _, _ in "hunter2" }
+            answerTimeout: .seconds(10)) { _, text in
+            calls.append(text)
+            return "hunter2"
+        }
         try server.start()
         defer { server.stop() }
-        let header = directory + "/request"
-        try Data("v1\ns3cret\n\n5000000\n".utf8).write(to: URL(fileURLWithPath: header))
-        let result = try await ProcessRunner.run(
-            path: "/bin/sh",
-            arguments: [
-                "-c", "/usr/bin/nc -U \"$1\" < \"$2\"; exit $?", "sh", server.socketPath, header,
-            ], timeout: 3,
-            started: { server.bindChild($0, helper: "/usr/bin/nc") })
-        #expect(result.exitCode == 0)
-        #expect(result.stdout.isEmpty)
-        await server.finish()
+        try bindSelf(server)
+        let fd = try unixConnect(path: "\(directory)/sock")
+        defer { Darwin.close(fd) }
+        try writeAll(fd: fd, Data("v1\ns3cret\n\n5000000\n".utf8))
+        // The generic frame deadline is 5 seconds; closing well before it
+        // shows the stated length alone ended the request.
+        #expect(try readUntilEOF(fd: fd, timeout: 1).isEmpty)
+        #expect(calls.all.isEmpty)
     }
 }
 

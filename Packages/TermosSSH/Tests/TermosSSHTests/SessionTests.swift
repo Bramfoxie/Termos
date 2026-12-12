@@ -56,28 +56,40 @@ struct SessionTests {
         }
     }
 
-    /// Drains output until the shell goes quiet for `quiet` seconds (or
-    /// `timeout` expires). Interactive shells can drop input typed while
-    /// they are still redrawing, so tests settle before each write.
-    static func drainQuiet(
-        _ shell: any SSHShell, quiet: TimeInterval = 0.25, timeout: TimeInterval = 20,
-        transcript: inout Data
-    ) async {
+    /// Waits until the shell runs commands by echoing a computed marker,
+    /// retyping it in case a starting shell discarded early input.
+    static func waitUntilReady(
+        _ shell: any SSHShell, timeout: TimeInterval = 20, transcript: inout Data
+    ) async throws {
         let deadline = Date().addingTimeInterval(timeout)
-        var quietUntil = Date().addingTimeInterval(quiet)
-        while Date() < quietUntil, Date() < deadline {
-            let remaining = min(quietUntil.timeIntervalSinceNow, deadline.timeIntervalSinceNow)
-            guard remaining > 0 else { break }
-            switch await readSoon(shell, timeout: min(remaining, 5)) {
-            case .chunk(let data):
-                transcript.append(data)
-                quietUntil = Date().addingTimeInterval(quiet)
-            case .eof:
-                return
-            case .timeout:
-                return
-            }
+        let nonce = UInt32.random(in: 0...UInt32.max)
+        var attempt = 0
+        while Date() < deadline {
+            attempt += 1
+            let expected = "ready-\(nonce)-\(attempt)-42"
+            try await shell.write(Data("echo ready-\(nonce)-\(attempt)-$((40+2))\n".utf8))
+            await readUntil(
+                shell, timeout: min(2, max(0.1, deadline.timeIntervalSinceNow)),
+                predicate: { $0.contains(expected) }, transcript: &transcript)
+            if String(decoding: transcript, as: UTF8.self).contains(expected) { return }
         }
+        Issue.record("shell never became ready: \(String(decoding: transcript.suffix(200), as: UTF8.self))")
+        throw SSHError.timedOut(endpoint: SSHEndpoint(host: "shell", username: "test"))
+    }
+
+    /// Runs body and returns its value, or nil once seconds have passed.
+    /// The deadline holds even when body never resumes.
+    static func within<Value: Sendable>(
+        _ seconds: TimeInterval, _ body: @escaping @Sendable () async throws -> Value
+    ) async -> Result<Value, any Error>? {
+        let holder = LockedBox<Result<Value, any Error>?>(nil)
+        let task = Task { holder.set(await Result { try await body() }) }
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while holder.get() == nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        if holder.get() == nil { task.cancel() }
+        return holder.get()
     }
 
     /// Bounded wait for shell exit. Uses an unstructured task plus polling
@@ -144,20 +156,20 @@ struct SessionTests {
         func text() -> String {
             String(data: transcript, encoding: .utf8) ?? ""
         }
-        await Self.drainQuiet(shell, transcript: &transcript)
+        try await Self.waitUntilReady(shell, transcript: &transcript)
         try await shell.write(Data("stty size\n".utf8))
         await Self.readUntil(shell, timeout: 15, predicate: { $0.contains("24 80") }, transcript: &transcript)
         #expect(text().contains("24 80"), "initial size, got: \(text().suffix(200))")
-        await Self.drainQuiet(shell, transcript: &transcript)
+        try await Self.waitUntilReady(shell, transcript: &transcript)
         try await shell.write(Data("echo shell-ok-$((3-2))\n".utf8))
         await Self.readUntil(shell, timeout: 15, predicate: { $0.contains("shell-ok-1") }, transcript: &transcript)
         #expect(text().contains("shell-ok-1"))
         try await shell.resize(cols: 120, rows: 40)
-        await Self.drainQuiet(shell, transcript: &transcript)
+        try await Self.waitUntilReady(shell, transcript: &transcript)
         try await shell.write(Data("stty size\n".utf8))
         await Self.readUntil(shell, timeout: 15, predicate: { $0.contains("40 120") }, transcript: &transcript)
         #expect(text().contains("40 120"), "resized size, got: \(text().suffix(200))")
-        await Self.drainQuiet(shell, transcript: &transcript)
+        try await Self.waitUntilReady(shell, transcript: &transcript)
         try await shell.write(Data("exit\n".utf8))
         var exitTranscript = Data()
         await Self.readUntil(shell, timeout: 20, predicate: { _ in false }, transcript: &exitTranscript)
@@ -182,7 +194,7 @@ struct SessionTests {
             promptHandler: acceptHostKeys())
         let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
         var settle = Data()
-        await Self.drainQuiet(shell, transcript: &settle)
+        try await Self.waitUntilReady(shell, transcript: &settle)
         try await shell.write(Data("head -c 200000 /dev/zero | tr '\\000' X; echo; echo E\"\"ND\n".utf8))
         var received = Data()
         var chunks = 0
@@ -237,12 +249,13 @@ struct SessionTests {
         let first = Task { try await shell.read() }
         let deadline = ContinuousClock.now + .seconds(2)
         while !shell.hasPendingRead && ContinuousClock.now < deadline { await Task.yield() }
-        #expect(shell.hasPendingRead)
+        try #require(shell.hasPendingRead)
         await #expect(throws: SSHError.unknown(text: "shell: concurrent read")) {
             try await shell.read()
         }
         await shell.close()
-        #expect(try await first.value == nil)
+        let outcome = try #require(await Self.within(5) { try await first.value })
+        #expect(try outcome.get() == nil)
     }
 
     @Test("Closed shell reads nil and new shell works")
@@ -256,7 +269,7 @@ struct SessionTests {
             promptHandler: acceptHostKeys())
         let first = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
         var firstSettle = Data()
-        await Self.drainQuiet(first, transcript: &firstSettle)
+        try await Self.waitUntilReady(first, transcript: &firstSettle)
         try await first.write(Data("echo one\n".utf8))
         let firstOutcome = await Self.readSoon(first, timeout: 15)
         guard case .chunk = firstOutcome else {
@@ -269,7 +282,7 @@ struct SessionTests {
         #expect(try await first.read() == nil)
         let second = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
         var secondSettle = Data()
-        await Self.drainQuiet(second, transcript: &secondSettle)
+        try await Self.waitUntilReady(second, transcript: &secondSettle)
         try await second.write(Data("echo t\"wo\"\n".utf8))
         var secondTranscript = Data()
         await Self.readUntil(
@@ -291,7 +304,7 @@ struct SessionTests {
             promptHandler: acceptHostKeys())
         let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
         var settle = Data()
-        await Self.drainQuiet(shell, transcript: &settle)
+        try await Self.waitUntilReady(shell, transcript: &settle)
         try await shell.write(Data("echo final-marker-$((3+4)); exit\n".utf8))
         var transcript = Data()
         var reachedEOF = false
@@ -349,15 +362,20 @@ struct SessionTests {
             promptHandler: acceptHostKeys())
         let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
         var settle = Data()
-        await Self.drainQuiet(shell, transcript: &settle)
+        try await Self.waitUntilReady(shell, transcript: &settle)
+        // The shell then prints nothing more, so the next read stays pending.
+        try await shell.write(Data("stty -echo; printf 'silent-%s|' $((6*7)); exec sh -c 'while kill -0 $PPID 2>/dev/null; do sleep 0.2; done'\n".utf8))
+        await Self.readUntil(
+            shell, timeout: 10, predicate: { $0.contains("silent-42|") }, transcript: &settle)
+        try #require(String(decoding: settle, as: UTF8.self).contains("silent-42|"))
         let reader = Task { try await shell.read() }
         let native = try #require(shell as? OpenSSHShell)
         let end = ContinuousClock.now + .seconds(3)
         while !native.hasPendingRead && ContinuousClock.now < end { await Task.yield() }
-        #expect(native.hasPendingRead)
+        try #require(native.hasPendingRead)
         await connection.close()
-        let outcome = try await reader.value
-        #expect(outcome == nil)
+        let outcome = try #require(await Self.within(5) { try await reader.value })
+        #expect(try outcome.get() == nil)
     }
 
     @Test("Exec output past the limit fails instead of growing")

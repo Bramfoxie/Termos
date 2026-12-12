@@ -154,9 +154,10 @@ struct PTYTests {
     let first = Task { try await shell.read() }
     let end = ContinuousClock.now + .seconds(2)
     while !shell.hasPendingRead, ContinuousClock.now < end { await Task.yield() }
-    #expect(shell.hasPendingRead)
+    try #require(shell.hasPendingRead)
     first.cancel()
-    await #expect(throws: CancellationError.self) { try await first.value }
+    let cancelled = try #require(await SessionTests.within(5) { try await first.value })
+    #expect(throws: CancellationError.self) { try cancelled.get() }
     try await shell.write(Data("next\n".utf8))
     let next = await SessionTests.readSoon(shell, timeout: 2)
     await shell.close()
