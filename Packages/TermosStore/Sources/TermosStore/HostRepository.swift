@@ -261,7 +261,9 @@ public struct LiveHostRepository: HostRepository {
         hosts: [Host]
     ) throws -> Host? {
         guard let id else { return nil }
-        guard hosts.contains(where: { $0.id == id }) else { throw StoreError.unknownHost }
+        if id != hostID {
+            guard hosts.contains(where: { $0.id == id }) else { throw StoreError.unknownHost }
+        }
         let links = hosts.map { (id: $0.id, jumpHostID: $0.jumpHost?.id) }
         _ = try StoreValidation.jumpHost(hostID: hostID, jumpHostID: id, links: links)
         let all = try context.fetch(FetchDescriptor<Host>())
