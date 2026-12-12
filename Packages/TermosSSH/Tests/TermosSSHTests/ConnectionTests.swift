@@ -77,25 +77,29 @@ final class LockedArray<Element: Sendable>: @unchecked Sendable {
 func collectStates(
     _ connection: any SSHConnection, count: Int, timeout: TimeInterval = 15
 ) async -> [SSHConnectionState] {
-    var states: [SSHConnectionState] = []
-    let deadline = Date().addingTimeInterval(timeout)
-    for await state in connection.state {
-        states.append(state)
-        if states.count >= count { break }
-        if Date() > deadline { break }
+    await withTaskGroup(of: [SSHConnectionState].self) { group in
+        group.addTask {
+            var result: [SSHConnectionState] = []
+            for await state in connection.state {
+                result.append(state)
+                if result.count >= count { break }
+                if case .disconnected = state { break }
+            }
+            return result
+        }
+        group.addTask {
+            try? await Task.sleep(for: .seconds(timeout))
+            return []
+        }
+        defer { group.cancelAll() }
+        return await group.next() ?? []
     }
-    return states
 }
 
 func waitForDisconnected(
     _ connection: any SSHConnection, timeout: TimeInterval = 15
 ) async -> SSHConnectionState? {
-    let deadline = Date().addingTimeInterval(timeout)
-    for await state in connection.state {
-        if case .disconnected = state { return state }
-        if Date() > deadline { return nil }
-    }
-    return nil
+    await collectStates(connection, count: Int.max, timeout: timeout).last
 }
 
 func hostFingerprint(hostKeyPath: String) async throws -> (keyType: String, fingerprint: String) {
