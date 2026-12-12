@@ -51,3 +51,14 @@ int termos_pty_setwinsz(int fd, int rows, int cols) {
     ws.ws_col = (unsigned short)cols;
     return ioctl(fd, TIOCSWINSZ, &ws);
 }
+
+#include <libproc.h>
+#include <sys/stat.h>
+
+int termos_executable_matches(pid_t pid, const char *expected) {
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    struct stat actual, wanted;
+    return proc_pidpath(pid, path, sizeof(path)) > 0 &&
+        stat(path, &actual) == 0 && stat(expected, &wanted) == 0 &&
+        actual.st_dev == wanted.st_dev && actual.st_ino == wanted.st_ino;
+}

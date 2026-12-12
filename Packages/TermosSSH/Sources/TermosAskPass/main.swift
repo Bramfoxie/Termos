@@ -8,6 +8,23 @@ func fail(_ message: String) -> Never {
     Darwin.exit(2)
 }
 
+let args = CommandLine.arguments
+if args.count >= 4, args[1] == "--supervise", let owner = Int32(args[2]) {
+    supervise(Array(args.dropFirst(3)), owner: owner)
+}
+if args.count == 5, args[1] == "--candidate", let path = getenv("TERMOS_CANDIDATE") {
+    if args[2] == "HOSTNAME" {
+        let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { exit(1) }
+        let bytes = Data((args[3] + " " + args[4]).utf8)
+        guard bytes.withUnsafeBytes({ write(fd, $0.baseAddress, bytes.count) }) == bytes.count else {
+            exit(1)
+        }
+        close(fd)
+    }
+    exit(0)
+}
+
 let environment = ProcessInfo.processInfo.environment
 guard let socketPath = environment["TERMOS_ASKPASS_SOCK"], !socketPath.isEmpty else {
     fail("termos-askpass: TERMOS_ASKPASS_SOCK is not set")
@@ -15,6 +32,16 @@ guard let socketPath = environment["TERMOS_ASKPASS_SOCK"], !socketPath.isEmpty e
 guard let token = environment["TERMOS_ASKPASS_TOKEN"], !token.isEmpty else {
     fail("termos-askpass: TERMOS_ASKPASS_TOKEN is not set")
 }
+var directory = stat()
+var socketInfo = stat()
+guard socketPath.utf8.count < 104,
+    lstat((socketPath as NSString).deletingLastPathComponent, &directory) == 0,
+    directory.st_mode & S_IFMT == S_IFDIR, directory.st_mode & 0o7777 == 0o700,
+    directory.st_uid == geteuid(), lstat(socketPath, &socketInfo) == 0,
+    socketInfo.st_mode & S_IFMT == S_IFSOCK, socketInfo.st_uid == geteuid(),
+    let owner = environment["TERMOS_LISTENER"].flatMap(Int32.init)
+else { exit(2) }
+alarm(5)
 let kind = environment["SSH_ASKPASS_PROMPT"] ?? ""
 let prompt = CommandLine.arguments.dropFirst().joined(separator: " ")
 
@@ -38,6 +65,16 @@ guard connected == 0 else {
     let code = errno
     fail("termos-askpass: connect failed errno=\(code)")
 }
+
+var uid = uid_t.max
+var gid = gid_t.max
+var pid: pid_t = 0
+var pidLength = socklen_t(MemoryLayout<pid_t>.size)
+var enabled: Int32 = 1
+guard getpeereid(fd, &uid, &gid) == 0, uid == geteuid(),
+    getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pidLength) == 0, pid == owner,
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, 4) == 0
+else { exit(2) }
 
 func writeAll(_ data: Data) {
     data.withUnsafeBytes { raw in
@@ -105,6 +142,7 @@ request.append(Data("\(kind)\n".utf8))
 request.append(Data("\(promptBytes.count)\n".utf8))
 request.append(promptBytes)
 writeAll(request)
+alarm(min(86405, max(1, environment["TERMOS_REPLY_TIMEOUT"].flatMap(UInt32.init) ?? 310)))
 
 guard let header = readResponseLine() else {
     Darwin.close(fd)

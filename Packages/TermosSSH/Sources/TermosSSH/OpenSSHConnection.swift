@@ -1,260 +1,231 @@
 import Foundation
 
 public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
-  var lease: RuntimeLease?
-  let configuration: OpenSSHConfiguration
-  let endpoint: SSHEndpoint
-  var paths: SSHConnectionPaths
-  let lock = NSLock()
-  private let stateStream: AsyncStream<SSHConnectionState>
-  private let stateContinuation: AsyncStream<SSHConnectionState>.Continuation
-  var finished = false
-  var alive = true
-  private var monitor: Task<Void, Never>?
-  var shells: [ShellReference] = []
+    var lease: RuntimeLease?
+    let configuration: OpenSSHConfiguration
+    let endpoint: SSHEndpoint
+    var paths: SSHConnectionPaths
+    let lock = NSLock()
+    private let stateStream: AsyncStream<SSHConnectionState>
+    private let stateContinuation: AsyncStream<SSHConnectionState>.Continuation
+    var finished = false
+    var alive = true
+    private var monitor: Task<Void, Never>?
+    var shells: [ShellReference] = []
 
-  var master: SpawnedProcess?
-  var agents: [AgentManager] = []
-  var server: AskPassServer?
-  var lastExchanges: [AskPassExchange] = []
-  var baseEnvironment: [String: String] = [:]
-  var askpassEnvironment: [String: String] = [:]
-  var closing = false
-  private var execTasks: [UUID: Task<ExecResult, Error>] = [:]
-
-  public var state: AsyncStream<SSHConnectionState> {
-    stateStream
-  }
-
-  init(configuration: OpenSSHConfiguration, endpoint: SSHEndpoint) {
-    self.configuration = configuration
-    self.endpoint = endpoint
-    self.paths = SSHConnectionPaths.make(
-      stateDirectory: configuration.stateDirectory, endpoint: endpoint)
-    let (stream, continuation) = AsyncStream.makeStream(
-      of: SSHConnectionState.self, bufferingPolicy: .unbounded)
-    self.stateStream = stream
-    self.stateContinuation = continuation
-  }
-
-  func regeneratePaths() {
-    paths = SSHConnectionPaths.make(
-      stateDirectory: configuration.stateDirectory, endpoint: endpoint)
-  }
-
-  func addAgent(_ agent: AgentManager) {
-    lock.withLock { agents.append(agent) }
-  }
-
-  func stopPrivateAgents() {
-    let running = lock.withLock { agents }
-    lock.withLock { agents = [] }
-    for agent in running {
-      agent.stop()
+    var masters: [SupervisedChild] = []
+    var master: SupervisedChild? { lock.withLock { masters.last } }
+    var baseEnvironment: [String: String] = [:]
+    var closing = false
+    private struct Operation: Sendable {
+        let cancel: @Sendable () -> Void
+        let join: @Sendable () async -> Void
     }
-  }
+    private var operations: [UUID: Operation] = [:]
+    private var lost = false
 
-  func emit(_ value: SSHConnectionState) {
-    let continuation = lock.withLock { finished ? nil : stateContinuation }
-    continuation?.yield(value)
-  }
-
-  func finishConnect() {
-    let exchanges = lock.withLock { server?.recordedExchanges ?? [] }
-    stopPrivateAgents()
-    lock.withLock {
-      lastExchanges = exchanges
-      server?.stop()
-      server = nil
+    public var state: AsyncStream<SSHConnectionState> {
+        stateStream
     }
-    startMonitor()
-  }
 
-  func discard() {
-    cleanup()
-    lock.withLock {
-      if !finished {
-        finished = true
+    init(configuration: OpenSSHConfiguration, endpoint: SSHEndpoint) {
+        self.configuration = configuration
+        self.endpoint = endpoint
+        self.paths = SSHConnectionPaths.make(
+            stateDirectory: configuration.stateDirectory, endpoint: endpoint)
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: SSHConnectionState.self, bufferingPolicy: .unbounded)
+        self.stateStream = stream
+        self.stateContinuation = continuation
+    }
+
+    func emit(_ value: SSHConnectionState) {
+        let continuation = lock.withLock { finished ? nil : stateContinuation }
+        continuation?.yield(value)
+    }
+
+    func finishConnect() { startMonitor() }
+
+    func discard() async {
+        await cleanup()
         stateContinuation.finish()
-      }
     }
-  }
 
-  public func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws
-    -> ExecResult
-  {
-    guard !command.utf8.contains(0), !command.contains(where: { $0.isNewline }) else {
-      throw SSHError.unknown(text: "Invalid command")
+    deinit {
+        monitor?.cancel()
+        stateContinuation.finish()
+        let active = shells.compactMap { $0.value }
+        Task.detached { [masters, lease] in
+            for shell in active { await shell.close() }
+            for proc in masters.reversed() { await proc.stop() }
+            withExtendedLifetime(lease) {}
+        }
     }
-    let id = UUID()
-    let task = try lock.withLock {
-      guard alive && !finished && !closing else { throw SSHError.connectionLost }
-      let work = Task { try await self.runExec(command, stdin: stdin, timeout: timeout) }
-      execTasks[id] = work
-      return work
-    }
-    defer { lock.withLock { execTasks.removeValue(forKey: id) } }
-    do {
-      return try await withTaskCancellationHandler {
-        try await task.value
-      } onCancel: {
-        task.cancel()
-      }
-    } catch is CancellationError {
-      throw SSHError.cancelled
-    }
-  }
 
-  private func runExec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws
-    -> ExecResult
-  {
-    try Task.checkCancellation()
-    let argv = SSHCommandBuilder.execArguments(
-      sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
-      controlSocket: paths.controlSocket, alias: "target", command: command)
-    let limit = configuration.execOutputLimit
-    let result: CompletedProcess
-    do {
-      result = try await ProcessRunner.run(
-        path: configuration.sshPath,
-        arguments: argv,
-        environment: baseEnvironment,
-        stdin: stdin,
-        timeout: timeout ?? configuration.execTimeout,
-        outputLimit: limit)
-    } catch is CancellationError {
-      throw SSHError.cancelled
-    } catch let error as SSHError {
-      if case .unknown(let text) = error, text.contains("timed out") {
-        throw SSHError.timedOut(endpoint: endpoint)
-      }
-      throw error
+    public func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws
+        -> ExecResult
+    {
+        guard !command.utf8.contains(0), !command.contains(where: { $0.isNewline }) else {
+            throw SSHError.unknown(text: "Invalid command")
+        }
+        return try await admitted {
+            try await self.runExec(command, stdin: stdin, timeout: timeout)
+        }
     }
-    if result.exitCode == 255 {
-      // A dead master surfaces as 255, sometimes with empty stderr, so
-      // every 255 is confirmed against the master itself: a live master
-      // means a genuine remote status, a dead one means transport loss.
-      if await masterResponds() {
+
+    func admitted<Value: Sendable>(_ body: @escaping @Sendable () async throws -> Value) async throws
+        -> Value
+    {
+        let id = UUID()
+        let task = try lock.withLock {
+            guard alive && !finished && !closing else { throw SSHError.connectionLost }
+            let work = Task { try await body() }
+            operations[id] = Operation(cancel: { work.cancel() }, join: { _ = await work.result })
+            return work
+        }
+        defer { _ = lock.withLock { operations.removeValue(forKey: id) } }
+        do {
+            return try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+        } catch {
+            if lock.withLock({ lost }) { throw SSHError.connectionLost }
+            if error is CancellationError { throw SSHError.cancelled }
+            throw error
+        }
+    }
+
+    private func runExec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws
+        -> ExecResult
+    {
+        try Task.checkCancellation()
+        let interval = timeout ?? configuration.execTimeout
+        guard interval.isFinite, interval > 0, interval <= 86400 else {
+            throw SSHError.timedOut(endpoint: endpoint)
+        }
+        let end = ContinuousClock.now + .seconds(interval)
+        guard await masterResponds(timeout: min(interval, 10)) else {
+            if ContinuousClock.now >= end { throw SSHError.timedOut(endpoint: endpoint) }
+            try Task.checkCancellation()
+            noteDeadMaster()
+            throw SSHError.connectionLost
+        }
+        let argv = SSHCommandBuilder.execArguments(
+            sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
+            controlSocket: paths.controlSocket, alias: "target", command: command)
+        let remaining = ContinuousClock.now.duration(to: end).components
+        let seconds = Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
+        guard seconds > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
+        let limit = configuration.execOutputLimit
+        let result: CompletedProcess
+        do {
+            result = try await ProcessRunner.run(
+                path: configuration.sshPath,
+                arguments: argv,
+                environment: baseEnvironment,
+                stdin: stdin,
+                timeout: seconds,
+                outputLimit: limit)
+        } catch is CancellationError {
+            throw SSHError.cancelled
+        } catch let error as SSHError {
+            if case .unknown(let text) = error, text.contains("timed out") {
+                throw SSHError.timedOut(endpoint: endpoint)
+            }
+            throw error
+        }
+        if result.exitCode == 255 {
+            // A dead master surfaces as 255, sometimes with empty stderr, so
+            // every 255 is confirmed against the master itself: a live master
+            // means a genuine remote status, a dead one means transport loss.
+            if await masterResponds() {
+                return ExecResult(
+                    stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
+            }
+            try Task.checkCancellation()
+            noteDeadMaster()
+            throw SSHError.connectionLost
+        }
         return ExecResult(
-          stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
-      }
-      try Task.checkCancellation()
-      noteDeadMaster()
-      throw SSHError.connectionLost
+            stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
     }
-    SSHDebugLog.log(
-      "exec exit=\(result.exitCode) out=\(result.stdout.count)B err=\(result.stderr.count)B cmd=\(command.utf8.count)B",
-      tag: (configuration.stateDirectory as NSString).lastPathComponent)
-    return ExecResult(
-      stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
-  }
 
-  /// Confirms master loss independently of the slave's stderr text, so a
-  /// remote command exiting 255 with matching diagnostics is not mistaken
-  /// for transport failure.
-  private func masterResponds() async -> Bool {
-    let check = try? await ProcessRunner.run(
-      path: configuration.sshPath,
-      arguments: SSHCommandBuilder.checkArguments(
-        sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
-        controlSocket: paths.controlSocket, alias: "target"),
-      environment: baseEnvironment,
-      timeout: 10)
-    guard check?.exitCode == 0 else { return false }
-    guard let pid = lock.withLock({ master })?.pid, pid > 0 else { return false }
-    // `ssh -O check` reports `Master running (pid=1234)`; only our own
-    // master counts as a live transport. The report may land on either
-    // stream depending on the OpenSSH version.
-    let text =
-      (String(data: check?.stdout ?? Data(), encoding: .utf8) ?? "") + "\n"
-      + (String(data: check?.stderr ?? Data(), encoding: .utf8) ?? "")
-    return SSHCommandBuilder.checkOutputMatchesPid(text, pid: pid)
-  }
-
-  private var teardown: Task<Void, Never>?
-
-  public func close() async { await shutdown(.closed).value }
-
-  private func shutdown(_ reason: SSHDisconnectReason) -> Task<Void, Never> {
-    lock.withLock {
-      if let teardown { return teardown }
-      closing = true
-      alive = false
-      let pending = Array(execTasks.values)
-      let active = shells.compactMap { $0.value }
-      let task = Task.detached { [self] in
-        for work in pending { work.cancel() }
-        for shell in active { await shell.close() }
-        for work in pending { _ = await work.result }
-        cleanup()
-        lock.withLock {
-          finished = true
-          stateContinuation.yield(.disconnected(reason))
-          stateContinuation.finish()
-        }
-      }
-      teardown = task
-      return task
-    }
-  }
-
-  private func startMonitor() {
-    monitor = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(2))
-        guard let self, !Task.isCancelled else { break }
-        let aliveNow = self.lock.withLock {
-          self.alive && !self.finished && !self.closing
-        }
-        guard aliveNow else { break }
+    /// Confirms master loss independently of the slave's stderr text, so a
+    /// remote command exiting 255 with matching diagnostics is not mistaken
+    /// for transport failure.
+    func masterResponds(timeout: TimeInterval = 10) async -> Bool {
         let check = try? await ProcessRunner.run(
-          path: self.configuration.sshPath,
-          arguments: SSHCommandBuilder.checkArguments(
-            sshPath: self.configuration.sshPath,
-            configFile: self.paths.slaveConfigFile,
-            controlSocket: self.paths.controlSocket, alias: "target"),
-          environment: self.lock.withLock { self.baseEnvironment },
-          timeout: 10)
+            path: configuration.sshPath,
+            arguments: SSHCommandBuilder.checkArguments(
+                sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
+                controlSocket: paths.controlSocket, alias: "target"),
+            environment: baseEnvironment,
+            timeout: timeout)
+        guard check?.exitCode == 0 else { return false }
+        guard let master, master.isRunning else { return false }
+        let pid = master.pid
+        // `ssh -O check` reports `Master running (pid=1234)`; only our own
+        // master counts as a live transport. The report may land on either
+        // stream depending on the OpenSSH version.
         let text =
-          (String(data: check?.stdout ?? Data(), encoding: .utf8) ?? "") + "\n"
-          + (String(data: check?.stderr ?? Data(), encoding: .utf8) ?? "")
-        let pid = self.lock.withLock { self.master?.pid ?? -1 }
-        if check?.exitCode != 0
-          || !SSHCommandBuilder.checkOutputMatchesPid(text, pid: pid)
-        {
-          self.noteDeadMaster()
-          break
+            (String(data: check?.stdout ?? Data(), encoding: .utf8) ?? "") + "\n"
+            + (String(data: check?.stderr ?? Data(), encoding: .utf8) ?? "")
+        return SSHCommandBuilder.checkOutputMatchesPid(text, pid: pid)
+    }
+
+    private var teardown: Task<Void, Never>?
+
+    public func close() async { await shutdown(.closed).value }
+
+    private func shutdown(_ reason: SSHDisconnectReason) -> Task<Void, Never> {
+        lock.withLock {
+            if let teardown { return teardown }
+            closing = true
+            alive = false
+            if case .lost = reason { lost = true }
+            let pending = Array(operations.values)
+            let active = shells.compactMap { $0.value }
+            let task = Task.detached { [self] in
+                for work in pending { work.cancel() }
+                for shell in active { await shell.close() }
+                for work in pending { await work.join() }
+                await cleanup()
+                lock.withLock {
+                    finished = true
+                    stateContinuation.yield(.disconnected(reason))
+                    stateContinuation.finish()
+                }
+            }
+            teardown = task
+            return task
         }
-      }
     }
-  }
 
-  func noteDeadMaster() { _ = shutdown(.lost(.connectionLost)) }
+    private func startMonitor() {
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { return }
+                if !(await self.masterResponds()), !Task.isCancelled {
+                    self.noteDeadMaster()
+                    return
+                }
+            }
+        }
+    }
 
-  private func cleanup() {
-    monitor?.cancel()
-    monitor = nil
-    let proc = lock.withLock { master }
-    lock.withLock { master = nil }
-    let tag = (configuration.stateDirectory as NSString).lastPathComponent
-    if let proc, proc.isRunning {
-      SSHDebugLog.log("cleanup-terminate pid=\(proc.pid)", tag: tag)
+    func noteDeadMaster() { _ = shutdown(.lost(.connectionLost)) }
+
+    private func cleanup() async {
+        monitor?.cancel()
+        await monitor?.value
+        let children = lock.withLock {
+            defer { masters.removeAll() }
+            return masters
+        }
+        for child in children.reversed() { await child.stop() }
+        lease = nil
     }
-    proc?.terminate()
-    if let proc, proc.isRunning {
-      SSHDebugLog.log("cleanup-kill pid=\(proc.pid)", tag: tag)
-    }
-    proc?.kill()
-    if let proc {
-      _ = proc.waitForExit(timeout: 2)
-    }
-    lock.withLock { server }?.stop()
-    lock.withLock { server = nil }
-    let running = lock.withLock { agents }
-    lock.withLock { agents = [] }
-    for agent in running {
-      agent.stop()
-    }
-    lease = nil
-  }
 }

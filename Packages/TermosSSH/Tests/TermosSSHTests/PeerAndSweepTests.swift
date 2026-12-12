@@ -4,25 +4,61 @@ import Testing
 
 @Suite("Askpass peers", .serialized)
 struct AskPassServerTests {
-    @Test("Matching token receives the responder answer")
+    @Test func helperChecksListenerAndConsumesOnlyOnce() async throws {
+        let directory = try TestSupport.makeDirectory(named: "peer")
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let helper = try TestSupport.askpassPath()
+        let socket = directory + "/peer"
+        let calls = LockedArray<String>()
+        let server = AskPassServer(socketPath: socket, token: "one", answerTimeout: .seconds(3)) { _, text in
+            calls.append(text)
+            return "secret"
+        }
+        try server.start()
+        defer { server.stop() }
+        let env = ["TERMOS_LISTENER": String(getpid()), "TERMOS_ASKPASS_TOKEN": "one", "TERMOS_ASKPASS_SOCK": socket]
+        let script = """
+        TERMOS_LISTENER=1 "$1" spoofed || :
+        TERMOS_ASKPASS_TOKEN=bad "$1" invalid || :
+        SSH_ASKPASS_PROMPT=confirm "$1" confirmation || :
+        "$1" first || exit 1
+        "$1" repeated && exit 2
+        exit 0
+        """
+        let result = try await ProcessRunner.run(path: "/bin/sh", arguments: ["-c",script,"sh",helper],
+            environment: env, timeout: 5, started: { server.bindChild($0, helper: helper) })
+        #expect(result.exitCode == 0)
+        #expect(result.stdout == Data("secret".utf8))
+        #expect(calls.all == ["first"])
+        await server.finish()
+    }
+
+    @Test func existingPathSurvives() throws {
+        let root = try TestSupport.makeDirectory(named: "path")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let file = root + "/existing"
+        try "preserve".write(toFile: file, atomically: true, encoding: .utf8)
+        let server = AskPassServer(socketPath: file, token: "unused", answerTimeout: .seconds(1)) { _,_ in nil }
+        #expect(throws: SSHError.self) { try server.start() }
+        server.stop()
+        #expect(try String(contentsOfFile: file, encoding: .utf8) == "preserve")
+    }
+
+    @Test("Matching token without child identity is rejected")
     func goodToken() async throws {
         let directory = try TestSupport.makeDirectory(named: "askpass")
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let server = AskPassServer(
-            socketPath: "\(directory)/sock", tag: "t", token: "s3cret",
+            socketPath: "\(directory)/sock", token: "s3cret",
             answerTimeout: .seconds(10)) { _, _ in "hunter2" }
         try server.start()
         defer { server.stop() }
         let fd = try unixConnect(path: "\(directory)/sock")
         defer { Darwin.close(fd) }
-        let request = AskPassFraming.formatRequest(token: "s3cret", kind: "password", text: "prompt")
+        let request = AskPassFraming.formatRequest(token: "s3cret", kind: "", text: "prompt")
         try writeAll(fd: fd, request)
         let reply = readUntilEOF(fd: fd, timeout: 10)
-        guard case .some(.some(let answer)) = AskPassFraming.parseAnswer(reply) else {
-            Issue.record("expected a framed answer, got \(reply.count)B")
-            return
-        }
-        #expect(answer == Data("hunter2".utf8))
+        #expect(reply.isEmpty)
     }
 
     @Test("Wrong token gets no answer")
@@ -30,13 +66,13 @@ struct AskPassServerTests {
         let directory = try TestSupport.makeDirectory(named: "askpass")
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let server = AskPassServer(
-            socketPath: "\(directory)/sock", tag: "t", token: "s3cret",
+            socketPath: "\(directory)/sock", token: "s3cret",
             answerTimeout: .seconds(10)) { _, _ in "hunter2" }
         try server.start()
         defer { server.stop() }
         let fd = try unixConnect(path: "\(directory)/sock")
         defer { Darwin.close(fd) }
-        let request = AskPassFraming.formatRequest(token: "wrong", kind: "password", text: "prompt")
+        let request = AskPassFraming.formatRequest(token: "wrong", kind: "", text: "prompt")
         try writeAll(fd: fd, request)
         let reply = readUntilEOF(fd: fd, timeout: 10)
         #expect(reply.isEmpty)
@@ -47,7 +83,7 @@ struct AskPassServerTests {
         let directory = try TestSupport.makeDirectory(named: "askpass")
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let server = AskPassServer(
-            socketPath: "\(directory)/sock", tag: "t", token: "s3cret",
+            socketPath: "\(directory)/sock", token: "s3cret",
             answerTimeout: .seconds(10)) { _, _ in "hunter2" }
         try server.start()
         defer { server.stop() }
@@ -129,5 +165,6 @@ private func readUntilEOF(fd: Int32, timeout: TimeInterval) -> Data {
         if count <= 0 { return out }
         out.append(contentsOf: chunk[..<count])
     }
+    Issue.record("Peer did not close before deadline")
     return out
 }

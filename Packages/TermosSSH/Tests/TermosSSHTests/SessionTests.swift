@@ -21,6 +21,7 @@ struct SessionTests {
                 } catch is CancellationError {
                     return .timeout
                 } catch {
+                    Issue.record(error)
                     return .eof
                 }
             }
@@ -59,7 +60,7 @@ struct SessionTests {
     /// `timeout` expires). Interactive shells can drop input typed while
     /// they are still redrawing, so tests settle before each write.
     static func drainQuiet(
-        _ shell: any SSHShell, quiet: TimeInterval = 1.5, timeout: TimeInterval = 20,
+        _ shell: any SSHShell, quiet: TimeInterval = 0.25, timeout: TimeInterval = 20,
         transcript: inout Data
     ) async {
         let deadline = Date().addingTimeInterval(timeout)
@@ -148,7 +149,7 @@ struct SessionTests {
         await Self.readUntil(shell, timeout: 15, predicate: { $0.contains("24 80") }, transcript: &transcript)
         #expect(text().contains("24 80"), "initial size, got: \(text().suffix(200))")
         await Self.drainQuiet(shell, transcript: &transcript)
-        try await shell.write(Data("echo shell-ok-1\n".utf8))
+        try await shell.write(Data("echo shell-ok-$((3-2))\n".utf8))
         await Self.readUntil(shell, timeout: 15, predicate: { $0.contains("shell-ok-1") }, transcript: &transcript)
         #expect(text().contains("shell-ok-1"))
         try await shell.resize(cols: 120, rows: 40)
@@ -185,7 +186,7 @@ struct SessionTests {
         // Flood output while keeping the typed line short: a huge input
         // line can stall interactive line editors, which is not what this
         // test measures. head closes the pipeline so the shell prompt returns.
-        try await shell.write(Data("yes 0123456789abcdef | head -c 200000; echo; echo END\n".utf8))
+        try await shell.write(Data("head -c 200000 /dev/zero | tr '\\000' X; echo; echo E\"\"ND\n".utf8))
         var received = Data()
         var chunks = 0
         let deadline = Date().addingTimeInterval(60)
@@ -212,7 +213,7 @@ struct SessionTests {
         let text = String(data: received, encoding: .utf8) ?? ""
         #expect(text.contains("END\r\n"), "got \(received.count)B in \(chunks) chunks: \(text.suffix(200).debugDescription)")
         #expect(chunks > 1)
-        #expect(text.count > 100000)
+        #expect(text.contains(String(repeating: "X", count: 200000) + "\r\nEND\r\n"))
         try await shell.write(Data("exit\n".utf8))
         // Keep draining so the slave's TTY restore can complete; an
         // undrained PTY can wedge the slave in tcsetattr at exit.
@@ -235,30 +236,16 @@ struct SessionTests {
 
     @Test("Concurrent reads are rejected")
     func concurrentReadRejected() async throws {
-        let context = try makeContext()
-        defer { context.cleanup() }
-        let connection = try await makeTransport(context).connect(
-            to: context.endpoint,
-            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
-            jumpHosts: [],
-            promptHandler: acceptHostKeys())
-        let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
-        // Settle so the pinned read below blocks instead of racing startup output.
-        var settle = Data()
-        await Self.drainQuiet(shell, transcript: &settle)
-        try await Task.sleep(for: .milliseconds(200))
+        let shell = try OpenSSHShell(argv: ["/bin/sleep","15"], environment: [:], cols: 80, rows: 24)
         let first = Task { try await shell.read() }
-        try await Task.sleep(for: .milliseconds(300))
-        var rejected = false
-        do {
-            _ = try await shell.read()
-        } catch {
-            rejected = true
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !shell.hasPendingRead && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(shell.hasPendingRead)
+        await #expect(throws: SSHError.unknown(text: "shell: concurrent read")) {
+            try await shell.read()
         }
-        #expect(rejected)
         await shell.close()
-        _ = try? await first.value
-        await connection.close()
+        #expect(try await first.value == nil)
     }
 
     @Test("Closed shell reads nil and new shell works")
@@ -286,7 +273,7 @@ struct SessionTests {
         let second = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
         var secondSettle = Data()
         await Self.drainQuiet(second, transcript: &secondSettle)
-        try await second.write(Data("echo two\n".utf8))
+        try await second.write(Data("echo t\"wo\"\n".utf8))
         var secondTranscript = Data()
         await Self.readUntil(
             second, timeout: 15, predicate: { $0.contains("two") },
@@ -308,7 +295,7 @@ struct SessionTests {
         let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
         var settle = Data()
         await Self.drainQuiet(shell, transcript: &settle)
-        try await shell.write(Data("echo final-marker-7; exit\n".utf8))
+        try await shell.write(Data("echo final-marker-$((3+4)); exit\n".utf8))
         var transcript = Data()
         let deadline = Date().addingTimeInterval(20)
         readLoop: while Date() < deadline {
@@ -364,7 +351,10 @@ struct SessionTests {
         var settle = Data()
         await Self.drainQuiet(shell, transcript: &settle)
         let reader = Task { try await shell.read() }
-        try await Task.sleep(for: .milliseconds(300))
+        let native = try #require(shell as? OpenSSHShell)
+        let end = ContinuousClock.now + .seconds(3)
+        while !native.hasPendingRead && ContinuousClock.now < end { await Task.yield() }
+        #expect(native.hasPendingRead)
         await connection.close()
         let outcome = try await reader.value
         #expect(outcome == nil)
@@ -425,10 +415,15 @@ struct SessionTests {
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
             jumpHosts: [],
             promptHandler: acceptHostKeys())
+        let marker = context.stateDirectory + "/cancel"
         let task = Task {
-            try await connection.exec("sleep 30", stdin: nil)
+            try await connection.exec("touch " + SSHRemoteCommand.quote(marker) + " && sleep 3", stdin: nil)
         }
-        try await Task.sleep(for: .seconds(1))
+        let end = ContinuousClock.now + .seconds(2)
+        while !FileManager.default.fileExists(atPath: marker), ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(FileManager.default.fileExists(atPath: marker))
         task.cancel()
         do {
             _ = try await task.value
@@ -464,14 +459,15 @@ struct SessionTests {
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
             jumpHosts: [],
             promptHandler: acceptHostKeys())
+        let marker = context.stateDirectory + "/started"
         let task = Task {
-            try await connection.exec("sleep 30", stdin: nil)
+            try await connection.exec("touch " + SSHRemoteCommand.quote(marker) + " && sleep 30", stdin: nil)
         }
         let deadline = Date().addingTimeInterval(10)
         var pid: Int32?
         while pid == nil, Date() < deadline {
             try await Task.sleep(for: .milliseconds(100))
-            if let native = connection as? OpenSSHConnection {
+            if FileManager.default.fileExists(atPath: marker), let native = connection as? OpenSSHConnection {
                 pid = native.master?.pid
             }
         }
@@ -549,7 +545,7 @@ struct SessionTests {
             jumpHosts: [
                 SSHJumpHost(
                     endpoint: SSHEndpoint(host: "127.0.0.1", port: hop.port, username: username),
-                    credentials: [.privateKey(pem: keys.ed25519PEM, passphrase: nil)])
+                    credentials: [.privateKey(pem: "bad", passphrase: nil), .privateKey(pem: keys.ed25519PEM, passphrase: nil)])
             ],
             promptHandler: { prompt in
                 seen.append(prompt)
@@ -582,10 +578,12 @@ struct SessionTests {
             defer { finished.set(true) }
             _ = try await transport.connect(
                 to: context.endpoint,
-                credentials: [.none],
+                credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: nil)],
                 jumpHosts: [],
-                promptHandler: { _ in
-                    await withCheckedContinuation { continuation in
+                promptHandler: { prompt in
+                    if case .hostKeyUnknown = prompt { return .accept }
+                    guard case .passphrase = prompt else { return .decline }
+                    return await withCheckedContinuation { continuation in
                         release.set(continuation)
                     }
                 })
@@ -595,15 +593,13 @@ struct SessionTests {
             try await Task.sleep(for: .milliseconds(100))
         }
         guard release.get() != nil else {
-            Issue.record("host key prompt never arrived before the task ended")
+            Issue.record("passphrase prompt never arrived before the task ended")
             task.cancel()
             _ = await task.result
             return
         }
         task.cancel()
-        if let continuation = release.get() {
-            continuation.resume(returning: .decline)
-        }
+        defer { release.get()?.resume(returning: .decline) }
         do {
             _ = try await task.value
             Issue.record("cancelled connect must throw")
@@ -617,6 +613,8 @@ struct SessionTests {
                 ?? false
         }
         #expect(gone)
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: context.stateDirectory)
+        #expect(remaining.isEmpty)
         _ = await task.result
     }
 
@@ -650,21 +648,28 @@ struct SessionTests {
         defer { server.stop() }
         let agentDirectory = try TestSupport.makeDirectory(named: "agent")
         defer { try? FileManager.default.removeItem(atPath: agentDirectory) }
-        let agent = AgentManager(
-            socketPath: "\(agentDirectory)/agent.sock",
-            agentPath: "/usr/bin/ssh-agent",
-            addPath: "/usr/bin/ssh-add")
+        let lease = try RuntimeLease(directory: agentDirectory + "/runtime")
+        let socket = agentDirectory + "/agent.sock"
         let base = SSHCommandBuilder.baseEnvironment(home: agentDirectory, sshDirectory: "/usr/bin")
-        try await agent.start(environment: base)
-        defer { agent.stop() }
-        try await agent.addKey(pem: Data(keys.ed25519PEM.utf8), environment: base)
+        let agent = try await SupervisedChild.launch(helper: askpass,
+            argv: ["/usr/bin/ssh-agent", "-D", "-a", socket, "-t", "300"], environment: base, lease: lease)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: socket), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        var environment = base
+        environment["SSH_AUTH_SOCK"] = socket
+        let added = try await ProcessRunner.run(path: "/usr/bin/ssh-add", arguments: ["-q", "-"],
+            environment: environment, stdin: Data(keys.ed25519PEM.utf8))
+        #expect(added.exitCode == 0)
+
         let stateDirectory = try TestSupport.makeDirectory(named: "state")
         defer { try? FileManager.default.removeItem(atPath: stateDirectory) }
         let transport = OpenSSHTransport(
             configuration: OpenSSHConfiguration(
                 stateDirectory: stateDirectory,
                 askpassPath: askpass,
-                systemAgentSocket: agent.socketPath))
+                systemAgentSocket: socket))
         let connection = try await transport.connect(
             to: SSHEndpoint(
                 host: "127.0.0.1", port: server.port,
@@ -673,6 +678,7 @@ struct SessionTests {
             jumpHosts: [],
             promptHandler: acceptHostKeys())
         let result = try await connection.exec("echo agent-ok", stdin: nil)
+        await agent.stop()
         #expect(result.stdoutText == "agent-ok\n")
         await connection.close()
     }

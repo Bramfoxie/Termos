@@ -1,164 +1,113 @@
+import CryptoKit
 import Foundation
 
 enum KnownHostsStore {
-    static func canonicalHost(host: String, port: Int) -> String {
-        port == 22 ? host : "[\(host)]:\(port)"
-    }
+    static let failure = SSHError.unknown(text: "Invalid SSH trust store")
 
-    static func withLock<T>(file: String, _ body: () async throws -> T) async throws -> T {
-        let lockURL =
-            URL(fileURLWithPath: (file as NSString).deletingLastPathComponent)
-            .appendingPathComponent("kh.lock")
-        try "lock\n".write(to: lockURL, atomically: true, encoding: .utf8)
-        let handle = try FileHandle(forUpdating: lockURL)
-        defer { try? handle.close() }
-        try handle.lock(lockType: .exclusive)
-        defer { try? handle.unlock() }
-        return try await body()
-    }
-
-    static func findEntries(
-        host: String,
-        port: Int,
-        file: String,
-        keygenPath: String,
-        environment: [String: String]
-    ) async throws -> [String] {
-        guard FileManager.default.fileExists(atPath: file) else { return [] }
-        let result = try await ProcessRunner.run(
-            path: keygenPath,
-            arguments: ["-F", canonicalHost(host: host, port: port), "-f", file],
-            environment: environment,
-            timeout: 15)
-        if result.exitCode == 0 {
-            let text = String(data: result.stdout, encoding: .utf8) ?? ""
-            return
-                text
-                .components(separatedBy: "\n")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+    static func normalized(_ host: String) -> String {
+        let bare =
+            host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+        var address = in6_addr()
+        if inet_pton(AF_INET6, bare, &address) == 1 {
+            var bytes = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+            if let pointer = inet_ntop(AF_INET6, &address, &bytes, socklen_t(bytes.count)) {
+                return String(cString: pointer)
+            }
         }
-        if result.exitCode == 1,
-            (String(data: result.stderr, encoding: .utf8) ?? "").trimmingCharacters(
-                in: .whitespacesAndNewlines).isEmpty
-        {
+        return bare.lowercased()
+    }
+
+    static func canonicalHost(host: String, port: Int) -> String {
+        let bare = normalized(host)
+        return port == 22 ? bare : "[\(bare)]:\(port)"
+    }
+
+    static func withLock<T>(file: String, _ body: () throws -> T) async throws -> T {
+        let fd = open(file + ".lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw failure }
+        defer { close(fd) }
+        let end = ContinuousClock.now + .seconds(30)
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK, ContinuousClock.now < end else { throw failure }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try Task.checkCancellation()
+        return try body()
+    }
+
+    static func readStore(_ file: String) throws -> [String] {
+        var info = stat()
+        if lstat(file, &info) != 0 {
+            guard errno == ENOENT else { throw failure }
             return []
         }
-        throw SSHError.unknown(
-            text: "ssh-keygen -F failed: \(String(data: result.stderr, encoding: .utf8) ?? "")")
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
+            let text = try? String(contentsOfFile: file, encoding: .utf8), !text.utf8.contains(0)
+        else { throw failure }
+        let lines = text.split(separator: "\n").map(String.init)
+        for line in lines where !line.hasPrefix("#") {
+            let fields = line.split(whereSeparator: { $0.isWhitespace })
+            guard fields.count >= 3, !fields[0].contains(","), !fields[0].hasPrefix("@"),
+                Data(base64Encoded: String(fields[2])) != nil
+            else { throw failure }
+        }
+        return lines
     }
 
-    static func removeEntries(
-        host: String,
-        port: Int,
-        file: String,
-        keygenPath: String,
-        environment: [String: String]
-    ) async throws {
-        guard FileManager.default.fileExists(atPath: file) else { return }
-        let result = try await ProcessRunner.run(
-            path: keygenPath,
-            arguments: ["-R", canonicalHost(host: host, port: port), "-f", file],
-            environment: environment,
-            timeout: 15)
-        try? FileManager.default.removeItem(atPath: file + ".old")
-        if result.exitCode == 0 { return }
-        let detail = String(data: result.stderr, encoding: .utf8) ?? ""
-        if detail.contains("not found") { return }
-        throw SSHError.unknown(text: "ssh-keygen -R failed: \(detail)")
+    static func matches(_ line: String, host: String) throws -> Bool {
+        guard !line.hasPrefix("#"), let name = line.split(whereSeparator: { $0.isWhitespace }).first
+        else { return false }
+        if !name.hasPrefix("|") { return name.lowercased() == host }
+        let parts = name.split(separator: "|")
+        guard parts.count == 3, parts[0] == "1", let salt = Data(base64Encoded: String(parts[1])),
+            let digest = Data(base64Encoded: String(parts[2])), salt.count == 20, digest.count == 20
+        else { throw failure }
+        return HMAC<Insecure.SHA1>.isValidAuthenticationCode(
+            digest, authenticating: Data(host.utf8), using: SymmetricKey(data: salt))
     }
 
-    static func commit(
-        host: String,
-        port: Int,
-        lines: [String],
-        file: String,
-        keygenPath: String,
-        environment: [String: String]
-    ) async throws {
+    struct Update: Sendable {
+        let host: String
+        let previous: [String]
+        let candidate: String
+    }
+
+    static func publish(_ updates: [Update], file: String) async throws {
         try await withLock(file: file) {
-            var kept: [String] = []
-            if FileManager.default.fileExists(atPath: file) {
-                let current = try await findEntries(
-                    host: host, port: port, file: file, keygenPath: keygenPath,
-                    environment: environment)
-                kept =
-                    (try? String(contentsOfFile: file, encoding: .utf8))?
-                    .components(separatedBy: "\n")
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty && !$0.hasPrefix("#") && !current.contains($0) }
-                    ?? []
+            var lines = try readStore(file)
+            for update in updates {
+                let current = try lines.filter { try matches($0, host: update.host) }
+                if current == [update.candidate] { continue }
+                guard current == update.previous else { throw failure }
+                lines.removeAll { current.contains($0) }
+                lines.append(update.candidate)
             }
-            let body = (kept + lines).joined(separator: "\n") + "\n"
-            try Data(body.utf8).write(
-                to: URL(fileURLWithPath: file), options: [.atomic])
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600], ofItemAtPath: file)
-            try? FileManager.default.removeItem(atPath: file + ".old")
+            let tmp = file + "." + UUID().uuidString
+            let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw failure }
+            defer {
+                close(fd)
+                unlink(tmp)
+            }
+            let bytes = Data((lines.joined(separator: "\n") + "\n").utf8)
+            try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: bytes)
+            try Task.checkCancellation()
+            guard rename(tmp, file) == 0 else { throw failure }
         }
     }
 
-    static func fingerprint(
-        entryLine: String,
-        keygenPath: String,
-        environment: [String: String]
-    ) async throws -> (keyType: String, fingerprint: String)? {
-        let url =
-            FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
-        try Data((entryLine + "\n").utf8).write(to: url, options: [.atomic])
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600], ofItemAtPath: url.path)
+    static func fingerprint(_ key: String, keygen: String, env: [String: String]) async throws -> (
+        String, String
+    ) {
         let result = try await ProcessRunner.run(
-            path: keygenPath,
-            arguments: [keygenPath, "-l", "-f", url.path],
-            environment: environment,
-            timeout: 15)
-        guard result.exitCode == 0 else { return nil }
-        let text = (String(data: result.stdout, encoding: .utf8) ?? "").trimmingCharacters(
-            in: .whitespacesAndNewlines)
-        let parts = text.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-        guard parts.count >= 4 else { return nil }
-        let fingerprint = parts[1]
-        var keyType = parts[3]
-        if keyType.hasPrefix("("), keyType.hasSuffix(")") {
-            keyType = String(keyType.dropFirst().dropLast())
+            path: keygen, arguments: ["-l", "-f", "-"],
+            environment: env, stdin: Data((key + "\n").utf8))
+        let parts = String(decoding: result.stdout, as: UTF8.self).split(whereSeparator: {
+            $0.isWhitespace
+        })
+        guard result.exitCode == 0, parts.count >= 4, parts[1].hasPrefix("SHA256:") else {
+            throw failure
         }
-        guard fingerprint.hasPrefix("SHA256:") || fingerprint.hasPrefix("MD5:") else {
-            return nil
-        }
-        return (keyType, fingerprint)
-    }
-}
-
-private extension FileHandle {
-    enum LockType {
-        case shared
-        case exclusive
-    }
-
-    func lock(lockType: LockType) throws {
-        var operation: Int32 = LOCK_NB
-        switch lockType {
-        case .shared: operation |= LOCK_SH
-        case .exclusive: operation |= LOCK_EX
-        }
-        let deadline = Date().addingTimeInterval(30)
-        while flock(fileDescriptor, operation) != 0 {
-            if errno != EWOULDBLOCK {
-                throw SSHError.unknown(text: "known_hosts lock failed")
-            }
-            if Date() > deadline {
-                throw SSHError.unknown(text: "known_hosts lock timed out")
-            }
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-    }
-
-    func unlock() throws {
-        if flock(fileDescriptor, LOCK_UN) != 0 {
-            throw SSHError.unknown(text: "known_hosts unlock failed")
-        }
+        return (String(parts.last!.dropFirst().dropLast()), String(parts[1]))
     }
 }

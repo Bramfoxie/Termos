@@ -17,16 +17,15 @@ enum SSHInputValidation {
 
     static func validateHost(_ host: String) throws(SSHValidationError) {
         guard !host.isEmpty, host.count <= 253, host.first != "-",
-            host.unicodeScalars.allSatisfy({ !$0.properties.isWhitespace && !$0.isASCIIControl && $0.value != 0 }),
+            host.unicodeScalars.allSatisfy({
+                !$0.properties.isWhitespace && !$0.isASCIIControl && $0.value != 0
+            }),
             !host.contains("%")
         else {
             throw SSHValidationError.invalidHost(host)
         }
         if host.contains(":") {
-            guard host.hasPrefix("["), host.hasSuffix("]") else {
-                throw SSHValidationError.invalidHost(host)
-            }
-            let inner = String(host.dropFirst().dropLast())
+            let inner = KnownHostsStore.normalized(host)
             var addr = in6_addr()
             guard inet_pton(AF_INET6, inner, &addr) == 1 else {
                 throw SSHValidationError.invalidHost(host)
@@ -37,9 +36,11 @@ enum SSHInputValidation {
         if inet_pton(AF_INET, host, &addr4) == 1 {
             return
         }
-        guard host.unicodeScalars.allSatisfy({
-            $0.isASCIIAlphanumeric || $0 == "." || $0 == "_" || $0 == "-" || $0 == "~"
-        }) else {
+        guard
+            host.unicodeScalars.allSatisfy({
+                $0.isASCIIAlphanumeric || $0 == "." || $0 == "_" || $0 == "-" || $0 == "~"
+            })
+        else {
             throw SSHValidationError.invalidHost(host)
         }
     }
@@ -65,31 +66,32 @@ enum SSHInputValidation {
     }
 }
 
-
 enum SSHRuntimeValidation {
     static func isPrivate(_ path: String) -> Bool {
         var info = stat()
-        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+        let name = String(path.reversed().drop(while: { $0 == "/" }).reversed())
+        return !name.hasSuffix("/.") && !name.hasSuffix("/..") && lstat(name, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
             && info.st_uid == geteuid() && info.st_mode & 0o7777 == 0o700
     }
 
     static func prepareSocketDirectory(_ path: String) throws {
         guard path.hasPrefix("/"), !path.utf8.contains(0), !path.contains(where: { $0.isNewline }),
-            mkdir(path, 0o700) == 0 || errno == EEXIST, isPrivate(path) else {
+            mkdir(path, 0o700) == 0 || errno == EEXIST, isPrivate(path)
+        else {
             throw SSHError.unknown(text: "Unsafe SSH directory")
         }
     }
 }
 
-private extension Unicode.Scalar {
-    var isASCIIAlphanumeric: Bool {
+extension Unicode.Scalar {
+    fileprivate var isASCIIAlphanumeric: Bool {
         switch value {
         case 0x30...0x39, 0x41...0x5A, 0x61...0x7A: return true
         default: return false
         }
     }
 
-    var isASCIIControl: Bool {
+    fileprivate var isASCIIControl: Bool {
         value < 0x20 || value == 0x7F
     }
 }

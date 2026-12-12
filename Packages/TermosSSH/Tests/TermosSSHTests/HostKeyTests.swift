@@ -20,7 +20,7 @@ struct HostKeyTests {
         await connection.close()
         let knownHosts = try String(
             contentsOfFile: "\(context.stateDirectory)/kh", encoding: .utf8)
-        #expect(knownHosts.contains(expected.fingerprint) || !knownHosts.isEmpty)
+        #expect(try await fingerprintOfFirstLine([knownHosts], context: context).fingerprint == expected.fingerprint)
         let unknowns = seen.all.filter {
             if case .hostKeyUnknown(let endpoint, let keyType, let fingerprint) = $0 {
                 return endpoint.port == context.endpoint.port && keyType == expected.keyType
@@ -29,11 +29,6 @@ struct HostKeyTests {
             return false
         }
         #expect(unknowns.count == 1)
-        if let native = connection as? OpenSSHConnection {
-            #expect(native.lastExchanges.contains { $0.text.contains("Are you sure") })
-        } else {
-            Issue.record("connection is not an OpenSSHConnection")
-        }
     }
 
     @Test("Unknown host decline fails closed")
@@ -89,7 +84,6 @@ struct HostKeyTests {
                     else { return .decline }
                     return .accept
                 }
-                if case .hostKeyUnknown = prompt { return .accept }
                 return .decline
             })
         _ = try await second.exec("echo two", stdin: nil)
@@ -235,7 +229,8 @@ struct HostKeyTests {
                 jumpHosts: [],
                 promptHandler: acceptHostKeys())
             Issue.record("connect with a broken trust store must fail")
-        } catch {
+        } catch let error as SSHError {
+            #expect(error == KnownHostsStore.failure)
         }
         #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
         try? FileManager.default.removeItem(atPath: "\(context.stateDirectory)/kh")

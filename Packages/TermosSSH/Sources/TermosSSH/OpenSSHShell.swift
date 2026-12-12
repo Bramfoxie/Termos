@@ -2,154 +2,161 @@ import Foundation
 import TermosPTY
 
 public final class OpenSSHShell: SSHShell, @unchecked Sendable {
-  private let lock = NSLock()
-  private var fd: Int32
-  private let child: ChildStatus
-  private var closed = false
-  var hasPendingRead: Bool { lock.withLock { inFlightRead } }
-  var ownsDescriptor: Bool { lock.withLock { !closed } }
-  private var inFlightRead = false
-  private let exitTask: Task<Int32, Never>
+    private let lock = NSLock()
+    private var fd: Int32
+    private let child: ChildStatus
+    private var closed = false
+    var hasPendingRead: Bool { lock.withLock { inFlightRead } }
+    var ownsDescriptor: Bool { lock.withLock { !closed } }
+    private var inFlightRead = false
+    private let exitTask: Task<Int32, Never>
 
-  init(argv: [String], environment: [String: String], cols: Int, rows: Int) throws {
-    guard (1...65535).contains(cols), (1...65535).contains(rows),
-      !argv.isEmpty, !argv.contains(where: { $0.utf8.contains(0) })
-    else {
-      throw SSHError.unknown(text: "Invalid shell arguments")
-    }
-    var args: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) }
-    args.append(nil)
-    var env: [UnsafeMutablePointer<CChar>?] = environment.map { key, value in
-      strdup("\(key)=\(value)")
-    }
-    env.append(nil)
-    var master: Int32 = -1
-    let child = args.withUnsafeMutableBufferPointer { argvBuf in
-      env.withUnsafeMutableBufferPointer { envBuf in
-        termos_pty_spawn_env(
-          argvBuf.baseAddress!, envBuf.baseAddress!, &master, Int32(rows),
-          Int32(cols))
-      }
-    }
-    for pointer in args { free(pointer) }
-    for pointer in env { free(pointer) }
-    guard child > 0, master >= 0 else {
-      throw SSHError.unknown(text: "shell: forkpty failed")
-    }
-    self.fd = master
-    let status = ChildStatus(child)
-    self.child = status
-    exitTask = Task { await status.join() }
-  }
-
-  deinit {
-    release()
-    child.stop()
-  }
-
-  private func release() {
-    if !closed {
-      closed = true
-      Darwin.close(fd)
-    }
-  }
-
-  public func read() async throws -> Data? {
-    let claimed: Bool = lock.withLock {
-      guard !inFlightRead else { return false }
-      inFlightRead = true
-      return true
-    }
-    guard claimed else {
-      throw SSHError.unknown(text: "shell: concurrent read")
-    }
-    defer { lock.withLock { inFlightRead = false } }
-    var buffer = [UInt8](repeating: 0, count: 32768)
-    while true {
-      try Task.checkCancellation()
-      let count = try lock.withLock {
-        if closed { return 0 }
-        let n = Darwin.read(fd, &buffer, buffer.count)
-        if n == 0 { release() }
-        if n < 0 && errno != EAGAIN && errno != EINTR {
-          release()
-          throw SSHError.unknown(text: "Shell read failed")
+    init(argv: [String], environment: [String: String], cols: Int, rows: Int) throws {
+        guard (1...65535).contains(cols), (1...65535).contains(rows),
+            !argv.isEmpty, !argv.contains(where: { $0.utf8.contains(0) })
+        else {
+            throw SSHError.unknown(text: "Invalid shell arguments")
         }
-        return n
-      }
-      if count == 0 { return nil }
-      if count > 0 { return Data(buffer.prefix(count)) }
-      try await Task.sleep(for: .milliseconds(5))
-    }
-  }
-
-  public func write(_ data: Data) async throws {
-    let deadline = ContinuousClock.now + .seconds(10)
-    var offset = 0
-    while offset < data.count {
-      try Task.checkCancellation()
-      guard ContinuousClock.now < deadline else {
-        throw SSHError.unknown(text: "Shell write timed out")
-      }
-      let count = try lock.withLock {
-        guard !closed else { throw SSHError.unknown(text: "Shell closed") }
-        let n = data.withUnsafeBytes {
-          Darwin.write(fd, $0.baseAddress! + offset, min(32768, data.count - offset))
+        var args: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) }
+        args.append(nil)
+        var env: [UnsafeMutablePointer<CChar>?] = environment.map { key, value in
+            strdup("\(key)=\(value)")
         }
-        if n < 0 && errno != EAGAIN && errno != EINTR {
-          throw SSHError.unknown(text: "Shell write failed")
+        env.append(nil)
+        var master: Int32 = -1
+        let child = args.withUnsafeMutableBufferPointer { argvBuf in
+            env.withUnsafeMutableBufferPointer { envBuf in
+                termos_pty_spawn_env(
+                    argvBuf.baseAddress!, envBuf.baseAddress!, &master, Int32(rows),
+                    Int32(cols))
+            }
         }
-        return n
-      }
-      if count > 0 { offset += count } else { try await Task.sleep(for: .milliseconds(5)) }
+        for pointer in args { free(pointer) }
+        for pointer in env { free(pointer) }
+        guard child > 0, master >= 0 else {
+            throw SSHError.unknown(text: "shell: forkpty failed")
+        }
+        self.fd = master
+        let status = ChildStatus(child)
+        self.child = status
+        exitTask = Task { await status.join() }
     }
-  }
 
-  public func resize(cols: Int, rows: Int) async throws {
-    guard (1...65535).contains(cols), (1...65535).contains(rows) else {
-      throw SSHError.unknown(text: "invalid terminal size \(cols)x\(rows)")
+    deinit {
+        release()
+        child.stop()
     }
-    try lock.withLock {
-      guard !closed, termos_pty_setwinsz(fd, Int32(rows), Int32(cols)) == 0 else {
-        throw SSHError.unknown(text: "Shell resize failed")
-      }
+
+    private func release() {
+        if !closed {
+            closed = true
+            Darwin.close(fd)
+        }
     }
-  }
 
-  public func close() async {
-    lock.withLock { release() }
-    child.stop()
-    _ = await exitTask.value
-  }
+    public func read() async throws -> Data? {
+        let claimed: Bool = lock.withLock {
+            guard !inFlightRead else { return false }
+            inFlightRead = true
+            return true
+        }
+        guard claimed else {
+            throw SSHError.unknown(text: "shell: concurrent read")
+        }
+        defer { lock.withLock { inFlightRead = false } }
+        var buffer = [UInt8](repeating: 0, count: 32768)
+        while true {
+            try Task.checkCancellation()
+            let count = try lock.withLock {
+                if closed { return 0 }
+                let n = Darwin.read(fd, &buffer, buffer.count)
+                if n == 0 { release() }
+                if n < 0 && errno != EAGAIN && errno != EINTR {
+                    release()
+                    throw SSHError.unknown(text: "Shell read failed")
+                }
+                return n
+            }
+            if count == 0 { return nil }
+            if count > 0 { return Data(buffer.prefix(count)) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
-  public func waitForExit() async -> Int32 { await exitTask.value }
+    public func write(_ data: Data) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        var offset = 0
+        while offset < data.count {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else {
+                throw SSHError.unknown(text: "Shell write timed out")
+            }
+            let count = try lock.withLock {
+                guard !closed else { throw SSHError.unknown(text: "Shell closed") }
+                let n = data.withUnsafeBytes {
+                    Darwin.write(fd, $0.baseAddress! + offset, min(32768, data.count - offset))
+                }
+                if n < 0 && errno != EAGAIN && errno != EINTR {
+                    throw SSHError.unknown(text: "Shell write failed")
+                }
+                return n
+            }
+            if count > 0 { offset += count } else { try await Task.sleep(for: .milliseconds(5)) }
+        }
+    }
+
+    public func resize(cols: Int, rows: Int) async throws {
+        guard (1...65535).contains(cols), (1...65535).contains(rows) else {
+            throw SSHError.unknown(text: "invalid terminal size \(cols)x\(rows)")
+        }
+        try lock.withLock {
+            guard !closed, termos_pty_setwinsz(fd, Int32(rows), Int32(cols)) == 0 else {
+                throw SSHError.unknown(text: "Shell resize failed")
+            }
+        }
+    }
+
+    public func close() async {
+        lock.withLock { release() }
+        child.stop()
+        _ = await exitTask.value
+    }
+
+    public func waitForExit() async -> Int32 { await exitTask.value }
 }
 
 extension OpenSSHConnection {
-  public func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell {
-    try Task.checkCancellation()
-    guard !term.utf8.contains(0), !term.contains(where: { $0.isNewline }) else {
-      throw SSHError.unknown(text: "Invalid terminal type")
+    public func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell {
+        try Task.checkCancellation()
+        guard !term.utf8.contains(0), !term.contains(where: { $0.isNewline }) else {
+            throw SSHError.unknown(text: "Invalid terminal type")
+        }
+        return try await admitted { [self] in
+            guard await masterResponds() else {
+                try Task.checkCancellation()
+                noteDeadMaster()
+                throw SSHError.connectionLost
+            }
+            return try lock.withLock {
+                guard alive && !finished && !closing else { throw SSHError.connectionLost }
+                var environment = baseEnvironment
+                environment["TERM"] = term
+                let shell = try OpenSSHShell(
+                    argv: SSHCommandBuilder.shellArguments(
+                        sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
+                        controlSocket: paths.controlSocket, alias: "target"),
+                    environment: environment,
+                    cols: cols,
+                    rows: rows)
+                shells.removeAll { $0.value == nil }
+                shells.append(ShellReference(shell))
+                return shell
+            }
+        }
     }
-    return try lock.withLock {
-      guard alive && !finished && !closing else { throw SSHError.connectionLost }
-      var environment = baseEnvironment
-      environment["TERM"] = term
-      let shell = try OpenSSHShell(
-        argv: SSHCommandBuilder.shellArguments(
-          sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
-          controlSocket: paths.controlSocket, alias: "target"),
-        environment: environment,
-        cols: cols,
-        rows: rows)
-      shells.removeAll { $0.value == nil }
-      shells.append(ShellReference(shell))
-      return shell
-    }
-  }
 }
 
 final class ShellReference: Sendable {
-  nonisolated(unsafe) weak var value: OpenSSHShell?
-  init(_ shell: OpenSSHShell) { value = shell }
+    nonisolated(unsafe) weak var value: OpenSSHShell?
+    init(_ shell: OpenSSHShell) { value = shell }
 }

@@ -97,9 +97,8 @@ struct SSHValidationTests {
         #expect(throws: SSHValidationError.invalidHost("h%sh")) {
             try SSHInputValidation.validateHost("h%sh")
         }
-        #expect(throws: SSHValidationError.invalidHost("::1")) {
-            try SSHInputValidation.validateHost("::1")
-        }
+        #expect(KnownHostsStore.canonicalHost(host: "[::1]", port: 222) == "[::1]:222")
+        #expect(KnownHostsStore.canonicalHost(host: "::1", port: 22) == "::1")
         #expect(throws: SSHValidationError.invalidHost("[999.1.1.1]")) {
             try SSHInputValidation.validateHost("[999.1.1.1]")
         }
