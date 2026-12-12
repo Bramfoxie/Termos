@@ -105,7 +105,7 @@ struct ParserLimitTests {
         #expect(options.maximumOscBytes == 65536)
         #expect(options.kittyGraphics.storageLimitBytesPerScreen == 0)
         #expect(options.inlineImages.maximumDecodedBytes == 0)
-        #expect(options.scrollback == 1024)
+        #expect(options.scrollback == 100_000)
         let filter = GraphicsFilter()
         let input = Array("\u{1b}Pq~\u{1b}\\\u{1b}_Gi=1;AAAA\u{1b}\\АЯ".utf8)
         let output = input.flatMap { filter.filter(Data([$0])) }
@@ -114,11 +114,41 @@ struct ParserLimitTests {
     }
 
     @MainActor @Test func historyAcrossTabs() {
-        let tabs = (0..<6).map { _ in TerminalSession(io: ScriptIO(), scrollbackLimit: .max) }
-        defer { tabs.forEach { $0.dispose() } }
-        tabs[0].setScrollbackLimit(.max)
-        #expect(tabs.reduce(0) { $0 + $1.historyLimit } <= 4096)
-        let view = tabs[0].terminalView
+        let first = TerminalSession(io: ScriptIO())
+        defer { first.dispose() }
+        #expect(first.historyLimit == 10_000)
+        let second = TerminalSession(io: ScriptIO(), scrollbackLimit: .max)
+        defer { second.dispose() }
+        #expect(first.historyLimit == 10_000)
+        #expect(second.historyLimit == 100_000)
+        first.setScrollbackLimit(.max)
+        second.setScrollbackLimit(-1)
+        #expect(first.historyLimit == 100_000)
+        #expect(second.historyLimit == 0)
+    }
+
+    @MainActor @Test func defaultHistoryRetainsTenThousandRows() async throws {
+        let chunks = (0..<11).map { index in
+            Data((0..<1000).map { "row-\(index * 1000 + $0)\r\n" }.joined().utf8)
+        }
+        let session = TerminalSession(io: ScriptIO(chunks))
+        defer { session.dispose() }
+        try await until { await !session.isRunning }
+        let view = session.terminalView
+        let other = TerminalSession(io: ScriptIO(), scrollbackLimit: 100_000)
+        defer { other.dispose() }
+        let rows = try #require(view.terminalContentSnapshot(region: .all, buffer: .normal)?.rows)
+        #expect(rows.count == 10_000 + session.dimensions.rows)
+        #expect(rows.first?.text.hasPrefix("row-\(11001 - rows.count)") == true)
+        session.setScrollbackLimit(5000)
+        let trimmed = view.terminalContentSnapshot(region: .all, buffer: .normal)
+        #expect(trimmed?.rows.count == 5000 + session.dimensions.rows)
+    }
+
+    @MainActor @Test func viewSize() {
+        let session = TerminalSession(io: ScriptIO())
+        defer { session.dispose() }
+        let view = session.terminalView
         view.setFrameSize(CGSize(width: 99999, height: 99999))
         #expect(view.frame.width <= 2048 && view.frame.height <= 1200)
     }

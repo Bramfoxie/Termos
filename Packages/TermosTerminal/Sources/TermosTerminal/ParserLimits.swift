@@ -1,10 +1,9 @@
-import AppKit
+import Foundation
 import SwiftTerm
 
 enum ParserLimits {
     static let oscBytes = 64 << 10
-    static let maximumHistory = 1024
-    static let sharedHistory = 4096
+    static let maximumHistory = 100_000
 
     static func options(history: Int) -> TerminalOptions {
         var options = TerminalOptions()
@@ -59,19 +58,5 @@ final class GraphicsFilter: @unchecked Sendable {
             escape = false
         }
         return bytes
-    }
-}
-
-@MainActor final class HistoryBudget {
-    static let shared = HistoryBudget()
-    private let sessions = NSHashTable<TerminalSession>.weakObjects()
-
-    func update(_ session: TerminalSession, removing: Bool = false) {
-        if removing { sessions.remove(session) } else { sessions.add(session) }
-        let active = sessions.allObjects
-        let share = ParserLimits.sharedHistory / max(active.count, 1)
-        for item in active {
-            item.applyHistoryShare(share)
-        }
     }
 }

@@ -94,8 +94,8 @@ public final class TerminalSession {
         self.policy = policy
         self.securityDelegate = securityDelegate
 
-        requestedHistory = min(max(0, scrollbackLimit), ParserLimits.maximumHistory)
-        let options = ParserLimits.options(history: 0)
+        let options = ParserLimits.options(history: scrollbackLimit)
+        historyLimit = options.scrollback
         let font = Self.resolveFont(name: appearance.fontName, size: appearance.fontPointSize)
         let view = TermosTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400), font: font, options: options)
         self.terminalView = view
@@ -136,7 +136,6 @@ public final class TerminalSession {
 
         applyAppearance()
 
-        HistoryBudget.shared.update(self)
         startPipeline()
     }
 
@@ -182,20 +181,21 @@ public final class TerminalSession {
         terminalView.setCursorStyle(appearance.cursor.swiftTermStyle)
     }
 
-    private var requestedHistory: Int
-    private(set) var historyLimit = 0
+    /// At 200 columns and 25 rows, the highest peak RSS in three fresh
+    /// debug memory-probe runs per limit was 84.6 MB with 10000 history
+    /// lines and 266.5 MB with 100000. Each process parsed 262144 full
+    /// ASCII lines in one session without Metal. Other content can use more.
+    public private(set) var historyLimit: Int
 
-    /// History is capped at 1024 lines per session and 4096 lines across
-    /// live tabs. Opening a tab can evict older rows in other tabs.
-    public func setScrollbackLimit(_ lines: Int) {
-        guard !disposed else { return }
-        requestedHistory = min(max(0, lines), ParserLimits.maximumHistory)
-        HistoryBudget.shared.update(self)
+    package func resizeProbe(cols: Int, rows: Int) {
+        terminalView.resize(cols: cols, rows: rows)
     }
 
-    func applyHistoryShare(_ share: Int) {
-        let limit = min(share, requestedHistory)
-        guard historyLimit != limit else { return }
+    /// Each terminal keeps 10000 history lines by default. A limit of zero
+    /// disables scrollback. Limits above 100000 are clamped.
+    public func setScrollbackLimit(_ lines: Int) {
+        let limit = min(max(0, lines), ParserLimits.maximumHistory)
+        guard !disposed, historyLimit != limit else { return }
         historyLimit = limit
         terminalView.changeScrollback(limit)
     }
@@ -258,7 +258,6 @@ public final class TerminalSession {
     public func dispose() {
         guard !disposed else { return }
         disposed = true
-        HistoryBudget.shared.update(self, removing: true)
         unseenTracker.setVisible(true)
         bridge.owner = nil
         approval?.cancel()
