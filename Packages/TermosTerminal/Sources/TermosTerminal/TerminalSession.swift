@@ -152,16 +152,19 @@ public final class TerminalSession {
         startPipeline()
     }
 
-    deinit {
-        pump.cancel()
-        pipeline.shutdown()
+    isolated deinit {
+        dispose()
     }
+
+    var shutdownRenderer: @MainActor (TermosTerminalView) -> Bool = { $0.updateUiClosed() }
+    private(set) var rendererShutdown: Task<Void, Never>?
 
     /// Enables the Metal renderer once the view joins a window. SwiftTerm
     /// requires the window for drawable setup; enabling earlier leaves the
     /// frame driver without a present path. Retries a few times because the
     /// first join can race drawable creation.
-    private func enableMetalIfPossible(attempt: Int = 0) {        guard !usesMetalRenderer else { return }
+    private func enableMetalIfPossible(attempt: Int = 0) {
+        guard !disposed, !usesMetalRenderer else { return }
         guard terminalView.window != nil else { return }
         do {
             try terminalView.setUseMetal(true)
@@ -179,6 +182,7 @@ public final class TerminalSession {
 
     /// Restyles the running terminal without recreating its view.
     public func applyAppearance() {
+        guard !disposed else { return }
         let colors = appearance.palette.nsColors
         terminalView.font = Self.resolveFont(name: appearance.fontName, size: appearance.fontPointSize)
         terminalView.installColors(appearance.palette.swiftTermColors)
@@ -247,7 +251,6 @@ public final class TerminalSession {
     /// Permanently tears the session down for tab closure. Unlike `stop`,
     /// this cancels pending approval dialogs, clears every host callback
     /// and detaches the view delegate so no later output can reach the app.
-    /// The view keeps its last frame; `stop` is enough for temporary hiding.
     public func dispose() {
         guard !disposed else { return }
         disposed = true
@@ -266,6 +269,13 @@ public final class TerminalSession {
         terminalView.dropHandler = nil
         terminalView.fontSizeHandler = nil
         terminalView.didMoveToWindowHandler = nil
+        terminalView.removeFromSuperview()
+        rendererShutdown = Task { [pump, terminalView, shutdownRenderer] in
+            await pump.abort()
+            while !shutdownRenderer(terminalView) {
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
     }
 
     private func startPipeline() {
@@ -317,6 +327,7 @@ public final class TerminalSession {
     }
 
     private func pushTap() {
+        guard !disposed else { return }
         let tap = byteTap
         Task { [pump] in
             await pump.setTap(tap)
@@ -413,7 +424,6 @@ public final class TerminalSession {
 
     @MainActor final class Bridge: TerminalViewDelegate {
         weak var owner: TerminalSession?
-
 
         func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {
             owner?.cols = newCols

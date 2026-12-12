@@ -134,6 +134,37 @@ import Testing
         #expect(io.sent == Data("\u{1b}[?5522;0$y".utf8))
     }
 
+    @Test func rendererLifetime() async throws {
+        let io = ScriptIO()
+        var session: TerminalSession? = TerminalSession(io: io)
+        weak var released = session
+        let view = session!.terminalView
+        let bridge = session!.bridge
+        let host = Decisions()
+        host.owningSession = session
+        session!.securityDelegate = host
+        var attempts = 0
+        session!.shutdownRenderer = { view in
+            attempts += 1
+            return attempts > 1 && view.updateUiClosed()
+        }
+        session!.dispose()
+        session!.dispose()
+        let shutdown = try #require(session!.rendererShutdown)
+        #expect(session!.securityDelegate == nil)
+        #expect(view.terminalDelegate == nil)
+        #expect(view.pasteGate == nil)
+        #expect(view.dropHandler == nil)
+        bridge.send(source: view, data: [1])
+        session!.paste("late")
+        #expect(io.sent.isEmpty)
+        host.owningSession = nil
+        session = nil
+        await shutdown.value
+        #expect(attempts == 2)
+        #expect(released == nil)
+    }
+
     @Test func publicBoundary() throws {
         let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
