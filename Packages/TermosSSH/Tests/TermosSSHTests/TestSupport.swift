@@ -177,7 +177,7 @@ final class TestServer: @unchecked Sendable {
     let directory: String
     private(set) var port: Int
     let logPath: String
-    private var daemon: Process?
+    private var daemon: SpawnedProcess?
 
     init(authorizedKeys: [String]) throws {
         guard FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd") else {
@@ -216,17 +216,14 @@ final class TestServer: @unchecked Sendable {
     func start() throws {
         let config = "\(directory)/sshd_config"
         for attempt in 0..<5 {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/sshd")
-            proc.arguments = ["-D", "-f", config, "-E", logPath]
-            proc.standardOutput = FileHandle.nullDevice
-            proc.standardError = FileHandle.nullDevice
-            try proc.run()
+            let proc = try SpawnedProcess(path: "/usr/sbin/sshd",
+                arguments: ["-D", "-f", config, "-E", logPath], environment: nil,
+                pipeStdout: false, pipeStderr: false, pipeStdin: false)
             daemon = proc
             let deadline = Date().addingTimeInterval(5)
             while proc.isRunning, Date() < deadline {
                 if let pid = try? String(contentsOfFile: "\(directory)/sshd.pid", encoding: .utf8),
-                    pid.trimmingCharacters(in: .whitespacesAndNewlines) == String(proc.processIdentifier),
+                    pid.trimmingCharacters(in: .whitespacesAndNewlines) == String(proc.pid),
                     TestSupport.waitForPort(port, timeout: 0.2), proc.isRunning { return }
                 Thread.sleep(forTimeInterval: 0.01)
             }
@@ -266,8 +263,8 @@ final class TestServer: @unchecked Sendable {
 
     private func killDaemon() {
         guard let daemon else { return }
-        if daemon.isRunning { daemon.terminate() }
-        daemon.waitUntilExit()
+        daemon.kill()
+        #expect(daemon.waitForExit() >= 0)
         self.daemon = nil
     }
 
