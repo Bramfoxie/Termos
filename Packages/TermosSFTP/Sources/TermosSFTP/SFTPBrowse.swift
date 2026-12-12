@@ -30,7 +30,7 @@ public struct SFTPDirectorySequence: AsyncSequence, Sendable {
                     if buffer.isEmpty {
                         guard let entries = try await client.readDirectory(handle!) else {
                             finished = true
-                            try await client.close(handle!)
+                            try await client.closeHandle(handle!)
                             handle = nil
                             return nil
                         }
@@ -58,7 +58,7 @@ public struct SFTPDirectorySequence: AsyncSequence, Sendable {
             buffer.removeAll()
             if let handle {
                 await Task.detached { [client] in
-                    await client.abandonHandle(handle)
+                    await client.closeQuietly(handle)
                 }.value
             }
         }

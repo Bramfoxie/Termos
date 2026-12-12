@@ -312,7 +312,7 @@ extension SFTPClient {
             )
             try await file.synchronize()
             await file.close()
-            try await close(opened)
+            try await closeHandle(opened)
             if let remoteSize {
                 let written = await io.fileSize(at: partialURL)
                 guard written == remoteSize else {
@@ -322,7 +322,7 @@ extension SFTPClient {
         } catch {
             await file.close()
             if let handle {
-                await abandonHandleUnconditionally(handle)
+                await closeQuietly(handle)
             }
             if !options.resume {
                 await removeLocalItem(at: partialURL, io: io)
@@ -388,7 +388,7 @@ extension SFTPClient {
                 options: options, progress: progress
             )
             await file.close()
-            try await close(opened)
+            try await closeHandle(opened)
             let written = try await stat(remotePath).size
             guard written == localSize else {
                 throw SFTPError.unexpectedEndOfFile
@@ -396,7 +396,7 @@ extension SFTPClient {
         } catch {
             await file.close()
             if let handle {
-                await abandonHandleUnconditionally(handle)
+                await closeQuietly(handle)
             }
             throw error
         }

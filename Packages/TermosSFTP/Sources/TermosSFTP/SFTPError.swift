@@ -59,6 +59,8 @@ public enum SFTPError: Error, Sendable, Equatable {
     case typeMismatch(path: String)
     case unexpectedEndOfFile
     case requestTooLarge(length: Int)
+    case notStarted
+    case timedOut
 
     /// Text supplied by the server, present only for serverStatus.
     public var serverMessage: String? {
@@ -86,6 +88,8 @@ extension SFTPError: DomainError {
         case .typeMismatch: return "sftp.typeMismatch"
         case .unexpectedEndOfFile: return "sftp.unexpectedEndOfFile"
         case .requestTooLarge: return "sftp.requestTooLarge"
+        case .notStarted: return "sftp.notStarted"
+        case .timedOut: return "sftp.timedOut"
         }
     }
 
@@ -105,6 +109,8 @@ extension SFTPError: DomainError {
         case .typeMismatch: return "sftp.error.typeMismatch"
         case .unexpectedEndOfFile: return "sftp.error.unexpectedEndOfFile"
         case .requestTooLarge: return "sftp.error.requestTooLarge"
+        case .notStarted: return "sftp.error.notStarted"
+        case .timedOut: return "sftp.error.timedOut"
         }
     }
 }

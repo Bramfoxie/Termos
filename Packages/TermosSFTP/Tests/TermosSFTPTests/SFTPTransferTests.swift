@@ -76,14 +76,14 @@ import Testing
             let remote = remoteChild(dir, "remote.bin")
             let handle = try await client.open(remote, flags: [.write, .create])
             try await client.write(handle, offset: 0, data: bytes.prefix(50_000))
-            try await client.close(handle)
+            try await client.closeHandle(handle)
             try await client.upload(
                 localURL: local, to: remote, options: SFTPTransferOptions(resume: true)
             )
             #expect(try await client.stat(remote).size == 120_000)
             let check = try await client.open(remote, flags: [.read])
             let roundTrip = try await client.read(check, offset: 0, length: 120_000)
-            try await client.close(check)
+            try await client.closeHandle(check)
             #expect(roundTrip == bytes)
         }
     }

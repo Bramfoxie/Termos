@@ -1,62 +1,150 @@
 import Foundation
 
+public struct SFTPClientConfiguration: Sendable {
+    /// Longest time without any byte from the server while a request is
+    /// waiting for its reply. The connection then fails with timedOut. Nil
+    /// disables the check.
+    public var stallTimeout: Duration?
+    /// Requests that may wait for a reply at the same time. Further callers
+    /// wait their turn.
+    public var maximumOutstandingRequests: Int
+
+    public init(stallTimeout: Duration? = .seconds(60), maximumOutstandingRequests: Int = 256) {
+        self.stallTimeout = stallTimeout
+        self.maximumOutstandingRequests = max(1, maximumOutstandingRequests)
+    }
+}
+
 /// SFTP version 3 client (draft-ietf-secsh-filexfer-02) over an abstract byte
 /// channel. Replies are matched to requests by id, so any number of requests
 /// can be in flight; cancelling one request leaves the others running.
-/// Channel loss fails every pending request with SFTPError.connectionLost.
+/// Channel writes are serialized by the client. A failure of the connection
+/// fails every pending request with the same error and closes the channel.
+///
+/// Call close() when done. A client that is dropped ends the connection in the
+/// background.
 public actor SFTPClient {
     public private(set) var serverVersion: UInt32 = 0
     public private(set) var serverExtensions: [String: String] = [:]
 
-    private let channel: SFTPChannel
-    private let pending = PendingTable()
-    private var pump: Task<Void, Never>?
-    private var started = false
-
-    public init(channel: SFTPChannel) {
-        self.channel = channel
+    private enum Phase {
+        case idle
+        case starting
+        case running
+        case failed(SFTPError)
+        case closed
     }
 
-    /// Exchanges SSH_FXP_INIT and SSH_FXP_VERSION, then starts the reply
-    /// pump. Calling start twice returns without sending again.
+    private let connection: SFTPConnection
+    private var phase = Phase.idle
+    private var startWaiters: [CheckedContinuation<Void, Error>] = []
+
+    public init(channel: SFTPChannel, configuration: SFTPClientConfiguration = SFTPClientConfiguration()) {
+        connection = SFTPConnection(
+            channel: channel,
+            maximumOutstandingRequests: configuration.maximumOutstandingRequests,
+            stallTimeout: configuration.stallTimeout
+        )
+    }
+
+    deinit {
+        connection.abandon()
+    }
+
+    /// Exchanges SSH_FXP_INIT and SSH_FXP_VERSION and starts the background
+    /// tasks. Concurrent and repeated calls wait for the first one and return
+    /// its outcome. After a failure the client is unusable and the channel is
+    /// closed.
     public func start() async throws {
-        if started {
+        switch phase {
+        case .running:
             return
-        }
-        started = true
-        do {
-            try await channel.write(SFTPProtocol.initializePacket())
-        } catch {
-            pending.setTerminalIfUnset(.connectionLost)
-            throw SFTPError.connectionLost
-        }
-        do {
-            let (version, extensions) = try await readVersion()
-            guard version >= SFTPProtocol.version else {
-                throw SFTPError.unsupportedServerVersion(version)
-            }
-            serverVersion = version
-            serverExtensions = extensions
-        } catch {
-            if let failure = error as? SFTPError {
-                pending.setTerminalIfUnset(failure)
-            } else {
-                pending.setTerminalIfUnset(.connectionLost)
-            }
+        case .failed(let error):
             throw error
+        case .closed:
+            throw SFTPError.closed
+        case .starting:
+            try await withCheckedThrowingContinuation { startWaiters.append($0) }
+            return
+        case .idle:
+            break
         }
-        pump = Task.detached { [channel, pending, self] in
-            let failure = await SFTPClient.drain(channel: channel, pending: pending)
-            await self.pumpDidEnd(failure)
+        phase = .starting
+        do {
+            try await handshake()
+            phase = .running
+            let waiters = startWaiters
+            startWaiters = []
+            for waiter in waiters {
+                waiter.resume()
+            }
+        } catch {
+            let failure = connection.pending.terminalError
+                ?? (error as? SFTPError) ?? .connectionLost
+            phase = .failed(failure)
+            await connection.fail(failure)
+            let waiters = startWaiters
+            startWaiters = []
+            for waiter in waiters {
+                waiter.resume(throwing: failure)
+            }
+            throw (error is CancellationError) ? error : failure
         }
     }
 
     public func close() async {
-        pump?.cancel()
-        pump = nil
-        pending.setTerminalIfUnset(.closed)
-        pending.failAll(.closed)
-        await channel.close()
+        phase = .closed
+        let waiters = startWaiters
+        startWaiters = []
+        for waiter in waiters {
+            waiter.resume(throwing: SFTPError.closed)
+        }
+        await connection.fail(.closed)
+    }
+
+    private func handshake() async throws {
+        connection.setHandshaking(true)
+        connection.startWatchdog()
+        do {
+            try await connection.channel.write(SFTPProtocol.initializePacket())
+        } catch {
+            throw SFTPError.connectionLost
+        }
+        let (version, extensions) = try await readVersion()
+        guard version >= SFTPProtocol.version else {
+            throw SFTPError.unsupportedServerVersion(version)
+        }
+        serverVersion = version
+        serverExtensions = extensions
+        connection.pending.markRunning()
+        connection.setHandshaking(false)
+        connection.startWriter()
+        connection.startPump()
+    }
+
+    private func readVersion() async throws -> (UInt32, [String: String]) {
+        var parser = SFTPPacketParser()
+        while true {
+            let chunk: Data?
+            do {
+                chunk = try await connection.channel.read()
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                throw connection.pending.terminalError ?? .connectionLost
+            }
+            guard let chunk else {
+                throw SFTPError.connectionLost
+            }
+            connection.touch()
+            parser.append(chunk)
+            if let packet = try parser.nextPacket() {
+                guard packet.type == SFTPPacketType.version.rawValue else {
+                    throw SFTPError.unexpectedResponse
+                }
+                return try SFTPProtocol.parseVersion(packet.payload)
+            }
+        }
     }
 
     public func realpath(_ path: some SFTPPathConvertible) async throws -> SFTPPath {
@@ -110,8 +198,31 @@ public actor SFTPClient {
         return try requireHandle(response)
     }
 
-    public func close(_ handle: SFTPHandle) async throws {
-        try checked(try await exchange(type: .close) { $0.writeHandle(handle) })
+    /// Closes a handle even when the calling task is cancelled, so cleanup
+    /// code can call it without a shield.
+    public func closeHandle(_ handle: SFTPHandle) async throws {
+        try checked(
+            try await exchange(type: .close, cancellable: false) { $0.writeHandle(handle) }
+        )
+    }
+
+    /// Opens a file, runs body and closes the handle on every path.
+    public func withFile<T: Sendable>(
+        _ path: some SFTPPathConvertible,
+        flags: SFTPOpenFlags,
+        attributes: SFTPAttributes = SFTPAttributes(),
+        body: (SFTPHandle) async throws -> T
+    ) async throws -> T {
+        let handle = try await open(path, flags: flags, attributes: attributes)
+        let result: T
+        do {
+            result = try await body(handle)
+        } catch {
+            await closeQuietly(handle)
+            throw error
+        }
+        try await closeHandle(handle)
+        return result
     }
 
     /// Reads up to length bytes. An empty result means end of file.
@@ -247,103 +358,42 @@ public actor SFTPClient {
         }
     }
 
-    /// Best effort handle close for cleanup paths. Never throws. Runs in a
-    /// detached task so cancellation of the caller cannot cancel the close.
-    func abandonHandle(_ handle: SFTPHandle) async {
-        _ = try? await exchange(type: .close) { $0.writeHandle(handle) }
+    /// Closes a handle on a cleanup path. Never throws and runs to completion
+    /// when the calling task is cancelled.
+    func closeQuietly(_ handle: SFTPHandle) async {
+        _ = try? await exchange(type: .close, cancellable: false) { $0.writeHandle(handle) }
     }
 
-    /// Best effort handle close that completes even when the calling task is
-    /// cancelled.
-    func abandonHandleUnconditionally(_ handle: SFTPHandle) async {
-        await Task.detached { [self] in
-            await self.abandonHandle(handle)
-        }.value
-    }
-
+    /// Replies are matched by id, so concurrent exchanges never wait for each
+    /// other. With cancellable false the call ignores cancellation of the
+    /// calling task and ends with the reply or a failure of the connection.
     nonisolated func exchange(
         type: SFTPPacketType,
+        cancellable: Bool = true,
         fill: (inout SFTPWriter) -> Void
     ) async throws -> SFTPResponse {
-        try Task.checkCancellation()
-        let claim = try pending.claim()
+        if cancellable {
+            try Task.checkCancellation()
+            try await connection.limiter.acquire()
+        } else {
+            await connection.limiter.acquireIgnoringCancellation()
+        }
+        defer { connection.limiter.release() }
+        let claim = try connection.pending.claim()
         let packet: Data
         do {
             packet = try SFTPProtocol.requestPacket(type: type, id: claim.id, fill: fill)
         } catch {
-            pending.abandon(id: claim.id)
+            connection.pending.abandon(id: claim.id)
             throw error
         }
-        do {
-            try await write(packet)
-        } catch {
-            pending.abandon(id: claim.id)
-            if error is CancellationError {
-                throw error
-            }
-            await noteTransportFailure()
-            throw SFTPError.connectionLost
+        guard connection.send(packet) else {
+            connection.pending.abandon(id: claim.id)
+            throw connection.pending.terminalError ?? SFTPError.connectionLost
         }
-        return try await claim.slot.wait(id: claim.id, table: pending)
-    }
-
-    private func write(_ bytes: Data) async throws {
-        try await channel.write(bytes)
-    }
-
-    private func noteTransportFailure() {
-        pending.setTerminalIfUnset(.connectionLost)
-        pending.failAll(.connectionLost)
-    }
-
-    private func pumpDidEnd(_ failure: SFTPError?) {
-        guard let failure else {
-            return
-        }
-        pending.setTerminalIfUnset(failure)
-        pending.failAll(failure)
-    }
-
-    nonisolated private static func drain(
-        channel: SFTPChannel,
-        pending: PendingTable
-    ) async -> SFTPError? {
-        var parser = SFTPPacketParser()
-        while true {
-            if Task.isCancelled {
-                return nil
-            }
-            do {
-                guard let chunk = try await channel.read() else {
-                    return .connectionLost
-                }
-                parser.append(chunk)
-                while let packet = try parser.nextPacket() {
-                    pending.deliver(type: packet.type, payload: packet.payload)
-                }
-            } catch {
-                if Task.isCancelled {
-                    return nil
-                }
-                return .connectionLost
-            }
-        }
-    }
-
-    private func readVersion() async throws -> (UInt32, [String: String]) {
-        var parser = SFTPPacketParser()
-        while true {
-            guard let chunk = try await channel.read() else {
-                throw SFTPError.connectionLost
-            }
-            parser.append(chunk)
-            while let packet = try parser.nextPacket() {
-                guard packet.type == SFTPPacketType.version.rawValue else {
-                    throw SFTPError.unexpectedResponse
-                }
-                return try SFTPProtocol.parseVersion(packet.payload)
-            }
-        }
+        return try await claim.slot.wait(
+            id: claim.id, table: connection.pending, cancellable: cancellable
+        )
     }
 
     nonisolated private func checked(_ response: SFTPResponse) throws {
@@ -362,6 +412,9 @@ public actor SFTPClient {
         case .handle(_, let handle):
             return handle
         case .status(_, let code, let message):
+            if code == .ok {
+                throw SFTPError.unexpectedResponse
+            }
             throw SFTPError.serverStatus(code: code, message: message)
         default:
             throw SFTPError.unexpectedResponse
@@ -373,6 +426,9 @@ public actor SFTPClient {
         case .name(_, let entries):
             return entries
         case .status(_, let code, let message):
+            if code == .ok {
+                throw SFTPError.unexpectedResponse
+            }
             throw SFTPError.serverStatus(code: code, message: message)
         default:
             throw SFTPError.unexpectedResponse
@@ -384,6 +440,9 @@ public actor SFTPClient {
         case .attributes(_, let attributes):
             return attributes
         case .status(_, let code, let message):
+            if code == .ok {
+                throw SFTPError.unexpectedResponse
+            }
             throw SFTPError.serverStatus(code: code, message: message)
         default:
             throw SFTPError.unexpectedResponse
@@ -395,6 +454,9 @@ public actor SFTPClient {
         case .extendedReply(_, let payload):
             return payload
         case .status(_, let code, let message):
+            if code == .ok {
+                throw SFTPError.unexpectedResponse
+            }
             throw SFTPError.serverStatus(code: code, message: message)
         default:
             throw SFTPError.unexpectedResponse

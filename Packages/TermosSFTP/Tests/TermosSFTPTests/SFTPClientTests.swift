@@ -66,7 +66,7 @@ import Testing
             try writeLocalFile(at: URL(fileURLWithPath: path), bytes: Data("hello".utf8))
             let handle = try await client.open(path, flags: [.read])
             let attributes = try await client.fstat(handle)
-            try await client.close(handle)
+            try await client.closeHandle(handle)
             #expect(attributes.size == 5)
         }
     }
@@ -97,7 +97,7 @@ import Testing
             try await client.setStat(
                 handle, attributes: SFTPAttributes(modifiedAt: 1_700_000_200)
             )
-            try await client.close(handle)
+            try await client.closeHandle(handle)
             #expect(try await client.stat(path).modifiedAt == 1_700_000_200)
         }
     }
@@ -110,7 +110,7 @@ import Testing
             try await client.write(handle, offset: 6, data: Data("world".utf8))
             let first = try await client.read(handle, offset: 0, length: 5)
             let second = try await client.read(handle, offset: 6, length: 100)
-            try await client.close(handle)
+            try await client.closeHandle(handle)
             #expect(first == Data("hello".utf8))
             #expect(second == Data("world".utf8))
             #expect(try await client.stat(path).size == 11)
@@ -123,7 +123,7 @@ import Testing
             try writeLocalFile(at: URL(fileURLWithPath: path), bytes: Data("hi".utf8))
             let handle = try await client.open(path, flags: [.read])
             let bytes = try await client.read(handle, offset: 100, length: 32)
-            try await client.close(handle)
+            try await client.closeHandle(handle)
             #expect(bytes.isEmpty)
         }
     }
@@ -216,7 +216,7 @@ import Testing
             await expectStatus(.noSuchFile) { _ = try await client.stat(source) }
             let handle = try await client.open(target, flags: [.read])
             let bytes = try await client.read(handle, offset: 0, length: 16)
-            try await client.close(handle)
+            try await client.closeHandle(handle)
             #expect(bytes == Data("new".utf8))
         }
     }
@@ -247,7 +247,7 @@ import Testing
             let handle = try await client.open(path, flags: [.read, .write, .create])
             try await client.write(handle, offset: 0, data: Data("data".utf8))
             try await client.fsync(handle)
-            try await client.close(handle)
+            try await client.closeHandle(handle)
             #expect(try await client.stat(path).size == 4)
         }
     }
