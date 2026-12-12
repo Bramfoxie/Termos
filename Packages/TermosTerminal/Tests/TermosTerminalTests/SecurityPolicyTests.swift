@@ -99,12 +99,41 @@ struct PastePolicyTests {
     }
 }
 
-@Suite("Image policy defaults")
-struct ImagePolicyTests {
-    @Test("Kitty images on with a 32 MiB cap")
-    func defaults() {
-        let policy = TerminalSecurityPolicy()
-        #expect(policy.allowKittyImages)
-        #expect(policy.maxKittyImageBytesPerScreen == 32 * 1024 * 1024)
+struct ParserLimitTests {
+    @Test func decoderLimits() {
+        let options = ParserLimits.options(history: .max)
+        #expect(options.maximumOscBytes == 65536)
+        #expect(options.kittyGraphics.storageLimitBytesPerScreen == 0)
+        #expect(options.inlineImages.maximumDecodedBytes == 0)
+        #expect(options.scrollback == 1024)
+        let filter = GraphicsFilter()
+        let input = Array("\u{1b}Pq~\u{1b}\\\u{1b}_Gi=1;AAAA\u{1b}\\АЯ".utf8)
+        let output = input.flatMap { filter.filter(Data([$0])) }
+        #expect(output == Array("\u{1b}Xq~\u{1b}\\\u{1b}XGi=1;AAAA\u{1b}\\АЯ".utf8))
+        #expect(filter.filter(Data([144, 159])) == [152, 152])
+    }
+
+    @MainActor @Test func historyAcrossTabs() {
+        let tabs = (0..<6).map { _ in TerminalSession(io: ScriptIO(), scrollbackLimit: .max) }
+        defer { tabs.forEach { $0.dispose() } }
+        tabs[0].setScrollbackLimit(.max)
+        #expect(tabs.reduce(0) { $0 + $1.historyLimit } <= 4096)
+        let view = tabs[0].terminalView
+        view.setFrameSize(CGSize(width: 99999, height: 99999))
+        #expect(view.frame.width <= 2048 && view.frame.height <= 1200)
+    }
+
+    @MainActor @Test func runningParser() async throws {
+        let oversized = "\u{1b}]0;" + String(repeating: "x", count: 65536) + "\u{7}"
+        let payload = oversized + "\u{1b}Pq~\u{1b}\\\u{1b}_Gi=1,a=q;AAAA\u{1b}\\done"
+        let data = Data(payload.utf8)
+        let io = ScriptIO([data.prefix(65536), data.dropFirst(65536)])
+        let session = TerminalSession(io: io)
+        defer { session.dispose() }
+        session.policy = TerminalSecurityPolicy()
+        try await until { await !session.isRunning }
+        #expect(session.title.isEmpty)
+        #expect(session.visibleRows.joined().contains("done"))
+        #expect(io.sent.isEmpty)
     }
 }

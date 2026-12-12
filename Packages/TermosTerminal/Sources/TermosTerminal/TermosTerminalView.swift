@@ -28,6 +28,10 @@ final class TermosTerminalView: SwiftTerm.TerminalView {
 
     private var dropTypesRegistered = false
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(NSSize(width: min(newSize.width, 2048), height: min(newSize.height, 1200)))
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         didMoveToWindowHandler?()

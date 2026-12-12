@@ -12,11 +12,9 @@ public enum SecurityApproval: Sendable, Equatable, Hashable {
 /// Clipboard reads back to the server are always denied and Sixel reporting
 /// is always off; neither has a setting. Decisions that need the user go
 /// through `TerminalSecurityDelegate` so the app shows its own dialogs. With
-/// no delegate, every decision that needs the user is denied.
+/// no delegate, links and clipboard writes are denied.
 ///
-/// Image limits are captured by the session at creation: SwiftTerm exposes
-/// no public API to adjust them on a running terminal, so changing the
-/// image rules requires a new session.
+/// Graphics decoders are disabled for every session.
 public struct TerminalSecurityPolicy: Sendable, Equatable, Hashable {
     /// What a server OSC 52 clipboard write does. Default asks.
     public var clipboardWrite: ClipboardWriteRule = .ask
@@ -27,11 +25,6 @@ public struct TerminalSecurityPolicy: Sendable, Equatable, Hashable {
     public var deniedLinkSchemes: Set<String> = ["javascript", "data", "vbscript"]
     /// Whether a risky paste is previewed and confirmed first. Default on.
     public var confirmMultilinePaste = true
-    /// Whether Kitty inline images render. Off disables them entirely.
-    public var allowKittyImages = true
-    /// Per screen cap for Kitty image storage. Default 32 MiB.
-    public var maxKittyImageBytesPerScreen: Int = 32 * 1024 * 1024
-
     public init() {}
 
     /// Synchronous part of the OSC 52 decision: what happens with no dialog.

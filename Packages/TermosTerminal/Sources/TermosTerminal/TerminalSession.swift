@@ -41,13 +41,6 @@ public final class TerminalSession {
     public var appearance: TerminalAppearance {
         didSet { applyAppearance() }
     }
-    /// Security policy for link, clipboard, paste and image decisions.
-    ///
-    /// Image and parser limits are captured when the session is created:
-    /// SwiftTerm exposes no public API to adjust them on a running
-    /// terminal, so changing `allowKittyImages` or
-    /// `maxKittyImageBytesPerScreen` requires a new session. All other
-    /// rules are consulted per request and apply immediately.
     public var policy: TerminalSecurityPolicy
     public var securityDelegate: (any TerminalSecurityDelegate)? {
         didSet { approval?.cancel() }
@@ -60,8 +53,6 @@ public final class TerminalSession {
     public var onDropURLs: (([URL]) -> Void)?
 
     /// Fires on the main thread when the terminal reports changed rows.
-    /// The app can mirror it for badges or diagnostics; the session uses it
-    /// for `hasUnseenOutput` tracking.
     public var onUpdate: (() -> Void)?
 
     public private(set) var title = ""
@@ -81,7 +72,7 @@ public final class TerminalSession {
     private var viewVisible = false
     /// Largest OSC 52 clipboard write held for approval. Larger writes are
     /// denied outright instead of piling unbounded text in approval tasks.
-    private static let maxClipboardApprovalBytes = 1 << 20
+    private static let maxClipboardApprovalBytes = ParserLimits.oscBytes
 
     /// Coalesces hidden-output badges so one frame's feeds notify once.
     let unseenTracker = UnseenTracker()
@@ -103,14 +94,8 @@ public final class TerminalSession {
         self.policy = policy
         self.securityDelegate = securityDelegate
 
-        var options = TerminalOptions()
-        options.cols = 80
-        options.rows = 24
-        options.scrollback = max(0, scrollbackLimit)
-        options.enableSixelReported = false
-        options.kittyGraphics.storageLimitBytesPerScreen = policy.allowKittyImages
-            ? UInt32(clamping: policy.maxKittyImageBytesPerScreen)
-            : 0
+        requestedHistory = min(max(0, scrollbackLimit), ParserLimits.maximumHistory)
+        let options = ParserLimits.options(history: 0)
         let font = Self.resolveFont(name: appearance.fontName, size: appearance.fontPointSize)
         let view = TermosTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400), font: font, options: options)
         self.terminalView = view
@@ -118,9 +103,10 @@ public final class TerminalSession {
         self.rows = view.terminalDimensions.rows
 
         let sender = view.feedSender
+        let filter = GraphicsFilter()
         let unseen = unseenTracker
         let pump = FeedPump(sink: { batch in
-            sender.feed(byteArray: Array(batch)[...])
+            sender.feed(byteArray: filter.filter(batch)[...])
             // Badges must not depend on frame effects: every completed feed
             // while hidden marks unseen output, even for a detached view.
             unseen.noteFeed()
@@ -150,6 +136,7 @@ public final class TerminalSession {
 
         applyAppearance()
 
+        HistoryBudget.shared.update(self)
         startPipeline()
     }
 
@@ -195,9 +182,22 @@ public final class TerminalSession {
         terminalView.setCursorStyle(appearance.cursor.swiftTermStyle)
     }
 
-    /// Changes the scrollback limit in lines, effective immediately.
+    private var requestedHistory: Int
+    private(set) var historyLimit = 0
+
+    /// History is capped at 1024 lines per session and 4096 lines across
+    /// live tabs. Opening a tab can evict older rows in other tabs.
     public func setScrollbackLimit(_ lines: Int) {
-        terminalView.changeScrollback(max(0, lines))
+        guard !disposed else { return }
+        requestedHistory = min(max(0, lines), ParserLimits.maximumHistory)
+        HistoryBudget.shared.update(self)
+    }
+
+    func applyHistoryShare(_ share: Int) {
+        let limit = min(share, requestedHistory)
+        guard historyLimit != limit else { return }
+        historyLimit = limit
+        terminalView.changeScrollback(limit)
     }
 
     /// Tells the session whether its view is on screen. Output that arrives
@@ -258,6 +258,7 @@ public final class TerminalSession {
     public func dispose() {
         guard !disposed else { return }
         disposed = true
+        HistoryBudget.shared.update(self, removing: true)
         unseenTracker.setVisible(true)
         bridge.owner = nil
         approval?.cancel()
@@ -350,7 +351,7 @@ public final class TerminalSession {
     /// Sends the captured UTF-8 bytes, framed only when bracketed paste is active.
     public func paste(_ text: String) {
         guard !disposed, approval == nil, !text.isEmpty,
-              text.utf8.count <= Self.maxClipboardApprovalBytes - 12 else { return }
+              text.utf8.count <= (1 << 20) - 12 else { return }
         if !policy.pasteNeedsConfirmation(text) {
             commitPaste(text)
             return
