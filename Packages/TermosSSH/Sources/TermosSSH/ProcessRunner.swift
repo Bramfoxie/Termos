@@ -163,6 +163,9 @@ final class SpawnedProcess: @unchecked Sendable {
         pipeStdout: Bool, pipeStderr: Bool, pipeStdin: Bool,
         outputLimit: Int? = 65536, buffered: Bool = false, lease: RuntimeLease? = nil
     ) throws {
+        // Supervised ssh processes resolve their relative socket and config
+        // names against the connection directory.
+        let directory = lease?.directory
         let failure = SSHError.unknown(text: "Could not launch process")
         termos_spawn_lock()
         defer { termos_spawn_unlock() }
@@ -207,6 +210,9 @@ final class SpawnedProcess: @unchecked Sendable {
             posix_spawnattr_setflags(&attrs, Int16(flags)) == 0
         else {
             throw failure
+        }
+        if let directory {
+            guard posix_spawn_file_actions_addchdir(&actions, directory) == 0 else { throw failure }
         }
         for (i, pipe) in pipes.enumerated() {
             let fd = Int32(i)

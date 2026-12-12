@@ -75,8 +75,7 @@ public struct OpenSSHTransport: SSHTransport {
                     throw SSHError.unknown(text: "Invalid SSH path")
                 }
             }
-            guard connection.paths.controlSocket.utf8.count <= SSHConnectionPaths.maxControlSocketLength,
-                [configuration.promptTimeout, configuration.masterTimeout, configuration.execTimeout]
+            guard [configuration.promptTimeout, configuration.masterTimeout, configuration.execTimeout]
                     .allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 86400 })
             else {
                 throw SSHError.unknown(text: "Invalid SSH configuration")
@@ -95,9 +94,7 @@ public struct OpenSSHTransport: SSHTransport {
                 alias: "target", hostName: "invalid.invalid", port: 22, user: "unused",
                 identityAgent: nil, identitiesOnly: true, preferredAuthentications: nil, proxyJump: nil,
                 strictHostKeys: true, slave: true)
-            try SSHConfigBuilder.config(
-                hosts: [slave], knownHosts: "/dev/null", globalKnownHosts: "/dev/null"
-            )
+            try SSHConfigBuilder.config(hosts: [slave], knownHosts: "/dev/null")
             .write(toFile: paths.slaveConfigFile, atomically: true, encoding: .utf8)
             let store = try KnownHostsStore.readStore(paths.knownHosts)
             var updates: [KnownHostsStore.Update] = []
@@ -105,11 +102,7 @@ public struct OpenSSHTransport: SSHTransport {
             emit(.authenticating)
             for (index, hop) in route.enumerated() {
                 let socket =
-                    index == route.count - 1
-                    ? paths.controlSocket : paths.directory + "/" + String(index, radix: 10)
-                guard socket.utf8.count <= SSHConnectionPaths.maxControlSocketLength else {
-                    throw SSHError.unknown(text: "SSH control path too long")
-                }
+                    index == route.count - 1 ? SSHConnectionPaths.controlSocketName : String(index, radix: 10)
                 let attempt = Hop(
                     configuration: configuration, paths: paths, lease: lease, base: base,
                     endpoint: hop.endpoint, socket: socket, previous: previous, handler: promptHandler)
@@ -143,6 +136,7 @@ private struct Hop: Sendable {
     let lease: RuntimeLease
     let base: [String: String]
     let endpoint: SSHEndpoint
+    /// Names relative to the connection directory.
     let socket: String
     let previous: String?
     let handler: SSHPromptHandler
@@ -151,20 +145,18 @@ private struct Hop: Sendable {
     var supervision: ChildSupervision { ChildSupervision(helper: configuration.askpassPath, lease: lease) }
     var snapshot: String { socket + ".pin" }
     var config: String { socket + ".cfg" }
+    func file(_ name: String) -> String { paths.path(name) }
 
     func render(method: String, agent: String? = nil, discovery: Bool = false) throws {
         let block = SSHHostBlock(
             alias: "target", hostName: host, port: endpoint.port, user: endpoint.username,
-            identityAgent: agent ?? "none", identitiesOnly: agent == nil,
+            identityAgent: agent == nil ? "none" : "SSH_AUTH_SOCK", identitiesOnly: agent == nil,
             preferredAuthentications: method, proxyJump: nil,
             strictHostKeys: true)
-        var text = SSHConfigBuilder.config(
-            hosts: [block], knownHosts: snapshot, globalKnownHosts: "/dev/null"
-        )
+        var text = SSHConfigBuilder.config(hosts: [block], knownHosts: snapshot)
         if let previous {
             let forward = [
-                configuration.sshPath, "-F", paths.slaveConfigFile, "-S",
-                SSHCommandBuilder.controlPath(previous), "-W",
+                configuration.sshPath, "-F", SSHConnectionPaths.slaveConfigName, "-S", previous, "-W",
                 "[\(host)]:\(endpoint.port)", "--", "target",
             ]
             let proxy = "/usr/bin/env -i " + SSHRemoteCommand.quote(configuration.askpassPath)
@@ -172,22 +164,23 @@ private struct Hop: Sendable {
             text += "  ProxyCommand " + proxy.replacingOccurrences(of: "%", with: "%%") + "\n"
         }
         if discovery {
-            text +=
-                "  BatchMode yes\n  KnownHostsCommand "
-                + SSHInputValidation.configValue(configuration.askpassPath, escapePercent: true)
-                + " --candidate %I %t %K\n"
+            // KnownHostsCommand expands `${}` and `%`, so the helper path
+            // reaches it only through the environment.
+            text += "  BatchMode yes\n"
+            text += "  KnownHostsCommand /bin/sh -c 'exec \"$TERMOS_HELPER\" --candidate \"$@\"' sh %I %t %K\n"
         }
-        try text.write(toFile: config, atomically: true, encoding: .utf8)
+        try text.write(toFile: file(config), atomically: true, encoding: .utf8)
     }
 
     func discover(store: [String]) async throws -> KnownHostsStore.Update {
         let name = KnownHostsStore.canonicalHost(host: host, port: endpoint.port)
         let old = try store.filter { try KnownHostsStore.matches($0, host: name) }
-        try (old.joined(separator: "\n") + "\n").write(toFile: snapshot, atomically: true, encoding: .utf8)
+        try (old.joined(separator: "\n") + "\n").write(toFile: file(snapshot), atomically: true, encoding: .utf8)
         try render(method: "none", discovery: true)
         var environment = base
-        let candidate = socket + ".candidate"
+        let candidate = file(socket + ".candidate")
         environment["TERMOS_CANDIDATE"] = candidate
+        environment["TERMOS_HELPER"] = configuration.askpassPath
         let probe = try await ProcessRunner.run(
             path: configuration.sshPath,
             arguments: ["-F", config, "-n", "--", "target", "true"], environment: environment,
@@ -247,7 +240,7 @@ private struct Hop: Sendable {
                 $0.hasPrefix("|1|")
             }.map(String.init) ?? name
         let line = matching ?? (field + " " + key)
-        try (line + "\n").write(toFile: snapshot, atomically: true, encoding: .utf8)
+        try (line + "\n").write(toFile: file(snapshot), atomically: true, encoding: .utf8)
         return KnownHostsStore.Update(host: name, previous: priorPins, candidate: line)
     }
 
@@ -311,15 +304,15 @@ private struct Hop: Sendable {
     private func privateKey(
         _ pem: String, passphrase: String?, additional: SSHAdditionalAuthentication? = nil
     ) async throws -> SupervisedChild {
-        let agent = paths.agentSocket(tag: UUID().uuidString.prefix(8).description)
+        let agent = SSHConnectionPaths.agentSocketName(tag: UUID().uuidString.prefix(8).description)
         let service = try await SupervisedChild.launch(
             helper: configuration.askpassPath,
             argv: [configuration.agentPath, "-D", "-a", agent, "-t", "300"],
             environment: base, lease: lease)
-        defer { unlink(agent) }
+        defer { unlink(file(agent)) }
         do {
             let end = ContinuousClock.now + .seconds(5)
-            while !FileManager.default.fileExists(atPath: agent) {
+            while !FileManager.default.fileExists(atPath: file(agent)) {
                 guard service.isRunning, ContinuousClock.now < end else {
                     throw SSHError.authenticationFailed(endpoint: endpoint)
                 }
@@ -340,14 +333,14 @@ private struct Hop: Sendable {
     ) {
         let token = UUID().uuidString
         let server = AskPassServer(
-            socketPath: paths.askpassSocket, interactive: interactive, token: token,
+            interactive: interactive, token: token,
             answerTimeout: .milliseconds(Int(configuration.promptTimeout * 1000))
         ) { [handler] _, text in
             await phase?.answer(text, handler: handler)
         }
         try server.start()
         var env = SSHCommandBuilder.askpassEnvironment(
-            base: base, askpassPath: configuration.askpassPath, socketPath: paths.askpassSocket)
+            base: base, askpassPath: configuration.askpassPath, socketPath: server.socketPath)
         env["TERMOS_ASKPASS_TOKEN"] = token
         env["TERMOS_LISTENER"] = String(getpid())
         env["TERMOS_REPLY_TIMEOUT"] = String(UInt32(configuration.promptTimeout.rounded(.up)) + 5)
@@ -387,7 +380,10 @@ private struct Hop: Sendable {
             case "keyboard-interactive": .interactive(endpoint)
             default: nil
             }
-        let (server, env) = try channel(phase, interactive: method.hasSuffix("keyboard-interactive"))
+        let (server, channelEnvironment) = try channel(
+            phase, interactive: method.hasSuffix("keyboard-interactive"))
+        var env = channelEnvironment
+        if let agent { env["SSH_AUTH_SOCK"] = agent }
         var running: SupervisedChild?
         do {
             let proc = try await SupervisedChild.launch(
@@ -401,7 +397,7 @@ private struct Hop: Sendable {
             while proc.isRunning {
                 try Task.checkCancellation()
                 guard ContinuousClock.now < deadline else { throw SSHError.timedOut(endpoint: endpoint) }
-                if FileManager.default.fileExists(atPath: socket) {
+                if FileManager.default.fileExists(atPath: file(socket)) {
                     let duration = ContinuousClock.now.duration(to: deadline).components
                     let remaining = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
                     guard remaining > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
@@ -409,7 +405,8 @@ private struct Hop: Sendable {
                         path: configuration.sshPath,
                         arguments: SSHCommandBuilder.checkArguments(
                             sshPath: configuration.sshPath,
-                            configFile: paths.slaveConfigFile, controlSocket: socket, alias: "target"),
+                            configFile: SSHConnectionPaths.slaveConfigName, controlSocket: socket,
+                            alias: "target"),
                         environment: base, timeout: min(5, remaining), supervision: supervision)
                     if result.exitCode == 0,
                         SSHCommandBuilder.checkOutputMatchesPid(

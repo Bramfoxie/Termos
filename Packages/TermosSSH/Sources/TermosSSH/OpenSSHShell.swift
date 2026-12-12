@@ -29,11 +29,13 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
         }
         env.append(nil)
         var master: Int32 = -1
+        let directory = supervision.map { strdup($0.lease.directory) } ?? nil
+        defer { free(directory) }
         let child = args.withUnsafeMutableBufferPointer { argvBuf in
             env.withUnsafeMutableBufferPointer { envBuf in
                 termos_pty_spawn_env(
                     argvBuf.baseAddress!, envBuf.baseAddress!, &master, Int32(rows),
-                    Int32(cols), supervision?.lease.descriptor ?? -1)
+                    Int32(cols), supervision?.lease.descriptor ?? -1, directory)
             }
         }
         for pointer in args { free(pointer) }
@@ -207,8 +209,8 @@ extension OpenSSHConnection {
                 environment["TERM"] = term
                 let shell = try OpenSSHShell(
                     argv: SSHCommandBuilder.shellArguments(
-                        sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
-                        controlSocket: paths.controlSocket, alias: "target"),
+                        sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
+                        controlSocket: SSHConnectionPaths.controlSocketName, alias: "target"),
                     environment: environment,
                     cols: cols,
                     rows: rows,

@@ -110,13 +110,52 @@ enum TestSupport {
         }
     }
 
+    /// Processes whose arguments name `path` or whose working directory is
+    /// inside it. Every supervised ssh child runs in its connection directory.
     static func processesReferencing(_ path: String) async throws -> [String] {
         let result = try await ProcessRunner.run(
             path: "/bin/ps",
-            arguments: ["/bin/ps", "-Ao", "args"],
+            arguments: ["/bin/ps", "-Ao", "pid=,args="],
             timeout: 15)
         let text = String(data: result.stdout, encoding: .utf8) ?? ""
-        return text.components(separatedBy: "\n").filter { $0.contains(path) }
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        return text.components(separatedBy: "\n").filter { line in
+            if line.contains(path) { return true }
+            guard let pid = Int32(line.trimmingCharacters(in: .whitespaces).prefix { $0 != " " }),
+                let cwd = workingDirectory(of: pid)
+            else { return false }
+            return cwd == resolved || cwd.hasPrefix(resolved + "/")
+        }
+    }
+
+    static func workingDirectory(of pid: pid_t) -> String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        return withUnsafeBytes(of: info.pvi_cdir.vip_path) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+
+    /// Arguments of pid and all of its descendants.
+    static func processTree(_ root: pid_t) async throws -> [String] {
+        let result = try await ProcessRunner.run(
+            path: "/bin/ps", arguments: ["/bin/ps", "-Ao", "pid=,ppid=,args="], timeout: 15)
+        var children: [pid_t: [pid_t]] = [:]
+        var arguments: [pid_t: String] = [:]
+        for line in String(decoding: result.stdout, as: UTF8.self).split(separator: "\n") {
+            let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            guard fields.count == 3, let pid = pid_t(fields[0]), let parent = pid_t(fields[1]) else { continue }
+            children[parent, default: []].append(pid)
+            arguments[pid] = String(fields[2])
+        }
+        var pending = [root]
+        var out: [String] = []
+        while let pid = pending.popLast() {
+            if let args = arguments[pid] { out.append(args) }
+            pending += children[pid] ?? []
+        }
+        return out
     }
 }
 

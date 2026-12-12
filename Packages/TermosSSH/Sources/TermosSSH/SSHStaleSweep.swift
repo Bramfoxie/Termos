@@ -8,7 +8,7 @@ struct LeaseRecord: Codable {
 
 final class RuntimeLease: Sendable {
     private struct Collision: Error {}
-    private let directory: String
+    let directory: String
     let descriptor: Int32
     private let inode: ino_t
 

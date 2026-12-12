@@ -14,11 +14,9 @@ struct SSHHostBlock: Sendable {
 }
 
 enum SSHConfigBuilder {
-    static func config(
-        hosts: [SSHHostBlock],
-        knownHosts: String,
-        globalKnownHosts: String
-    ) -> String {
+    /// `knownHosts` and the hosts' agent names are paths relative to the
+    /// connection directory.
+    static func config(hosts: [SSHHostBlock], knownHosts: String) -> String {
         var lines: [String] = []
         for host in hosts {
             lines.append("Host \(host.alias)")
@@ -52,7 +50,7 @@ enum SSHConfigBuilder {
             lines.append(
                 "  UserKnownHostsFile \(SSHInputValidation.configValue(knownHosts, escapePercent: true))"
             )
-            lines.append("  GlobalKnownHostsFile \(SSHInputValidation.configValue(globalKnownHosts))")
+            lines.append("  GlobalKnownHostsFile /dev/null")
             lines.append(
                 "  StrictHostKeyChecking \(host.strictHostKeys ? "yes" : "ask")")
             lines.append("  UpdateHostKeys no")
@@ -67,17 +65,15 @@ enum SSHConfigBuilder {
     }
 }
 
+/// Config files and control sockets are names relative to the connection
+/// directory, which is the working directory of every ssh process.
 enum SSHCommandBuilder {
-    static func controlPath(_ path: String) -> String {
-        path.replacingOccurrences(of: "%", with: "%%")
-    }
-
     static func masterArguments(
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
             sshPath, "-F", configFile, "-N", "-n", "-o", "ControlMaster=yes",
-            "-S", controlPath(controlSocket), "--", alias,
+            "-S", controlSocket, "--", alias,
         ]
     }
 
@@ -85,7 +81,7 @@ enum SSHCommandBuilder {
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-O", "check", "-S", controlPath(controlSocket), "--", alias,
+            sshPath, "-F", configFile, "-O", "check", "-S", controlSocket, "--", alias,
         ]
     }
 
@@ -93,7 +89,7 @@ enum SSHCommandBuilder {
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-O", "exit", "-S", controlPath(controlSocket), "--", alias,
+            sshPath, "-F", configFile, "-O", "exit", "-S", controlSocket, "--", alias,
         ]
     }
 
@@ -109,7 +105,7 @@ enum SSHCommandBuilder {
         command: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-S", controlPath(controlSocket), "-o",
+            sshPath, "-F", configFile, "-S", controlSocket, "-o",
             "ControlMaster=no", "-o", "BatchMode=yes", "--", alias, command,
         ]
     }
@@ -118,7 +114,7 @@ enum SSHCommandBuilder {
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-S", controlPath(controlSocket), "-o",
+            sshPath, "-F", configFile, "-S", controlSocket, "-o",
             "ControlMaster=no", "-o", "BatchMode=yes", "-tt", "--", alias,
         ]
     }

@@ -87,7 +87,11 @@ enum AskPassFraming {
 final class AskPassServer: @unchecked Sendable {
     typealias Responder = @Sendable (String, String) async -> String?
 
-    let socketPath: String
+    /// The listening socket. The server binds from the app process, whose
+    /// working directory is not the connection directory, so the socket lives
+    /// in a short private directory of its own to fit the address limit.
+    private(set) var socketPath: String
+    private var ownedDirectory: String?
     private var expected: ProcessIdentity?
     private var helper: String?
     private var supervisedExecutable: String?
@@ -112,19 +116,40 @@ final class AskPassServer: @unchecked Sendable {
     private var responder: Responder
     private var socketInode: ino_t?
 
+    /// A nil socketPath makes start create a private directory for the socket
+    /// and stop remove it.
     init(
-        socketPath: String, interactive: Bool = false, token: String,
+        socketPath: String? = nil, interactive: Bool = false, token: String,
         answerTimeout: DispatchTimeInterval,
         responder: @escaping Responder
     ) {
-        self.socketPath = socketPath
+        self.socketPath = socketPath ?? ""
         self.interactive = interactive
         self.token = token
         self.answerTimeout = answerTimeout
         self.responder = responder
     }
 
+    private static func makePrivateDirectory() throws -> String {
+        var bytes = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let temporary = confstr(_CS_DARWIN_USER_TEMP_DIR, &bytes, bytes.count) > 0
+            ? String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) : ""
+        let base = temporary.hasPrefix("/") && temporary.utf8.count + 16 < 104 ? temporary : "/tmp/"
+        var template = (base + (base.hasSuffix("/") ? "" : "/") + "tsa-XXXXXX").utf8CString
+        return try template.withUnsafeMutableBufferPointer { buffer in
+            guard let directory = mkdtemp(buffer.baseAddress) else {
+                throw SSHError.unknown(text: "askpass: no private directory")
+            }
+            return String(cString: directory)
+        }
+    }
+
     func start() throws {
+        if socketPath.isEmpty {
+            let directory = try Self.makePrivateDirectory()
+            ownedDirectory = directory
+            socketPath = directory + "/a"
+        }
         guard socketPath.utf8.count < 104,
             SSHRuntimeValidation.isPrivate((socketPath as NSString).deletingLastPathComponent)
         else { throw SSHError.unknown(text: "Unsafe askpass path") }
@@ -149,6 +174,7 @@ final class AskPassServer: @unchecked Sendable {
         }
         guard bound == 0 else {
             Darwin.close(fd)
+            removeOwnedDirectory()
             throw SSHError.unknown(text: "askpass: bind failed")
         }
         var info = stat()
@@ -157,6 +183,7 @@ final class AskPassServer: @unchecked Sendable {
         else {
             Darwin.close(fd)
             unlink(socketPath)
+            removeOwnedDirectory()
             throw SSHError.unknown(text: "askpass: listen failed")
         }
         lock.withLock {
@@ -202,10 +229,16 @@ final class AskPassServer: @unchecked Sendable {
             if lstat(socketPath, &info) == 0, info.st_ino == socketInode {
                 unlink(socketPath)
             }
+            removeOwnedDirectory()
             if clientFD >= 0 { shutdown(clientFD, SHUT_RDWR) }
             return pending
         }
         task?.cancel()
+    }
+
+    private func removeOwnedDirectory() {
+        if let ownedDirectory { rmdir(ownedDirectory) }
+        ownedDirectory = nil
     }
 
     func finish() async {

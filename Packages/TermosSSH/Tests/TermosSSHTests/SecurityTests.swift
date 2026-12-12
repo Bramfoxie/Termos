@@ -55,8 +55,9 @@ struct SecurityTests {
             credentials: [.password(password), .privateKey(pem: ctx.keys.protectedPEM, passphrase: ctx.keys.passphrase)],
             jumpHosts: [], promptHandler: acceptHostKeys())
         let native = try #require(connection as? OpenSSHConnection)
-        let processes = try await TestSupport.processesReferencing(native.paths.directory)
-        #expect(!processes.isEmpty)
+        let processes = try await TestSupport.processTree(try #require(native.master).supervisorPID)
+        #expect(processes.contains { $0.contains("ControlMaster=yes") })
+        #expect(!(try await TestSupport.processesReferencing(native.paths.directory)).isEmpty)
         #expect(!processes.contains { $0.contains("ssh-agent") })
         var runtime = processes.joined() + native.baseEnvironment.values.joined()
         for file in try FileManager.default.contentsOfDirectory(atPath: native.paths.directory) {
@@ -357,6 +358,51 @@ struct SecurityTests {
         #expect(!FileManager.default.fileExists(atPath: native.paths.directory))
         #expect(try await TestSupport.processesReferencing(native.paths.directory).isEmpty)
         #expect(await waitForDisconnected(connection) == .disconnected(.closed))
+    }
+
+    @Test func longStateRootWithSpecialCharactersWorksEndToEnd() async throws {
+        let askpass = try skipIfMissingAskpass()
+        let keys = try SharedKeys.shared.get()
+        let hop = try TestServer(authorizedKeys: [keys.protectedPub])
+        try hop.start()
+        defer { hop.stop() }
+        let target = try TestServer(authorizedKeys: [keys.ed25519Pub])
+        try target.start()
+        defer { target.stop() }
+        let base = try TestSupport.makeDirectory(named: "long")
+        defer { try? FileManager.default.removeItem(atPath: base) }
+        var component = "state with spaces %d %% ${HOME} $TMPDIR ~ "
+        component += String(repeating: "x", count: 200 - base.utf8.count - 1 - component.utf8.count)
+        let root = base + "/" + component
+        try #require(root.utf8.count == 200)
+        let user = ProcessInfo.processInfo.userName
+        let transport = OpenSSHTransport(
+            configuration: OpenSSHConfiguration(stateDirectory: root, askpassPath: askpass))
+        let prompts = LockedArray<SSHPrompt>()
+        let connection = try await transport.connect(
+            to: SSHEndpoint(host: "127.0.0.1", port: target.port, username: user),
+            credentials: [.privateKey(pem: keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [SSHJumpHost(
+                endpoint: SSHEndpoint(host: "127.0.0.1", port: hop.port, username: user),
+                credentials: [.privateKey(pem: keys.protectedPEM, passphrase: nil)])],
+            promptHandler: { prompt in
+                prompts.append(prompt)
+                if case .passphrase = prompt { return .value(keys.passphrase) }
+                return await acceptHostKeys()(prompt)
+            })
+        #expect(prompts.all.filter { if case .passphrase = $0 { true } else { false } }.count == 1)
+        #expect(try await connection.exec("echo routed", stdin: nil).stdoutText == "routed\n")
+        let shell = try await connection.openShell(term: "xterm", cols: 80, rows: 24)
+        try await shell.write(Data("echo $((6 * 7))x\n".utf8))
+        var transcript = Data()
+        await SessionTests.readUntil(
+            shell, timeout: 10, predicate: { $0.contains("42x") }, transcript: &transcript)
+        #expect(String(decoding: transcript, as: UTF8.self).contains("42x"))
+        await shell.close()
+        await connection.close()
+        #expect(try KnownHostsStore.readStore(root + "/kh").count == 2)
+        #expect(try await TestSupport.processesReferencing(root).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root).allSatisfy { $0.hasPrefix("kh") })
     }
 
     @Test func invalidPaths() async throws {

@@ -44,7 +44,8 @@ int termos_local_accept(int listener) {
 }
 
 int termos_pty_spawn_env(
-    char *const *argv, char *const *envp, int *masterFD, int rows, int cols, int leaseFD)
+    char *const *argv, char *const *envp, int *masterFD, int rows, int cols, int leaseFD,
+    const char *directory)
 {
     struct winsize ws;
     memset(&ws, 0, sizeof(ws));
@@ -61,6 +62,7 @@ int termos_pty_spawn_env(
         int first = leaseFD >= 0 ? 4 : 3;
         int limit = getdtablesize();
         for (int fd = first; fd < limit; fd++) close(fd);
+        if (directory != NULL && chdir(directory) < 0) _exit(127);
         for (int sig = 1; sig < NSIG; sig++) {
             if (sig != SIGKILL && sig != SIGSTOP) signal(sig, SIG_DFL);
         }

@@ -68,11 +68,11 @@ struct CommandBuilderTests {
                 preferredAuthentications: "publickey", proxyJump: "jh-0"),
         ]
         let config = SSHConfigBuilder.config(
-            hosts: hosts, knownHosts: "/tmp/state/kh", globalKnownHosts: "/tmp/state/gh")
+            hosts: hosts, knownHosts: "/tmp/state/kh")
         #expect(config.contains("ProxyJump \"jh-0\""))
         #expect(config.contains("IdentityAgent \"/tmp/x/agent-0.sock\""))
         #expect(config.contains("UserKnownHostsFile \"/tmp/state/kh\""))
-        #expect(config.contains("GlobalKnownHostsFile \"/tmp/state/gh\""))
+        #expect(config.contains("GlobalKnownHostsFile /dev/null"))
         #expect(config.contains("-F /dev/null") == false)
         #expect(config.contains("StrictHostKeyChecking ask"))
     }
@@ -87,7 +87,7 @@ struct CommandBuilderTests {
                 slave: true)
         ]
         let config = SSHConfigBuilder.config(
-            hosts: hosts, knownHosts: "/tmp/state/kh", globalKnownHosts: "/tmp/state/gh")
+            hosts: hosts, knownHosts: "/tmp/state/kh")
         #expect(config.contains("IdentityFile none"))
         #expect(config.contains("IdentitiesOnly yes"))
         #expect(config.contains("BatchMode yes"))
@@ -113,7 +113,7 @@ struct CommandBuilderTests {
                 preferredAuthentications: "publickey", proxyJump: "jh-0"),
         ]
         let config = SSHConfigBuilder.config(
-            hosts: hosts, knownHosts: "\(dir)/kh", globalKnownHosts: "\(dir)/gh")
+            hosts: hosts, knownHosts: "\(dir)/kh")
         try config.write(toFile: "\(dir)/cfg", atomically: true, encoding: .utf8)
         let result = try runSSHConfigCheck(config: "\(dir)/cfg", alias: "target")
         #expect(result.exitCode == 0)
@@ -121,7 +121,7 @@ struct CommandBuilderTests {
         #expect(text.contains("hostname example.com"))
         #expect(text.contains("user tester"))
         #expect(text.contains("port 22239"))
-        #expect(text.split(separator: "\n").contains("controlpath /tmp/a b/%s"))
+        #expect(text.split(separator: "\n").contains("controlpath m"))
         #expect(text.contains("proxyjump"))
         #expect(text.contains("jh-0"))
         #expect(text.contains("userknownhostsfile \(dir)/kh"))
@@ -132,7 +132,7 @@ struct CommandBuilderTests {
                 var copy = block
                 copy.slave = true
                 return copy
-            }, knownHosts: "\(dir)/kh", globalKnownHosts: "\(dir)/gh")
+            }, knownHosts: "\(dir)/kh")
         try slave.write(toFile: "\(dir)/scfg", atomically: true, encoding: .utf8)
         let slaveResult = try runSSHConfigCheck(config: "\(dir)/scfg", alias: "target")
         let slaveText = String(data: slaveResult.stdout, encoding: .utf8) ?? ""
@@ -146,7 +146,7 @@ struct CommandBuilderTests {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         var argv = SSHCommandBuilder.masterArguments(
-            sshPath: "/usr/bin/ssh", configFile: config, controlSocket: "/tmp/a b/%s", alias: alias)
+            sshPath: "/usr/bin/ssh", configFile: config, controlSocket: "m", alias: alias)
         argv[0] = "-G"
         task.arguments = argv
         let out = Pipe()
@@ -170,33 +170,19 @@ struct CommandBuilderTests {
 struct ControlPathTests {
     let endpoint = SSHEndpoint(host: "127.0.0.1", port: 22239, username: "tester")
 
-    @Test("Socket path stays short")
-    func shortSocketPath() {
-        let paths = SSHConnectionPaths.make(
-            stateDirectory: "/tmp/termos-state", endpoint: endpoint)
-        #expect(paths.controlSocket.count == "/tmp/termos-state".count + 21)
-        #expect(paths.askpassSocket.count == "/tmp/termos-state".count + 21)
-        #expect(paths.agentSocket(tag: "t3").count == "/tmp/termos-state".count + 24)
-        #expect(paths.controlSocket.count <= 80)
-        #expect(paths.configFile.hasPrefix(paths.directory))
-    }
-
-    @Test("Socket paths stay short under a long state directory")
-    func shortSocketPathLongState() {
-        let state = "/tmp/" + String(repeating: "d", count: 60)
-        let paths = SSHConnectionPaths.make(stateDirectory: state, endpoint: endpoint)
-        #expect(paths.controlSocket.count == state.count + 21)
-        #expect(paths.askpassSocket.count < 104)
-        #expect(paths.agentSocket(tag: "t11").count < 104)
-    }
-
-    @Test("Sockets live inside the per-connection directory")
-    func socketsInsideConnectionDirectory() {
-        let paths = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
-        #expect(paths.controlSocket.hasPrefix(paths.directory))
-        #expect(paths.askpassSocket.hasPrefix(paths.directory))
-        #expect(paths.agentSocket(tag: "t0").hasPrefix(paths.directory))
-        #expect(paths.configFile.hasPrefix(paths.directory))
+    @Test("Socket names are relative and independent of the state root")
+    func relativeSocketNames() {
+        let root = "/tmp/" + String(repeating: "d %${HOME}", count: 30)
+        let paths = SSHConnectionPaths.make(stateDirectory: root, endpoint: endpoint)
+        for name in [
+            SSHConnectionPaths.controlSocketName, SSHConnectionPaths.slaveConfigName,
+            SSHConnectionPaths.agentSocketName(tag: "12345678"),
+        ] {
+            #expect(!name.contains("/"))
+            #expect(name.utf8.count <= 12)
+        }
+        #expect(paths.directory.hasPrefix(root + "/c-"))
+        #expect(paths.controlSocket == paths.directory + "/m")
     }
 
     @Test("Names are unique and filesystem-safe")
@@ -204,11 +190,8 @@ struct ControlPathTests {
         let first = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
         let second = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
         #expect(first.directory != second.directory)
-        #expect(first.controlSocket != second.controlSocket)
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/_ .")
-        for path in [first.controlSocket, first.configFile, first.askpassSocket] {
-            #expect(path.unicodeScalars.allSatisfy { allowed.contains($0) })
-        }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/_")
+        #expect(first.directory.unicodeScalars.allSatisfy { allowed.contains($0) })
     }
 
     @Test("Known hosts live outside the per-connection directory")

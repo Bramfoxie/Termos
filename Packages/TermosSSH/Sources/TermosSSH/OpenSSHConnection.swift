@@ -116,8 +116,8 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             throw SSHError.connectionLost
         }
         let argv = SSHCommandBuilder.execArguments(
-            sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
-            controlSocket: paths.controlSocket, alias: "target", command: command)
+            sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
+            controlSocket: SSHConnectionPaths.controlSocketName, alias: "target", command: command)
         let seconds = remainingSeconds(until: end)
         guard seconds > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
         let limit = configuration.execOutputLimit
@@ -170,13 +170,14 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     /// remote command exiting 255 with matching diagnostics is not mistaken
     /// for transport failure.
     func masterResponds(timeout: TimeInterval = 10) async -> Bool {
+        guard let lease else { return false }
         let check = try? await ProcessRunner.run(
             path: configuration.sshPath,
             arguments: SSHCommandBuilder.checkArguments(
-                sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
-                controlSocket: paths.controlSocket, alias: "target"),
+                sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
+                controlSocket: SSHConnectionPaths.controlSocketName, alias: "target"),
             environment: baseEnvironment,
-            timeout: timeout)
+            timeout: timeout, supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease))
         guard check?.exitCode == 0 else { return false }
         guard let master, master.isRunning else { return false }
         let pid = master.pid

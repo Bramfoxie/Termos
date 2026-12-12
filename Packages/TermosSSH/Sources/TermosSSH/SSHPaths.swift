@@ -1,17 +1,23 @@
 import CryptoKit
 import Foundation
 
+/// Runtime layout of one connection. Every ssh process runs with `directory`
+/// as its working directory and names its sockets and configs relative to it,
+/// so the length of the state root never reaches the socket address limit and
+/// the root never appears in an ssh option, where `${}` and `%` would expand.
 struct SSHConnectionPaths: Sendable {
-    static let maxControlSocketLength = 86
+    static let controlSocketName = "m"
+    static let slaveConfigName = "scfg"
 
     var directory: String
-    var socketDirectory: String
-    var controlSocket: String
-    var configFile: String
-    var slaveConfigFile: String
-    var askpassSocket: String
     var knownHosts: String
-    var globalKnownHosts: String
+
+    var controlSocket: String { path(Self.controlSocketName) }
+    var slaveConfigFile: String { path(Self.slaveConfigName) }
+
+    func path(_ name: String) -> String { directory + "/" + name }
+
+    static func agentSocketName(tag: String) -> String { "g-" + tag }
 
     static func make(
         stateDirectory: String,
@@ -20,21 +26,10 @@ struct SSHConnectionPaths: Sendable {
     ) -> SSHConnectionPaths {
         let digest = SHA256.hash(
             data: Data("\(endpoint.host):\(endpoint.port):\(endpoint.username):\(id)".utf8))
-        let short = Data(digest.prefix(12)).base64EncodedString().replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
-        let directory = (stateDirectory as NSString).appendingPathComponent("c-\(short)")
-        let sockets = directory
+        let short = Data(digest.prefix(12)).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
         return SSHConnectionPaths(
-            directory: directory,
-            socketDirectory: sockets,
-            controlSocket: (sockets as NSString).appendingPathComponent("m"),
-            configFile: (directory as NSString).appendingPathComponent("cfg"),
-            slaveConfigFile: (directory as NSString).appendingPathComponent("scfg"),
-            askpassSocket: (sockets as NSString).appendingPathComponent("a"),
-            knownHosts: (stateDirectory as NSString).appendingPathComponent("kh"),
-            globalKnownHosts: (stateDirectory as NSString).appendingPathComponent("gh"))
-    }
-
-    func agentSocket(tag: String) -> String {
-        socketDirectory + "/g-" + tag
+            directory: (stateDirectory as NSString).appendingPathComponent("c-\(short)"),
+            knownHosts: (stateDirectory as NSString).appendingPathComponent("kh"))
     }
 }
