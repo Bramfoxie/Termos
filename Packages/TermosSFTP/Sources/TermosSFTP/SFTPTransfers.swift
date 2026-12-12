@@ -302,15 +302,17 @@ extension SFTPClient {
         } else {
             try await file.createForWriting(partialURL)
         }
-        let handle = try await open(remotePath, flags: [.read])
+        var handle: SFTPHandle?
         do {
+            let opened = try await open(remotePath, flags: [.read])
+            handle = opened
             try await downloadBody(
-                handle: handle, from: startOffset, total: remoteSize, file: file,
+                handle: opened, from: startOffset, total: remoteSize, file: file,
                 options: options, progress: progress
             )
             try await file.synchronize()
             await file.close()
-            try await close(handle)
+            try await close(opened)
             if let remoteSize {
                 let written = await io.fileSize(at: partialURL)
                 guard written == remoteSize else {
@@ -319,7 +321,9 @@ extension SFTPClient {
             }
         } catch {
             await file.close()
-            await abandonHandleUnconditionally(handle)
+            if let handle {
+                await abandonHandleUnconditionally(handle)
+            }
             if !options.resume {
                 await removeLocalItem(at: partialURL, io: io)
             }
@@ -375,21 +379,25 @@ extension SFTPClient {
             }
         }
         let localAttributes = metadata
-        let handle = try await open(remotePath, flags: flags)
+        var handle: SFTPHandle?
         do {
+            let opened = try await open(remotePath, flags: flags)
+            handle = opened
             try await uploadBody(
-                handle: handle, from: startOffset, total: localSize, file: file,
+                handle: opened, from: startOffset, total: localSize, file: file,
                 options: options, progress: progress
             )
             await file.close()
-            try await close(handle)
+            try await close(opened)
             let written = try await stat(remotePath).size
             guard written == localSize else {
                 throw SFTPError.unexpectedEndOfFile
             }
         } catch {
             await file.close()
-            await abandonHandleUnconditionally(handle)
+            if let handle {
+                await abandonHandleUnconditionally(handle)
+            }
             throw error
         }
         if options.preserveAttributes {
@@ -459,11 +467,24 @@ extension SFTPClient {
                     break
                 }
                 inFlight -= 1
-                if chunk.bytes.count < chunk.requested {
-                    finished = true
+                guard chunk.bytes.count <= chunk.requested else {
+                    throw SFTPError.badMessage
                 }
-                if !chunk.bytes.isEmpty {
+                if chunk.bytes.isEmpty {
+                    finished = true
+                } else {
                     staged[chunk.offset] = chunk.bytes
+                    if chunk.bytes.count < chunk.requested {
+                        let missing = chunk.requested - chunk.bytes.count
+                        let offset = chunk.offset + UInt64(chunk.bytes.count)
+                        inFlight += 1
+                        group.addTask {
+                            let bytes = try await self.read(
+                                handle, offset: offset, length: missing
+                            )
+                            return ReadChunk(offset: offset, requested: missing, bytes: bytes)
+                        }
+                    }
                 }
                 while let data = staged.removeValue(forKey: nextWrite) {
                     try await file.write(offset: nextWrite, data: data)
