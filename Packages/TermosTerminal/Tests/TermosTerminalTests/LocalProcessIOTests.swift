@@ -44,7 +44,22 @@ struct LocalProcessIOTests {
         #expect(io.channel.queue.sync { io.channel.pid } == -1)
         let result = try await collect(io)
         #expect(Array(result) == Array("last\r\n".utf8))
+        io.channel.queue.sync {
+            io.channel.signal = { _, _ in Issue.record("Signalled a reaped PID"); return 0 }
+        }
         io.close()
+    }
+
+    @Test func fullStageAtExit() async throws {
+        let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c",
+            "exec /bin/dd if=/dev/zero bs=65537 count=1 2>/dev/null"])
+        defer { io.close() }
+        try await until { io.channel.queue.sync { io.channel.stagedBytes == terminalChunkLimit } }
+        let first = try await beforeDeadline { try await io.read() }
+        #expect(first?.count == terminalChunkLimit)
+        try await until { !io.isRunning }
+        let output = try await collect(io)
+        #expect(output == Data([0]))
     }
 
     @Test func eofBeforeExit() async throws {
@@ -65,6 +80,25 @@ struct LocalProcessIOTests {
         }
         #expect(io.isRunning)
         #expect(try await collect(io) == Data(repeating: 0, count: 16 << 20))
+    }
+
+    @Test func readFailure() async throws {
+        let io = try LocalProcessIO(executable: "/bin/cat")
+        defer { io.close() }
+        let channel = io.channel
+        channel.queue.sync {
+            channel.readBytes = { _, _, _ in
+                errno = EINVAL
+                return -1
+            }
+        }
+        do {
+            _ = try await beforeDeadline { try await io.read() }
+            Issue.record("Expected a read failure")
+        } catch TerminalIOError.transport(let message) {
+            #expect(message.contains("read"))
+            #expect(message.contains("(\(EINVAL))"))
+        }
     }
 
     @Test func exclusiveReader() async throws {

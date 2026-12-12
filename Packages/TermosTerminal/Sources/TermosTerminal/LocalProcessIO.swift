@@ -79,6 +79,8 @@ final class PTYChannel: @unchecked Sendable {
     private let process: DispatchSourceTimer
     private let reads: DispatchSourceRead
     private let writes: DispatchSourceWrite
+    var signal: (pid_t, Int32) -> Int32 = Darwin.kill
+    var readBytes: (Int32, UnsafeMutableRawPointer, Int) -> Int = Darwin.read
     private var reader: CheckedContinuation<Data?, Error>?
     private var staged = Data()
     var stagedBytes: Int { staged.count }
@@ -166,7 +168,7 @@ final class PTYChannel: @unchecked Sendable {
         var data = Data(count: terminalChunkLimit - staged.count)
         var count: Int
         repeat {
-            count = data.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress!, $0.count) }
+            count = data.withUnsafeMutableBytes { readBytes(fd, $0.baseAddress!, $0.count) }
         } while count < 0 && errno == EINTR
         if count > 0 {
             data.count = count
@@ -236,7 +238,7 @@ final class PTYChannel: @unchecked Sendable {
         pending = Data()
         writes.cancel()
         reap()
-        if pid > 0 { kill(pid, SIGKILL) }
+        if pid > 0 { _ = signal(pid, SIGKILL) }
     }
 }
 
