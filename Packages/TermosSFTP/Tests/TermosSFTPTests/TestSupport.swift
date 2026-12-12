@@ -3,18 +3,33 @@ import Testing
 
 @testable import TermosSFTP
 
-func sftpTestsRoot() -> URL {
+func sftpTestsRoot() throws -> URL {
+    // Walk up from this source file to the workspace root, which holds
+    // Packages/TermosSFTP. Fixed depth counts break silently when files
+    // move, so search for the marker instead.
     var url = URL(fileURLWithPath: #filePath)
-    for _ in 0..<4 {
+    url.deleteLastPathComponent()
+    while url.pathComponents.count > 1 {
+        let marker = url.appendingPathComponent("Packages/TermosSFTP")
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: marker.path, isDirectory: &isDirectory),
+            isDirectory.boolValue
+        {
+            return url.appendingPathComponent(".agents/temp/sftp-tests", isDirectory: true)
+        }
         url.deleteLastPathComponent()
     }
-    return url.appendingPathComponent(".agents/temp/sftp-tests", isDirectory: true)
+    throw NSError(
+        domain: "TermosSFTPTests",
+        code: 1,
+        userInfo: [NSLocalizedDescriptionKey: "Workspace root not found above \(#filePath)"]
+    )
 }
 
 func withTemporaryDirectory(
     _ name: String, perform body: (URL) async throws -> Void
 ) async throws {
-    let root = sftpTestsRoot()
+    let root = try sftpTestsRoot()
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let dir = root.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
