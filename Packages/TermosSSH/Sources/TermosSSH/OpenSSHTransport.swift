@@ -13,6 +13,10 @@ public struct OpenSSHConfiguration: Sendable {
     public var execOutputLimit: Int
     /// Default deadline for exec when the caller passes no timeout.
     public var execTimeout: TimeInterval
+    /// Execs one connection runs at once. Further execs wait in arrival order;
+    /// their timeout starts when they run, and cancelling one removes it from
+    /// the queue.
+    public var maxConcurrentExecs: Int
 
     public init(
         sshDirectory: String = "/usr/bin",
@@ -22,7 +26,8 @@ public struct OpenSSHConfiguration: Sendable {
         masterTimeout: TimeInterval = 30,
         promptTimeout: TimeInterval = 300,
         execOutputLimit: Int = 64 * 1024 * 1024,
-        execTimeout: TimeInterval = 60
+        execTimeout: TimeInterval = 60,
+        maxConcurrentExecs: Int = 8
     ) {
         self.sshDirectory = sshDirectory
         self.stateDirectory = stateDirectory
@@ -32,6 +37,7 @@ public struct OpenSSHConfiguration: Sendable {
         self.promptTimeout = promptTimeout
         self.execOutputLimit = execOutputLimit
         self.execTimeout = execTimeout
+        self.maxConcurrentExecs = maxConcurrentExecs
     }
 
     var sshPath: String { sshDirectory + "/ssh" }
@@ -84,7 +90,7 @@ public struct OpenSSHTransport: SSHTransport {
                     throw SSHError.unknown(text: "Invalid SSH path")
                 }
             }
-            guard configuration.execOutputLimit > 0,
+            guard configuration.execOutputLimit > 0, configuration.maxConcurrentExecs > 0,
                 [configuration.promptTimeout, configuration.masterTimeout, configuration.execTimeout]
                     .allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 86400 })
             else {

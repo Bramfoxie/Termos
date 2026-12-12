@@ -24,6 +24,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     private var operations: [UUID: Operation] = [:]
     private var lost = false
     private var controlSocketIdentity: (dev_t, ino_t)?
+    let execGate: AsyncGate
     /// Runs after an exec passed its loss check and before the slave starts.
     var beforeSlaveLaunch: (@Sendable () -> Void)?
 
@@ -34,6 +35,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     init(configuration: OpenSSHConfiguration, endpoint: SSHEndpoint) {
         self.configuration = configuration
         self.endpoint = endpoint
+        self.execGate = AsyncGate(capacity: configuration.maxConcurrentExecs)
         self.paths = SSHConnectionPaths.make(
             stateDirectory: configuration.stateDirectory, endpoint: endpoint)
         let (stream, continuation) = AsyncStream.makeStream(
@@ -90,7 +92,9 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             throw SSHError.unknown(text: "Invalid command")
         }
         return try await admitted {
-            try await self.runExec(command, stdin: stdin, timeout: timeout)
+            try await self.execGate.withSlot {
+                try await self.runExec(command, stdin: stdin, timeout: timeout)
+            }
         }
     }
 

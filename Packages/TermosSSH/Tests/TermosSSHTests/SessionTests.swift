@@ -439,6 +439,50 @@ struct SessionTests {
         await connection.close()
     }
 
+    @Test("Execs past the concurrency cap queue and cancelled waiters leave")
+    func execConcurrencyCap() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let transport = OpenSSHTransport(
+            configuration: OpenSSHConfiguration(
+                stateDirectory: context.stateDirectory,
+                askpassPath: context.askpass,
+                maxConcurrentExecs: 1))
+        let connection = try await transport.connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let root = context.stateDirectory + "/"
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: root + name) }
+        func touch(_ name: String) -> String { "touch " + SSHRemoteCommand.quote(root + name) }
+        let holder = Task {
+            try await connection.exec(
+                touch("held") + "; while [ ! -e " + SSHRemoteCommand.quote(root + "release")
+                    + " ]; do sleep 0.05; done", stdin: nil)
+        }
+        let end = ContinuousClock.now + .seconds(5)
+        while !exists("held"), ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(exists("held"))
+        let cancelled = Task { try await connection.exec(touch("cancelled"), stdin: nil) }
+        let queued = Task { try await connection.exec(touch("queued"), stdin: nil) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!exists("queued"))
+        cancelled.cancel()
+        let start = ContinuousClock.now
+        await #expect(throws: SSHError.cancelled) { try await cancelled.value }
+        #expect(ContinuousClock.now - start < .seconds(1))
+        #expect(!exists("queued"))
+        FileManager.default.createFile(atPath: root + "release", contents: nil)
+        #expect(try await holder.value.exitStatus == 0)
+        #expect(try await queued.value.exitStatus == 0)
+        #expect(exists("queued"))
+        #expect(!exists("cancelled"))
+        await connection.close()
+    }
+
     @Test("Exec carries multi-megabyte stdin")
     func execLargeStdin() async throws {
         let context = try makeContext()
