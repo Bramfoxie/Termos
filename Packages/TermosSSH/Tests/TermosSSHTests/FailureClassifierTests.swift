@@ -38,7 +38,7 @@ struct FailureClassifierTests {
             """
         #expect(
             SSHFailureClassifier.classify(exitCode: 255, stderr: stderr, endpoint: endpoint)
-                == .dnsFailure(host: "no-such-host.invalid"))
+                == .dnsFailure(host: endpoint.host))
     }
 
     @Test("Permission denied is authentication failure")
@@ -95,11 +95,11 @@ struct FailureClassifierTests {
                 == .connectionLost)
     }
 
-    @Test("Unknown text is kept verbatim")
+    @Test("Unknown text is redacted")
     func unknownKeepsText() {
         let stderr = "ssh: some future OpenSSH 12.3 error wording"
         #expect(
             SSHFailureClassifier.classify(exitCode: 255, stderr: stderr, endpoint: endpoint)
-                == .unknown(text: stderr))
+                == .unknown(text: "SSH process failed"))
     }
 }
