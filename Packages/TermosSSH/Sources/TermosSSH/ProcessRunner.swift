@@ -161,7 +161,7 @@ final class SpawnedProcess: @unchecked Sendable {
     init(
         path: String, arguments: [String], environment: [String: String]?,
         pipeStdout: Bool, pipeStderr: Bool, pipeStdin: Bool,
-        outputLimit: Int? = 65536, buffered: Bool = false, lease: RuntimeLease? = nil
+        outputLimit: Int = 65536, buffered: Bool = false, lease: RuntimeLease? = nil
     ) throws {
         // Supervised ssh processes resolve their relative socket and config
         // names against the connection directory.
@@ -178,7 +178,7 @@ final class SpawnedProcess: @unchecked Sendable {
         input = pipes[0]?.fileHandleForWriting
         output = pipes[1]?.fileHandleForReading
         errors = pipes[2]?.fileHandleForReading
-        limit = max(0, outputLimit ?? Int.max)
+        limit = max(0, outputLimit)
         for handle in [input, output, errors].compactMap({ $0 }) {
             let fd = handle.fileDescriptor
             guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw failure }
@@ -339,7 +339,8 @@ final class SpawnedProcess: @unchecked Sendable {
                 guard let handle = streams[i] else { continue }
                 let n = Darwin.read(handle.fileDescriptor, &buffer, buffer.count)
                 if n > 0 {
-                    if n > limit - results[i].count {
+                    // One budget covers both streams.
+                    if n > limit - results[0].count - results[1].count {
                         overflow = true
                         child.stop()
                     } else {
@@ -402,7 +403,7 @@ enum ProcessRunner {
     static func run(
         path: String, arguments: [String], environment: [String: String]? = nil,
         stdin: Data? = nil, timeout: TimeInterval = 30,
-        outputLimit: Int? = 1_048_576, supervision: ChildSupervision? = nil,
+        outputLimit: Int = 1_048_576, supervision: ChildSupervision? = nil,
         started: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> CompletedProcess {
         guard timeout.isFinite, timeout > 0 else {

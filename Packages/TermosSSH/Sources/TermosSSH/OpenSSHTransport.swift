@@ -8,9 +8,9 @@ public struct OpenSSHConfiguration: Sendable {
     public var masterTimeout: TimeInterval
     /// Maximum time in seconds to wait for a prompt reply.
     public var promptTimeout: TimeInterval
-    /// Caps buffered exec output in bytes. Exceeding it fails the exec
-    /// instead of growing memory without bound. Nil disables the cap.
-    public var execOutputLimit: Int?
+    /// Bytes exec may buffer across stdout and stderr together. Exceeding it
+    /// fails the exec.
+    public var execOutputLimit: Int
     /// Default deadline for exec when the caller passes no timeout.
     public var execTimeout: TimeInterval
 
@@ -21,7 +21,7 @@ public struct OpenSSHConfiguration: Sendable {
         systemAgentSocket: String? = nil,
         masterTimeout: TimeInterval = 30,
         promptTimeout: TimeInterval = 300,
-        execOutputLimit: Int? = 64 * 1024 * 1024,
+        execOutputLimit: Int = 64 * 1024 * 1024,
         execTimeout: TimeInterval = 60
     ) {
         self.sshDirectory = sshDirectory
@@ -84,7 +84,8 @@ public struct OpenSSHTransport: SSHTransport {
                     throw SSHError.unknown(text: "Invalid SSH path")
                 }
             }
-            guard [configuration.promptTimeout, configuration.masterTimeout, configuration.execTimeout]
+            guard configuration.execOutputLimit > 0,
+                [configuration.promptTimeout, configuration.masterTimeout, configuration.execTimeout]
                     .allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 86400 })
             else {
                 throw SSHError.unknown(text: "Invalid SSH configuration")

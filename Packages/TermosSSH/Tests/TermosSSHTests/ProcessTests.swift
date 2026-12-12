@@ -95,6 +95,18 @@ struct ProcessTests {
     #expect(await processEnds(child.pid, within: .seconds(2)))
   }
 
+  @Test func outputBudgetCoversBothStreams() async throws {
+    await #expect(throws: SSHError.unknown(text: "Process exceeded output limit")) {
+      try await ProcessRunner.run(
+        path: "/bin/sh", arguments: ["-c", "head -c 5000 /dev/zero; head -c 5000 /dev/zero >&2"],
+        timeout: 5, outputLimit: 8192)
+    }
+    let fits = try await ProcessRunner.run(
+      path: "/bin/sh", arguments: ["-c", "head -c 4000 /dev/zero; head -c 4000 /dev/zero >&2"],
+      timeout: 5, outputLimit: 8192)
+    #expect(fits.stdout.count + fits.stderr.count == 8000)
+  }
+
   @Test func finalOverflow() async throws {
     await #expect(throws: SSHError.unknown(text: "Process exceeded output limit")) {
       try await ProcessRunner.run(path: "/bin/echo", arguments: ["x"], outputLimit: 1)

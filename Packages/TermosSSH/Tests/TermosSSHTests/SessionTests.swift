@@ -385,6 +385,11 @@ struct SessionTests {
             }
             #expect(text.contains("output limit"))
         }
+        await #expect(throws: SSHError.unknown(text: "Process exceeded output limit")) {
+            try await connection.exec("head -c 3000 /dev/zero; head -c 3000 /dev/zero >&2", stdin: nil)
+        }
+        #expect(try await connection.exec("head -c 2000 /dev/zero; head -c 2000 /dev/zero >&2", stdin: nil)
+            .stderr.count == 2000)
         await connection.close()
     }
 
