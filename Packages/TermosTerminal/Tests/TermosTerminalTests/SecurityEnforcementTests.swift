@@ -196,6 +196,31 @@ import Testing
         #expect(io.sent == Data("\u{1b}[?5522;0$y".utf8))
     }
 
+    @Test(arguments: [0, 1, 64])
+    func clipboardSequenceLimits(overage: Int) async throws {
+        let content = String(repeating: "x", count: (1 << 20) + overage)
+        let encoded = Data(content.utf8).base64EncodedString()
+        let sequence = Data("\u{1b}]52;c;\(encoded)\u{1b}\\done".utf8)
+        let chunks = stride(from: 0, to: sequence.count, by: terminalChunkLimit).map { offset in
+            sequence[offset..<min(offset + terminalChunkLimit, sequence.count)]
+        }
+        let host = Decisions()
+        let session = TerminalSession(io: ScriptIO(chunks), securityDelegate: host)
+        defer { session.dispose() }
+        let board = TestBoard()
+        session.terminalView.clipboard = board
+        try await until { await !session.isRunning }
+        await session.approval?.value
+        #expect(session.visibleRows.joined().contains("done"))
+        if overage == 0 {
+            #expect(host.previews == [content])
+            #expect(board.writes == [content])
+        } else {
+            #expect(host.previews.isEmpty)
+            #expect(board.writes.isEmpty)
+        }
+    }
+
     @Test func kittyRequests() async throws {
         let payload = "\u{1b}]5522;type=read:id=r1;dGV4dC9wbGFpbg==\u{1b}\\"
             + "\u{1b}]5522;type=write:id=w1\u{1b}\\\u{1b}[?5522$p"

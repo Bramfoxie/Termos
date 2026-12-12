@@ -104,15 +104,16 @@ struct PastePolicyTests {
 struct ParserLimitTests {
     @Test func decoderLimits() {
         let options = ParserLimits.options(history: .max)
-        #expect(options.maximumOscBytes == 65536)
+        #expect(options.maximumOscBytes == 1_398_120)
         #expect(options.kittyGraphics.storageLimitBytesPerScreen == 0)
         #expect(options.inlineImages.maximumDecodedBytes == 0)
         #expect(options.scrollback == 100_000)
-        let filter = GraphicsFilter()
+        let filter = ControlStringFilter()
         let input = Array("\u{1b}Pq~\u{1b}\\\u{1b}_Gi=1;AAAA\u{1b}\\АЯ".utf8)
         let output = input.flatMap { filter.filter(Data([$0])) }
         #expect(output == Array("\u{1b}X\u{1b}\\\u{1b}X\u{1b}\\АЯ".utf8))
-        #expect(filter.filter(Data([0x90, 0x71, 0x9c, 0x9f, 0x47, 0x9c])) == [0x98, 0x9c, 0x98, 0x9c])
+        #expect(filter.filter(Data([0x90, 0x71, 0x9c, 0x9f, 0x47, 0x9c])) ==
+                [0x1b, 0x58, 0x1b, 0x5c, 0x1b, 0x58, 0x1b, 0x5c])
     }
 
     @MainActor @Test func historyAcrossTabs() {

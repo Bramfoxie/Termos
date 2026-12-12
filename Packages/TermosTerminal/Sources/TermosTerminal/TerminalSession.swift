@@ -72,9 +72,6 @@ public final class TerminalSession {
     private let pumpQueue = DispatchQueue(label: "com.termos.terminal.pump", qos: .userInitiated)
     nonisolated private let pipeline = PipelineBox()
     private var viewVisible = false
-    /// Largest OSC 52 clipboard write held for approval. Larger writes are
-    /// denied outright instead of piling unbounded text in approval tasks.
-    private static let maxClipboardApprovalBytes = ParserLimits.oscBytes
     private static let maximumPasteBytes = 64 << 20
 
     /// Coalesces hidden-output badges so one frame's feeds notify once.
@@ -108,10 +105,10 @@ public final class TerminalSession {
         self.rows = view.terminalDimensions.rows
 
         let sender = view.feedSender
-        let filter = ParserLimits.graphicsEnabled ? nil : GraphicsFilter()
+        let filter = ControlStringFilter()
         let unseen = unseenTracker
         let pump = FeedPump(sink: { batch in
-            sender.feed(byteArray: (filter?.filter(batch) ?? Array(batch))[...])
+            sender.feed(byteArray: filter.filter(batch)[...])
             // Badges must not depend on frame effects: every completed feed
             // while hidden marks unseen output, even for a detached view.
             unseen.noteFeed()
@@ -433,7 +430,7 @@ public final class TerminalSession {
 
     private func copy(_ content: Data) {
         guard !disposed, canRequest(.clipboardWrite), securityDelegate != nil,
-              content.count <= Self.maxClipboardApprovalBytes,
+              content.count <= ParserLimits.clipboardBytes,
               policy.clipboardWriteApproval() != .denied,
               let text = String(data: content, encoding: .utf8) else { return }
         if policy.clipboardWriteApproval() == .allowed {
