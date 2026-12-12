@@ -9,10 +9,9 @@ public enum SecurityApproval: Sendable, Equatable, Hashable {
 
 /// Policy for terminal escape hatch requests, with safe defaults.
 ///
-/// Clipboard reads back to the server are always denied and Sixel reporting
-/// is always off; neither has a setting. Decisions that need the user go
-/// through `TerminalSecurityDelegate` so the app shows its own dialogs. With
-/// no delegate, links and clipboard writes are denied.
+/// Clipboard reads back to the server are always denied. The app presents
+/// approval dialogs through `TerminalSecurityDelegate`. Without a delegate,
+/// links and clipboard writes are denied.
 ///
 /// Graphics decoders are disabled for every session.
 public struct TerminalSecurityPolicy: Sendable, Equatable, Hashable {

@@ -103,10 +103,10 @@ public final class TerminalSession {
         self.rows = view.terminalDimensions.rows
 
         let sender = view.feedSender
-        let filter = GraphicsFilter()
+        let filter = ParserLimits.graphicsEnabled ? nil : GraphicsFilter()
         let unseen = unseenTracker
         let pump = FeedPump(sink: { batch in
-            sender.feed(byteArray: filter.filter(batch)[...])
+            sender.feed(byteArray: (filter?.filter(batch) ?? Array(batch))[...])
             // Badges must not depend on frame effects: every completed feed
             // while hidden marks unseen output, even for a detached view.
             unseen.noteFeed()

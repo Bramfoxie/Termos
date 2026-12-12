@@ -4,6 +4,7 @@ import SwiftTerm
 enum ParserLimits {
     static let oscBytes = 64 << 10
     static let maximumHistory = 100_000
+    static let graphicsEnabled = false
 
     static func options(history: Int) -> TerminalOptions {
         var options = TerminalOptions()
@@ -11,10 +12,12 @@ enum ParserLimits {
         options.rows = 24
         options.scrollback = min(max(0, history), maximumHistory)
         options.maximumOscBytes = oscBytes
-        options.enableSixelReported = false
+        options.enableSixelReported = graphicsEnabled
         options.kittyClipboardPolicy = []
-        options.kittyGraphics.storageLimitBytesPerScreen = 0
-        options.kittyGraphics.maximumImageBytes = 0
+        if !graphicsEnabled {
+            options.kittyGraphics.storageLimitBytesPerScreen = 0
+            options.kittyGraphics.maximumImageBytes = 0
+        }
         options.inlineImages.maximumDecodedBytes = 0
         options.inlineImages.maximumPixelDimension = 0
         return options

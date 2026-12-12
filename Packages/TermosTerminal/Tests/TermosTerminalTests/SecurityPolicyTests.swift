@@ -149,7 +149,7 @@ struct ParserLimitTests {
 
     @MainActor @Test func runningParser() async throws {
         let oversized = "\u{1b}]0;" + String(repeating: "x", count: 65536) + "\u{7}"
-        let payload = oversized + "\u{1b}Pq~\u{1b}\\\u{1b}_Gi=1,a=q;AAAA\u{1b}\\done"
+        let payload = oversized + "\u{1b}Pq~\u{1b}\\\u{1b}_Gi=1,a=q;AAAA\u{1b}\\\u{1b}[cdone"
         let data = Data(payload.utf8)
         let io = ScriptIO([data.prefix(65536), data.dropFirst(65536)])
         let session = TerminalSession(io: io)
@@ -158,6 +158,6 @@ struct ParserLimitTests {
         try await until { await !session.isRunning }
         #expect(session.title.isEmpty)
         #expect(session.visibleRows.joined().contains("done"))
-        #expect(io.sent.isEmpty)
+        #expect(io.sent == Data("\u{1b}[?65;1;2;6;21;22;17;28c".utf8))
     }
 }
