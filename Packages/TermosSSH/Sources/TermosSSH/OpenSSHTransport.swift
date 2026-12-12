@@ -166,10 +166,9 @@ private struct Hop: Sendable {
                 SSHCommandBuilder.controlPath(previous), "-W",
                 "[\(host)]:\(endpoint.port)", "--", "target",
             ]
-            text +=
-                "  ProxyCommand "
-                + forward.map { SSHRemoteCommand.quote($0).replacingOccurrences(of: "%", with: "%%") }
-                .joined(separator: " ") + "\n"
+            let proxy = "/usr/bin/env -i " + SSHRemoteCommand.quote(configuration.askpassPath)
+                + " --supervise-io \"$PPID\" " + forward.map(SSHRemoteCommand.quote).joined(separator: " ")
+            text += "  ProxyCommand " + proxy.replacingOccurrences(of: "%", with: "%%") + "\n"
         }
         if discovery {
             text +=
