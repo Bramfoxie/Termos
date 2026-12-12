@@ -51,35 +51,41 @@ import Testing
     }
 
     @Test func checkedDestination() async {
-        var policy = TerminalSecurityPolicy()
-        policy.allowedLinkSchemes = []
         let host = Decisions()
-        let session = TerminalSession(io: ScriptIO(), policy: policy, securityDelegate: host)
+        let session = TerminalSession(io: ScriptIO(), securityDelegate: host)
         defer { session.dispose() }
         let view = session.terminalView
         var opened: [String] = []
-        session.checkedOpen = { _, target in opened.append(target) }
+        session.checkedOpen = { opened.append($0.absoluteString) }
         func activate(_ link: String) {
             session.bridge.requestOpenLink(source: view, request: TerminalLinkRequest(
                 link: link, params: [:], isExplicit: false))
         }
         let link = "https://example.org/%2F"
         session.bridge.requestOpenLink(source: view, link: link, params: [:])
-        for denied in ["local.txt", "file:///bin/sh", "javascript:alert(1)", "unknown:foo"] {
+        for denied in ["local.txt", "file:local.txt", "file:///bin/sh", "javascript:alert(1)", "unknown:foo"] {
             activate(denied)
         }
         #expect(session.approval == nil)
         #expect(opened.isEmpty)
+        let targets = [link, "ssh://host", "sftp://host/%2F", "file:///var/tmp"]
+        for target in targets {
+            activate(target)
+            activate("https://other.example")
+            await session.approval?.value
+        }
+        #expect(host.previews == targets)
+        #expect(opened == targets)
+        host.result = false
         activate(link)
-        activate("https://other.example")
         await session.approval?.value
-        #expect(host.previews == [link])
-        #expect(opened == [link])
+        #expect(opened == targets)
+        host.result = true
         activate(link)
         let pending = session.approval
         session.dispose()
         await pending?.value
-        #expect(opened == [link])
+        #expect(opened == targets)
     }
 
     @Test func missingDelegate() {
@@ -91,7 +97,7 @@ import Testing
         let board = TestBoard()
         let view = session.terminalView
         view.clipboard = board
-        session.checkedOpen = { _, _ in Issue.record("Unexpected open") }
+        session.checkedOpen = { _ in Issue.record("Unexpected open") }
         session.bridge.requestOpenLink(source: view, request: TerminalLinkRequest(
             link: "https://example.org", params: [:], isExplicit: true))
         session.bridge.clipboardCopy(source: view, content: Data("server".utf8))

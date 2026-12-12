@@ -24,25 +24,26 @@ struct ClipboardPolicyTests {
 
 @Suite("Link allowlist")
 struct LinkPolicyTests {
-    @Test("Allowlisted schemes open directly")
+    @Test("Allowlisted schemes require approval")
     func allowlisted() {
         let policy = TerminalSecurityPolicy()
-        for link in ["https://example.com", "http://example.com/x", "ssh://host", "mailto:a@b.c"] {
-            #expect(policy.linkApproval(for: link) == .allowed)
+        for link in [
+            "HTTPS://EXAMPLE.COM", "http://example.com/x", "ssh://host", "sftp://host/path",
+            "mailto:a@b.c", "file:///private/tmp",
+        ] {
+            #expect(policy.linkApproval(for: link) == .needsApproval)
         }
     }
 
-    @Test("Everything else asks, case-insensitively")
-    func askForRest() {
-        let policy = TerminalSecurityPolicy()
-        for link in ["file:///etc/passwd", "myapp://open", "HTTPS://EXAMPLE.COM"] {
-            let approval = policy.linkApproval(for: link)
-            if link.hasPrefix("HTTPS") {
-                #expect(approval == .allowed)
-            } else {
-                #expect(approval == .needsApproval)
-            }
-        }
+    @Test("The host can narrow the allowlist")
+    func hostRules() {
+        var policy = TerminalSecurityPolicy()
+        policy.allowedLinkSchemes = ["https", "myapp"]
+        #expect(policy.linkApproval(for: "http://example.com") == .denied)
+        #expect(policy.linkApproval(for: "myapp://open") == .denied)
+        #expect(policy.linkApproval(for: "HTTPS://EXAMPLE.COM") == .needsApproval)
+        policy.deniedLinkSchemes = ["https"]
+        #expect(policy.linkApproval(for: "HTTPS://EXAMPLE.COM") == .denied)
     }
 
     @Test("Script and data URLs never open")
@@ -58,11 +59,12 @@ struct LinkPolicyTests {
         }
     }
 
-    @Test("Empty and unparseable links ask")
+    @Test("Empty, unparseable and relative links are denied")
     func unparseable() {
         let policy = TerminalSecurityPolicy()
-        #expect(policy.linkApproval(for: "") == .needsApproval)
-        #expect(policy.linkApproval(for: "not a url at all ?") == .needsApproval)
+        for link in ["", "not a url at all ?", "local.txt", "file:local.txt", "file:%2Fprivate/tmp"] {
+            #expect(policy.linkApproval(for: link) == .denied)
+        }
     }
 }
 

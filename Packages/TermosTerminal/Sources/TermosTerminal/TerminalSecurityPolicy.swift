@@ -16,12 +16,13 @@ public enum SecurityApproval: Sendable, Equatable, Hashable {
 ///
 /// Graphics decoders are disabled for every session.
 public struct TerminalSecurityPolicy: Sendable, Equatable, Hashable {
+    private static let supportedLinkSchemes: Set<String> = ["http", "https", "ssh", "sftp", "mailto", "file"]
+
     /// What a server OSC 52 clipboard write does. Default asks.
     public var clipboardWrite: ClipboardWriteRule = .ask
-    /// Link schemes that open without asking, compared case-insensitively.
-    public var allowedLinkSchemes: Set<String> = ["https", "http", "ssh", "mailto"]
-    /// Link schemes that never open, even with a delegate. Script and data
-    /// URLs are never legitimate terminal link targets.
+    /// Schemes eligible for delegate approval. The host can narrow the built-in list.
+    public var allowedLinkSchemes = Self.supportedLinkSchemes
+    /// Additional schemes that the host blocks before asking the delegate.
     public var deniedLinkSchemes: Set<String> = ["javascript", "data", "vbscript"]
     /// Whether a risky paste is previewed and confirmed first. Default on.
     public var confirmMultilinePaste = true
@@ -36,20 +37,23 @@ public struct TerminalSecurityPolicy: Sendable, Equatable, Hashable {
         }
     }
 
-    /// Allowlisted schemes open directly, denylisted schemes never open,
-    /// everything else asks. An empty or unparseable link also asks rather
-    /// than opening blind. Unsafe file targets are additionally blocked by
-    /// SwiftTerm's checked opener even when the scheme is allowlisted.
+    /// A supported URL requires delegate approval. File URLs need an absolute path.
     public func linkApproval(for link: String) -> SecurityApproval {
-        guard let scheme = URL(string: link)?.scheme?.lowercased(),
-              !scheme.isEmpty
-        else {
-            return .needsApproval
+        linkCandidate(link) == nil ? .denied : .needsApproval
+    }
+
+    func linkCandidate(_ link: String) -> URL? {
+        guard let url = URL(string: link, encodingInvalidCharacters: false),
+              url.absoluteString.utf8.elementsEqual(link.utf8),
+              let scheme = url.scheme?.lowercased(),
+              Self.supportedLinkSchemes.contains(scheme),
+              allowedLinkSchemes.contains(scheme),
+              !deniedLinkSchemes.contains(scheme) else { return nil }
+        if url.isFileURL {
+            guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  components.percentEncodedPath.hasPrefix("/") else { return nil }
         }
-        if deniedLinkSchemes.contains(scheme) {
-            return .denied
-        }
-        return allowedLinkSchemes.contains(scheme) ? .allowed : .needsApproval
+        return url
     }
 
     /// Whether pasting `text` needs a preview and confirmation first: it
@@ -88,7 +92,7 @@ public enum ClipboardWriteRule: Sendable, Equatable, Hashable {
 public protocol TerminalSecurityDelegate: Sendable {
     /// A server asked to replace the clipboard with `text`.
     func confirmClipboardWrite(text: String) async -> Bool
-    /// The user activated a link outside the allowlist.
+    /// The user activated a link. The URL is the exact value passed to the opener.
     func confirmLinkOpen(url: URL) async -> Bool
     /// The user pasted text that could run as commands.
     func confirmPaste(text: String) async -> Bool

@@ -77,7 +77,7 @@ public final class TerminalSession {
     /// Coalesces hidden-output badges so one frame's feeds notify once.
     let unseenTracker = UnseenTracker()
     private(set) var approval: Task<Void, Never>?
-    var checkedOpen: (TerminalLinkRequest, String) -> Void = { $0.openDefault($1) }
+    var checkedOpen: (URL) -> Void = { NSWorkspace.shared.open($0) }
     private(set) var disposed = false
     private let log = AppLog(category: .terminal)
 
@@ -390,20 +390,12 @@ public final class TerminalSession {
         let link = request.link
         guard !disposed, approval == nil, securityDelegate != nil,
               link.utf8.count <= 8192,
-              let url = URL(string: link, encodingInvalidCharacters: false),
-              let scheme = url.scheme?.lowercased(),
-              ["https", "http", "ssh", "mailto"].contains(scheme),
-              url.absoluteString == link,
+              let url = policy.linkCandidate(link),
               request.isAllowedByDefaultPolicy(link) else { return }
-        switch policy.linkApproval(for: link) {
-        case .denied: return
-        case .allowed: checkedOpen(request, link)
-        case .needsApproval:
-            approve({ await $0.confirmLinkOpen(url: url) }) { session in
-                guard session.policy.linkApproval(for: link) == .needsApproval,
-                      request.isAllowedByDefaultPolicy(link) else { return }
-                session.checkedOpen(request, link)
-            }
+        approve({ await $0.confirmLinkOpen(url: url) }) { session in
+            guard session.policy.linkApproval(for: link) == .needsApproval,
+                  request.isAllowedByDefaultPolicy(link) else { return }
+            session.checkedOpen(url)
         }
     }
 
