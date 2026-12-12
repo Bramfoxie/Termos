@@ -134,7 +134,7 @@ import Testing
             try await client.uploadDirectory(localURL: source, to: remote, options: options)
             let names = Set(try await client.contentsOfDirectory(at: remote).map(\.filename))
             #expect(names == ["one.txt", "sub", "link"])
-            #expect(try await client.readlink(remoteChild(URL(fileURLWithPath: remote), "link")) == "one.txt")
+            #expect(try await client.readlink(remoteChild(URL(fileURLWithPath: remote), "link")).string == "one.txt")
 
             let restored = dir.appendingPathComponent("restored", isDirectory: true)
             try await client.downloadDirectory(remotePath: remote, to: restored, options: options)

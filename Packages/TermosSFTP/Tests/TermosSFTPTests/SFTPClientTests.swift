@@ -27,7 +27,7 @@ import Testing
         try await withSFTPClient { client, dir in
             let path = remoteChild(dir, "sub")
             try await client.makeDirectory(path)
-            #expect(try await client.realpath(path) == path)
+            #expect(try await client.realpath(path).string == path)
         }
     }
 
@@ -227,7 +227,7 @@ import Testing
             try writeLocalFile(at: URL(fileURLWithPath: target), bytes: Data("x".utf8))
             let link = remoteChild(dir, "link")
             try await client.symlink(at: link, to: target)
-            #expect(try await client.readlink(link) == target)
+            #expect(try await client.readlink(link).string == target)
             #expect(try await client.lstat(link).isSymbolicLink)
         }
     }

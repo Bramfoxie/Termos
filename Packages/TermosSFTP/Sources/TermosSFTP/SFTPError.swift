@@ -58,6 +58,7 @@ public enum SFTPError: Error, Sendable, Equatable {
     case directoryTooDeep(path: String)
     case typeMismatch(path: String)
     case unexpectedEndOfFile
+    case requestTooLarge(length: Int)
 
     /// Text supplied by the server, present only for serverStatus.
     public var serverMessage: String? {
@@ -84,6 +85,7 @@ extension SFTPError: DomainError {
         case .directoryTooDeep: return "sftp.directoryTooDeep"
         case .typeMismatch: return "sftp.typeMismatch"
         case .unexpectedEndOfFile: return "sftp.unexpectedEndOfFile"
+        case .requestTooLarge: return "sftp.requestTooLarge"
         }
     }
 
@@ -102,6 +104,7 @@ extension SFTPError: DomainError {
         case .directoryTooDeep: return "sftp.error.directoryTooDeep"
         case .typeMismatch: return "sftp.error.typeMismatch"
         case .unexpectedEndOfFile: return "sftp.error.unexpectedEndOfFile"
+        case .requestTooLarge: return "sftp.error.requestTooLarge"
         }
     }
 }

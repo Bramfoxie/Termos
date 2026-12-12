@@ -577,7 +577,7 @@ extension SFTPClient {
                 throw SFTPError.pathEscapesBase(path: remoteChild)
             }
             if entry.attributes.isSymbolicLink, !options.followSymlinks {
-                let target = try await readlink(remoteChild)
+                let target = try await readlink(remoteChild).string
                 try await io.run {
                     if FileManager.default.fileExists(atPath: localChild.path) {
                         try FileManager.default.removeItem(at: localChild)

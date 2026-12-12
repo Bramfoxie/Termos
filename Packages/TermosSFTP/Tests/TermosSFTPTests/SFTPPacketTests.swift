@@ -5,7 +5,7 @@ import Testing
 
 @Suite struct SFTPPacketTests {
     @Test func requestPacketRoundTrip() throws {
-        let packet = SFTPProtocol.requestPacket(type: .read, id: 42) { writer in
+        let packet = try SFTPProtocol.requestPacket(type: .read, id: 42) { writer in
             writer.writeHandle(SFTPHandle(bytes: Data([9, 9, 9])))
             writer.writeUInt64(1024)
             writer.writeUInt32(100)
@@ -23,7 +23,7 @@ import Testing
     }
 
     @Test func truncatedPacketWaitsForMoreBytes() throws {
-        let packet = SFTPProtocol.requestPacket(type: .stat, id: 7) { writer in
+        let packet = try SFTPProtocol.requestPacket(type: .stat, id: 7) { writer in
             writer.writeString("/tmp")
         }
         var parser = SFTPPacketParser()
@@ -164,5 +164,75 @@ import Testing
         #expect(info.blockSize == 4096)
         #expect(info.blocks == 100)
         #expect(info.maxNameLength == 255)
+    }
+
+    @Test func nonUTF8NameSurvivesDecodeAndEncode() throws {
+        let raw = Data([0x63, 0x61, 0x66, 0xE9])
+        var writer = SFTPWriter()
+        writer.writeUInt32(1)
+        writer.writeUInt32(1)
+        writer.writeBytes(raw)
+        writer.writeString("longname")
+        writer.writeAttributes(SFTPAttributes())
+        let response = try SFTPProtocol.decodeResponse(
+            type: SFTPPacketType.name.rawValue, payload: writer.data
+        )
+        guard case .name(_, let entries) = response else {
+            Issue.record("Wrong response variant")
+            return
+        }
+        #expect(entries[0].name.bytes == raw)
+        #expect(entries[0].name.isValidUTF8 == false)
+        var request = SFTPWriter()
+        request.writePath(entries[0].name)
+        var reader = SFTPReader(request.data)
+        #expect(try reader.readStringBytes() == raw)
+    }
+
+    @Test func statusWithoutMessageOrLanguageTagDecodes() throws {
+        var writer = SFTPWriter()
+        writer.writeUInt32(5)
+        writer.writeUInt32(2)
+        let bare = try SFTPProtocol.decodeResponse(
+            type: SFTPPacketType.status.rawValue, payload: writer.data
+        )
+        guard case .status(let id, let code, let message) = bare else {
+            Issue.record("Wrong response variant")
+            return
+        }
+        #expect(id == 5)
+        #expect(code == .noSuchFile)
+        #expect(message.isEmpty)
+        writer.writeString("gone")
+        let noTag = try SFTPProtocol.decodeResponse(
+            type: SFTPPacketType.status.rawValue, payload: writer.data
+        )
+        guard case .status(_, _, let text) = noTag else {
+            Issue.record("Wrong response variant")
+            return
+        }
+        #expect(text == "gone")
+    }
+
+    @Test func oversizedRequestIsRejectedBeforeFraming() {
+        #expect(throws: SFTPError.requestTooLarge(length: 1 + 4 + 4 + 300_000)) {
+            try SFTPProtocol.requestPacket(type: .stat, id: 1) {
+                $0.writeBytes(Data(count: 300_000))
+            }
+        }
+    }
+
+    @Test func pathAppendingAndComponents() {
+        let base = SFTPPath("/a/b")
+        #expect(base.appending("c").string == "/a/b/c")
+        #expect(SFTPPath("/").appending("c").string == "/c")
+        #expect(base.lastComponent.string == "b")
+        #expect(base.parent.string == "/a")
+        #expect(SFTPPath("/x").parent.string == "/")
+        #expect(SFTPPath("x").parent.string == ".")
+        for bad in ["", ".", "..", "a/b", "a\0b"] {
+            #expect(SFTPPath(bad).isSingleComponent == false)
+        }
+        #expect(SFTPPath("ok name").isSingleComponent)
     }
 }

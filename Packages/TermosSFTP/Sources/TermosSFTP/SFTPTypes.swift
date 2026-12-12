@@ -101,14 +101,23 @@ public struct SFTPAttributes: Sendable, Equatable {
 }
 
 public struct SFTPEntry: Sendable, Equatable {
-    public var filename: String
+    public var name: SFTPPath
     public var longname: String
     public var attributes: SFTPAttributes
 
-    public init(filename: String, longname: String, attributes: SFTPAttributes) {
-        self.filename = filename
+    public init(name: SFTPPath, longname: String, attributes: SFTPAttributes) {
+        self.name = name
         self.longname = longname
         self.attributes = attributes
+    }
+
+    public init(filename: String, longname: String, attributes: SFTPAttributes) {
+        self.init(name: SFTPPath(filename), longname: longname, attributes: attributes)
+    }
+
+    /// Display text. Use name to address the file.
+    public var filename: String {
+        name.string
     }
 }
 

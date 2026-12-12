@@ -59,30 +59,30 @@ public actor SFTPClient {
         await channel.close()
     }
 
-    public func realpath(_ path: String) async throws -> String {
-        let entries = try requireName(try await exchange(type: .realpath) { $0.writeString(path) })
+    public func realpath(_ path: some SFTPPathConvertible) async throws -> SFTPPath {
+        let entries = try requireName(try await exchange(type: .realpath) { $0.writePath(path.sftpPath) })
         guard let first = entries.first else {
             throw SFTPError.badMessage
         }
-        return first.filename
+        return first.name
     }
 
-    public func stat(_ path: String) async throws -> SFTPAttributes {
-        try requireAttributes(try await exchange(type: .stat) { $0.writeString(path) })
+    public func stat(_ path: some SFTPPathConvertible) async throws -> SFTPAttributes {
+        try requireAttributes(try await exchange(type: .stat) { $0.writePath(path.sftpPath) })
     }
 
-    public func lstat(_ path: String) async throws -> SFTPAttributes {
-        try requireAttributes(try await exchange(type: .lstat) { $0.writeString(path) })
+    public func lstat(_ path: some SFTPPathConvertible) async throws -> SFTPAttributes {
+        try requireAttributes(try await exchange(type: .lstat) { $0.writePath(path.sftpPath) })
     }
 
     public func fstat(_ handle: SFTPHandle) async throws -> SFTPAttributes {
         try requireAttributes(try await exchange(type: .fstat) { $0.writeHandle(handle) })
     }
 
-    public func setStat(_ path: String, attributes: SFTPAttributes) async throws {
+    public func setStat(_ path: some SFTPPathConvertible, attributes: SFTPAttributes) async throws {
         try checked(
             try await exchange(type: .setstat) { writer in
-                writer.writeString(path)
+                writer.writePath(path.sftpPath)
                 writer.writeAttributes(attributes)
             }
         )
@@ -98,12 +98,12 @@ public actor SFTPClient {
     }
 
     public func open(
-        _ path: String,
+        _ path: some SFTPPathConvertible,
         flags: SFTPOpenFlags,
         attributes: SFTPAttributes = SFTPAttributes()
     ) async throws -> SFTPHandle {
         let response = try await exchange(type: .open) { writer in
-            writer.writeString(path)
+            writer.writePath(path.sftpPath)
             writer.writeUInt32(flags.rawValue)
             writer.writeAttributes(attributes)
         }
@@ -134,7 +134,12 @@ public actor SFTPClient {
         }
     }
 
+    /// Writes at most 255 KiB per call, the largest request servers accept
+    /// with room for the header.
     public func write(_ handle: SFTPHandle, offset: UInt64, data: Data) async throws {
+        guard data.count <= SFTPProtocol.maximumWriteLength else {
+            throw SFTPError.requestTooLarge(length: data.count)
+        }
         try checked(
             try await exchange(type: .write) { writer in
                 writer.writeHandle(handle)
@@ -144,68 +149,68 @@ public actor SFTPClient {
         )
     }
 
-    public func makeDirectory(_ path: String) async throws {
+    public func makeDirectory(_ path: some SFTPPathConvertible) async throws {
         try checked(
             try await exchange(type: .mkdir) { writer in
-                writer.writeString(path)
+                writer.writePath(path.sftpPath)
                 writer.writeAttributes(SFTPAttributes())
             }
         )
     }
 
-    public func removeDirectory(_ path: String) async throws {
-        try checked(try await exchange(type: .rmdir) { $0.writeString(path) })
+    public func removeDirectory(_ path: some SFTPPathConvertible) async throws {
+        try checked(try await exchange(type: .rmdir) { $0.writePath(path.sftpPath) })
     }
 
-    public func remove(_ path: String) async throws {
-        try checked(try await exchange(type: .remove) { $0.writeString(path) })
+    public func remove(_ path: some SFTPPathConvertible) async throws {
+        try checked(try await exchange(type: .remove) { $0.writePath(path.sftpPath) })
     }
 
     /// Uses posix-rename@openssh.com when the server offers it.
-    public func rename(_ path: String, to newPath: String) async throws {
+    public func rename(_ path: some SFTPPathConvertible, to newPath: some SFTPPathConvertible) async throws {
         if serverExtensions.keys.contains("posix-rename@openssh.com") {
             try checked(
                 try await exchange(type: .extended) { writer in
                     writer.writeString("posix-rename@openssh.com")
-                    writer.writeString(path)
-                    writer.writeString(newPath)
+                    writer.writePath(path.sftpPath)
+                    writer.writePath(newPath.sftpPath)
                 }
             )
             return
         }
         try checked(
             try await exchange(type: .rename) { writer in
-                writer.writeString(path)
-                writer.writeString(newPath)
+                writer.writePath(path.sftpPath)
+                writer.writePath(newPath.sftpPath)
             }
         )
     }
 
-    public func readlink(_ path: String) async throws -> String {
-        let entries = try requireName(try await exchange(type: .readlink) { $0.writeString(path) })
+    public func readlink(_ path: some SFTPPathConvertible) async throws -> SFTPPath {
+        let entries = try requireName(try await exchange(type: .readlink) { $0.writePath(path.sftpPath) })
         guard let first = entries.first else {
             throw SFTPError.badMessage
         }
-        return first.filename
+        return first.name
     }
 
-    public func symlink(at path: String, to target: String) async throws {
+    public func symlink(at path: some SFTPPathConvertible, to target: some SFTPPathConvertible) async throws {
         // Wire order is target first, then the link, matching OpenSSH.
         try checked(
             try await exchange(type: .symlink) { writer in
-                writer.writeString(target)
-                writer.writeString(path)
+                writer.writePath(target.sftpPath)
+                writer.writePath(path.sftpPath)
             }
         )
     }
 
-    public func statVFS(at path: String) async throws -> SFTPStatVFS {
+    public func statVFS(at path: some SFTPPathConvertible) async throws -> SFTPStatVFS {
         guard serverExtensions.keys.contains("statvfs@openssh.com") else {
             throw SFTPError.unsupportedExtension("statvfs@openssh.com")
         }
         let response = try await exchange(type: .extended) { writer in
             writer.writeString("statvfs@openssh.com")
-            writer.writeString(path)
+            writer.writePath(path.sftpPath)
         }
         return try SFTPProtocol.decodeStatVFS(requireExtendedReply(response))
     }
@@ -222,8 +227,8 @@ public actor SFTPClient {
         )
     }
 
-    func openDirectory(_ path: String) async throws -> SFTPHandle {
-        try requireHandle(try await exchange(type: .opendir) { $0.writeString(path) })
+    func openDirectory(_ path: some SFTPPathConvertible) async throws -> SFTPHandle {
+        try requireHandle(try await exchange(type: .opendir) { $0.writePath(path.sftpPath) })
     }
 
     /// Reads one directory batch. Returns nil at end of directory.
@@ -262,7 +267,13 @@ public actor SFTPClient {
     ) async throws -> SFTPResponse {
         try Task.checkCancellation()
         let claim = try pending.claim()
-        let packet = SFTPProtocol.requestPacket(type: type, id: claim.id, fill: fill)
+        let packet: Data
+        do {
+            packet = try SFTPProtocol.requestPacket(type: type, id: claim.id, fill: fill)
+        } catch {
+            pending.abandon(id: claim.id)
+            throw error
+        }
         do {
             try await write(packet)
         } catch {

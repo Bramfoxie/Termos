@@ -34,7 +34,7 @@ public struct SFTPDirectorySequence: AsyncSequence, Sendable {
                             handle = nil
                             return nil
                         }
-                        buffer = entries.filter { $0.filename != "." && $0.filename != ".." }
+                        buffer = entries.filter { $0.name.bytes != Data([0x2E]) && $0.name.bytes != Data([0x2E, 0x2E]) }
                         continue
                     }
                     return buffer.removeFirst()

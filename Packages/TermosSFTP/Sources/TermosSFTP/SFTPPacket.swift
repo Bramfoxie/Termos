@@ -94,9 +94,14 @@ struct SFTPReader {
         return try readBytes(count: Int(count))
     }
 
-    // Filenames can hold arbitrary bytes, so decoding never throws.
+    // Text for messages and extension names. Invalid UTF-8 is replaced, so
+    // names that address files go through readPath.
     mutating func readString() throws -> String {
         String(decoding: try readStringBytes(), as: UTF8.self)
+    }
+
+    mutating func readPath() throws -> SFTPPath {
+        SFTPPath(bytes: try readStringBytes())
     }
 
     mutating func readAttributes() throws -> SFTPAttributes {
@@ -166,6 +171,10 @@ struct SFTPWriter {
         writeBytes(Data(value.utf8))
     }
 
+    mutating func writePath(_ path: SFTPPath) {
+        writeBytes(path.bytes)
+    }
+
     mutating func writeHandle(_ handle: SFTPHandle) {
         writeBytes(handle.bytes)
     }
@@ -218,6 +227,14 @@ enum SFTPProtocol {
     // 256 KiB of payload is rejected before allocating.
     static let maximumPacketLength: UInt32 = 262_144 + 16
 
+    // Servers refuse requests above 256 KiB. Checking here also keeps the
+    // UInt32 length fields below from overflowing.
+    static let maximumRequestLength = 262_144
+
+    // Space left for file data in a write request after the handle, offset
+    // and header fields.
+    static let maximumWriteLength = maximumRequestLength - 1024
+
     static func initializePacket() -> Data {
         var writer = SFTPWriter()
         writer.writeByte(SFTPPacketType.initialize.rawValue)
@@ -229,11 +246,14 @@ enum SFTPProtocol {
         type: SFTPPacketType,
         id: UInt32,
         fill: (inout SFTPWriter) -> Void
-    ) -> Data {
+    ) throws -> Data {
         var writer = SFTPWriter()
         writer.writeByte(type.rawValue)
         writer.writeUInt32(id)
         fill(&writer)
+        guard writer.data.count <= maximumRequestLength else {
+            throw SFTPError.requestTooLarge(length: writer.data.count)
+        }
         return frame(writer.data)
     }
 
@@ -253,8 +273,11 @@ enum SFTPProtocol {
         switch type {
         case SFTPPacketType.status.rawValue:
             let code = SFTPStatus(rawValue: try reader.readUInt32())
-            let message = try reader.readString()
-            _ = try reader.readString()
+            // Some servers omit the message and the language tag.
+            let message = reader.isAtEnd ? "" : try reader.readString()
+            if !reader.isAtEnd {
+                _ = try reader.readString()
+            }
             return .status(id: id, code: code, message: message)
         case SFTPPacketType.handle.rawValue:
             return .handle(id: id, handle: SFTPHandle(bytes: try reader.readStringBytes()))
@@ -268,10 +291,10 @@ enum SFTPProtocol {
             var entries: [SFTPEntry] = []
             entries.reserveCapacity(Int(min(count, 256)))
             for _ in 0..<count {
-                let filename = try reader.readString()
+                let name = try reader.readPath()
                 let longname = try reader.readString()
                 let attributes = try reader.readAttributes()
-                entries.append(SFTPEntry(filename: filename, longname: longname, attributes: attributes))
+                entries.append(SFTPEntry(name: name, longname: longname, attributes: attributes))
             }
             return .name(id: id, entries: entries)
         case SFTPPacketType.attrs.rawValue:
