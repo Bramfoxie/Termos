@@ -1,0 +1,101 @@
+import TermosCore
+
+public enum StoreError: DomainError, Equatable {
+    case emptyLabel
+    case invalidHostname
+    case invalidPort
+    case invalidUsername
+    case invalidBindAddress
+    case incompleteRule
+    case duplicateListenPort
+    case jumpHostCycle
+    case unknownFolder
+    case unknownIdentity
+    case unknownHost
+    case folderKindMismatch
+    case recordNotFound
+    case secretRequired
+    case secretNotAllowed
+    case passphraseNotAllowed
+    case keyInfoRequired
+    case secretWriteFailed
+    case secretListFailed
+    case secretMissing
+    case keyTooLarge
+    case notPrivateKey
+    case keyImportFailed
+    case saveFailed
+    case invalidTint
+    case invalidFontSize
+    case invalidPalette
+    case reorderMismatch
+    case rulesCorrupt
+
+    public var code: String {
+        switch self {
+        case .emptyLabel: return "store.emptyLabel"
+        case .invalidHostname: return "store.invalidHostname"
+        case .invalidPort: return "store.invalidPort"
+        case .invalidUsername: return "store.invalidUsername"
+        case .invalidBindAddress: return "store.invalidBindAddress"
+        case .incompleteRule: return "store.incompleteRule"
+        case .duplicateListenPort: return "store.duplicateListenPort"
+        case .jumpHostCycle: return "store.jumpHostCycle"
+        case .unknownFolder: return "store.unknownFolder"
+        case .unknownIdentity: return "store.unknownIdentity"
+        case .unknownHost: return "store.unknownHost"
+        case .folderKindMismatch: return "store.folderKindMismatch"
+        case .recordNotFound: return "store.recordNotFound"
+        case .secretRequired: return "store.secretRequired"
+        case .secretNotAllowed: return "store.secretNotAllowed"
+        case .passphraseNotAllowed: return "store.passphraseNotAllowed"
+        case .keyInfoRequired: return "store.keyInfoRequired"
+        case .secretWriteFailed: return "store.secretWriteFailed"
+        case .secretListFailed: return "store.secretListFailed"
+        case .secretMissing: return "store.secretMissing"
+        case .keyTooLarge: return "store.keyTooLarge"
+        case .notPrivateKey: return "store.notPrivateKey"
+        case .keyImportFailed: return "store.keyImportFailed"
+        case .saveFailed: return "store.saveFailed"
+        case .invalidTint: return "store.invalidTint"
+        case .invalidFontSize: return "store.invalidFontSize"
+        case .invalidPalette: return "store.invalidPalette"
+        case .reorderMismatch: return "store.reorderMismatch"
+        case .rulesCorrupt: return "store.rulesCorrupt"
+        }
+    }
+
+    public var messageKey: String {
+        switch self {
+        case .emptyLabel: return "store.error.emptyLabel"
+        case .invalidHostname: return "store.error.invalidHostname"
+        case .invalidPort: return "store.error.invalidPort"
+        case .invalidUsername: return "store.error.invalidUsername"
+        case .invalidBindAddress: return "store.error.invalidBindAddress"
+        case .incompleteRule: return "store.error.incompleteRule"
+        case .duplicateListenPort: return "store.error.duplicateListenPort"
+        case .jumpHostCycle: return "store.error.jumpHostCycle"
+        case .unknownFolder: return "store.error.unknownFolder"
+        case .unknownIdentity: return "store.error.unknownIdentity"
+        case .unknownHost: return "store.error.unknownHost"
+        case .folderKindMismatch: return "store.error.folderKindMismatch"
+        case .recordNotFound: return "store.error.recordNotFound"
+        case .secretRequired: return "store.error.secretRequired"
+        case .secretNotAllowed: return "store.error.secretNotAllowed"
+        case .passphraseNotAllowed: return "store.error.passphraseNotAllowed"
+        case .keyInfoRequired: return "store.error.keyInfoRequired"
+        case .secretWriteFailed: return "store.error.secretWriteFailed"
+        case .secretListFailed: return "store.error.secretListFailed"
+        case .secretMissing: return "store.error.secretMissing"
+        case .keyTooLarge: return "store.error.keyTooLarge"
+        case .notPrivateKey: return "store.error.notPrivateKey"
+        case .keyImportFailed: return "store.error.keyImportFailed"
+        case .saveFailed: return "store.error.saveFailed"
+        case .invalidTint: return "store.error.invalidTint"
+        case .invalidFontSize: return "store.error.invalidFontSize"
+        case .invalidPalette: return "store.error.invalidPalette"
+        case .reorderMismatch: return "store.error.reorderMismatch"
+        case .rulesCorrupt: return "store.error.rulesCorrupt"
+        }
+    }
+}
