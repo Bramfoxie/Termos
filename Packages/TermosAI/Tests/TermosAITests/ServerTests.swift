@@ -76,7 +76,7 @@ func authHeaders(_ token: String) -> [String: String] {
     let running = try await startServer()
     defer { running.server.stop() }
     let (status, data) = try await post(
-        port: running.port, body: try rpcBody("initialize", params: ["protocolVersion": "2025-03-26"]),
+        port: running.port, body: try rpcBody("initialize", params: ["protocolVersion": "2025-03-26", "capabilities": [:], "clientInfo": ["name": "t", "version": "1"]]),
         headers: authHeaders(running.token.value))
     #expect(status == 200)
     let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
