@@ -262,6 +262,7 @@ final class AskPassServer: @unchecked Sendable {
             }
         }
         task.cancel()
+        stop()
     }
 
     /// A peer that vanished mid-answer reports EPIPE instead of killing us.
