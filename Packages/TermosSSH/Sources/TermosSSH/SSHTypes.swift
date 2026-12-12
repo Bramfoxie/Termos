@@ -117,9 +117,10 @@ public protocol SSHConnection: Sendable {
     /// connect still replays connecting, authenticating and connected.
     /// Attach a single consumer; values are split across iterators.
     var state: AsyncStream<SSHConnectionState> { get }
-    /// Runs command through the remote user's login shell. Quote each
-    /// literal argument with SSHRemoteCommand.quote. Never interpolate
-    /// secrets into the string; pass them over stdin instead.
+    /// Runs command through the remote user's login shell. The command may
+    /// span several lines; a NUL byte is rejected. Quote each literal
+    /// argument with SSHRemoteCommand.quote. Never interpolate secrets into
+    /// the string; pass them over stdin instead.
     func exec(_ command: String, stdin: Data?) async throws -> ExecResult
     /// Bounded exec. A nil timeout uses the connection default; exceeding
     /// it fails with timedOut. Buffered output past the configured limit

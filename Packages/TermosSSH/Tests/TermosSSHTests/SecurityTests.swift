@@ -179,6 +179,8 @@ struct SecurityTests {
         await #expect(throws: SSHError.unknown(text: "Invalid command")) {
             try await connection.exec("echo\0bad", stdin: nil)
         }
+        #expect(try await connection.exec("echo one\necho two", stdin: nil).stdoutText == "one\ntwo\n")
+        #expect(try await connection.exec("printf '%s' 'a\nb'", stdin: nil).stdoutText == "a\nb")
         // The socket disappears after the loss check, so the slave starts
         // without a master and must fail closed instead of dialing directly.
         let socket = connection.paths.controlSocket

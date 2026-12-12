@@ -86,7 +86,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     public func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws
         -> ExecResult
     {
-        guard !command.utf8.contains(0), !command.contains(where: { $0.isNewline }) else {
+        guard !command.utf8.contains(0) else {
             throw SSHError.unknown(text: "Invalid command")
         }
         return try await admitted {
