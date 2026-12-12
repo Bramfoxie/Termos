@@ -86,7 +86,9 @@ struct ExecStreamTests {
         let context = try makeContext()
         defer { context.cleanup() }
         let connection = try await connect(context)
-        let stream = try await connection.execStream("sleep 30")
+        // The loop ends with the server session, so nothing outlives the test.
+        let stream = try await connection.execStream(
+            "parent=$PPID; while kill -0 $parent 2>/dev/null; do sleep 0.2; done")
         let writer = Task { try await stream.write(Data(count: 16 * 1024 * 1024)) }
         try await Task.sleep(for: .milliseconds(500))
         await stream.closeInput()
