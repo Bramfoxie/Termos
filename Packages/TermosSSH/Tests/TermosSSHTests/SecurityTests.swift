@@ -249,9 +249,9 @@ struct SecurityTests {
         defer { try? FileManager.default.removeItem(atPath: root) }
         let helper = try TestSupport.askpassPath()
         let script = """
-            "$1" --supervise $$ /bin/sleep 30 < /dev/fd/3 > "$2/pid" 2>/dev/null &
-            while [ ! -s "$2/pid" ]; do :; done
-            exit 0
+            "$1" --supervise $$ /usr/bin/ssh-agent -D -a "$2/private" -t 30 < /dev/fd/3 > "$2/pid" 2>/dev/null &
+            while [ ! -s "$2/pid" ] || [ ! -S "$2/private" ]; do :; done
+            kill -KILL $$
             """
         let parent = try SpawnedProcess(
             path: "/bin/sh", arguments: ["-c", "exec 3<&0; " + script, "sh", helper, root],
@@ -262,6 +262,7 @@ struct SecurityTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(!parent.isRunning)
+        #expect(parent.child.pollExit() == 128 + SIGKILL)
         let pid = try Data(contentsOf: URL(fileURLWithPath: root + "/pid")).withUnsafeBytes {
             $0.loadUnaligned(as: pid_t.self)
         }
