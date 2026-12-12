@@ -40,7 +40,9 @@ func workspaceTempDirectory() throws -> URL {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .deletingLastPathComponent()
-    let workspace = packageDir.deletingLastPathComponent()
+    let workspace = packageDir
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
     let base = workspace.appendingPathComponent(".agents/temp/termos-store-tests", isDirectory: true)
     if FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".agents").path) {
         return base
