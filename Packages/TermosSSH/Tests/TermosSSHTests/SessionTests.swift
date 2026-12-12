@@ -533,7 +533,7 @@ struct SessionTests {
         try target.start()
         defer { target.stop() }
         let username = ProcessInfo.processInfo.userName
-        let stateDirectory = try TestSupport.makeDirectory(named: "state")
+        let stateDirectory = try TestSupport.makeDirectory(prefix: "%")
         defer { try? FileManager.default.removeItem(atPath: stateDirectory) }
         let transport = OpenSSHTransport(
             configuration: OpenSSHConfiguration(

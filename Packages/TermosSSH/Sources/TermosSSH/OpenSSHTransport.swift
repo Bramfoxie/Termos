@@ -163,7 +163,8 @@ private struct Hop: Sendable {
         )
         if let previous {
             let forward = [
-                configuration.sshPath, "-F", paths.slaveConfigFile, "-S", previous, "-W",
+                configuration.sshPath, "-F", paths.slaveConfigFile, "-S",
+                SSHCommandBuilder.controlPath(previous), "-W",
                 "[\(host)]:\(endpoint.port)", "--", "target",
             ]
             text +=

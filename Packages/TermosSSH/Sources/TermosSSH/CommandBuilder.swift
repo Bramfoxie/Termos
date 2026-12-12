@@ -67,12 +67,16 @@ enum SSHConfigBuilder {
 }
 
 enum SSHCommandBuilder {
+    static func controlPath(_ path: String) -> String {
+        path.replacingOccurrences(of: "%", with: "%%")
+    }
+
     static func masterArguments(
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-N", "-n", "-o", "ControlMaster=yes", "-o",
-            "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))", "--", alias,
+            sshPath, "-F", configFile, "-N", "-n", "-o", "ControlMaster=yes",
+            "-S", controlPath(controlSocket), "--", alias,
         ]
     }
 
@@ -80,8 +84,7 @@ enum SSHCommandBuilder {
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-O", "check", "-o", "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))",
-            "--", alias,
+            sshPath, "-F", configFile, "-O", "check", "-S", controlPath(controlSocket), "--", alias,
         ]
     }
 
@@ -89,8 +92,7 @@ enum SSHCommandBuilder {
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-O", "exit", "-o", "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))",
-            "--", alias,
+            sshPath, "-F", configFile, "-O", "exit", "-S", controlPath(controlSocket), "--", alias,
         ]
     }
 
@@ -106,7 +108,7 @@ enum SSHCommandBuilder {
         command: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-o", "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))", "-o",
+            sshPath, "-F", configFile, "-S", controlPath(controlSocket), "-o",
             "ControlMaster=no", "-o", "BatchMode=yes", "--", alias, command,
         ]
     }
@@ -115,7 +117,7 @@ enum SSHCommandBuilder {
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-o", "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))", "-o",
+            sshPath, "-F", configFile, "-S", controlPath(controlSocket), "-o",
             "ControlMaster=no", "-o", "BatchMode=yes", "-tt", "--", alias,
         ]
     }

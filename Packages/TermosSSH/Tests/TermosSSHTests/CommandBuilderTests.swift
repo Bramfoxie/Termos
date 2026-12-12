@@ -13,7 +13,7 @@ struct CommandBuilderTests {
         #expect(argv.first == "/usr/bin/ssh")
         #expect(argv.contains("-N"))
         #expect(argv.contains("ControlMaster=yes"))
-        #expect(argv.contains("ControlPath=\"/tmp/x/cm\""))
+        #expect(Array(argv.drop(while: { $0 != "-S" }).prefix(2)) == ["-S", "/tmp/x/cm"])
         #expect(argv.contains("--"))
         #expect(argv.last == "target")
     }
@@ -121,6 +121,7 @@ struct CommandBuilderTests {
         #expect(text.contains("hostname example.com"))
         #expect(text.contains("user tester"))
         #expect(text.contains("port 22239"))
+        #expect(text.split(separator: "\n").contains("controlpath /tmp/a b/%s"))
         #expect(text.contains("proxyjump"))
         #expect(text.contains("jh-0"))
         #expect(text.contains("userknownhostsfile \(dir)/kh"))
@@ -145,7 +146,7 @@ struct CommandBuilderTests {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         var argv = SSHCommandBuilder.masterArguments(
-            sshPath: "/usr/bin/ssh", configFile: config, controlSocket: "/tmp/a b/s", alias: alias)
+            sshPath: "/usr/bin/ssh", configFile: config, controlSocket: "/tmp/a b/%s", alias: alias)
         argv[0] = "-G"
         task.arguments = argv
         let out = Pipe()
