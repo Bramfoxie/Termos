@@ -134,6 +134,23 @@ import Testing
         #expect(io.sent == Data("\u{1b}[?5522;0$y".utf8))
     }
 
+    @Test func kittyRequests() async throws {
+        let payload = "\u{1b}]5522;type=read:id=r1;dGV4dC9wbGFpbg==\u{1b}\\"
+            + "\u{1b}]5522;type=write:id=w1\u{1b}\\\u{1b}[?5522$p"
+        let io = ScriptIO([Data(payload.utf8)])
+        let host = Decisions()
+        let session = TerminalSession(io: io, securityDelegate: host)
+        defer { session.dispose() }
+        let board = TestBoard()
+        session.terminalView.clipboard = board
+        try await until { io.sent.range(of: Data("5522;0$y".utf8)) != nil }
+        let reply = String(decoding: io.sent, as: UTF8.self)
+        #expect(reply.contains("type=read:status=ENOSYS:id=r1"))
+        #expect(reply.contains("type=write:status=ENOSYS:id=w1"))
+        #expect(board.reads == 0 && board.writes.isEmpty)
+        #expect(host.previews.isEmpty)
+    }
+
     @Test func rendererLifetime() async throws {
         let io = ScriptIO()
         var session: TerminalSession? = TerminalSession(io: io)
