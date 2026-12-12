@@ -91,6 +91,22 @@ enum TestSupport {
         return false
     }
 
+    static func acceptsIPv6(_ port: Int) -> Bool {
+        let fd = socket(AF_INET6, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_in6()
+        addr.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        addr.sin6_family = sa_family_t(AF_INET6)
+        addr.sin6_port = UInt16(port).bigEndian
+        addr.sin6_addr = in6addr_loopback
+        return withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) == 0
+            }
+        }
+    }
+
     static func processesReferencing(_ path: String) async throws -> [String] {
         let result = try await ProcessRunner.run(
             path: "/bin/ps",
@@ -178,8 +194,11 @@ final class TestServer: @unchecked Sendable {
     private(set) var port: Int
     let logPath: String
     private var daemon: SpawnedProcess?
+    private let ipv6: Bool
 
-    init(authorizedKeys: [String], preferredPort: Int? = nil) throws {
+    init(authorizedKeys: [String], preferredPort: Int? = nil, ipv6: Bool = false,
+         multipleAlgorithms: Bool = false) throws {
+        self.ipv6 = ipv6
         guard FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd") else {
             throw XCTSkip("sshd is not available at /usr/sbin/sshd")
         }
@@ -195,9 +214,18 @@ final class TestServer: @unchecked Sendable {
         task.waitUntilExit()
         try authorizedKeys.joined(separator: "\n").write(
             toFile: "\(directory)/authorized_keys", atomically: true, encoding: .utf8)
+        if multipleAlgorithms {
+            let alternate = Process()
+            alternate.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
+            alternate.arguments = ["-t", "ecdsa", "-f", "\(directory)/host_ec", "-N", "", "-q"]
+            try alternate.run()
+            alternate.waitUntilExit()
+            guard alternate.terminationStatus == 0 else { throw TestError.socket }
+        }
         let config = """
             Port \(port)
-            ListenAddress 127.0.0.1
+            ListenAddress \(ipv6 ? "::1" : "127.0.0.1")
+            \(multipleAlgorithms ? "HostKey " + directory + "/host_ec" : "")
             HostKey \(directory)/host_ed
             PidFile \(directory)/sshd.pid
             AuthorizedKeysFile \(directory)/authorized_keys
@@ -224,7 +252,7 @@ final class TestServer: @unchecked Sendable {
             while proc.isRunning, Date() < deadline {
                 if let pid = try? String(contentsOfFile: "\(directory)/sshd.pid", encoding: .utf8),
                     pid.trimmingCharacters(in: .whitespacesAndNewlines) == String(proc.pid),
-                    TestSupport.waitForPort(port, timeout: 0.2), proc.isRunning { return }
+                    (ipv6 ? TestSupport.acceptsIPv6(port) : TestSupport.waitForPort(port, timeout: 0.2)), proc.isRunning { return }
                 Thread.sleep(forTimeInterval: 0.01)
             }
             killDaemon()

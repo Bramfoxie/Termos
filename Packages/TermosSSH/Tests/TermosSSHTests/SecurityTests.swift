@@ -5,6 +5,37 @@ import Testing
 
 @Suite(.serialized)
 struct SecurityTests {
+    @Test func mixedKeysOnIPv6() async throws {
+        let keys = try SharedKeys.shared.get()
+        let server = try TestServer(authorizedKeys: [keys.ed25519Pub], ipv6: true, multipleAlgorithms: true)
+        defer { server.stop() }
+        try server.start()
+        let state = try TestSupport.makeDirectory(named: "ipv6")
+        defer { try? FileManager.default.removeItem(atPath: state) }
+        let transport = OpenSSHTransport(configuration: .init(
+            stateDirectory: state, askpassPath: try TestSupport.askpassPath()))
+        let seen = LockedArray<SSHPrompt>()
+        for host in ["[::1]", "::1"] {
+            let connection = try await transport.connect(
+                to: SSHEndpoint(host: host, port: server.port, username: ProcessInfo.processInfo.userName),
+                credentials: [.privateKey(pem: keys.ed25519PEM, passphrase: nil)], jumpHosts: [],
+                promptHandler: acceptHostKeys(seen: seen))
+            await connection.close()
+        }
+        try #require(seen.all.count == 1)
+        guard case .hostKeyUnknown(_, let type, let approved) = seen.all[0] else {
+            Issue.record("Expected first trust")
+            return
+        }
+        let file = state + "/kh"
+        let lines = try KnownHostsStore.readStore(file)
+        try #require(lines.count == 1)
+        #expect(lines[0].hasPrefix("[::1]:\(server.port) "))
+        let actual = try await hostFingerprint(hostKeyPath: file)
+        #expect(actual.fingerprint == approved)
+        #expect(actual.keyType == type)
+    }
+
     @Test func bindConflict() throws {
         let first = try TestServer(authorizedKeys: [])
         defer { first.stop() }
