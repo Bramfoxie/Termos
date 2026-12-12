@@ -18,12 +18,15 @@ enum TestSupport {
     }
 
     static func makeDirectory(prefix: String) throws -> String {
-        let path = (workspaceTempRoot() as NSString).appendingPathComponent(
-            "\(prefix)\(UUID().uuidString.prefix(6))")
+        let root = workspaceTempRoot()
         try FileManager.default.createDirectory(
-            atPath: path, withIntermediateDirectories: true,
+            atPath: root, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
-        return path
+        var template = (root + "/" + prefix + "XXXXXX").utf8CString
+        return try template.withUnsafeMutableBufferPointer { buffer in
+            guard let directory = mkdtemp(buffer.baseAddress) else { throw TestError.socket }
+            return String(cString: directory)
+        }
     }
 
     static func makeDirectory(named _: String) throws -> String {
