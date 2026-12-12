@@ -640,16 +640,37 @@ public actor AIToolExecutor {
     private func waitForDecision(_ id: UUID) async -> AIApprovalDecision? {
         guard let entry = pending[id] else { return nil }
         defer { pending[id] = nil }
-        let timeout = configuration.approvalTimeout
-        return await withTaskGroup(of: AIApprovalDecision?.self, returning: AIApprovalDecision?.self) { group in
-            group.addTask { await entry.task.value }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(max(timeout, 0)) * 1_000_000_000)
-                return nil
+        let nanoseconds = max(UInt64(max(configuration.approvalTimeout, 0) * 1_000_000_000), 1)
+        let arbiter = ApprovalArbiter()
+        let waiter = Task {
+            await arbiter.complete(with: entry.task.value)
+        }
+        let timer = Task {
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            waiter.cancel()
+            await arbiter.complete(with: nil)
+        }
+        defer { timer.cancel() }
+        let decision = await arbiter.decision
+        waiter.cancel()
+        return decision
+    }
+
+    private actor ApprovalArbiter {
+        private var continuation: CheckedContinuation<AIApprovalDecision?, Never>?
+        private var settled = false
+
+        var decision: AIApprovalDecision? {
+            get async {
+                await withCheckedContinuation { self.continuation = $0 }
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+        }
+
+        func complete(with value: AIApprovalDecision?) {
+            guard !settled else { return }
+            settled = true
+            continuation?.resume(returning: value)
+            continuation = nil
         }
     }
 

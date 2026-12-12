@@ -63,7 +63,7 @@ enum AIHTTPParser: Sendable {
             }
             return .needMore
         }
-        let headerBytes = range.lowerBound
+        let headerBytes = buffer.distance(from: buffer.startIndex, to: range.lowerBound)
         if headerBytes > maxHeaderBytes {
             return .failure(status: 431, message: "Headers too large")
         }

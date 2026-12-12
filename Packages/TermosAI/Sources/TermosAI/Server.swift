@@ -194,6 +194,13 @@ public final class TermosAIServer: @unchecked Sendable {
                 connection.busy = true
                 send(connection, status: status, message: message, keepAlive: false)
             case .head(let head, let headerBytes):
+                if head.method != "POST" {
+                    connection.buffer.removeAll()
+                    connection.busy = true
+                    send(connection, status: 405, message: "Use POST",
+                         extraHeaders: [("Allow", "POST")], keepAlive: false)
+                    return
+                }
                 switch AIHTTPParser.bodyPlan(for: head) {
                 case .reject(let status, let message):
                     connection.buffer.removeAll()
@@ -220,11 +227,6 @@ public final class TermosAIServer: @unchecked Sendable {
     }
 
     private func process(_ connection: Connection, head: AIHTTPHead, body: Data) {
-        if head.method != "POST" {
-            send(connection, status: 405, message: "Use POST",
-                 extraHeaders: [("Allow", "POST")], keepAlive: false)
-            return
-        }
         if head.path != "/mcp" {
             send(connection, status: 404, message: "Not found", keepAlive: false)
             return
