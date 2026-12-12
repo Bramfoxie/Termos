@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 
 @testable import TermosStore
@@ -87,4 +88,39 @@ private func makeHost(_ fixture: StoreFixture) async throws -> HostSnapshot {
     #expect(Forward.decodeRules(data) == rules)
     #expect(Forward.decodeRules(Data()) == [])
     #expect(Forward.decodeRules(Data("garbage".utf8)) == nil)
+}
+
+@Test func unsupportedRuleVersionsDoNotDecode() throws {
+    let encoder = JSONEncoder()
+    let zero = try encoder.encode(RulesPayload(version: 0, rules: []))
+    #expect(Forward.decodeRules(zero) == nil)
+    let future = try encoder.encode(RulesPayload(version: 99, rules: []))
+    #expect(Forward.decodeRules(future) == nil)
+}
+
+@Test func corruptRulesDoNotBreakTheList() async throws {
+    let fixture = try StoreFixture()
+    let host = try await makeHost(fixture)
+    let rules = [ForwardRule(listenPort: 5432, destinationHost: "db", destinationPort: 5432)]
+    let intact = try await fixture.forwards.create(NewForward(
+        name: "ok", hostID: host.id, kind: .local, rules: rules))
+    let damaged = try await fixture.forwards.create(NewForward(
+        name: "broken", hostID: host.id, kind: .local, rules: rules))
+    let context = ModelContext(fixture.container)
+    let rows = try context.fetch(FetchDescriptor<Forward>())
+    let row = try #require(rows.first(where: { $0.id == damaged.id }))
+    row.rulesData = Data("garbage".utf8)
+    try context.save()
+    let list = try await fixture.forwards.list(folderID: nil)
+    #expect(list.count == 2)
+    let broken = try #require(list.first(where: { $0.rulesCorrupt }))
+    #expect(broken.id == damaged.id)
+    #expect(broken.rules.isEmpty)
+    let kept = try #require(list.first(where: { $0.id == intact.id }))
+    #expect(!kept.rulesCorrupt)
+    #expect(kept.rules == rules)
+    #expect((try await fixture.forwards.get(damaged.id)).rulesCorrupt)
+    #expect(try await fixture.forwards.setEnabled(true, for: damaged.id).enabled)
+    #expect(try await fixture.forwards.markConnected(damaged.id).lastConnectedAt != nil)
+    #expect((try await fixture.forwards.get(damaged.id)).rulesCorrupt)
 }

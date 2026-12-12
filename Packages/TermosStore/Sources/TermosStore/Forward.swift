@@ -101,11 +101,11 @@ public final class Forward {
 
     public static func decodeRules(_ data: Data) -> [ForwardRule]? {
         if data.isEmpty { return [] }
-        if let payload = try? JSONDecoder().decode(RulesPayload.self, from: data),
-           payload.version <= rulesVersion {
-            return payload.rules
+        guard let payload = try? JSONDecoder().decode(RulesPayload.self, from: data),
+              (1...rulesVersion).contains(payload.version) else {
+            return nil
         }
-        return nil
+        return payload.rules
     }
 
     public var decodedRules: [ForwardRule]? {
@@ -122,6 +122,7 @@ public struct ForwardSnapshot: Sendable, Equatable, Identifiable {
     public let name: String
     public let kind: ForwardKind
     public let rules: [ForwardRule]
+    public let rulesCorrupt: Bool
     public let hostID: UUID
     public let hostLabel: String
     public let folderID: UUID?
@@ -138,6 +139,7 @@ public struct ForwardSnapshot: Sendable, Equatable, Identifiable {
         name: String,
         kind: ForwardKind,
         rules: [ForwardRule],
+        rulesCorrupt: Bool = false,
         hostID: UUID,
         hostLabel: String,
         folderID: UUID?,
@@ -153,6 +155,7 @@ public struct ForwardSnapshot: Sendable, Equatable, Identifiable {
         self.name = name
         self.kind = kind
         self.rules = rules
+        self.rulesCorrupt = rulesCorrupt
         self.hostID = hostID
         self.hostLabel = hostLabel
         self.folderID = folderID

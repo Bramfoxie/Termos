@@ -97,7 +97,7 @@ public struct LiveForwardRepository: ForwardRepository {
 
     public func get(_ id: UUID) throws -> ForwardSnapshot {
         let context = ModelContext(container)
-        return try snapshot(StoreSupport.forward(in: context, id: id))
+        return snapshot(try StoreSupport.forward(in: context, id: id))
     }
 
     public func create(_ input: NewForward) throws -> ForwardSnapshot {
@@ -123,7 +123,7 @@ public struct LiveForwardRepository: ForwardRepository {
         forward.rulesData = rulesData
         context.insert(forward)
         try StoreSupport.save(context)
-        return try snapshot(forward)
+        return snapshot(forward)
     }
 
     public func update(_ id: UUID, _ edit: ForwardEdit) throws -> ForwardSnapshot {
@@ -143,7 +143,7 @@ public struct LiveForwardRepository: ForwardRepository {
         forward.autoStart = edit.autoStart
         forward.tint = try StoreValidation.tint(edit.tint)
         try StoreSupport.save(context)
-        return try snapshot(forward)
+        return snapshot(forward)
     }
 
     public func delete(_ id: UUID) throws {
@@ -166,7 +166,7 @@ public struct LiveForwardRepository: ForwardRepository {
         let forward = try StoreSupport.forward(in: context, id: id)
         forward.enabled = enabled
         try StoreSupport.save(context)
-        return try snapshot(forward)
+        return snapshot(forward)
     }
 
     public func markConnected(_ id: UUID) throws -> ForwardSnapshot {
@@ -174,18 +174,17 @@ public struct LiveForwardRepository: ForwardRepository {
         let forward = try StoreSupport.forward(in: context, id: id)
         forward.lastConnectedAt = Date()
         try StoreSupport.save(context)
-        return try snapshot(forward)
+        return snapshot(forward)
     }
 
-    private func snapshot(_ forward: Forward) throws -> ForwardSnapshot {
-        guard let rules = Forward.decodeRules(forward.rulesData) else {
-            throw StoreError.rulesCorrupt
-        }
+    private func snapshot(_ forward: Forward) -> ForwardSnapshot {
+        let decoded = Forward.decodeRules(forward.rulesData)
         return ForwardSnapshot(
             id: forward.id,
             name: forward.name,
             kind: forward.kind,
-            rules: rules,
+            rules: decoded ?? [],
+            rulesCorrupt: decoded == nil,
             hostID: forward.host.id,
             hostLabel: forward.host.label,
             folderID: forward.folder?.id,
