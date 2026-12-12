@@ -62,6 +62,10 @@ public enum SFTPError: Error, Sendable, Equatable {
     case notStarted
     case localFailure(path: String, code: Int32)
     case timedOut
+    case conflict(path: String)
+    case unsupportedFileType(path: String)
+    case nameCollision(path: String)
+    case symlinkLoop(path: String)
 
     /// Text supplied by the server, present only for serverStatus.
     public var serverMessage: String? {
@@ -92,6 +96,10 @@ extension SFTPError: DomainError {
         case .notStarted: return "sftp.notStarted"
         case .localFailure: return "sftp.localFailure"
         case .timedOut: return "sftp.timedOut"
+        case .conflict: return "sftp.conflict"
+        case .unsupportedFileType: return "sftp.unsupportedFileType"
+        case .nameCollision: return "sftp.nameCollision"
+        case .symlinkLoop: return "sftp.symlinkLoop"
         }
     }
 
@@ -114,6 +122,10 @@ extension SFTPError: DomainError {
         case .notStarted: return "sftp.error.notStarted"
         case .localFailure: return "sftp.error.localFailure"
         case .timedOut: return "sftp.error.timedOut"
+        case .conflict: return "sftp.error.conflict"
+        case .unsupportedFileType: return "sftp.error.unsupportedFileType"
+        case .nameCollision: return "sftp.error.nameCollision"
+        case .symlinkLoop: return "sftp.error.symlinkLoop"
         }
     }
 }

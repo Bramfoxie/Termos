@@ -1,0 +1,129 @@
+import Foundation
+import Testing
+
+@testable import TermosSFTP
+
+@Suite(.timeLimit(.minutes(1))) struct LocalFileSystemTests {
+    private func name(_ text: String) -> Data {
+        Data(text.utf8)
+    }
+
+    @Test func protocolTimesAreClamped() {
+        #expect(clampedProtocolTime(-86_400 * 365) == 0)
+        #expect(clampedProtocolTime(0) == 0)
+        #expect(clampedProtocolTime(1_700_000_000) == 1_700_000_000)
+        #expect(clampedProtocolTime(Int(UInt32.max) + 1_000_000) == UInt32.max)
+        #expect(clampedProtocolTime(Int.max) == UInt32.max)
+    }
+
+    @Test func fileRoundTripAndClosedDescriptor() async throws {
+        try await withTemporaryDirectory("local-file") { url in
+            let directory = try LocalDirectory.open(path: url.path)
+            let file = try directory.openFile(name("a"), flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o600)
+            try file.write(offset: 4, data: Data("tail".utf8))
+            #expect(try file.read(offset: 0, length: 100) == Data([0, 0, 0, 0] + Array("tail".utf8)))
+            #expect(try file.read(offset: 100, length: 10).isEmpty)
+            try file.truncate(to: 2)
+            #expect(try file.stat().size == 2)
+            try file.synchronize()
+            try file.close()
+            try file.close()
+            #expect(throws: SFTPError.closed) { try file.read(offset: 0, length: 1) }
+        }
+    }
+
+    @Test func creationRefusesAnExistingNameExclusively() async throws {
+        try await withTemporaryDirectory("local-excl") { url in
+            let directory = try LocalDirectory.open(path: url.path)
+            _ = try directory.openFile(name("a"), flags: O_RDWR | O_CREAT | O_EXCL)
+            #expect(throws: SFTPError.localFailure(path: url.path + "/a", code: EEXIST)) {
+                _ = try directory.openFile(name("a"), flags: O_RDWR | O_CREAT | O_EXCL)
+            }
+        }
+    }
+
+    @Test func linksInTheLastComponentAreNotFollowed() async throws {
+        try await withTemporaryDirectory("local-links") { url in
+            let outside = url.appendingPathComponent("outside")
+            try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+            let base = url.appendingPathComponent("base")
+            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            let directory = try LocalDirectory.open(path: base.path)
+            try directory.makeSymlink(name("dir"), target: name(outside.path))
+            try directory.makeSymlink(name("file"), target: name(outside.appendingPathComponent("secret").path))
+            #expect(throws: SFTPError.self) { _ = try directory.openDirectory(name("dir")) }
+            #expect(throws: SFTPError.self) {
+                _ = try directory.openFile(name("file"), flags: O_WRONLY | O_CREAT)
+            }
+            #expect(!FileManager.default.fileExists(atPath: outside.appendingPathComponent("secret").path))
+            let followed = try directory.openDirectory(name("dir"), followLinks: true)
+            #expect(try followed.stat().isDirectory)
+        }
+    }
+
+    @Test func statReportsLinksAndMissingNames() async throws {
+        try await withTemporaryDirectory("local-stat") { url in
+            let directory = try LocalDirectory.open(path: url.path)
+            try directory.makeSymlink(name("link"), target: name("nowhere"))
+            try directory.makeDirectory(name("dir"), mode: 0o700)
+            #expect(try directory.stat(name("missing")) == nil)
+            #expect(try directory.stat(name("link"))?.isSymbolicLink == true)
+            #expect(try directory.stat(name("dir"))?.isDirectory == true)
+            #expect(try directory.stat(name("link"), followLinks: true) == nil)
+            #expect(try directory.readLink(name("link")) == name("nowhere"))
+        }
+    }
+
+    @Test func renameRefusesToReplaceUnlessAsked() async throws {
+        try await withTemporaryDirectory("local-rename") { url in
+            let directory = try LocalDirectory.open(path: url.path)
+            for item in ["a", "b"] {
+                try directory.openFile(name(item), flags: O_RDWR | O_CREAT | O_EXCL).write(
+                    offset: 0, data: name(item)
+                )
+            }
+            #expect(throws: SFTPError.conflict(path: url.path + "/b")) {
+                try directory.rename(from: name("a"), to: name("b"), replacing: false)
+            }
+            #expect(try directory.stat(name("a")) != nil)
+            try directory.rename(from: name("a"), to: name("b"), replacing: true)
+            #expect(try directory.stat(name("a")) == nil)
+            let content = try directory.openFile(name("b"), flags: O_RDONLY).read(offset: 0, length: 10)
+            #expect(content == name("a"))
+        }
+    }
+
+    @Test func namesAreSortedAndWithoutDotEntries() async throws {
+        try await withTemporaryDirectory("local-names") { url in
+            let directory = try LocalDirectory.open(path: url.path)
+            for item in ["b", "a", ".hidden", "c"] {
+                try directory.makeDirectory(name(item), mode: 0o700)
+            }
+            #expect(try directory.names() == [".hidden", "a", "b", "c"].map(name))
+        }
+    }
+
+    @Test func foldedNamesMergeWhatTheVolumeMerges() {
+        let composed = name("caf\u{E9}")
+        let decomposed = name("cafe\u{301}")
+        #expect(foldedLocalName(composed, caseSensitive: true) == foldedLocalName(decomposed, caseSensitive: true))
+        #expect(foldedLocalName(name("File"), caseSensitive: true) != foldedLocalName(name("file"), caseSensitive: true))
+        #expect(foldedLocalName(name("File"), caseSensitive: false) == foldedLocalName(name("file"), caseSensitive: false))
+        let invalid = Data([0x63, 0xE9])
+        #expect(foldedLocalName(invalid, caseSensitive: false) == invalid)
+    }
+
+    @Test func permissionsAndTimesAreApplied() async throws {
+        try await withTemporaryDirectory("local-attributes") { url in
+            let directory = try LocalDirectory.open(path: url.path)
+            let file = try directory.openFile(name("a"), flags: O_RDWR | O_CREAT | O_EXCL)
+            try file.setPermissions(0o640)
+            try file.setTimes(accessed: 1_000_000, modified: 1_500_000_000)
+            let info = try file.stat()
+            #expect(info.mode & 0o777 == 0o640)
+            #expect(info.modifiedAt == 1_500_000_000)
+            try directory.setPermissions(0o750)
+            #expect(try directory.stat().mode & 0o777 == 0o750)
+        }
+    }
+}

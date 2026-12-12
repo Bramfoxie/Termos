@@ -1,0 +1,368 @@
+import Darwin
+import Foundation
+
+func localFailure(_ path: String, _ code: Int32 = errno) -> SFTPError {
+    .localFailure(path: path, code: code)
+}
+
+/// The process umask, read once. Reading it needs a temporary change that
+/// other threads could see, so it happens a single time at first use.
+let processUmask: UInt32 = {
+    let previous = umask(0o022)
+    umask(previous)
+    return UInt32(previous)
+}()
+
+/// Seconds since the epoch limited to what the protocol can carry.
+func clampedProtocolTime(_ seconds: Int) -> UInt32 {
+    UInt32(clamping: max(0, seconds))
+}
+
+struct LocalStat: Sendable {
+    var mode: UInt32
+    var size: UInt64
+    var modifiedAt: Int
+    var accessedAt: Int
+    var device: UInt64
+    var inode: UInt64
+
+    init(_ info: stat) {
+        mode = UInt32(info.st_mode)
+        size = UInt64(max(0, info.st_size))
+        modifiedAt = Int(info.st_mtimespec.tv_sec)
+        accessedAt = Int(info.st_atimespec.tv_sec)
+        device = UInt64(bitPattern: Int64(info.st_dev))
+        inode = UInt64(info.st_ino)
+    }
+
+    var isDirectory: Bool { mode & UInt32(S_IFMT) == UInt32(S_IFDIR) }
+    var isRegularFile: Bool { mode & UInt32(S_IFMT) == UInt32(S_IFREG) }
+    var isSymbolicLink: Bool { mode & UInt32(S_IFMT) == UInt32(S_IFLNK) }
+}
+
+/// A local name as bytes. Local names are UTF-8 on the volumes this app
+/// writes to, but a remote name need not be.
+private func withCName<T>(_ name: Data, _ body: (UnsafePointer<CChar>) throws -> T) throws -> T {
+    var bytes = [CChar](repeating: 0, count: name.count + 1)
+    for (index, byte) in name.enumerated() {
+        bytes[index] = CChar(bitPattern: byte)
+    }
+    return try bytes.withUnsafeBufferPointer { try body($0.baseAddress!) }
+}
+
+private func displayName(_ name: Data) -> String {
+    String(decoding: name, as: UTF8.self)
+}
+
+/// A local file with a descriptor that closes when the object goes away.
+final class LocalFileHandle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var descriptor: Int32
+    let path: String
+
+    init(descriptor: Int32, path: String) {
+        self.descriptor = descriptor
+        self.path = path
+    }
+
+    deinit {
+        if descriptor >= 0 {
+            Darwin.close(descriptor)
+        }
+    }
+
+    private func fd() throws -> Int32 {
+        let value = lock.withLock { descriptor }
+        guard value >= 0 else {
+            throw SFTPError.closed
+        }
+        return value
+    }
+
+    func stat() throws -> LocalStat {
+        var info = Darwin.stat()
+        guard fstat(try fd(), &info) == 0 else {
+            throw localFailure(path)
+        }
+        return LocalStat(info)
+    }
+
+    func read(offset: UInt64, length: Int) throws -> Data {
+        let descriptor = try fd()
+        var buffer = Data(count: length)
+        var filled = 0
+        while filled < length {
+            let count = buffer.withUnsafeMutableBytes { bytes in
+                pread(descriptor, bytes.baseAddress!.advanced(by: filled), length - filled, off_t(offset + UInt64(filled)))
+            }
+            if count < 0 {
+                if errno == EINTR {
+                    continue
+                }
+                throw localFailure(path)
+            }
+            if count == 0 {
+                break
+            }
+            filled += count
+        }
+        buffer.removeSubrange(filled..<buffer.count)
+        return buffer
+    }
+
+    func write(offset: UInt64, data: Data) throws {
+        let descriptor = try fd()
+        var written = 0
+        try data.withUnsafeBytes { bytes in
+            while written < bytes.count {
+                let count = pwrite(
+                    descriptor, bytes.baseAddress!.advanced(by: written), bytes.count - written,
+                    off_t(offset + UInt64(written))
+                )
+                if count < 0 {
+                    if errno == EINTR {
+                        continue
+                    }
+                    throw localFailure(path)
+                }
+                written += count
+            }
+        }
+    }
+
+    func truncate(to size: UInt64) throws {
+        guard ftruncate(try fd(), off_t(size)) == 0 else {
+            throw localFailure(path)
+        }
+    }
+
+    /// Flushes to the drive. fsync alone leaves data in the drive cache on
+    /// macOS.
+    func synchronize() throws {
+        let descriptor = try fd()
+        if fcntl(descriptor, F_FULLFSYNC) != 0, fsync(descriptor) != 0 {
+            throw localFailure(path)
+        }
+    }
+
+    func setPermissions(_ mode: UInt32) throws {
+        guard fchmod(try fd(), mode_t(mode & 0o7777)) == 0 else {
+            throw localFailure(path)
+        }
+    }
+
+    func setTimes(accessed: Int, modified: Int) throws {
+        var times = [timespec(tv_sec: accessed, tv_nsec: 0), timespec(tv_sec: modified, tv_nsec: 0)]
+        guard futimens(try fd(), &times) == 0 else {
+            throw localFailure(path)
+        }
+    }
+
+    func close() throws {
+        let value = lock.withLock {
+            let value = descriptor
+            descriptor = -1
+            return value
+        }
+        if value >= 0, Darwin.close(value) != 0 {
+            throw localFailure(path)
+        }
+    }
+}
+
+/// A local directory addressed by descriptor. Every name is resolved below
+/// the descriptor without following a symbolic link in the last component,
+/// so a link planted by an earlier entry cannot redirect a later write.
+final class LocalDirectory: @unchecked Sendable {
+    private let descriptor: Int32
+    let path: String
+
+    private init(descriptor: Int32, path: String) {
+        self.descriptor = descriptor
+        self.path = path
+    }
+
+    deinit {
+        Darwin.close(descriptor)
+    }
+
+    /// Opens the directory the user named. Links in the given path are
+    /// followed, because the user chose the path.
+    static func open(path: String) throws -> LocalDirectory {
+        let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            throw localFailure(path)
+        }
+        return LocalDirectory(descriptor: descriptor, path: path)
+    }
+
+    private func childPath(_ name: Data) -> String {
+        path.hasSuffix("/") ? path + displayName(name) : path + "/" + displayName(name)
+    }
+
+    func openDirectory(_ name: Data, followLinks: Bool = false) throws -> LocalDirectory {
+        let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | (followLinks ? 0 : O_NOFOLLOW)
+        let value = try withCName(name) { openat(descriptor, $0, flags) }
+        guard value >= 0 else {
+            throw localFailure(childPath(name))
+        }
+        return LocalDirectory(descriptor: value, path: childPath(name))
+    }
+
+    func makeDirectory(_ name: Data, mode: UInt32) throws {
+        let result = try withCName(name) { mkdirat(descriptor, $0, mode_t(mode)) }
+        guard result == 0 else {
+            throw localFailure(childPath(name))
+        }
+    }
+
+    /// Nil when the name does not exist. A symbolic link is reported as a
+    /// link unless followLinks is set.
+    func stat(_ name: Data, followLinks: Bool = false) throws -> LocalStat? {
+        var info = Darwin.stat()
+        let result = try withCName(name) {
+            fstatat(descriptor, $0, &info, followLinks ? 0 : AT_SYMLINK_NOFOLLOW)
+        }
+        if result != 0 {
+            if errno == ENOENT {
+                return nil
+            }
+            throw localFailure(childPath(name))
+        }
+        return LocalStat(info)
+    }
+
+    func stat() throws -> LocalStat {
+        var info = Darwin.stat()
+        guard fstat(descriptor, &info) == 0 else {
+            throw localFailure(path)
+        }
+        return LocalStat(info)
+    }
+
+    var isCaseSensitive: Bool {
+        fpathconf(descriptor, _PC_CASE_SENSITIVE) != 0
+    }
+
+    /// Opens a file below this directory. Create and truncate flags are the
+    /// caller's. A link in the last component is refused unless followLinks.
+    func openFile(
+        _ name: Data, flags: Int32, mode: UInt32 = 0o600, followLinks: Bool = false
+    ) throws -> LocalFileHandle {
+        let all = flags | O_CLOEXEC | O_NONBLOCK | (followLinks ? 0 : O_NOFOLLOW)
+        let value = try withCName(name) { openat(descriptor, $0, all, mode_t(mode)) }
+        guard value >= 0 else {
+            throw localFailure(childPath(name))
+        }
+        let current = fcntl(value, F_GETFL)
+        _ = fcntl(value, F_SETFL, current & ~O_NONBLOCK)
+        return LocalFileHandle(descriptor: value, path: childPath(name))
+    }
+
+    func rename(from: Data, to: Data, replacing: Bool) throws {
+        let result = try withCName(from) { source in
+            try withCName(to) { target in
+                replacing
+                    ? renameat(descriptor, source, descriptor, target)
+                    : renameatx_np(descriptor, source, descriptor, target, UInt32(RENAME_EXCL))
+            }
+        }
+        guard result == 0 else {
+            if errno == EEXIST, !replacing {
+                throw SFTPError.conflict(path: childPath(to))
+            }
+            throw localFailure(childPath(to))
+        }
+    }
+
+    func unlink(_ name: Data) throws {
+        let result = try withCName(name) { unlinkat(descriptor, $0, 0) }
+        guard result == 0 else {
+            throw localFailure(childPath(name))
+        }
+    }
+
+    func removeDirectory(_ name: Data) throws {
+        let result = try withCName(name) { unlinkat(descriptor, $0, AT_REMOVEDIR) }
+        guard result == 0 else {
+            throw localFailure(childPath(name))
+        }
+    }
+
+    func makeSymlink(_ name: Data, target: Data) throws {
+        let result = try withCName(target) { destination in
+            try withCName(name) { symlinkat(destination, descriptor, $0) }
+        }
+        guard result == 0 else {
+            throw localFailure(childPath(name))
+        }
+    }
+
+    func readLink(_ name: Data) throws -> Data {
+        var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX) + 1)
+        let count = try withCName(name) { readlinkat(descriptor, $0, &buffer, buffer.count) }
+        guard count >= 0 else {
+            throw localFailure(childPath(name))
+        }
+        return Data(buffer[0..<count])
+    }
+
+    /// Names in this directory without "." and "..", sorted by their bytes.
+    func names() throws -> [Data] {
+        let copy = dup(descriptor)
+        guard copy >= 0 else {
+            throw localFailure(path)
+        }
+        guard let stream = fdopendir(copy) else {
+            let code = errno
+            Darwin.close(copy)
+            throw localFailure(path, code)
+        }
+        defer { closedir(stream) }
+        rewinddir(stream)
+        var result: [Data] = []
+        while let entry = readdir(stream) {
+            let length = Int(entry.pointee.d_namlen)
+            let name = withUnsafeBytes(of: entry.pointee.d_name) { Data($0.prefix(length)) }
+            if name == Data([0x2E]) || name == Data([0x2E, 0x2E]) {
+                continue
+            }
+            result.append(name)
+        }
+        return result.sorted { $0.lexicographicallyPrecedes($1) }
+    }
+
+    func setPermissions(_ mode: UInt32) throws {
+        guard fchmod(descriptor, mode_t(mode & 0o7777)) == 0 else {
+            throw localFailure(path)
+        }
+    }
+
+    func setTimes(accessed: Int, modified: Int) throws {
+        var times = [timespec(tv_sec: accessed, tv_nsec: 0), timespec(tv_sec: modified, tv_nsec: 0)]
+        guard futimens(descriptor, &times) == 0 else {
+            throw localFailure(path)
+        }
+    }
+
+    /// Makes created, renamed and removed names durable.
+    func synchronize() throws {
+        if fcntl(descriptor, F_FULLFSYNC) != 0, fsync(descriptor) != 0 {
+            throw localFailure(path)
+        }
+    }
+}
+
+/// A name key that treats names the local volume would merge as equal:
+/// canonically equivalent Unicode, and different case on a volume that
+/// ignores case.
+func foldedLocalName(_ name: Data, caseSensitive: Bool) -> Data {
+    guard let text = String(data: name, encoding: .utf8) else {
+        return name
+    }
+    var folded = text.precomposedStringWithCanonicalMapping
+    if !caseSensitive {
+        folded = folded.lowercased().precomposedStringWithCanonicalMapping
+    }
+    return Data(folded.utf8)
+}
