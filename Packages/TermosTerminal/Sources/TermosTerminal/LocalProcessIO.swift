@@ -86,8 +86,23 @@ public final class LocalProcessIO: TerminalIO, @unchecked Sendable {
         }
         let writer = Darwin.dup(master)
         guard writer >= 0 else {
+            let savedErrno = errno
+            // The child already exists: kill and reap it so a failed init
+            // cannot leak a running process holding the master open.
+            Darwin.kill(pid, SIGKILL)
             Darwin.close(master)
-            throw LocalProcessError.spawnFailed(errno: errno)
+            Thread.detachNewThread {
+                var status: Int32 = 0
+                while Darwin.waitpid(pid, &status, 0) < 0, errno == EINTR {}
+            }
+            throw LocalProcessError.spawnFailed(errno: savedErrno)
+        }
+        // The writer shares the master's open file description, so it needs
+        // its own close-on-exec flag: without it a later child spawned from
+        // this process would inherit another tab's master.
+        let writerFlags = Darwin.fcntl(writer, F_GETFD)
+        if writerFlags >= 0 {
+            _ = Darwin.fcntl(writer, F_SETFD, writerFlags | FD_CLOEXEC)
         }
         state.withLock {
             self.readFD = master
@@ -102,21 +117,24 @@ public final class LocalProcessIO: TerminalIO, @unchecked Sendable {
 
     deinit {
         gate.invalidate()
-        let (source, readFD, writeFD, pid): (DispatchSourceRead?, Int32, Int32, pid_t) = state.withLock {
+        let (source, writeFD, pid, alive): (DispatchSourceRead?, Int32, pid_t, Bool) = state.withLock {
             let source = readSource
             readSource = nil
-            let readFD = self.readFD
-            self.readFD = -1
+            // The read descriptor closes in the source's cancel handler,
+            // never here: closing it while a pending event still references
+            // it would let the number be reused out from under the source.
+            readFD = -1
             let writeFD = self.writeFD
             self.writeFD = -1
             let pid = childPID
             childPID = -1
-            return (source, readFD, writeFD, pid)
+            // A reaped PID can be recycled by the system, so only a child
+            // that has not exited may ever be signalled.
+            return (source, writeFD, pid, !_exited)
         }
         if let source { source.cancel() }
-        if readFD >= 0 { Darwin.close(readFD) }
         if writeFD >= 0 { Darwin.close(writeFD) }
-        if pid > 0 { Darwin.kill(pid, SIGKILL) }
+        if alive, pid > 0 { Darwin.kill(pid, SIGKILL) }
         bridge.finish()
     }
 
@@ -193,13 +211,16 @@ public final class LocalProcessIO: TerminalIO, @unchecked Sendable {
                 Darwin.close(fd)
             }
         }
-        let pid = state.withLock { childPID }
+        let pid = state.withLock { _exited ? pid_t(-1) : childPID }
         if pid > 0 {
             Darwin.kill(pid, SIGTERM)
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [weak self] in
-                guard let self, self.isRunning else { return }
-                let pid = self.state.withLock { self.childPID }
-                if pid > 0 { Darwin.kill(pid, SIGKILL) }
+                guard let self else { return }
+                // Re-check under the same lock that the reaper updates: a
+                // reaped PID is never signalled, even if the number was
+                // recycled for an unrelated process.
+                let target = self.state.withLock { self._exited ? pid_t(-1) : self.childPID }
+                if target > 0 { Darwin.kill(target, SIGKILL) }
             }
         }
         bridge.finish()
@@ -218,7 +239,11 @@ public final class LocalProcessIO: TerminalIO, @unchecked Sendable {
         source.setEventHandler { [weak self] in
             self?.handleReads(fd: fd)
         }
-        source.setCancelHandler {}
+        // The descriptor closes here, after cancellation completes, so the
+        // number cannot be reused while a pending event still names it.
+        source.setCancelHandler {
+            Darwin.close(fd)
+        }
         state.withLock { readSource = source }
         gate.attach(source: source)
         source.resume()
@@ -260,21 +285,27 @@ public final class LocalProcessIO: TerminalIO, @unchecked Sendable {
 
     private func teardownReads() {
         gate.invalidate()
-        let (source, fd): (DispatchSourceRead?, Int32) = state.withLock {
+        // Only cancellation here: the descriptor closes in the cancel
+        // handler once no event can reference it.
+        let source: DispatchSourceRead? = state.withLock {
             let source = readSource
             readSource = nil
-            let fd = readFD
             readFD = -1
-            return (source, fd)
+            return source
         }
         if let source { source.cancel() }
-        if fd >= 0 { Darwin.close(fd) }
     }
 
     private func startReaper(pid: pid_t) {
         Thread.detachNewThread { [weak self, bridge] in
             var status: Int32 = 0
-            let result = Darwin.waitpid(pid, &status, 0)
+            // Interrupted waits retry: a signal must not leave the child
+            // unreaped with its PID still eligible for signalling.
+            // Any other error ends the wait; exactly one reaper owns this PID.
+            var result = Darwin.waitpid(pid, &status, 0)
+            while result < 0, errno == EINTR {
+                result = Darwin.waitpid(pid, &status, 0)
+            }
             var code: Int32?
             if result == pid, (status & 0x7F) == 0 {
                 code = (status >> 8) & 0xFF
