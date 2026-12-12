@@ -184,9 +184,9 @@ struct ControlPathTests {
     func shortSocketPath() {
         let paths = SSHConnectionPaths.make(
             stateDirectory: "/tmp/termos-state", endpoint: endpoint)
-        #expect(paths.controlSocket.count == "/tmp/termos-state".count + 12)
-        #expect(paths.askpassSocket.count == "/tmp/termos-state".count + 12)
-        #expect(paths.agentSocket(tag: "t3").count == "/tmp/termos-state".count + 15)
+        #expect(paths.controlSocket.count == "/tmp/termos-state".count + 21)
+        #expect(paths.askpassSocket.count == "/tmp/termos-state".count + 21)
+        #expect(paths.agentSocket(tag: "t3").count == "/tmp/termos-state".count + 24)
         #expect(paths.controlSocket.count <= 80)
         #expect(paths.configFile.hasPrefix(paths.directory))
     }
@@ -195,17 +195,17 @@ struct ControlPathTests {
     func shortSocketPathLongState() {
         let state = "/tmp/" + String(repeating: "d", count: 60)
         let paths = SSHConnectionPaths.make(stateDirectory: state, endpoint: endpoint)
-        #expect(paths.controlSocket.count == state.count + 12)
+        #expect(paths.controlSocket.count == state.count + 21)
         #expect(paths.askpassSocket.count < 104)
         #expect(paths.agentSocket(tag: "t11").count < 104)
     }
 
-    @Test("Sockets live outside the per-connection directory")
-    func socketsOutsideConnectionDirectory() {
+    @Test("Sockets live inside the per-connection directory")
+    func socketsInsideConnectionDirectory() {
         let paths = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
-        #expect(!paths.controlSocket.hasPrefix(paths.directory))
-        #expect(!paths.askpassSocket.hasPrefix(paths.directory))
-        #expect(!paths.agentSocket(tag: "t0").hasPrefix(paths.directory))
+        #expect(paths.controlSocket.hasPrefix(paths.directory))
+        #expect(paths.askpassSocket.hasPrefix(paths.directory))
+        #expect(paths.agentSocket(tag: "t0").hasPrefix(paths.directory))
         #expect(paths.configFile.hasPrefix(paths.directory))
     }
 
@@ -215,7 +215,7 @@ struct ControlPathTests {
         let second = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
         #expect(first.directory != second.directory)
         #expect(first.controlSocket != second.controlSocket)
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-/_ .")
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/_ .")
         for path in [first.controlSocket, first.configFile, first.askpassSocket] {
             #expect(path.unicodeScalars.allSatisfy { allowed.contains($0) })
         }

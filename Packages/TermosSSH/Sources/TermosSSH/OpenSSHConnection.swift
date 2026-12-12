@@ -1,21 +1,7 @@
 import Foundation
 
 public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
-  private static let liveLock = NSLock()
-  private nonisolated(unsafe) static var liveDirectorySet: Set<String> = []
-
-  static func liveDirectories() -> Set<String> {
-    liveLock.withLock { liveDirectorySet }
-  }
-
-  static func markLive(_ directory: String) {
-    liveLock.withLock { liveDirectorySet.insert(directory) }
-  }
-
-  static func markGone(_ directory: String) {
-    liveLock.withLock { liveDirectorySet.remove(directory) }
-  }
-
+  var lease: RuntimeLease?
   let configuration: OpenSSHConfiguration
   let endpoint: SSHEndpoint
   var paths: SSHConnectionPaths
@@ -248,7 +234,6 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
   private func cleanup() {
     monitor?.cancel()
     monitor = nil
-    OpenSSHConnection.markGone(paths.directory)
     let proc = lock.withLock { master }
     lock.withLock { master = nil }
     let tag = (configuration.stateDirectory as NSString).lastPathComponent
@@ -270,10 +255,6 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     for agent in running {
       agent.stop()
     }
-    let paths = paths
-    try? FileManager.default.removeItem(atPath: paths.controlSocket)
-    try? FileManager.default.removeItem(atPath: paths.askpassSocket)
-    try? FileManager.default.removeItem(atPath: paths.configFile)
-    try? FileManager.default.removeItem(atPath: paths.directory)
+    lease = nil
   }
 }

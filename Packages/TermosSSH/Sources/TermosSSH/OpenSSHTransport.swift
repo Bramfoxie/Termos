@@ -146,21 +146,11 @@ private final class ConnectionAttempt: @unchecked Sendable {
             try validateEndpoint(hop.endpoint)
         }
         try validateEndpoint(endpoint)
+        try SSHRuntimeValidation.prepareSocketDirectory(configuration.stateDirectory)
         await SSHStaleSweep.sweep(
             stateDirectory: configuration.stateDirectory, configuration: configuration)
         let connection = OpenSSHConnection(configuration: configuration, endpoint: endpoint)
-        // Runtime paths carry only 24 random bits; never share a live
-        // connection's directory, sockets or pid files.
-        var collisions = 0
-        while OpenSSHConnection.liveDirectories().contains(connection.paths.directory),
-            collisions < 16
-        {
-            connection.regeneratePaths()
-            collisions += 1
-        }
-        guard !OpenSSHConnection.liveDirectories().contains(connection.paths.directory) else {
-            throw SSHError.unknown(text: "could not reserve a runtime directory")
-        }
+        connection.lease = try RuntimeLease(directory: connection.paths.directory)
         do {
             try await prepare(connection: connection)
             connection.emit(.connecting)
@@ -254,7 +244,6 @@ private final class ConnectionAttempt: @unchecked Sendable {
         connection.askpassEnvironment = SSHCommandBuilder.askpassEnvironment(
             base: base, askpassPath: configuration.askpassPath, socketPath: paths.askpassSocket)
         connection.askpassEnvironment["TERMOS_ASKPASS_TOKEN"] = token
-        OpenSSHConnection.markLive(paths.directory)
         try await snapshotKnownFingerprints(environment: base)
     }
 

@@ -67,36 +67,16 @@ enum SSHInputValidation {
 
 
 enum SSHRuntimeValidation {
+    static func isPrivate(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+            && info.st_uid == geteuid() && info.st_mode & 0o7777 == 0o700
+    }
+
     static func prepareSocketDirectory(_ path: String) throws {
-        var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) {
-            guard isDirectory.boolValue else {
-                throw SSHError.unknown(text: "not a directory: \(path)")
-            }
-        } else {
-            try FileManager.default.createDirectory(
-                atPath: path, withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700])
-        }
-        var status = stat()
-        guard lstat(path, &status) == 0 else {
-            throw SSHError.unknown(text: "cannot inspect directory: \(path)")
-        }
-        guard status.st_mode & S_IFMT == S_IFDIR else {
-            throw SSHError.unknown(text: "refusing symlinked directory: \(path)")
-        }
-        guard status.st_uid == geteuid() else {
-            throw SSHError.unknown(text: "directory owned by another user: \(path)")
-        }
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o700], ofItemAtPath: path)
-        var verified = stat()
-        guard lstat(path, &verified) == 0,
-            verified.st_mode & S_IFMT == S_IFDIR,
-            verified.st_uid == geteuid(),
-            verified.st_mode & 0o777 == 0o700
-        else {
-            throw SSHError.unknown(text: "cannot secure directory: \(path)")
+        guard path.hasPrefix("/"), !path.utf8.contains(0), !path.contains(where: { $0.isNewline }),
+            mkdir(path, 0o700) == 0 || errno == EEXIST, isPrivate(path) else {
+            throw SSHError.unknown(text: "Unsafe SSH directory")
         }
     }
 }

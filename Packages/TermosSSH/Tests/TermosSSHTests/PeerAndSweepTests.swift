@@ -63,46 +63,21 @@ struct AskPassServerTests {
 
 @Suite("Stale sweep", .serialized)
 struct StaleSweepTests {
-    @Test("Sweep reclaims dead state and preserves live state")
+    @Test("Sweep preserves unknown and leased directories")
     func sweep() async throws {
         let state = try TestSupport.makeDirectory(named: "state")
         defer { try? FileManager.default.removeItem(atPath: state) }
-        let sockets = (state as NSString).appendingPathComponent("s")
-        try FileManager.default.createDirectory(
-            atPath: sockets, withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        let deadID = "abcdef"
-        let deadDir = (state as NSString).appendingPathComponent("c-\(deadID)")
-        try FileManager.default.createDirectory(atPath: deadDir, withIntermediateDirectories: true)
-        try String(Int32.max).write(
-            toFile: (deadDir as NSString).appendingPathComponent("master.pid"),
-            atomically: true, encoding: .utf8)
-        for name in ["cm-\(deadID)", "ap-\(deadID)", "ag-\(deadID)-t0"] {
-            FileManager.default.createFile(
-                atPath: (sockets as NSString).appendingPathComponent(name), contents: Data())
-        }
-        try String(Int32.max).write(
-            toFile: (sockets as NSString).appendingPathComponent("ag-\(deadID)-t0.pid"),
-            atomically: true, encoding: .utf8)
-        let liveID = "123456"
-        let liveDir = (state as NSString).appendingPathComponent("c-\(liveID)")
-        try FileManager.default.createDirectory(atPath: liveDir, withIntermediateDirectories: true)
-        let liveSocket = (sockets as NSString).appendingPathComponent("cm-\(liveID)")
-        FileManager.default.createFile(atPath: liveSocket, contents: Data())
-        OpenSSHConnection.markLive(liveDir)
-        defer { OpenSSHConnection.markGone(liveDir) }
-        let configuration = OpenSSHConfiguration(
-            stateDirectory: state, askpassPath: "/usr/bin/ssh-askpass")
+        let unknown = state + "/c-not-a-session"
+        try SSHRuntimeValidation.prepareSocketDirectory(unknown)
+        let live = state + "/c-1234567890123456"
+        let lease = try RuntimeLease(directory: live)
+        #expect(throws: SSHError.self) { try RuntimeLease(directory: live) }
+        let configuration = OpenSSHConfiguration(stateDirectory: state, askpassPath: "/unused")
         await SSHStaleSweep.sweep(stateDirectory: state, configuration: configuration)
-        #expect(!FileManager.default.fileExists(atPath: deadDir))
-        #expect(FileManager.default.fileExists(atPath: liveDir))
-        #expect(FileManager.default.fileExists(atPath: liveSocket))
-        #expect(
-            !FileManager.default.fileExists(
-                atPath: (sockets as NSString).appendingPathComponent("cm-\(deadID)")))
-        #expect(
-            !FileManager.default.fileExists(
-                atPath: (sockets as NSString).appendingPathComponent("ap-\(deadID)")))
+        withExtendedLifetime(lease) {
+            #expect(FileManager.default.fileExists(atPath: live + "/owner"))
+            #expect(FileManager.default.fileExists(atPath: unknown))
+        }
     }
 }
 
