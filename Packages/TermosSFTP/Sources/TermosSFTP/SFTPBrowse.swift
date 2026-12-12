@@ -50,12 +50,15 @@ public struct SFTPDirectorySequence: AsyncSequence, Sendable {
         }
 
         private mutating func abandon() async {
-            if let handle {
-                await client.abandonHandle(handle)
-                self.handle = nil
-            }
+            let handle = self.handle
+            self.handle = nil
             finished = true
             buffer.removeAll()
+            if let handle {
+                await Task.detached { [client] in
+                    await client.abandonHandle(handle)
+                }.value
+            }
         }
     }
 }

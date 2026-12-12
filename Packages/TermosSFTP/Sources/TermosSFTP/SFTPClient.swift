@@ -241,22 +241,25 @@ public actor SFTPClient {
         }
     }
 
-    /// Best effort handle close for cleanup paths. Never throws and sends the
-    /// close even when the task is cancelled.
+    /// Best effort handle close for cleanup paths. Never throws. Runs in a
+    /// detached task so cancellation of the caller cannot cancel the close.
     func abandonHandle(_ handle: SFTPHandle) async {
-        try? await exchange(type: .close, skipCancellationCheck: true) {
-            $0.writeHandle(handle)
-        }
+        _ = try? await exchange(type: .close) { $0.writeHandle(handle) }
+    }
+
+    /// Best effort handle close that completes even when the calling task is
+    /// cancelled.
+    func abandonHandleUnconditionally(_ handle: SFTPHandle) async {
+        await Task.detached { [self] in
+            await self.abandonHandle(handle)
+        }.value
     }
 
     nonisolated func exchange(
         type: SFTPPacketType,
-        skipCancellationCheck: Bool = false,
         fill: (inout SFTPWriter) -> Void
     ) async throws -> SFTPResponse {
-        if !skipCancellationCheck {
-            try Task.checkCancellation()
-        }
+        try Task.checkCancellation()
         let claim = try pending.claim()
         let packet = SFTPProtocol.requestPacket(type: type, id: claim.id, fill: fill)
         do {
@@ -269,9 +272,7 @@ public actor SFTPClient {
             await noteTransportFailure()
             throw SFTPError.connectionLost
         }
-        return try await claim.slot.wait(
-            id: claim.id, table: pending, skipCancellationCheck: skipCancellationCheck
-        )
+        return try await claim.slot.wait(id: claim.id, table: pending)
     }
 
     private func write(_ bytes: Data) async throws {

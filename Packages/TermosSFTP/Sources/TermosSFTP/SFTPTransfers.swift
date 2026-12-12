@@ -248,7 +248,7 @@ extension SFTPClient {
             }
         } catch {
             await file.close()
-            await abandonHandle(handle)
+            await abandonHandleUnconditionally(handle)
             if !options.resume {
                 await removeLocalItem(at: partialURL, io: io)
             }
@@ -318,7 +318,7 @@ extension SFTPClient {
             }
         } catch {
             await file.close()
-            await abandonHandle(handle)
+            await abandonHandleUnconditionally(handle)
             throw error
         }
         if options.preserveAttributes {

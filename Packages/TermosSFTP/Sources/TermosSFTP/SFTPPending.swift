@@ -103,16 +103,12 @@ final class ExchangeSlot: @unchecked Sendable {
         waiter?.resume(with: newResult)
     }
 
-    func wait(id: UInt32, table: PendingTable, skipCancellationCheck: Bool) async throws
-        -> SFTPResponse
-    {
-        if !skipCancellationCheck {
-            do {
-                try Task.checkCancellation()
-            } catch {
-                table.abandon(id: id)
-                throw error
-            }
+    func wait(id: UInt32, table: PendingTable) async throws -> SFTPResponse {
+        do {
+            try Task.checkCancellation()
+        } catch {
+            table.abandon(id: id)
+            throw error
         }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
