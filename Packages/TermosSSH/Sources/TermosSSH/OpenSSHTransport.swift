@@ -40,6 +40,15 @@ public struct OpenSSHConfiguration: Sendable {
     var addPath: String { sshDirectory + "/ssh-add" }
 }
 
+extension SSHCredential {
+    var usesPrivateKey: Bool {
+        switch self {
+        case .privateKey, .privateKeyWithAdditionalAuthentication: true
+        default: false
+        }
+    }
+}
+
 public struct OpenSSHTransport: SSHTransport {
     /// Receives connect transitions, including failure before a connection is returned.
     public var progress: (@Sendable (SSHConnectionState) -> Void)?
@@ -80,6 +89,13 @@ public struct OpenSSHTransport: SSHTransport {
             else {
                 throw SSHError.unknown(text: "Invalid SSH configuration")
             }
+            var tools = [configuration.sshPath, configuration.keygenPath, configuration.askpassPath]
+            if route.contains(where: { $0.credentials.contains(where: \.usesPrivateKey) }) {
+                tools += [configuration.agentPath, configuration.addPath]
+            }
+            for tool in tools where access(tool, X_OK) != 0 {
+                throw SSHError.missingTool(path: tool)
+            }
             try SSHRuntimeValidation.prepareSocketDirectory(configuration.stateDirectory)
             SSHStaleSweep.sweep(stateDirectory: configuration.stateDirectory)
             let (paths, lease) = try RuntimeLease.reserve {
@@ -105,7 +121,8 @@ public struct OpenSSHTransport: SSHTransport {
                     index == route.count - 1 ? SSHConnectionPaths.controlSocketName : String(index, radix: 10)
                 let attempt = Hop(
                     configuration: configuration, paths: paths, lease: lease, base: base,
-                    endpoint: hop.endpoint, socket: socket, previous: previous, handler: promptHandler)
+                    endpoint: hop.endpoint, index: index, socket: socket, previous: previous,
+                    handler: promptHandler)
                 updates.append(try await attempt.discover(store: store))
                 let master = try await attempt.authenticate(hop.credentials)
                 connection.masters.append(master)
@@ -136,6 +153,7 @@ private struct Hop: Sendable {
     let lease: RuntimeLease
     let base: [String: String]
     let endpoint: SSHEndpoint
+    let index: Int
     /// Names relative to the connection directory.
     let socket: String
     let previous: String?
@@ -251,11 +269,9 @@ private struct Hop: Sendable {
             do {
                 switch credential {
                 case .agent:
-                    if let agent = try systemAgent() { return try await publicKey(agent: agent) }
+                    return try await publicKey(agent: try systemAgent())
                 case .agentWithAdditionalAuthentication(let authentication):
-                    if let agent = try systemAgent() {
-                        return try await publicKey(agent: agent, additional: authentication)
-                    }
+                    return try await publicKey(agent: try systemAgent(), additional: authentication)
                 case .none:
                     do {
                         return try await master(method: "keyboard-interactive")
@@ -278,13 +294,17 @@ private struct Hop: Sendable {
         throw SSHError.authenticationFailed(endpoint: endpoint)
     }
 
-    private func systemAgent() throws -> String? {
+    private func systemAgent() throws -> String {
         guard let agent = configuration.systemAgentSocket
-            ?? ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
-        else { return nil }
+            ?? ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"], !agent.isEmpty
+        else { throw SSHError.agentUnavailable }
         guard agent.hasPrefix("/"), !agent.utf8.contains(0),
             !agent.contains(where: { $0.isNewline })
         else { throw SSHError.unknown(text: "Invalid SSH socket path") }
+        var info = stat()
+        guard stat(agent, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK else {
+            throw SSHError.agentUnavailable
+        }
         return agent
     }
 
@@ -314,7 +334,7 @@ private struct Hop: Sendable {
             let end = ContinuousClock.now + .seconds(5)
             while !FileManager.default.fileExists(atPath: file(agent)) {
                 guard service.isRunning, ContinuousClock.now < end else {
-                    throw SSHError.authenticationFailed(endpoint: endpoint)
+                    throw SSHError.keyLoadFailed(.agentFailed)
                 }
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -347,25 +367,40 @@ private struct Hop: Sendable {
         return (server, env)
     }
 
+    /// Loads the key into the private agent. Every failure here is local and
+    /// typed, so it never advances to the next credential.
     func load(_ pem: String, passphrase: String?, agent: String) async throws {
-        let (server, original) = try channel(.addKey(passphrase))
+        let state = KeyLoadState()
+        let (server, original) = try channel(.addKey(passphrase, state))
         var env = original
         env["SSH_AUTH_SOCK"] = agent
         let peer = server
         let addPath = configuration.addPath
         let helper = configuration.askpassPath
+        let result: CompletedProcess
         do {
-            let result = try await ProcessRunner.run(
+            result = try await ProcessRunner.run(
                 path: addPath, arguments: ["-q", "-t", "300", "-"],
-                environment: env, stdin: Data(pem.utf8), timeout: configuration.promptTimeout,
+                environment: env, stdin: Data(pem.utf8), timeout: configuration.promptTimeout + 10,
                 supervision: supervision,
                 started: { peer.bindChild($0, helper: helper, supervisedExecutable: addPath) })
-            guard result.exitCode == 0 else { throw SSHError.authenticationFailed(endpoint: endpoint) }
             await server.finish()
         } catch {
             await server.finish()
             try Task.checkCancellation()
-            throw SSHError.authenticationFailed(endpoint: endpoint)
+            if case SSHError.unknown(let text) = error, text.contains("timed out") {
+                throw SSHError.keyLoadFailed(.timedOut)
+            }
+            throw SSHError.keyLoadFailed(.agentFailed)
+        }
+        let outcome = state.outcome
+        switch result.exitCode {
+        case 0: return
+        case 2: throw SSHError.keyLoadFailed(.agentFailed)
+        case _ where outcome.declined: throw SSHError.keyLoadFailed(.passphraseDeclined)
+        // ssh-add asks for a passphrase only after parsing the key.
+        case _ where outcome.answered: throw SSHError.keyLoadFailed(.wrongPassphrase)
+        default: throw SSHError.keyLoadFailed(.unreadableKey)
         }
     }
 
@@ -377,7 +412,7 @@ private struct Hop: Sendable {
         let phase: PromptPhase? =
             switch method.split(separator: ",").last {
             case "password": .password(endpoint, password)
-            case "keyboard-interactive": .interactive(endpoint)
+            case "keyboard-interactive": .interactive(endpoint, hop: index, ChallengeCounter())
             default: nil
             }
         let (server, channelEnvironment) = try channel(

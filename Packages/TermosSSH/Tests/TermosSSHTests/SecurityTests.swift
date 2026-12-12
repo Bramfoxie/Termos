@@ -116,7 +116,7 @@ struct SecurityTests {
         #expect(result.exitCode == 0)
         let old = try String(contentsOfFile: file, encoding: .utf8)
         try ctx.server.rotateHostKey()
-        await #expect(throws: SSHError.authenticationFailed(endpoint: ctx.endpoint)) {
+        await #expect(throws: SSHError.keyLoadFailed(.unreadableKey)) {
             try await transport.connect(
                 to: ctx.endpoint, credentials: [.privateKey(pem: "invalid", passphrase: nil)],
                 jumpHosts: [], promptHandler: acceptHostKeys())
@@ -158,7 +158,7 @@ struct SecurityTests {
                 jumpHosts: [
                     SSHJumpHost(
                         endpoint: ctx.endpoint,
-                        credentials: [.privateKey(pem: "invalid", passphrase: nil)])
+                        credentials: [.privateKey(pem: ctx.keys.protectedPEM, passphrase: ctx.keys.passphrase)])
                 ],
                 promptHandler: acceptHostKeys(seen: seen))
         }

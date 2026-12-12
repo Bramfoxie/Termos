@@ -88,6 +88,34 @@ struct AskPassServerTests {
         #expect(pending.all.count == 1)
     }
 
+    @Test func hangingHandlerDoesNotKeepServer() async throws {
+        let helper = try TestSupport.askpassPath()
+        let pending = LockedArray<CheckedContinuation<String?, Never>>()
+        defer { for reply in pending.all { reply.resume(returning: "late-answer") } }
+        weak var released: AskPassServer?
+        do {
+            let server = AskPassServer(interactive: true, token: "one", answerTimeout: .milliseconds(200)) { _, _ in
+                await withCheckedContinuation { pending.append($0) }
+            }
+            released = server
+            try server.start()
+            let env = [
+                "TERMOS_LISTENER": String(getpid()), "TERMOS_ASKPASS_TOKEN": "one",
+                "TERMOS_ASKPASS_SOCK": server.socketPath,
+            ]
+            let result = try await ProcessRunner.run(
+                path: "/bin/sh", arguments: ["-c", "\"$1\" first; exit $?", "sh", helper], environment: env,
+                timeout: 5, started: { server.bindChild($0, helper: helper) })
+            #expect(result.exitCode != 0)
+            await server.finish()
+            #expect(!FileManager.default.fileExists(atPath: server.socketPath))
+        }
+        let end = ContinuousClock.now + .seconds(2)
+        while released != nil, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(released == nil)
+        #expect(pending.all.count == 1)
+    }
+
     @Test("Matching token without child identity is rejected")
     func goodToken() async throws {
         let directory = try TestSupport.makeDirectory(named: "askpass")

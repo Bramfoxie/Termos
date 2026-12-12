@@ -599,7 +599,7 @@ struct SessionTests {
             jumpHosts: [
                 SSHJumpHost(
                     endpoint: SSHEndpoint(host: "127.0.0.1", port: hop.port, username: username),
-                    credentials: [.privateKey(pem: "bad", passphrase: nil), .privateKey(pem: keys.ed25519PEM, passphrase: nil)])
+                    credentials: [.privateKey(pem: keys.ecdsaPEM, passphrase: nil), .privateKey(pem: keys.ed25519PEM, passphrase: nil)])
             ],
             promptHandler: { prompt in
                 seen.append(prompt)
@@ -752,7 +752,7 @@ struct SessionTests {
         await connection.close()
     }
 
-    @Test("Missing system agent fails authentication")
+    @Test("Missing system agent is a local failure")
     func systemAgentMissing() async throws {
         let context = try makeContext()
         defer { context.cleanup() }
@@ -769,7 +769,7 @@ struct SessionTests {
                 promptHandler: acceptHostKeys())
             Issue.record("missing agent socket must fail")
         } catch let error as SSHError {
-            #expect(error == .authenticationFailed(endpoint: context.endpoint))
+            #expect(error == .agentUnavailable)
         }
     }
 }

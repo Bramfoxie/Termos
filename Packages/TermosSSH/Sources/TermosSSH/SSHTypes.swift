@@ -48,8 +48,12 @@ public enum SSHPrompt: Sendable {
         newFingerprint: String)
     case password(endpoint: SSHEndpoint)
     case passphrase(keyDescription: String)
-    /// OpenSSH askpass does not report the echo flag. The transport uses false.
-    case keyboardInteractive(endpoint: SSHEndpoint, text: String, echo: Bool)
+    /// One keyboard-interactive challenge. `hop` is the position in the route,
+    /// jump hosts first and the target last. `challenge` counts from 1 within
+    /// one authentication attempt, across all prompts the server sends. The
+    /// reply is always collected as hidden input, because OpenSSH askpass does
+    /// not carry the server's echo flag.
+    case keyboardInteractive(endpoint: SSHEndpoint, hop: Int, challenge: Int, text: String)
     case unknown(text: String)
 }
 
@@ -152,7 +156,14 @@ public enum SSHError: Error, Sendable, Equatable {
     case connectionRefused(endpoint: SSHEndpoint)
     case timedOut(endpoint: SSHEndpoint)
     case dnsFailure(host: String)
+    /// The server refused every credential of the hop.
     case authenticationFailed(endpoint: SSHEndpoint)
+    /// A local executable the transport needs is missing or not executable.
+    case missingTool(path: String)
+    /// A private key could not be loaded locally. The next credential is not tried.
+    case keyLoadFailed(SSHKeyLoadFailure)
+    /// An agent credential has no agent socket to use.
+    case agentUnavailable
     case hostKeyRejected(endpoint: SSHEndpoint)
     case hostKeyChanged(endpoint: SSHEndpoint)
     case invalidTrustStore
@@ -164,6 +175,18 @@ public enum SSHError: Error, Sendable, Equatable {
     case unknown(text: String)
 }
 
+public enum SSHKeyLoadFailure: String, Sendable, Equatable {
+    /// The key text is not a private key ssh-add can read.
+    case unreadableKey
+    /// The passphrase did not decrypt the key.
+    case wrongPassphrase
+    /// The prompt handler gave no passphrase.
+    case passphraseDeclined
+    case timedOut
+    /// The private agent did not start or refused the key.
+    case agentFailed
+}
+
 extension SSHError: DomainError {
     public var code: String {
         switch self {
@@ -171,6 +194,9 @@ extension SSHError: DomainError {
         case .timedOut: return "ssh.timedOut"
         case .dnsFailure: return "ssh.dnsFailure"
         case .authenticationFailed: return "ssh.authenticationFailed"
+        case .missingTool: return "ssh.missingTool"
+        case .keyLoadFailed(let reason): return "ssh.keyLoadFailed." + reason.rawValue
+        case .agentUnavailable: return "ssh.agentUnavailable"
         case .hostKeyRejected: return "ssh.hostKeyRejected"
         case .hostKeyChanged: return "ssh.hostKeyChanged"
         case .invalidTrustStore: return "ssh.invalidTrustStore"
@@ -188,6 +214,9 @@ extension SSHError: DomainError {
         case .timedOut: return "ssh.error.timedOut"
         case .dnsFailure: return "ssh.error.dnsFailure"
         case .authenticationFailed: return "ssh.error.authenticationFailed"
+        case .missingTool: return "ssh.error.missingTool"
+        case .keyLoadFailed(let reason): return "ssh.error.keyLoadFailed." + reason.rawValue
+        case .agentUnavailable: return "ssh.error.agentUnavailable"
         case .hostKeyRejected: return "ssh.error.hostKeyRejected"
         case .hostKeyChanged: return "ssh.error.hostKeyChanged"
         case .invalidTrustStore: return "ssh.error.invalidTrustStore"

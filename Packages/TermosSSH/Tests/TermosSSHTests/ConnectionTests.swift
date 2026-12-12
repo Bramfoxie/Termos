@@ -220,9 +220,39 @@ struct KeyAuthTests {
                 promptHandler: acceptHostKeys())
             Issue.record("connect with a wrong passphrase must fail")
         } catch let error as SSHError {
-            #expect(error == .authenticationFailed(endpoint: context.endpoint))
+            #expect(error == .keyLoadFailed(.wrongPassphrase))
         }
         let leftovers = try await TestSupport.processesReferencing(context.stateDirectory)
         #expect(leftovers.isEmpty)
+    }
+
+    @Test("Local key failures do not advance to the next credential")
+    func localFailuresStop() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let valid = SSHCredential.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)
+        let cases: [(SSHCredential, SSHPromptHandler, SSHError)] = [
+            (.privateKey(pem: "not a key", passphrase: nil), acceptHostKeys(), .keyLoadFailed(.unreadableKey)),
+            (.privateKey(pem: context.keys.protectedPEM, passphrase: "wrong"), acceptHostKeys(),
+             .keyLoadFailed(.wrongPassphrase)),
+            (.privateKey(pem: context.keys.protectedPEM, passphrase: nil), acceptHostKeys(),
+             .keyLoadFailed(.passphraseDeclined)),
+        ]
+        for (failing, handler, expected) in cases {
+            await #expect(throws: expected) {
+                _ = try await makeTransport(context).connect(
+                    to: context.endpoint, credentials: [failing, valid], jumpHosts: [],
+                    promptHandler: handler)
+            }
+        }
+        let empty = try TestSupport.makeDirectory(named: "tools")
+        defer { try? FileManager.default.removeItem(atPath: empty) }
+        let transport = OpenSSHTransport(configuration: OpenSSHConfiguration(
+            sshDirectory: empty, stateDirectory: context.stateDirectory, askpassPath: context.askpass))
+        await #expect(throws: SSHError.missingTool(path: empty + "/ssh")) {
+            _ = try await transport.connect(
+                to: context.endpoint, credentials: [valid], jumpHosts: [], promptHandler: acceptHostKeys())
+        }
+        #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
     }
 }
