@@ -1,0 +1,44 @@
+import Foundation
+
+// Only this process signals and reaps the SSH child. EOF on stdin or
+// reparenting means the application can no longer own the session.
+func supervise(_ arguments: [String], owner: pid_t) -> Never {
+    guard getppid() == owner, let executable = arguments.first else { exit(126) }
+    var argv = arguments.map { strdup($0) } + [nil]
+    var actions: posix_spawn_file_actions_t?
+    var attrs: posix_spawnattr_t?
+    var pid: pid_t = 0
+    var mask = sigset_t()
+    sigemptyset(&mask)
+    guard posix_spawn_file_actions_init(&actions) == 0,
+        posix_spawnattr_init(&attrs) == 0,
+        posix_spawnattr_setsigmask(&attrs, &mask) == 0,
+        posix_spawnattr_setflags(&attrs, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK))
+            == 0,
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0) == 0,
+        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0) == 0,
+        posix_spawn_file_actions_addinherit_np(&actions, 2) == 0,
+        fcntl(1, F_SETNOSIGPIPE, 1) == 0,
+        posix_spawn(&pid, executable, &actions, &attrs, &argv, environ) == 0
+    else { exit(126) }
+    var reported = pid
+    var stopping = write(1, &reported, 4) != 4
+    close(1)
+    var input = pollfd(fd: 0, events: Int16(POLLIN), revents: 0)
+    var status: Int32 = 0
+    while true {
+        let result = waitpid(pid, &status, WNOHANG)
+        if result == pid { exit(status & 127 == 0 ? (status >> 8) & 255 : 128 + (status & 127)) }
+        if result < 0 {
+            if errno == EINTR { continue }
+            exit(126)
+        }
+        if stopping || getppid() != owner {
+            kill(pid, SIGKILL)
+            while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+            exit(125)
+        }
+        let n = poll(&input, 1, 20)
+        stopping = n > 0 || (n < 0 && errno != EINTR)
+    }
+}

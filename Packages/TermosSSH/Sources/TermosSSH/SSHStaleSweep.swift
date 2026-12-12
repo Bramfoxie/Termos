@@ -1,8 +1,14 @@
 import Foundation
 
+private struct LeaseRecord: Codable {
+    let directory: String
+    let owner: ProcessIdentity
+    let inode: ino_t
+}
+
 final class RuntimeLease: Sendable {
     private let directory: String
-    private let descriptor: Int32
+    let descriptor: Int32
     private let inode: ino_t
 
     init(directory: String) throws {
@@ -12,15 +18,24 @@ final class RuntimeLease: Sendable {
         let fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         var info = stat()
         guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0, fstat(fd, &info) == 0,
-            let owner = ProcessIdentity.lookup(getpid()) else {
+            let owner = ProcessIdentity.lookup(getpid())
+        else {
             if fd >= 0 { close(fd) }
             throw failure
         }
         descriptor = fd
         self.directory = directory
         inode = info.st_ino
-        let marker = try JSONEncoder().encode(owner)
-        guard marker.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == marker.count else { throw failure }
+        let marker = try JSONEncoder().encode(
+            LeaseRecord(directory: directory, owner: owner, inode: inode))
+        guard marker.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == marker.count else {
+            throw failure
+        }
+    }
+
+    func record(_ child: ProcessIdentity) throws {
+        let file = URL(fileURLWithPath: directory + "/child-" + String(child.pid))
+        try JSONEncoder().encode(child).write(to: file, options: .atomic)
     }
 
     deinit {
@@ -43,7 +58,8 @@ struct ProcessIdentity: Codable, Equatable, Sendable {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.size
         guard pid > 1, sysctl(&mib, 4, &info, &size, nil, 0) == 0,
-            size == MemoryLayout<kinfo_proc>.size, info.kp_proc.p_pid == pid else { return nil }
+            size == MemoryLayout<kinfo_proc>.size, info.kp_proc.p_pid == pid
+        else { return nil }
         let time = info.kp_proc.p_un.__p_starttime
         return Self(pid: pid, parent: info.kp_eproc.e_ppid, seconds: time.tv_sec, micros: time.tv_usec)
     }
@@ -52,7 +68,8 @@ struct ProcessIdentity: Codable, Equatable, Sendable {
 enum SSHStaleSweep {
     static func sweep(stateDirectory: String, configuration: OpenSSHConfiguration) async {
         guard SSHRuntimeValidation.isPrivate(stateDirectory),
-            let names = try? FileManager.default.contentsOfDirectory(atPath: stateDirectory) else { return }
+            let names = try? FileManager.default.contentsOfDirectory(atPath: stateDirectory)
+        else { return }
         for name in names where name.hasPrefix("c-") && name.utf8.count == 18 {
             let directory = stateDirectory + "/" + name
             guard SSHRuntimeValidation.isPrivate(directory) else { continue }
@@ -66,8 +83,20 @@ enum SSHStaleSweep {
                 info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_nlink == 1,
                 info.st_size > 0, info.st_size < bytes.count,
                 read(fd, &bytes, bytes.count) == info.st_size,
-                let owner = try? JSONDecoder().decode(ProcessIdentity.self, from: Data(bytes.prefix(Int(info.st_size)))),
-                owner.pid > 1, owner.seconds > 0, kill(owner.pid, 0) == -1, errno == ESRCH
+                let record = try? JSONDecoder().decode(
+                    LeaseRecord.self, from: Data(bytes.prefix(Int(info.st_size)))),
+                record.directory == directory, record.inode == info.st_ino,
+                record.owner.pid > 1, record.owner.seconds > 0, kill(record.owner.pid, 0) == -1,
+                errno == ESRCH,
+                let files = try? FileManager.default.contentsOfDirectory(atPath: directory),
+                files.filter({ $0.hasPrefix("child-") }).allSatisfy({ file in
+                    let url = URL(fileURLWithPath: directory + "/" + file)
+                    guard let data = try? Data(contentsOf: url),
+                        let child = try? JSONDecoder().decode(ProcessIdentity.self, from: data),
+                        child.pid > 1, child.seconds > 0, file == "child-" + String(child.pid)
+                    else { return false }
+                    return kill(child.pid, 0) == -1 && errno == ESRCH
+                })
             else { continue }
             // Supervisors hold the lease until their children exit. Never signal a recorded PID.
             try? FileManager.default.removeItem(atPath: directory)
