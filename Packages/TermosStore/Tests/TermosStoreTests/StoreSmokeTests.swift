@@ -3,8 +3,8 @@ import Testing
 
 @testable import TermosStore
 
-@Test @MainActor func inMemoryContainerOpens() throws {
+@Test func inMemoryContainerOpens() async throws {
     let container = try makeStoreContainer(inMemory: true)
-    let folders = try container.mainContext.fetch(FetchDescriptor<Folder>())
+    let folders = try ModelContext(container).fetch(FetchDescriptor<Folder>())
     #expect(folders.isEmpty)
 }

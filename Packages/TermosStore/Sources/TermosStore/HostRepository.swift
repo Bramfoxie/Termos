@@ -97,15 +97,15 @@ public struct HostEdit: Sendable {
 }
 
 public protocol HostRepository: Sendable {
-    @MainActor func list(folderID: UUID?) throws -> [HostSnapshot]
-    @MainActor func get(_ id: UUID) throws -> HostSnapshot
-    @MainActor func create(_ input: NewHost) throws -> HostSnapshot
-    @MainActor func update(_ id: UUID, _ edit: HostEdit) throws -> HostSnapshot
-    @MainActor func delete(_ id: UUID) throws
-    @MainActor func reorder(_ ids: [UUID]) throws -> [HostSnapshot]
-    @MainActor func markConnected(_ id: UUID) throws -> HostSnapshot
-    @MainActor func recordDetectedOS(_ os: String, for id: UUID) throws -> HostSnapshot
-    @MainActor func connectionSecrets(for id: UUID) throws -> HostConnectionSecrets
+    @StoreActor func list(folderID: UUID?) throws -> [HostSnapshot]
+    @StoreActor func get(_ id: UUID) throws -> HostSnapshot
+    @StoreActor func create(_ input: NewHost) throws -> HostSnapshot
+    @StoreActor func update(_ id: UUID, _ edit: HostEdit) throws -> HostSnapshot
+    @StoreActor func delete(_ id: UUID) throws
+    @StoreActor func reorder(_ ids: [UUID]) throws -> [HostSnapshot]
+    @StoreActor func markConnected(_ id: UUID) throws -> HostSnapshot
+    @StoreActor func recordDetectedOS(_ os: String, for id: UUID) throws -> HostSnapshot
+    @StoreActor func connectionSecrets(for id: UUID) throws -> HostConnectionSecrets
 }
 
 public struct LiveHostRepository: HostRepository {
@@ -243,7 +243,7 @@ public struct LiveHostRepository: HostRepository {
         )
     }
 
-    @MainActor
+    @StoreActor
     private func identityChecked(in context: ModelContext, id: UUID?) throws -> Identity? {
         guard let id else { return nil }
         let identities = try context.fetch(FetchDescriptor<Identity>())
@@ -253,7 +253,7 @@ public struct LiveHostRepository: HostRepository {
         return identity
     }
 
-    @MainActor
+    @StoreActor
     private func jumpHostChecked(
         in context: ModelContext,
         id: UUID?,

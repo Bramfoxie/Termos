@@ -3,17 +3,16 @@ import Testing
 
 @testable import TermosStore
 
-@MainActor
-private func makeHost(_ fixture: StoreFixture) throws -> HostSnapshot {
-    try fixture.hosts.create(NewHost(label: "web", hostname: "example.com"))
+private func makeHost(_ fixture: StoreFixture) async throws -> HostSnapshot {
+    try await fixture.hosts.create(NewHost(label: "web", hostname: "example.com"))
 }
 
-@Test @MainActor func forwardCRUD() throws {
+@Test func forwardCRUD() async throws {
     let fixture = try StoreFixture()
-    let host = try makeHost(fixture)
-    let folder = try fixture.folders.create(NewFolder(name: "tunnels", kind: .forwards))
+    let host = try await makeHost(fixture)
+    let folder = try await fixture.folders.create(NewFolder(name: "tunnels", kind: .forwards))
     let rules = [ForwardRule(listenPort: 5432, destinationHost: "db", destinationPort: 5432)]
-    let created = try fixture.forwards.create(NewForward(
+    let created = try await fixture.forwards.create(NewForward(
         name: "db", hostID: host.id, folderID: folder.id,
         kind: .local, rules: rules, enabled: true,
         autoStart: .always, tint: 2))
@@ -23,9 +22,9 @@ private func makeHost(_ fixture: StoreFixture) throws -> HostSnapshot {
     #expect(created.rules == rules)
     #expect(created.enabled)
     #expect(created.autoStart == .always)
-    #expect(try fixture.forwards.list(folderID: nil).count == 1)
-    #expect(try fixture.forwards.list(folderID: folder.id).count == 1)
-    let updated = try fixture.forwards.update(created.id, ForwardEdit(
+    #expect(try await fixture.forwards.list(folderID: nil).count == 1)
+    #expect(try await fixture.forwards.list(folderID: folder.id).count == 1)
+    let updated = try await fixture.forwards.update(created.id, ForwardEdit(
         name: "db 2", hostID: host.id, kind: .remote,
         rules: [ForwardRule(bindAddress: "0.0.0.0", listenPort: 9090,
                             destinationHost: "app", destinationPort: 80)]))
@@ -33,53 +32,53 @@ private func makeHost(_ fixture: StoreFixture) throws -> HostSnapshot {
     #expect(updated.kind == .remote)
     #expect(updated.rules.count == 1)
     #expect(!updated.enabled)
-    #expect(try fixture.forwards.setEnabled(true, for: created.id).enabled)
-    #expect(try fixture.forwards.markConnected(created.id).lastConnectedAt != nil)
-    try fixture.forwards.delete(created.id)
-    #expect(try fixture.forwards.list(folderID: nil).isEmpty)
+    #expect(try await fixture.forwards.setEnabled(true, for: created.id).enabled)
+    #expect(try await fixture.forwards.markConnected(created.id).lastConnectedAt != nil)
+    try await fixture.forwards.delete(created.id)
+    #expect(try await fixture.forwards.list(folderID: nil).isEmpty)
 }
 
-@Test @MainActor func forwardRequiresHostAndValidInput() throws {
+@Test func forwardRequiresHostAndValidInput() async throws {
     let fixture = try StoreFixture()
     let rules = [ForwardRule(listenPort: 8080, destinationHost: "db", destinationPort: 80)]
-    #expect(throws: StoreError.unknownHost) {
-        try fixture.forwards.create(NewForward(
+    await #expect(throws: StoreError.unknownHost) {
+        try await fixture.forwards.create(NewForward(
             name: "x", hostID: UUID(), kind: .local, rules: rules))
     }
-    let host = try makeHost(fixture)
-    #expect(throws: StoreError.emptyLabel) {
-        try fixture.forwards.create(NewForward(name: " ", hostID: host.id, kind: .local, rules: rules))
+    let host = try await makeHost(fixture)
+    await #expect(throws: StoreError.emptyLabel) {
+        try await fixture.forwards.create(NewForward(name: " ", hostID: host.id, kind: .local, rules: rules))
     }
-    #expect(throws: StoreError.incompleteRule) {
-        try fixture.forwards.create(NewForward(name: "x", hostID: host.id, kind: .local, rules: []))
+    await #expect(throws: StoreError.incompleteRule) {
+        try await fixture.forwards.create(NewForward(name: "x", hostID: host.id, kind: .local, rules: []))
     }
     let duplicated = [
         ForwardRule(listenPort: 8080, destinationHost: "a", destinationPort: 80),
         ForwardRule(listenPort: 8080, destinationHost: "b", destinationPort: 80),
     ]
-    #expect(throws: StoreError.duplicateListenPort) {
-        try fixture.forwards.create(NewForward(name: "x", hostID: host.id, kind: .local, rules: duplicated))
+    await #expect(throws: StoreError.duplicateListenPort) {
+        try await fixture.forwards.create(NewForward(name: "x", hostID: host.id, kind: .local, rules: duplicated))
     }
-    let hostsFolder = try fixture.folders.create(NewFolder(name: "servers", kind: .hosts))
-    #expect(throws: StoreError.folderKindMismatch) {
-        try fixture.forwards.create(NewForward(
+    let hostsFolder = try await fixture.folders.create(NewFolder(name: "servers", kind: .hosts))
+    await #expect(throws: StoreError.folderKindMismatch) {
+        try await fixture.forwards.create(NewForward(
             name: "x", hostID: host.id, folderID: hostsFolder.id, kind: .local, rules: rules))
     }
-    #expect(throws: StoreError.recordNotFound) { try fixture.forwards.get(UUID()) }
+    await #expect(throws: StoreError.recordNotFound) { try await fixture.forwards.get(UUID()) }
 }
 
-@Test @MainActor func forwardReorder() throws {
+@Test func forwardReorder() async throws {
     let fixture = try StoreFixture()
-    let host = try makeHost(fixture)
+    let host = try await makeHost(fixture)
     let rules = [ForwardRule(listenPort: 8080, destinationHost: "db", destinationPort: 80)]
-    let first = try fixture.forwards.create(NewForward(name: "a", hostID: host.id, kind: .local, rules: rules))
-    let second = try fixture.forwards.create(NewForward(name: "b", hostID: host.id, kind: .local, rules: rules))
-    let reordered = try fixture.forwards.reorder([second.id, first.id])
+    let first = try await fixture.forwards.create(NewForward(name: "a", hostID: host.id, kind: .local, rules: rules))
+    let second = try await fixture.forwards.create(NewForward(name: "b", hostID: host.id, kind: .local, rules: rules))
+    let reordered = try await fixture.forwards.reorder([second.id, first.id])
     #expect(reordered.map(\.id) == [second.id, first.id])
-    #expect(throws: StoreError.reorderMismatch) { try fixture.forwards.reorder([first.id]) }
+    await #expect(throws: StoreError.reorderMismatch) { try await fixture.forwards.reorder([first.id]) }
 }
 
-@Test @MainActor func rulesPayloadRoundTrips() throws {
+@Test func rulesPayloadRoundTrips() async throws {
     let rules = [
         ForwardRule(bindAddress: "::1", listenPort: 8080, destinationHost: "db", destinationPort: 5432),
         ForwardRule(listenPort: 9090, destinationHost: "app", destinationPort: 80),

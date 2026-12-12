@@ -18,7 +18,7 @@ private func cleanup(_ store: KeychainSecretStore) throws {
     #expect(try store.listReferences().isEmpty)
 }
 
-@Test func keychainRoundTrip() throws {
+@Test func keychainRoundTrip() async throws {
     guard keychainEnabled() else { return }
     let store = KeychainSecretStore(service: uniqueService())
     defer { try? cleanup(store) }
@@ -32,7 +32,7 @@ private func cleanup(_ store: KeychainSecretStore) throws {
     #expect(store.load(ref) == nil)
 }
 
-@Test func keychainListsAndCleansEverything() throws {
+@Test func keychainListsAndCleansEverything() async throws {
     guard keychainEnabled() else { return }
     let store = KeychainSecretStore(service: uniqueService())
     defer { try? cleanup(store) }
@@ -47,7 +47,7 @@ private func cleanup(_ store: KeychainSecretStore) throws {
     #expect(try store.listReferences().isEmpty)
 }
 
-@Test func inMemoryStoreRoundTrip() throws {
+@Test func inMemoryStoreRoundTrip() async throws {
     let store = InMemorySecretStore()
     let ref = UUID()
     #expect(store.load(ref) == nil)

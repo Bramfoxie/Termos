@@ -4,7 +4,6 @@ import Testing
 
 @testable import TermosStore
 
-@MainActor
 struct StoreFixture {
     let container: ModelContainer
     let secrets: InMemorySecretStore

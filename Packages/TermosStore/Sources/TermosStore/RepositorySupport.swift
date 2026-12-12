@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 enum StoreSupport {
-    @MainActor
+    @StoreActor
     static func save(_ context: ModelContext) throws {
         do {
             try context.save()
@@ -11,7 +11,7 @@ enum StoreSupport {
         }
     }
 
-    @MainActor
+    @StoreActor
     static func folder(in context: ModelContext, id: UUID) throws -> Folder {
         let folders = try context.fetch(FetchDescriptor<Folder>())
         guard let folder = folders.first(where: { $0.id == id }) else {
@@ -20,7 +20,7 @@ enum StoreSupport {
         return folder
     }
 
-    @MainActor
+    @StoreActor
     static func identity(in context: ModelContext, id: UUID) throws -> Identity {
         let identities = try context.fetch(FetchDescriptor<Identity>())
         guard let identity = identities.first(where: { $0.id == id }) else {
@@ -29,7 +29,7 @@ enum StoreSupport {
         return identity
     }
 
-    @MainActor
+    @StoreActor
     static func host(in context: ModelContext, id: UUID) throws -> Host {
         let hosts = try context.fetch(FetchDescriptor<Host>())
         guard let host = hosts.first(where: { $0.id == id }) else {
@@ -38,7 +38,7 @@ enum StoreSupport {
         return host
     }
 
-    @MainActor
+    @StoreActor
     static func forward(in context: ModelContext, id: UUID) throws -> Forward {
         let forwards = try context.fetch(FetchDescriptor<Forward>())
         guard let forward = forwards.first(where: { $0.id == id }) else {
@@ -47,7 +47,7 @@ enum StoreSupport {
         return forward
     }
 
-    @MainActor
+    @StoreActor
     static func folderChecked(in context: ModelContext, id: UUID?, kind: FolderKind) throws -> Folder? {
         guard let id else { return nil }
         let folders = try context.fetch(FetchDescriptor<Folder>())
@@ -58,12 +58,12 @@ enum StoreSupport {
         return folder
     }
 
-    @MainActor
+    @StoreActor
     static func nextSortIndex(_ values: [Int]) -> Int {
         (values.max() ?? -1) + 1
     }
 
-    @MainActor
+    @StoreActor
     static func reorder<T>(
         _ items: [T],
         ids: [UUID],

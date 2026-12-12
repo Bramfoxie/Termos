@@ -64,17 +64,17 @@ public struct IdentityEdit: Sendable {
 }
 
 public protocol IdentityRepository: Sendable {
-    @MainActor func list() throws -> [IdentitySnapshot]
-    @MainActor func get(_ id: UUID) throws -> IdentitySnapshot
-    @MainActor func create(_ input: NewIdentity) throws -> IdentitySnapshot
-    @MainActor func update(_ id: UUID, _ edit: IdentityEdit) throws -> IdentitySnapshot
-    @MainActor func delete(_ id: UUID) throws
-    @MainActor func reorder(_ ids: [UUID]) throws -> [IdentitySnapshot]
-    @MainActor func credentials(for id: UUID) throws -> IdentityCredentials
-    @MainActor func password(for id: UUID) throws -> String?
-    @MainActor func privateKey(for id: UUID) throws -> String?
-    @MainActor func passphrase(for id: UUID) throws -> String?
-    @MainActor func reconcileOrphanSecrets() throws -> Int
+    @StoreActor func list() throws -> [IdentitySnapshot]
+    @StoreActor func get(_ id: UUID) throws -> IdentitySnapshot
+    @StoreActor func create(_ input: NewIdentity) throws -> IdentitySnapshot
+    @StoreActor func update(_ id: UUID, _ edit: IdentityEdit) throws -> IdentitySnapshot
+    @StoreActor func delete(_ id: UUID) throws
+    @StoreActor func reorder(_ ids: [UUID]) throws -> [IdentitySnapshot]
+    @StoreActor func credentials(for id: UUID) throws -> IdentityCredentials
+    @StoreActor func password(for id: UUID) throws -> String?
+    @StoreActor func privateKey(for id: UUID) throws -> String?
+    @StoreActor func passphrase(for id: UUID) throws -> String?
+    @StoreActor func reconcileOrphanSecrets() throws -> Int
 }
 
 public struct LiveIdentityRepository: IdentityRepository {

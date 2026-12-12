@@ -39,7 +39,7 @@ private func generateKeys() throws -> URL {
     return directory
 }
 
-@Test func importsGeneratedKeys() throws {
+@Test func importsGeneratedKeys() async throws {
     let directory = try generateKeys()
     defer { try? FileManager.default.removeItem(at: directory) }
     let ed = try KeyImport.importKey(at: directory.appendingPathComponent("k_ed"))
@@ -63,7 +63,7 @@ private func generateKeys() throws -> URL {
     #expect(!pkcs8.isEncrypted)
 }
 
-@Test func detectsEncryptedKeys() throws {
+@Test func detectsEncryptedKeys() async throws {
     let directory = try generateKeys()
     defer { try? FileManager.default.removeItem(at: directory) }
     let encrypted = try KeyImport.importKey(at: directory.appendingPathComponent("k_enc"))
@@ -72,7 +72,7 @@ private func generateKeys() throws -> URL {
     #expect(encrypted.fingerprint.hasPrefix("SHA256:"))
 }
 
-@Test func rejectsNonKeyFiles() throws {
+@Test func rejectsNonKeyFiles() async throws {
     let directory = try generateKeys()
     defer { try? FileManager.default.removeItem(at: directory) }
     #expect(throws: StoreError.notPrivateKey) {
@@ -84,7 +84,7 @@ private func generateKeys() throws -> URL {
     #expect(throws: StoreError.notPrivateKey) { try KeyImport.importKey(Data()) }
 }
 
-@Test func rejectsOversizedKeys() throws {
+@Test func rejectsOversizedKeys() async throws {
     #expect(throws: StoreError.keyTooLarge) {
         try KeyImport.importKey(Data(count: StoreValidation.maxKeyBytes + 1))
     }

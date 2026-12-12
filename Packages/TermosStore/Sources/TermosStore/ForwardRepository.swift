@@ -67,14 +67,14 @@ public struct ForwardEdit: Sendable {
 }
 
 public protocol ForwardRepository: Sendable {
-    @MainActor func list(folderID: UUID?) throws -> [ForwardSnapshot]
-    @MainActor func get(_ id: UUID) throws -> ForwardSnapshot
-    @MainActor func create(_ input: NewForward) throws -> ForwardSnapshot
-    @MainActor func update(_ id: UUID, _ edit: ForwardEdit) throws -> ForwardSnapshot
-    @MainActor func delete(_ id: UUID) throws
-    @MainActor func reorder(_ ids: [UUID]) throws -> [ForwardSnapshot]
-    @MainActor func setEnabled(_ enabled: Bool, for id: UUID) throws -> ForwardSnapshot
-    @MainActor func markConnected(_ id: UUID) throws -> ForwardSnapshot
+    @StoreActor func list(folderID: UUID?) throws -> [ForwardSnapshot]
+    @StoreActor func get(_ id: UUID) throws -> ForwardSnapshot
+    @StoreActor func create(_ input: NewForward) throws -> ForwardSnapshot
+    @StoreActor func update(_ id: UUID, _ edit: ForwardEdit) throws -> ForwardSnapshot
+    @StoreActor func delete(_ id: UUID) throws
+    @StoreActor func reorder(_ ids: [UUID]) throws -> [ForwardSnapshot]
+    @StoreActor func setEnabled(_ enabled: Bool, for id: UUID) throws -> ForwardSnapshot
+    @StoreActor func markConnected(_ id: UUID) throws -> ForwardSnapshot
 }
 
 public struct LiveForwardRepository: ForwardRepository {
@@ -199,7 +199,7 @@ public struct LiveForwardRepository: ForwardRepository {
         )
     }
 
-    @MainActor
+    @StoreActor
     private func hostChecked(in context: ModelContext, id: UUID) throws -> Host {
         let hosts = try context.fetch(FetchDescriptor<Host>())
         guard let host = hosts.first(where: { $0.id == id }) else {

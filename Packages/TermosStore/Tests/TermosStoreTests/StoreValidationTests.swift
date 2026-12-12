@@ -3,7 +3,7 @@ import Testing
 
 @testable import TermosStore
 
-@Test func acceptsValidHostnames() throws {
+@Test func acceptsValidHostnames() async throws {
     for host in [
         "example.com", "host", "localhost", "a.b.c", "example.com.",
         "a-1.example.com", "xn--mnchen-3ya.de",
@@ -27,7 +27,7 @@ import Testing
     }
 }
 
-@Test func validatesPorts() throws {
+@Test func validatesPorts() async throws {
     #expect(try StoreValidation.port(1) == 1)
     #expect(try StoreValidation.port(22) == 22)
     #expect(try StoreValidation.port(65535) == 65535)
@@ -36,20 +36,20 @@ import Testing
     }
 }
 
-@Test func validatesLabels() throws {
+@Test func validatesLabels() async throws {
     #expect(try StoreValidation.label("  name  ") == "name")
     #expect(throws: StoreError.emptyLabel) { try StoreValidation.label("") }
     #expect(throws: StoreError.emptyLabel) { try StoreValidation.label("   ") }
     #expect(throws: StoreError.emptyLabel) { try StoreValidation.label("a\tb") }
 }
 
-@Test func validatesUsernames() throws {
+@Test func validatesUsernames() async throws {
     #expect(try StoreValidation.username("") == "")
     #expect(try StoreValidation.username("deploy") == "deploy")
     #expect(throws: StoreError.invalidUsername) { try StoreValidation.username("a\nb") }
 }
 
-@Test func validatesBindAddresses() throws {
+@Test func validatesBindAddresses() async throws {
     for address in ["127.0.0.1", "0.0.0.0", "::", "::1", "localhost"] {
         #expect(try StoreValidation.bindAddress(address) == address)
     }
@@ -58,7 +58,7 @@ import Testing
     }
 }
 
-@Test func validatesTintPaletteAndFont() throws {
+@Test func validatesTintPaletteAndFont() async throws {
     #expect(try StoreValidation.tint(nil) == nil)
     #expect(try StoreValidation.tint(0) == 0)
     #expect(try StoreValidation.tint(7) == 7)
@@ -78,7 +78,7 @@ import Testing
     #expect(throws: StoreError.invalidFontSize) { try StoreValidation.fontFamily("  ") }
 }
 
-@Test func validatesLocalAndRemoteRules() throws {
+@Test func validatesLocalAndRemoteRules() async throws {
     let complete = ForwardRule(bindAddress: "127.0.0.1", listenPort: 8080, destinationHost: "db", destinationPort: 5432)
     #expect(try StoreValidation.rules([complete], kind: .local).count == 1)
     #expect(try StoreValidation.rules([complete], kind: .remote).count == 1)
@@ -94,7 +94,7 @@ import Testing
     #expect(throws: StoreError.incompleteRule) { try StoreValidation.rules([], kind: .local) }
 }
 
-@Test func validatesDynamicRules() throws {
+@Test func validatesDynamicRules() async throws {
     let dynamic = ForwardRule(bindAddress: "127.0.0.1", listenPort: 1080)
     #expect(try StoreValidation.rules([dynamic], kind: .dynamic).count == 1)
     let withHost = ForwardRule(bindAddress: "127.0.0.1", listenPort: 1080, destinationHost: "db")
@@ -111,7 +111,7 @@ import Testing
     }
 }
 
-@Test func detectsJumpHostCycles() throws {
+@Test func detectsJumpHostCycles() async throws {
     let alice = UUID()
     let bob = UUID()
     let carol = UUID()

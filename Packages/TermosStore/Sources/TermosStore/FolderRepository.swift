@@ -26,12 +26,12 @@ public struct FolderEdit: Sendable {
 }
 
 public protocol FolderRepository: Sendable {
-    @MainActor func list(kind: FolderKind?) throws -> [FolderSnapshot]
-    @MainActor func get(_ id: UUID) throws -> FolderSnapshot
-    @MainActor func create(_ input: NewFolder) throws -> FolderSnapshot
-    @MainActor func update(_ id: UUID, _ edit: FolderEdit) throws -> FolderSnapshot
-    @MainActor func delete(_ id: UUID) throws
-    @MainActor func reorder(_ ids: [UUID]) throws -> [FolderSnapshot]
+    @StoreActor func list(kind: FolderKind?) throws -> [FolderSnapshot]
+    @StoreActor func get(_ id: UUID) throws -> FolderSnapshot
+    @StoreActor func create(_ input: NewFolder) throws -> FolderSnapshot
+    @StoreActor func update(_ id: UUID, _ edit: FolderEdit) throws -> FolderSnapshot
+    @StoreActor func delete(_ id: UUID) throws
+    @StoreActor func reorder(_ ids: [UUID]) throws -> [FolderSnapshot]
 }
 
 public struct LiveFolderRepository: FolderRepository {
