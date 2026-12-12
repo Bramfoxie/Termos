@@ -1,6 +1,21 @@
 import Foundation
 
 public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
+    private static let liveLock = NSLock()
+    private nonisolated(unsafe) static var liveDirectorySet: Set<String> = []
+
+    static func liveDirectories() -> Set<String> {
+        liveLock.withLock { liveDirectorySet }
+    }
+
+    static func markLive(_ directory: String) {
+        liveLock.withLock { liveDirectorySet.insert(directory) }
+    }
+
+    static func markGone(_ directory: String) {
+        liveLock.withLock { liveDirectorySet.remove(directory) }
+    }
+
     let configuration: OpenSSHConfiguration
     let endpoint: SSHEndpoint
     let paths: SSHConnectionPaths
@@ -38,6 +53,14 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         lock.withLock { agents.append(agent) }
     }
 
+    func stopPrivateAgents() {
+        let running = lock.withLock { agents }
+        lock.withLock { agents = [] }
+        for agent in running {
+            agent.stop()
+        }
+    }
+
     func emit(_ value: SSHConnectionState) {
         let continuation = lock.withLock { finished ? nil : stateContinuation }
         continuation?.yield(value)
@@ -45,6 +68,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
 
     func finishConnect() {
         let exchanges = lock.withLock { server?.recordedExchanges ?? [] }
+        stopPrivateAgents()
         lock.withLock {
             lastExchanges = exchanges
             server?.stop()
@@ -68,7 +92,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             throw SSHError.connectionLost
         }
         let argv = SSHCommandBuilder.execArguments(
-            sshPath: configuration.sshPath, configFile: paths.configFile,
+            sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
             controlSocket: paths.controlSocket, alias: "target", command: command)
         let result = try await ProcessRunner.run(
             path: configuration.sshPath,
@@ -96,7 +120,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             _ = try? await ProcessRunner.run(
                 path: configuration.sshPath,
                 arguments: SSHCommandBuilder.stopArguments(
-                    sshPath: configuration.sshPath, configFile: paths.configFile,
+                    sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
                     controlSocket: paths.controlSocket, alias: "target"),
                 environment: baseEnvironment,
                 timeout: 5)
@@ -135,7 +159,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
                     path: self.configuration.sshPath,
                     arguments: SSHCommandBuilder.checkArguments(
                         sshPath: self.configuration.sshPath,
-                        configFile: self.paths.configFile,
+                        configFile: self.paths.slaveConfigFile,
                         controlSocket: self.paths.controlSocket, alias: "target"),
                     environment: self.lock.withLock { self.baseEnvironment },
                     timeout: 10)
@@ -170,6 +194,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     private func cleanup() {
         monitor?.cancel()
         monitor = nil
+        OpenSSHConnection.markGone(paths.directory)
         let proc = lock.withLock { master }
         lock.withLock { master = nil }
         let tag = (configuration.stateDirectory as NSString).lastPathComponent

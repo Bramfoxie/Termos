@@ -34,8 +34,8 @@ struct SSHConnectionPaths: Sendable {
             globalKnownHosts: (stateDirectory as NSString).appendingPathComponent("gh"))
     }
 
-    func agentSocket(index: Int) -> String {
+    func agentSocket(tag: String) -> String {
         let short = (controlSocket as NSString).lastPathComponent.dropFirst(3)
-        return (socketDirectory as NSString).appendingPathComponent("ag-\(short)-\(index)")
+        return (socketDirectory as NSString).appendingPathComponent("ag-\(short)-\(tag)")
     }
 }

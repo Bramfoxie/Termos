@@ -69,11 +69,11 @@ struct CommandBuilderTests {
             SSHHostBlock(
                 alias: "jh-0", hostName: "127.0.0.1", port: 22240, user: "hopper",
                 identityAgent: "/tmp/x/agent-0.sock", identitiesOnly: false,
-                preferredAuthentications: "publickey", proxyJump: nil, batchMode: false),
+                preferredAuthentications: "publickey", proxyJump: nil),
             SSHHostBlock(
                 alias: "target", hostName: "127.0.0.1", port: 22239, user: "tester",
                 identityAgent: "/tmp/x/agent-1.sock", identitiesOnly: false,
-                preferredAuthentications: "publickey", proxyJump: "jh-0", batchMode: false),
+                preferredAuthentications: "publickey", proxyJump: "jh-0"),
         ]
         let config = SSHConfigBuilder.config(
             hosts: hosts, knownHosts: "/tmp/state/kh", globalKnownHosts: "/tmp/state/gh")
@@ -92,7 +92,7 @@ struct CommandBuilderTests {
             SSHHostBlock(
                 alias: "target", hostName: "127.0.0.1", port: 22239, user: "tester",
                 identityAgent: "/tmp/x/agent.sock", identitiesOnly: false,
-                preferredAuthentications: "publickey", proxyJump: "jh-0", batchMode: true,
+                preferredAuthentications: "publickey", proxyJump: "jh-0",
                 slave: true)
         ]
         let config = SSHConfigBuilder.config(
@@ -115,11 +115,11 @@ struct CommandBuilderTests {
             SSHHostBlock(
                 alias: "jh-0", hostName: "127.0.0.1", port: 22240, user: "hopper",
                 identityAgent: nil, identitiesOnly: true,
-                preferredAuthentications: "password", proxyJump: nil, batchMode: false),
+                preferredAuthentications: "password", proxyJump: nil),
             SSHHostBlock(
                 alias: "target", hostName: "example.com", port: 22239, user: "tester",
                 identityAgent: "/tmp/x/agent.sock", identitiesOnly: false,
-                preferredAuthentications: "publickey", proxyJump: "jh-0", batchMode: false),
+                preferredAuthentications: "publickey", proxyJump: "jh-0"),
         ]
         let config = SSHConfigBuilder.config(
             hosts: hosts, knownHosts: "\(dir)/kh", globalKnownHosts: "\(dir)/gh")
@@ -186,7 +186,7 @@ struct ControlPathTests {
             stateDirectory: "/tmp/termos-state", endpoint: endpoint)
         #expect(paths.controlSocket.count == "/tmp/termos-state".count + 12)
         #expect(paths.askpassSocket.count == "/tmp/termos-state".count + 12)
-        #expect(paths.agentSocket(index: 3).count == "/tmp/termos-state".count + 14)
+        #expect(paths.agentSocket(tag: "t3").count == "/tmp/termos-state".count + 15)
         #expect(paths.controlSocket.count <= 80)
         #expect(paths.configFile.hasPrefix(paths.directory))
     }
@@ -197,7 +197,7 @@ struct ControlPathTests {
         let paths = SSHConnectionPaths.make(stateDirectory: state, endpoint: endpoint)
         #expect(paths.controlSocket.count == state.count + 12)
         #expect(paths.askpassSocket.count < 104)
-        #expect(paths.agentSocket(index: 11).count < 104)
+        #expect(paths.agentSocket(tag: "t11").count < 104)
     }
 
     @Test("Sockets live outside the per-connection directory")
@@ -205,7 +205,7 @@ struct ControlPathTests {
         let paths = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
         #expect(!paths.controlSocket.hasPrefix(paths.directory))
         #expect(!paths.askpassSocket.hasPrefix(paths.directory))
-        #expect(!paths.agentSocket(index: 0).hasPrefix(paths.directory))
+        #expect(!paths.agentSocket(tag: "t0").hasPrefix(paths.directory))
         #expect(paths.configFile.hasPrefix(paths.directory))
     }
 

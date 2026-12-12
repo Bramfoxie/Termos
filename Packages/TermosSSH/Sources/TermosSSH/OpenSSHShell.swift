@@ -139,7 +139,7 @@ extension OpenSSHConnection {
         environment["TERM"] = term
         let shell = try OpenSSHShell(
             argv: SSHCommandBuilder.shellArguments(
-                sshPath: configuration.sshPath, configFile: paths.configFile,
+                sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
                 controlSocket: paths.controlSocket, alias: "target"),
             environment: environment,
             cols: cols,

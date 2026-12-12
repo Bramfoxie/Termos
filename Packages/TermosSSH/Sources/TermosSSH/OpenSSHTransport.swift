@@ -9,19 +9,29 @@ public struct OpenSSHConfiguration: Sendable {
     public var askpassPath: String
     public var systemAgentSocket: String?
     public var masterTimeout: TimeInterval
+    /// Fraction of a second a UI prompt may take before it counts as declined.
+    /// Bounds handler stalls so cancellation and cleanup always proceed.
+    public var promptTimeout: TimeInterval
+    /// Caps buffered exec output in bytes. Exceeding it fails the exec
+    /// instead of growing memory without bound. Nil disables the cap.
+    public var execOutputLimit: Int?
 
     public init(
         sshDirectory: String = "/usr/bin",
         stateDirectory: String,
         askpassPath: String,
         systemAgentSocket: String? = nil,
-        masterTimeout: TimeInterval = 30
+        masterTimeout: TimeInterval = 30,
+        promptTimeout: TimeInterval = 300,
+        execOutputLimit: Int? = 64 * 1024 * 1024
     ) {
         self.sshDirectory = sshDirectory
         self.stateDirectory = stateDirectory
         self.askpassPath = askpassPath
         self.systemAgentSocket = systemAgentSocket
         self.masterTimeout = masterTimeout
+        self.promptTimeout = promptTimeout
+        self.execOutputLimit = execOutputLimit
     }
 
     var sshPath: String { sshDirectory + "/ssh" }
@@ -58,15 +68,22 @@ public struct OpenSSHTransport: SSHTransport {
     }
 }
 
-private final class ResponseBox: @unchecked Sendable {
+private final class PromptAnswerBox: @unchecked Sendable {
     private let lock = NSLock()
     private var response: SSHPromptResponse?
+    private var decided = false
 
-    func set(_ response: SSHPromptResponse) {
-        lock.withLock { self.response = response }
+    @discardableResult
+    func set(_ response: SSHPromptResponse) -> Bool {
+        lock.withLock {
+            guard !decided else { return false }
+            decided = true
+            self.response = response
+            return true
+        }
     }
 
-    func get() -> SSHPromptResponse? {
+    func take() -> SSHPromptResponse? {
         lock.withLock { response }
     }
 }
@@ -77,6 +94,14 @@ private enum TargetAuth {
     case noAuth
 }
 
+private struct PasswordAttemptState: Sendable {
+    var stored: String?
+    var usedStored = false
+    var promptSeen = false
+    var handlerConsulted = false
+    var forceHandler = false
+}
+
 private final class ConnectionAttempt: @unchecked Sendable {
     private let configuration: OpenSSHConfiguration
     private let endpoint: SSHEndpoint
@@ -85,18 +110,17 @@ private final class ConnectionAttempt: @unchecked Sendable {
     private let promptHandler: SSHPromptHandler
     private let lock = NSLock()
 
-    private var storedPasswords: [String: String] = [:]
-    private var usedStoredPasswords: Set<String> = []
-    private var passwordPromptSeen = false
-    private var handlerPasswordConsulted = false
-    private var forceHandlerPassword = false
+    private var passwordStates: [String: PasswordAttemptState] = [:]
     private var passphraseContext: String?
     private var handlerPassphraseConsulted = false
     private var pendingHostKey: (
         endpoint: SSHEndpoint, changed: Bool, keyType: String, fingerprint: String, declined: Bool
     )?
-    private var acceptedHostKey: (keyType: String, fingerprint: String)?
+    private var acceptedHostKeys: [String: (keyType: String, fingerprint: String)] = [:]
     private var knownFingerprints: [String: (keyType: String, fingerprint: String)] = [:]
+    private var hopAgents: [Int: AgentManager] = [:]
+    private var hopLoadFailed: Set<Int> = []
+    private var lastAuthFailureWasLocal = false
 
     init(
         configuration: OpenSSHConfiguration,
@@ -118,12 +142,12 @@ private final class ConnectionAttempt: @unchecked Sendable {
             try validateEndpoint(hop.endpoint)
         }
         try validateEndpoint(endpoint)
+        await SSHStaleSweep.sweep(
+            stateDirectory: configuration.stateDirectory, configuration: configuration)
         let connection = OpenSSHConnection(configuration: configuration, endpoint: endpoint)
         do {
             try await prepare(connection: connection)
             connection.emit(.connecting)
-            var lastError: SSHError = .authenticationFailed(endpoint: endpoint)
-            var sawAuthFailure = false
             for (index, credential) in credentials.enumerated() {
                 try Task.checkCancellation()
                 if index == 0 {
@@ -131,18 +155,14 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 }
                 do {
                     try await runCredential(credential, index: index, connection: connection)
-                    try await ensureKnownHostsEntry(connection: connection)
+                    try await verifyPinnedEntries(connection: connection)
                     connection.emit(.connected)
                     connection.finishConnect()
                     return connection
                 } catch let error as SSHError {
-                    if case .authenticationFailed = error {
-                        sawAuthFailure = true
-                        lastError = error
-                        continue
-                    }
-                    if case .unknown = error {
-                        lastError = error
+                    if case .authenticationFailed = error,
+                        !lock.withLock({ lastAuthFailureWasLocal })
+                    {
                         continue
                     }
                     connection.emit(.disconnected(.lost(error)))
@@ -150,15 +170,14 @@ private final class ConnectionAttempt: @unchecked Sendable {
                     throw error
                 }
             }
-            let terminal: SSHError =
-                sawAuthFailure ? .authenticationFailed(endpoint: endpoint) : lastError
+            let terminal = SSHError.authenticationFailed(endpoint: endpoint)
             connection.emit(.disconnected(.lost(terminal)))
             connection.discard()
             throw terminal
         } catch {
+            connection.discard()
             if error is CancellationError {
                 connection.emit(.disconnected(.cancelled))
-                connection.discard()
                 throw SSHError.cancelled
             }
             throw error
@@ -170,14 +189,13 @@ private final class ConnectionAttempt: @unchecked Sendable {
         guard paths.controlSocket.utf8.count <= SSHConnectionPaths.maxControlSocketLength else {
             throw SSHError.unknown(text: "control socket path exceeds 86 bytes: \(paths.controlSocket)")
         }
-        guard paths.askpassSocket.utf8.count < 104, paths.agentSocket(index: 0).utf8.count < 104
+        guard paths.askpassSocket.utf8.count < 104, paths.agentSocket(tag: "t0").utf8.count < 104
         else {
             throw SSHError.unknown(text: "socket path exceeds 104 bytes under \(paths.socketDirectory)")
         }
         do {
-            try FileManager.default.createDirectory(
-                atPath: paths.directory, withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700])
+            try SSHRuntimeValidation.prepareSocketDirectory(configuration.stateDirectory)
+            try SSHRuntimeValidation.prepareSocketDirectory(paths.directory)
             if !FileManager.default.fileExists(atPath: paths.knownHosts) {
                 try Data().write(to: URL(fileURLWithPath: paths.knownHosts), options: [.atomic])
                 try FileManager.default.setAttributes(
@@ -187,23 +205,39 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 try Data().write(
                     to: URL(fileURLWithPath: paths.globalKnownHosts), options: [.atomic])
             }
-            try FileManager.default.createDirectory(
-                atPath: paths.socketDirectory, withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700])
+            try SSHRuntimeValidation.prepareSocketDirectory(paths.socketDirectory)
         } catch {
             SSHDebugLog.log("prepare-files failed: \(error)", tag: tag())
             throw error
         }
-        let server = AskPassServer(socketPath: paths.askpassSocket, tag: tag()) { [weak self] _, text in
-            self?.decide(text: text)
+        let token = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }
+            .joined()
+        let server = AskPassServer(
+            socketPath: paths.askpassSocket, tag: tag(), token: token
+        ) { [weak self] _, text in
+            await self?.decide(text: text)
         }
         try server.start()
         connection.server = server
+        let slaveConfig = SSHConfigBuilder.config(
+            hosts: buildSlaveBlocks(), knownHosts: paths.knownHosts,
+            globalKnownHosts: paths.globalKnownHosts)
+        do {
+            try slaveConfig.write(
+                toFile: paths.slaveConfigFile, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: paths.slaveConfigFile)
+        } catch {
+            SSHDebugLog.log("slave-config-write failed: \(error)", tag: tag())
+            throw error
+        }
         let base = SSHCommandBuilder.baseEnvironment(
             home: configuration.stateDirectory, sshDirectory: configuration.sshDirectory)
         connection.baseEnvironment = base
         connection.askpassEnvironment = SSHCommandBuilder.askpassEnvironment(
             base: base, askpassPath: configuration.askpassPath, socketPath: paths.askpassSocket)
+        connection.askpassEnvironment["TERMOS_ASKPASS_TOKEN"] = token
+        OpenSSHConnection.markLive(paths.directory)
         try await snapshotKnownFingerprints(environment: base)
     }
 
@@ -250,117 +284,179 @@ private final class ConnectionAttempt: @unchecked Sendable {
         "\(host):\(port)"
     }
 
-    private func passwordKey(user: String, host: String) -> String {
-        "\(user)@\(host)"
+    private func passwordStateKey(endpoint: SSHEndpoint) -> String {
+        "\(endpoint.username)@\(endpoint.host):\(endpoint.port)"
+    }
+
+    private func allEndpoints() -> [SSHEndpoint] {
+        jumpHosts.map(\.endpoint) + [endpoint]
+    }
+
+    private func uniquePasswordEndpoint(user: String, host: String) -> SSHEndpoint? {
+        let matches = allEndpoints().filter { $0.username == user && $0.host == host }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    private func needsHandlerPassword() -> Bool {
+        lock.withLock {
+            passwordStates.values.contains { $0.promptSeen && !$0.handlerConsulted }
+        }
+    }
+
+    private func forceHandlerPasswords() {
+        lock.withLock {
+            for key in passwordStates.keys {
+                if passwordStates[key]?.promptSeen == true,
+                    passwordStates[key]?.handlerConsulted == false
+                {
+                    passwordStates[key]?.forceHandler = true
+                }
+            }
+        }
     }
 
     private func runCredential(
         _ credential: SSHCredential, index: Int, connection: OpenSSHConnection
     ) async throws {
+        try Task.checkCancellation()
+        lock.withLock {
+            passwordStates = [:]
+            passphraseContext = nil
+            handlerPassphraseConsulted = false
+            pendingHostKey = nil
+            lastAuthFailureWasLocal = false
+        }
+        try await prepareHops(connection: connection)
         switch credential {
         case .password(let password):
             lock.withLock {
-                storedPasswords[passwordKey(user: endpoint.username, host: endpoint.host)] =
-                    password
-                forceHandlerPassword = false
-                passwordPromptSeen = false
-                handlerPasswordConsulted = false
+                passwordStates[passwordStateKey(endpoint: endpoint)] = PasswordAttemptState(
+                    stored: password)
             }
-            let blocks = try await buildBlocks(
-                connection: connection, target: .password, agent: nil)
+            let blocks = try await buildBlocks(connection: connection, target: .password)
             do {
                 try await runMaster(connection: connection, blocks: blocks)
             } catch let error as SSHError {
                 guard case .authenticationFailed = error,
-                    lock.withLock({ passwordPromptSeen && !handlerPasswordConsulted })
+                    !lock.withLock({ lastAuthFailureWasLocal }),
+                    needsHandlerPassword()
                 else {
                     throw error
                 }
-                lock.withLock { forceHandlerPassword = true }
+                forceHandlerPasswords()
                 try await runMaster(connection: connection, blocks: blocks)
             }
         case .privateKey(let pem, let passphrase):
             let manager = AgentManager(
-                socketPath: connection.paths.agentSocket(index: index),
+                socketPath: connection.paths.agentSocket(tag: "t\(index)"),
                 agentPath: configuration.agentPath,
                 addPath: configuration.addPath)
             connection.addAgent(manager)
-            try manager.start(environment: connection.baseEnvironment)
+            try await manager.start(environment: connection.baseEnvironment)
             try await loadKey(
                 agent: manager, pem: pem, stored: passphrase, description: "private key",
-                environment: connection.askpassEnvironment)
+                environment: connection.askpassEnvironment, endpoint: endpoint)
             let blocks = try await buildBlocks(
                 connection: connection,
-                target: .keySocket(connection.paths.agentSocket(index: index)),
-                agent: manager)
+                target: .keySocket(connection.paths.agentSocket(tag: "t\(index)")))
             try await runMaster(connection: connection, blocks: blocks)
         case .agent:
             guard let socket = systemAgentSocket() else {
                 throw SSHError.authenticationFailed(endpoint: endpoint)
             }
             let blocks = try await buildBlocks(
-                connection: connection, target: .keySocket(socket), agent: nil)
+                connection: connection, target: .keySocket(socket))
             try await runMaster(connection: connection, blocks: blocks)
         case .none:
             let blocks = try await buildBlocks(
-                connection: connection, target: .noAuth, agent: nil)
+                connection: connection, target: .noAuth)
             try await runMaster(connection: connection, blocks: blocks)
         }
     }
 
+    private func prepareHops(connection: OpenSSHConnection) async throws {
+        for (index, hop) in jumpHosts.enumerated() {
+            if lock.withLock({ hopAgents[index] }) != nil
+                || lock.withLock({ hopLoadFailed.contains(index) })
+            {
+                continue
+            }
+            let keys = hop.credentials.compactMap { credential -> (pem: String, passphrase: String?)? in
+                if case .privateKey(let pem, let passphrase) = credential {
+                    return (pem, passphrase)
+                }
+                return nil
+            }
+            guard !keys.isEmpty else { continue }
+            let manager = AgentManager(
+                socketPath: connection.paths.agentSocket(tag: "h\(index)"),
+                agentPath: configuration.agentPath,
+                addPath: configuration.addPath)
+            connection.addAgent(manager)
+            do {
+                try await manager.start(environment: connection.baseEnvironment)
+                for key in keys {
+                    try await loadKey(
+                        agent: manager, pem: key.pem, stored: key.passphrase,
+                        description:
+                            "private key (\(hop.endpoint.username)@\(hop.endpoint.host))",
+                        environment: connection.askpassEnvironment, endpoint: hop.endpoint)
+                }
+                lock.withLock {
+                    hopAgents[index] = manager
+                }
+            } catch {
+                lock.withLock { hopLoadFailed.insert(index) }
+                throw SSHError.authenticationFailed(endpoint: hop.endpoint)
+            }
+        }
+    }
+
     private func buildBlocks(
-        connection: OpenSSHConnection, target: TargetAuth, agent: AgentManager?
+        connection: OpenSSHConnection, target: TargetAuth
     ) async throws -> [SSHHostBlock] {
         var blocks: [SSHHostBlock] = []
         for (index, hop) in jumpHosts.enumerated() {
             let previous = index == 0 ? nil : "jh-\(index - 1)"
-            let credential = hop.credentials.first ?? .none
-            switch credential {
-            case .none:
-                blocks.append(
-                    SSHHostBlock(
-                        alias: "jh-\(index)", hostName: hop.endpoint.host, port: hop.endpoint.port,
-                        user: hop.endpoint.username, identityAgent: nil, identitiesOnly: true,
-                        preferredAuthentications: "publickey", proxyJump: previous,
-                        batchMode: false))
-            case .agent:
-                guard let socket = systemAgentSocket() else {
-                    throw SSHError.authenticationFailed(endpoint: hop.endpoint)
+            let credentials = hop.credentials.isEmpty ? [.none] : hop.credentials
+            var methods: [String] = []
+            var identityAgent: String?
+            var identitiesOnly = true
+            for credential in credentials {
+                switch credential {
+                case .none:
+                    break
+                case .agent:
+                    guard let socket = systemAgentSocket() else {
+                        throw SSHError.authenticationFailed(endpoint: hop.endpoint)
+                    }
+                    if identityAgent == nil, lock.withLock({ hopAgents[index] }) == nil {
+                        identityAgent = socket
+                        identitiesOnly = false
+                    }
+                    if !methods.contains("publickey") { methods.append("publickey") }
+                case .password(let password):
+                    lock.withLock {
+                        passwordStates[passwordStateKey(endpoint: hop.endpoint)] =
+                            PasswordAttemptState(stored: password)
+                    }
+                    if !methods.contains("password") { methods.append("password") }
+                case .privateKey:
+                    guard let agent = lock.withLock({ hopAgents[index] }), agent.isRunning else {
+                        throw SSHError.authenticationFailed(endpoint: hop.endpoint)
+                    }
+                    identityAgent = agent.socketPath
+                    identitiesOnly = false
+                    if !methods.contains("publickey") { methods.append("publickey") }
                 }
-                blocks.append(
-                    SSHHostBlock(
-                        alias: "jh-\(index)", hostName: hop.endpoint.host, port: hop.endpoint.port,
-                        user: hop.endpoint.username, identityAgent: socket,
-                        identitiesOnly: false, preferredAuthentications: "publickey",
-                        proxyJump: previous, batchMode: false))
-            case .password(let password):
-                lock.withLock {
-                    storedPasswords[
-                        passwordKey(user: hop.endpoint.username, host: hop.endpoint.host)] = password
-                }
-                blocks.append(
-                    SSHHostBlock(
-                        alias: "jh-\(index)", hostName: hop.endpoint.host, port: hop.endpoint.port,
-                        user: hop.endpoint.username, identityAgent: nil, identitiesOnly: true,
-                        preferredAuthentications: "password", proxyJump: previous,
-                        batchMode: false))
-            case .privateKey(let pem, let passphrase):
-                guard let agent, agent.isRunning else {
-                    throw SSHError.authenticationFailed(endpoint: hop.endpoint)
-                }
-                try await loadKey(
-                    agent: agent, pem: pem, stored: passphrase,
-                    description:
-                        "private key (\(hop.endpoint.username)@\(hop.endpoint.host))",
-                    environment: connection.askpassEnvironment)
-                blocks.append(
-                    SSHHostBlock(
-                        alias: "jh-\(index)", hostName: hop.endpoint.host, port: hop.endpoint.port,
-                        user: hop.endpoint.username,
-                        identityAgent: agent.socketPath,
-                        identitiesOnly: false, preferredAuthentications: "publickey",
-                        proxyJump: previous, batchMode: false))
             }
+            blocks.append(
+                SSHHostBlock(
+                    alias: "jh-\(index)", hostName: hop.endpoint.host, port: hop.endpoint.port,
+                    user: hop.endpoint.username, identityAgent: identityAgent,
+                    identitiesOnly: identitiesOnly,
+                    preferredAuthentications: methods.isEmpty ? "publickey" : methods.joined(separator: ","),
+                    proxyJump: previous))
         }
         let jump = jumpHosts.isEmpty ? nil : "jh-\(jumpHosts.count - 1)"
         switch target {
@@ -369,31 +465,51 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 SSHHostBlock(
                     alias: "target", hostName: endpoint.host, port: endpoint.port,
                     user: endpoint.username, identityAgent: nil, identitiesOnly: true,
-                    preferredAuthentications: "password", proxyJump: jump, batchMode: false))
+                    preferredAuthentications: "password", proxyJump: jump))
         case .keySocket(let socket):
             blocks.append(
                 SSHHostBlock(
                     alias: "target", hostName: endpoint.host, port: endpoint.port,
                     user: endpoint.username, identityAgent: socket, identitiesOnly: false,
-                    preferredAuthentications: "publickey", proxyJump: jump, batchMode: false))
+                    preferredAuthentications: "publickey", proxyJump: jump))
         case .noAuth:
             blocks.append(
                 SSHHostBlock(
                     alias: "target", hostName: endpoint.host, port: endpoint.port,
                     user: endpoint.username, identityAgent: nil, identitiesOnly: true,
-                    preferredAuthentications: "publickey", proxyJump: jump, batchMode: false))
+                    preferredAuthentications: "publickey", proxyJump: jump))
         }
+        return blocks
+    }
+
+    private func buildSlaveBlocks() -> [SSHHostBlock] {
+        var blocks: [SSHHostBlock] = []
+        for (index, hop) in jumpHosts.enumerated() {
+            blocks.append(
+                SSHHostBlock(
+                    alias: "jh-\(index)", hostName: hop.endpoint.host, port: hop.endpoint.port,
+                    user: hop.endpoint.username, identityAgent: nil, identitiesOnly: true,
+                    preferredAuthentications: nil, proxyJump: nil,
+                    strictHostKeys: true, slave: true))
+        }
+        blocks.append(
+            SSHHostBlock(
+                alias: "target", hostName: endpoint.host, port: endpoint.port,
+                user: endpoint.username, identityAgent: nil, identitiesOnly: true,
+                preferredAuthentications: nil, proxyJump: nil,
+                strictHostKeys: true, slave: true))
         return blocks
     }
 
     private func loadKey(
         agent: AgentManager, pem: String, stored: String?, description: String,
-        environment: [String: String]
+        environment: [String: String], endpoint: SSHEndpoint
     ) async throws {
         lock.withLock {
             passphraseContext = stored
             handlerPassphraseConsulted = false
         }
+        defer { lock.withLock { passphraseContext = nil } }
         do {
             try await agent.addKey(pem: Data(pem.utf8), environment: environment)
         } catch {
@@ -411,7 +527,6 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 throw SSHError.authenticationFailed(endpoint: endpoint)
             }
         }
-        lock.withLock { passphraseContext = nil }
     }
 
     private func systemAgentSocket() -> String? {
@@ -422,7 +537,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
         return inherited.isEmpty ? nil : inherited
     }
 
-    private func runMaster(connection: OpenSSHConnection, blocks: [SSHHostBlock]) async throws {
+    private func renderMasterConfig(blocks: [SSHHostBlock], connection: OpenSSHConnection) throws {
         let paths = connection.paths
         let configText = SSHConfigBuilder.config(
             hosts: blocks, knownHosts: paths.knownHosts,
@@ -439,6 +554,19 @@ private final class ConnectionAttempt: @unchecked Sendable {
             SSHDebugLog.log("config-write failed: \(error)", tag: tag())
             throw error
         }
+    }
+
+    private func strictBlocks(_ blocks: [SSHHostBlock]) -> [SSHHostBlock] {
+        blocks.map { block in
+            var copy = block
+            copy.strictHostKeys = true
+            return copy
+        }
+    }
+
+    private func runMaster(connection: OpenSSHConnection, blocks: [SSHHostBlock]) async throws {
+        let paths = connection.paths
+        try renderMasterConfig(blocks: blocks, connection: connection)
         try Task.checkCancellation()
         var changedRetries = 0
         while true {
@@ -453,12 +581,17 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 pipeStdin: false)
             connection.master = proc
             SSHDebugLog.log("master-spawned pid=\(proc.pid)", tag: tag())
+            try? String(proc.pid).write(
+                toFile: (paths.directory as NSString).appendingPathComponent("master.pid"),
+                atomically: true, encoding: .utf8)
             do {
                 if try await waitForMaster(proc: proc, connection: connection) {
                     if changedRetries >= jumpHosts.count + 1 {
                         throw SSHError.hostKeyChanged(endpoint: endpoint)
                     }
                     changedRetries += 1
+                    try renderMasterConfig(
+                        blocks: strictBlocks(blocks), connection: connection)
                     continue
                 }
                 return
@@ -476,7 +609,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
     {
         let paths = connection.paths
         let check = SSHCommandBuilder.checkArguments(
-            sshPath: configuration.sshPath, configFile: paths.configFile,
+            sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
             controlSocket: paths.controlSocket, alias: "target")
         let slaveEnv = connection.baseEnvironment
         let deadline = Date().addingTimeInterval(configuration.masterTimeout)
@@ -525,6 +658,12 @@ private final class ConnectionAttempt: @unchecked Sendable {
                     ? SSHError.hostKeyChanged(endpoint: pending.endpoint)
                     : SSHError.hostKeyRejected(endpoint: pending.endpoint)
             }
+            let alreadyAccepted = lock.withLock {
+                acceptedHostKeys[fingerprintKey(host: pending.endpoint.host, port: pending.endpoint.port)] != nil
+            }
+            if alreadyAccepted {
+                throw SSHError.hostKeyChanged(endpoint: pending.endpoint)
+            }
             return try await changedFlow(
                 endpoint: pending.endpoint, keyType: pending.keyType,
                 oldFingerprint: lock.withLock({
@@ -544,8 +683,23 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 endpoint: changedEndpoint, keyType: keyType, oldFingerprint: nil,
                 newFingerprint: nil, scannedLines: nil, connection: connection)
         }
-        throw SSHFailureClassifier.classify(exitCode: 255, stderr: stderr, endpoint: endpoint)
+        let failure = SSHFailureClassifier.classify(
+            exitCode: 255, stderr: stderr, endpoint: endpoint)
             ?? .unknown(text: trimmed)
+        if case .authenticationFailed = failure {
+            lock.withLock {
+                lastAuthFailureWasLocal = SSHFailureClassifier.isLocalFailure(stderr: trimmed)
+            }
+            if lock.withLock({ lastAuthFailureWasLocal }) {
+                throw failure
+            }
+        }
+        if !lock.withLock({ acceptedHostKeys.isEmpty }),
+            trimmed.contains("Host key verification failed")
+        {
+            throw SSHError.hostKeyChanged(endpoint: endpoint)
+        }
+        throw failure
     }
 
     private func changedFlow(
@@ -558,13 +712,13 @@ private final class ConnectionAttempt: @unchecked Sendable {
     ) async throws -> Bool {
         var resolvedKeyType = keyType
         var resolvedNew = newFingerprint
-        var lines = scannedLines ?? []
+        var approvedLine: String?
         if resolvedNew == nil {
-            guard jumpHosts.isEmpty else {
-                throw SSHError.hostKeyChanged(endpoint: changedEndpoint)
+            var lines = scannedLines ?? []
+            if lines.isEmpty {
+                lines = (try? await scanHostKeys(
+                    endpoint: changedEndpoint, environment: connection.baseEnvironment)) ?? []
             }
-            lines = (try? await scanHostKeys(
-                endpoint: changedEndpoint, environment: connection.baseEnvironment)) ?? []
             if let line = pickKeyLine(lines, keyType: keyType),
                 let parsed = try? await KnownHostsStore.fingerprint(
                     entryLine: line, keygenPath: configuration.keygenPath,
@@ -572,6 +726,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
             {
                 resolvedKeyType = parsed.keyType
                 resolvedNew = parsed.fingerprint
+                approvedLine = line
             }
         }
         guard let newFingerprint = resolvedNew else {
@@ -583,22 +738,23 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 endpoint: changedEndpoint, keyType: keyType,
                 environment: connection.baseEnvironment)
         }
-        switch askHandler(
+        switch await askHandler(
             .hostKeyChanged(
                 endpoint: changedEndpoint, keyType: resolvedKeyType, oldFingerprint: old,
                 newFingerprint: newFingerprint))
         {
         case .accept:
-            lock.withLock { acceptedHostKey = (resolvedKeyType, newFingerprint) }
-            if !lines.isEmpty {
-                try await KnownHostsStore.removeEntries(
+            if let approvedLine {
+                try await KnownHostsStore.commit(
                     host: changedEndpoint.host, port: changedEndpoint.port,
-                    file: connection.paths.knownHosts, keygenPath: configuration.keygenPath,
+                    lines: [approvedLine], file: connection.paths.knownHosts,
+                    keygenPath: configuration.keygenPath,
                     environment: connection.baseEnvironment)
-                for line in lines {
-                    try KnownHostsStore.appendEntry(
-                        line: line, file: connection.paths.knownHosts)
-                }
+            }
+            lock.withLock {
+                acceptedHostKeys[
+                    fingerprintKey(host: changedEndpoint.host, port: changedEndpoint.port)] = (
+                    resolvedKeyType, newFingerprint)
             }
             return true
         case .value, .decline:
@@ -613,7 +769,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
             path: configuration.keyscanPath,
             arguments: [
                 configuration.keyscanPath, "-p", String(endpoint.port), "-t",
-                "rsa,ecdsa,ed25519", endpoint.host,
+                "rsa,ecdsa,ed25519", "--", endpoint.host,
             ],
             environment: environment,
             timeout: 15)
@@ -676,41 +832,59 @@ private final class ConnectionAttempt: @unchecked Sendable {
     private static let offendingKeyPattern = try! NSRegularExpression(
         pattern: "Offending (\\S+) key in")
 
-    private func ensureKnownHostsEntry(connection: OpenSSHConnection) async throws {
-        guard jumpHosts.isEmpty else { return }
-        guard let accepted = lock.withLock({ acceptedHostKey }) else { return }
+    private func verifyPinnedEntries(connection: OpenSSHConnection) async throws {
+        let accepted = lock.withLock { acceptedHostKeys }
+        guard !accepted.isEmpty else { return }
+        for (key, approved) in accepted {
+            let parts = key.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2, let port = Int(parts[1]) else { continue }
+            try await verifyPinnedEntry(
+                host: String(parts[0]), port: port, approved: approved,
+                connection: connection)
+        }
+    }
+
+    private func verifyPinnedEntry(
+        host: String, port: Int, approved: (keyType: String, fingerprint: String),
+        connection: OpenSSHConnection
+    ) async throws {
         let entries = try await KnownHostsStore.findEntries(
-            host: endpoint.host, port: endpoint.port, file: connection.paths.knownHosts,
+            host: host, port: port, file: connection.paths.knownHosts,
             keygenPath: configuration.keygenPath, environment: connection.baseEnvironment)
+        var matching: [String] = []
         for entry in entries {
             if let parsed = try await KnownHostsStore.fingerprint(
                 entryLine: entry, keygenPath: configuration.keygenPath,
                 environment: connection.baseEnvironment),
-                parsed.keyType == accepted.keyType && parsed.fingerprint == accepted.fingerprint
+                parsed.keyType.lowercased() == approved.keyType.lowercased(),
+                parsed.fingerprint == approved.fingerprint
             {
-                return
+                matching.append(entry)
             }
         }
-        try await KnownHostsStore.removeEntries(
-            host: endpoint.host, port: endpoint.port, file: connection.paths.knownHosts,
-            keygenPath: configuration.keygenPath, environment: connection.baseEnvironment)
-        let scan = try? await ProcessRunner.run(
-            path: configuration.keyscanPath,
-            arguments: [
-                "-p", String(endpoint.port), "-t", "rsa,ecdsa,ed25519", endpoint.host,
-            ],
-            environment: connection.baseEnvironment,
-            timeout: 15)
-        for line in (scan.map { String(data: $0.stdout, encoding: .utf8) ?? "" } ?? "")
-            .components(separatedBy: "\n")
-        {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
-            try? KnownHostsStore.appendEntry(line: trimmed, file: connection.paths.knownHosts)
+        if matching.count == entries.count, !matching.isEmpty {
+            return
         }
+        let scanned = (try? await scanHostKeys(
+            endpoint: SSHEndpoint(host: host, port: port, username: ""),
+            environment: connection.baseEnvironment)) ?? []
+        if let line = pickKeyLine(scanned, keyType: approved.keyType),
+            let parsed = try? await KnownHostsStore.fingerprint(
+                entryLine: line, keygenPath: configuration.keygenPath,
+                environment: connection.baseEnvironment),
+            parsed.keyType.lowercased() == approved.keyType.lowercased(),
+            parsed.fingerprint == approved.fingerprint
+        {
+            try await KnownHostsStore.commit(
+                host: host, port: port, lines: [line], file: connection.paths.knownHosts,
+                keygenPath: configuration.keygenPath, environment: connection.baseEnvironment)
+            return
+        }
+        throw SSHError.hostKeyChanged(
+            endpoint: matchEndpoint(host: host, port: port) ?? endpoint)
     }
 
-    private func decide(text: String) -> String? {
+    private func decide(text: String) async -> String? {
         let classified = SSHPromptClassifier.classify(text)
         sshLog.logger.debug("askpass prompt: \(String(describing: classified), privacy: .public)")
         SSHDebugLog.log("askpass-classified: \(String(describing: classified))", tag: tag())
@@ -730,9 +904,12 @@ private final class ConnectionAttempt: @unchecked Sendable {
                     endpoint: hop, keyType: keyType, oldFingerprint: old,
                     newFingerprint: fingerprint)
                 : .hostKeyUnknown(endpoint: hop, keyType: keyType, fingerprint: fingerprint)
-            switch askHandler(prompt) {
+            switch await askHandler(prompt) {
             case .accept:
-                lock.withLock { acceptedHostKey = (keyType, fingerprint) }
+                lock.withLock {
+                    acceptedHostKeys[fingerprintKey(host: hop.host, port: hop.port)] = (
+                        keyType, fingerprint)
+                }
                 return "yes"
             case .value, .decline:
                 lock.withLock {
@@ -748,24 +925,48 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 return context
             }
             lock.withLock { handlerPassphraseConsulted = true }
-            switch askHandler(.passphrase(keyDescription: description)) {
+            switch await askHandler(.passphrase(keyDescription: description)) {
             case .value(let secret):
                 return secret
             case .accept, .decline:
                 return ""
             }
         case .password(let user, let host):
-            let key = passwordKey(user: user, host: host)
-            lock.withLock { passwordPromptSeen = true }
-            let stored = lock.withLock { storedPasswords[key] }
-            let forceHandler = lock.withLock { forceHandlerPassword }
-            let used = lock.withLock { usedStoredPasswords.contains(key) }
-            if !forceHandler, let stored, !used {
-                _ = lock.withLock { usedStoredPasswords.insert(key) }
-                return stored
+            if let resolved = uniquePasswordEndpoint(user: user, host: host) {
+                let key = passwordStateKey(endpoint: resolved)
+                lock.withLock {
+                    if var state = passwordStates[key] {
+                        state.promptSeen = true
+                        passwordStates[key] = state
+                    }
+                }
+                if let state = lock.withLock({ passwordStates[key] }),
+                    !state.forceHandler, let stored = state.stored, !state.usedStored
+                {
+                    lock.withLock {
+                        if var current = passwordStates[key] {
+                            current.usedStored = true
+                            passwordStates[key] = current
+                        }
+                    }
+                    return stored
+                }
+                lock.withLock {
+                    if var current = passwordStates[key] {
+                        current.handlerConsulted = true
+                        passwordStates[key] = current
+                    }
+                }
+                switch await askHandler(.password(endpoint: resolved)) {
+                case .value(let secret):
+                    return secret
+                case .accept, .decline:
+                    return ""
+                }
             }
-            lock.withLock { handlerPasswordConsulted = true }
-            switch askHandler(.password(endpoint: resolvePasswordEndpoint(user: user, host: host))) {
+            switch await askHandler(
+                .password(endpoint: resolvePasswordEndpoint(user: user, host: host))
+            ) {
             case .value(let secret):
                 return secret
             case .accept, .decline:
@@ -776,14 +977,14 @@ private final class ConnectionAttempt: @unchecked Sendable {
             let hop =
                 user.flatMap { u in host.map { h in resolvePasswordEndpoint(user: u, host: h) } }
                 ?? endpoint
-            switch askHandler(.keyboardInteractive(endpoint: hop, text: text, echo: false)) {
+            switch await askHandler(.keyboardInteractive(endpoint: hop, text: text, echo: false)) {
             case .value(let secret):
                 return secret
             case .accept, .decline:
                 return ""
             }
         case .unknown:
-            switch askHandler(.unknown(text: text)) {
+            switch await askHandler(.unknown(text: text)) {
             case .value(let secret):
                 return secret
             case .accept, .decline:
@@ -793,16 +994,27 @@ private final class ConnectionAttempt: @unchecked Sendable {
     }
 
     private func askHandler(_ prompt: SSHPrompt) -> SSHPromptResponse {
+        if Task.isCancelled {
+            return .decline
+        }
         let handler = promptHandler
-        let box = ResponseBox()
+        let box = PromptAnswerBox()
         let semaphore = DispatchSemaphore(value: 0)
+        let timeout = configuration.promptTimeout
         Task {
             let response = await handler(prompt)
-            box.set(response)
-            semaphore.signal()
+            if box.set(response) {
+                semaphore.signal()
+            }
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(timeout))
+            if box.set(.decline) {
+                semaphore.signal()
+            }
         }
         semaphore.wait()
-        return box.get() ?? .decline
+        return box.take() ?? .decline
     }
 
     private func resolveHostKeyEndpoint(text: String) -> SSHEndpoint? {

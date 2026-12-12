@@ -12,6 +12,9 @@ let environment = ProcessInfo.processInfo.environment
 guard let socketPath = environment["TERMOS_ASKPASS_SOCK"], !socketPath.isEmpty else {
     fail("termos-askpass: TERMOS_ASKPASS_SOCK is not set")
 }
+guard let token = environment["TERMOS_ASKPASS_TOKEN"], !token.isEmpty else {
+    fail("termos-askpass: TERMOS_ASKPASS_TOKEN is not set")
+}
 let kind = environment["SSH_ASKPASS_PROMPT"] ?? ""
 let prompt = CommandLine.arguments.dropFirst().joined(separator: " ")
 
@@ -40,35 +43,88 @@ func writeAll(_ data: Data) {
     data.withUnsafeBytes { raw in
         var off = 0
         while off < data.count {
-            let n = Darwin.write(fd, raw.baseAddress! + off, data.count - off)
-            if n < 0 {
+            let count = Darwin.write(fd, raw.baseAddress! + off, data.count - off)
+            if count <= 0 {
                 if errno == EINTR { continue }
                 Darwin.close(fd)
                 fail("termos-askpass: write failed")
             }
-            off += n
+            off += count
         }
     }
 }
-writeAll(Data((kind + "\n" + prompt + "\n.\n").utf8))
 
-var answer = Data()
-var byte: UInt8 = 0
-while answer.count < 65536 {
-    let n = Darwin.read(fd, &byte, 1)
-    if n < 0 {
-        if errno == EINTR { continue }
-        break
+func readByte() -> UInt8? {
+    var byte: UInt8 = 0
+    while true {
+        let count = Darwin.read(fd, &byte, 1)
+        if count < 0 {
+            if errno == EINTR { continue }
+            return nil
+        }
+        if count == 0 { return nil }
+        return byte
     }
-    if n == 0 { break }
-    if byte == 0x0A { break }
-    answer.append(byte)
+}
+
+func readResponseLine(limit: Int = 1024) -> String? {
+    var line = Data()
+    line.reserveCapacity(64)
+    while line.count < limit {
+        guard let byte = readByte() else { return nil }
+        if byte == 0x0A { break }
+        line.append(byte)
+    }
+    if line.last == 0x0D { line.removeLast() }
+    return String(data: line, encoding: .utf8)
+}
+
+func readExactly(_ count: Int) -> Data? {
+    var out = Data()
+    out.reserveCapacity(count)
+    var remaining = count
+    while remaining > 0 {
+        var byte: UInt8 = 0
+        let count = Darwin.read(fd, &byte, 1)
+        if count < 0 {
+            if errno == EINTR { continue }
+            return nil
+        }
+        if count == 0 { return nil }
+        out.append(byte)
+        remaining -= 1
+    }
+    return out
+}
+
+let promptBytes = Data(prompt.utf8)
+var request = Data()
+request.append(Data("v1\n".utf8))
+request.append(Data("\(token)\n".utf8))
+request.append(Data("\(kind)\n".utf8))
+request.append(Data("\(promptBytes.count)\n".utf8))
+request.append(promptBytes)
+writeAll(request)
+
+guard let header = readResponseLine() else {
+    Darwin.close(fd)
+    fail("termos-askpass: no reply")
+}
+if header == "ERR" {
+    Darwin.close(fd)
+    Darwin.exit(1)
+}
+guard let length = Int(header), length >= 0, length <= 1_000_000,
+    let answer = readExactly(length)
+else {
+    Darwin.close(fd)
+    fail("termos-askpass: bad reply")
 }
 Darwin.close(fd)
-if answer.last == 0x0D { answer.removeLast() }
-if !answer.isEmpty {
-    answer.withUnsafeBytes {
-        _ = Darwin.write(STDOUT_FILENO, $0.baseAddress!, answer.count)
-    }
+if answer.isEmpty {
+    Darwin.exit(1)
+}
+answer.withUnsafeBytes {
+    _ = Darwin.write(STDOUT_FILENO, $0.baseAddress!, answer.count)
 }
 Darwin.exit(0)

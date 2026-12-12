@@ -9,7 +9,6 @@ struct SSHHostBlock: Sendable {
     var identitiesOnly: Bool
     var preferredAuthentications: String?
     var proxyJump: String?
-    var batchMode: Bool
     var strictHostKeys: Bool = false
     var slave: Bool = false
 }
@@ -44,9 +43,6 @@ enum SSHConfigBuilder {
                 lines.append("  IdentitiesOnly \(host.identitiesOnly ? "yes" : "no")")
                 if let methods = host.preferredAuthentications {
                     lines.append("  PreferredAuthentications \(methods)")
-                }
-                if host.batchMode {
-                    lines.append("  BatchMode yes")
                 }
             }
             if let jump = host.proxyJump, !host.slave {

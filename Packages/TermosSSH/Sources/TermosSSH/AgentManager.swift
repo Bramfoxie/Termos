@@ -7,6 +7,10 @@ final class AgentManager: @unchecked Sendable {
     private let lock = NSLock()
     private var agent: SpawnedProcess?
 
+    var pidFile: String {
+        socketPath + ".pid"
+    }
+
     init(socketPath: String, agentPath: String, addPath: String) {
         self.socketPath = socketPath
         self.agentPath = agentPath
@@ -17,7 +21,7 @@ final class AgentManager: @unchecked Sendable {
         lock.withLock { agent?.isRunning ?? false }
     }
 
-    func start(environment: [String: String]) throws {
+    func start(environment: [String: String]) async throws {
         stop()
         try? FileManager.default.removeItem(atPath: socketPath)
         let proc = try SpawnedProcess(
@@ -31,6 +35,7 @@ final class AgentManager: @unchecked Sendable {
             .deletingLastPathComponent().lastPathComponent
         SSHDebugLog.log("agent-spawned pid=\(proc.pid)", tag: tag)
         lock.withLock { agent = proc }
+        try? String(proc.pid).write(toFile: pidFile, atomically: true, encoding: .utf8)
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {
             if FileManager.default.fileExists(atPath: socketPath) { return }
@@ -39,7 +44,7 @@ final class AgentManager: @unchecked Sendable {
                 throw SSHError.unknown(
                     text: "ssh-agent failed: \(proc.stderrText)")
             }
-            Thread.sleep(forTimeInterval: 0.05)
+            try await Task.sleep(for: .milliseconds(50))
         }
         stop()
         throw SSHError.unknown(text: "ssh-agent socket did not appear")
@@ -63,6 +68,7 @@ final class AgentManager: @unchecked Sendable {
     func stop() {
         let proc = lock.withLock { agent }
         lock.withLock { agent = nil }
+        try? FileManager.default.removeItem(atPath: pidFile)
         proc?.terminate()
         let deadline = Date().addingTimeInterval(2)
         while let proc, proc.isRunning, Date() < deadline {

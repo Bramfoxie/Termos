@@ -222,7 +222,7 @@ struct SessionTests {
             agentPath: "/usr/bin/ssh-agent",
             addPath: "/usr/bin/ssh-add")
         let base = SSHCommandBuilder.baseEnvironment(home: agentDirectory, sshDirectory: "/usr/bin")
-        try agent.start(environment: base)
+        try await agent.start(environment: base)
         defer { agent.stop() }
         try await agent.addKey(pem: Data(keys.ed25519PEM.utf8), environment: base)
         let stateDirectory = try TestSupport.makeDirectory(named: "state")

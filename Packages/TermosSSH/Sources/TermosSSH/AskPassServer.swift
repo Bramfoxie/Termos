@@ -3,14 +3,83 @@ import Foundation
 struct AskPassExchange: Sendable {
     var kind: String
     var text: String
-    var answer: String
+}
+
+struct AskPassRequest: Sendable {
+    var kind: String
+    var text: String
+}
+
+enum AskPassFraming {
+    static let version = "v1"
+    static let maxBodyBytes = 1_000_000
+
+    static func formatRequest(token: String, kind: String, text: String) -> Data {
+        let body = Data(text.utf8)
+        var out = Data()
+        out.append(Data("\(version)\n".utf8))
+        out.append(Data("\(token)\n".utf8))
+        out.append(Data("\(kind)\n".utf8))
+        out.append(Data("\(body.count)\n".utf8))
+        out.append(body)
+        return out
+    }
+
+    static func parseRequest(_ data: Data) -> (request: AskPassRequest, token: String, rest: Data)? {
+        var lines: [Data] = []
+        var remainder = data
+        for _ in 0..<4 {
+            guard let end = remainder.firstIndex(of: 0x0A) else { return nil }
+            lines.append(Data(remainder[..<end]))
+            remainder = Data(remainder[remainder.index(after: end)...])
+        }
+        guard lines.count == 4,
+            String(data: lines[0], encoding: .utf8) == version
+        else {
+            return nil
+        }
+        guard let token = String(data: lines[1], encoding: .utf8),
+            let kind = String(data: lines[2], encoding: .utf8),
+            let length = Int(String(data: lines[3], encoding: .utf8) ?? ""),
+            length >= 0, length <= maxBodyBytes,
+            remainder.count >= length
+        else {
+            return nil
+        }
+        let body = remainder.prefix(length)
+        let rest = remainder.dropFirst(length)
+        guard let text = String(data: body, encoding: .utf8) else { return nil }
+        return (AskPassRequest(kind: kind, text: text), token, Data(rest))
+    }
+
+    static func formatAnswer(_ answer: String?) -> Data {
+        guard let answer else { return Data("ERR\n".utf8) }
+        let body = Data(answer.utf8)
+        return Data("\(body.count)\n".utf8) + body
+    }
+
+    static func parseAnswer(_ data: Data) -> Data?? {
+        if data.starts(with: Data("ERR\n".utf8)) {
+            return .some(nil)
+        }
+        guard let end = data.firstIndex(of: 0x0A),
+            let length = Int(String(data: data[..<end], encoding: .utf8) ?? ""),
+            length >= 0, length <= maxBodyBytes
+        else {
+            return nil
+        }
+        let rest = data[data.index(after: end)...]
+        guard rest.count >= length else { return nil }
+        return .some(.some(Data(rest.prefix(length))))
+    }
 }
 
 final class AskPassServer: @unchecked Sendable {
-    typealias Responder = @Sendable (String, String) -> String?
+    typealias Responder = @Sendable (String, String) async -> String?
 
     let socketPath: String
-    private let tag: String
+    let tag: String
+    private let token: String
     private let lock = NSLock()
     private var listenFD: Int32 = -1
     private var running = false
@@ -18,9 +87,10 @@ final class AskPassServer: @unchecked Sendable {
     private var exchanges: [AskPassExchange] = []
     private var thread: Thread?
 
-    init(socketPath: String, tag: String, responder: @escaping Responder) {
+    init(socketPath: String, tag: String, token: String, responder: @escaping Responder) {
         self.socketPath = socketPath
         self.tag = tag
+        self.token = token
         self.responder = responder
     }
 
@@ -28,12 +98,28 @@ final class AskPassServer: @unchecked Sendable {
         lock.withLock { exchanges }
     }
 
-    func updateResponder(_ responder: @escaping Responder) {
-        lock.withLock { self.responder = responder }
-    }
-
     func start() throws {
-        unlink(socketPath)
+        try SSHRuntimeValidation.prepareSocketDirectory(
+            (socketPath as NSString).deletingLastPathComponent)
+        if FileManager.default.fileExists(atPath: socketPath) {
+            var isDirectory: ObjCBool = false
+            let exists = FileManager.default.fileExists(
+                atPath: socketPath, isDirectory: &isDirectory)
+            if !exists {
+                throw SSHError.unknown(text: "askpass socket vanished")
+            }
+            if isDirectory.boolValue {
+                throw SSHError.unknown(text: "askpass socket path is a directory: \(socketPath)")
+            }
+            var statInfo = stat()
+            guard lstat(socketPath, &statInfo) == 0 else {
+                throw SSHError.unknown(text: "cannot inspect askpass socket path")
+            }
+            if statInfo.st_mode & S_IFMT != S_IFSOCK && statInfo.st_mode & S_IFMT != S_IFREG {
+                throw SSHError.unknown(text: "askpass socket path is not a socket: \(socketPath)")
+            }
+            try? FileManager.default.removeItem(atPath: socketPath)
+        }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
             throw SSHError.unknown(text: "askpass: socket failed")
@@ -60,6 +146,14 @@ final class AskPassServer: @unchecked Sendable {
         guard listen(fd, 16) == 0 else {
             Darwin.close(fd)
             throw SSHError.unknown(text: "askpass: listen failed")
+        }
+        do {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: socketPath)
+        } catch {
+            Darwin.close(fd)
+            unlink(socketPath)
+            throw SSHError.unknown(text: "askpass: cannot restrict socket permissions")
         }
         lock.withLock {
             listenFD = fd
@@ -91,55 +185,119 @@ final class AskPassServer: @unchecked Sendable {
             var peerLen = socklen_t(MemoryLayout<sockaddr>.size)
             let client = accept(fd, &peer, &peerLen)
             if client < 0 { continue }
-            handle(client: client)
+            Thread.detachNewThread { [weak self] in
+                self?.handle(client: client)
+            }
         }
     }
 
     private func handle(client: Int32) {
         defer { Darwin.close(client) }
         SSHDebugLog.log("askpass-accept", tag: tag)
+        guard peerIsUs(fd: client) else { return }
         var buffer = Data()
-        guard let kindData = readLine(fd: client, into: &buffer) else { return }
-        let kind = String(data: kindData, encoding: .utf8) ?? ""
-        var lines: [String] = []
-        while let line = readLine(fd: client, into: &buffer) {
-            let text = String(data: line, encoding: .utf8) ?? ""
-            if text == "." { break }
-            lines.append(text)
+        guard let request = readRequest(fd: client, into: &buffer) else { return }
+        guard request.token == token else { return }
+        let answer = lock.withLock { responder }
+        let box = AnswerBox()
+        let semaphore = DispatchSemaphore(value: 0)
+        Task {
+            let response = await answer(request.kind, request.text)
+            box.set(response)
+            semaphore.signal()
         }
-        let prompt = lines.joined(separator: "\n")
-        let answer = lock.withLock { responder }(kind, prompt) ?? ""
+        semaphore.wait()
         lock.withLock {
-            exchanges.append(AskPassExchange(kind: kind, text: prompt, answer: answer))
+            exchanges.append(AskPassExchange(kind: request.kind, text: request.text))
         }
-        writeAll(fd: client, Data((answer + "\n").utf8))
+        writeAll(fd: client, AskPassFraming.formatAnswer(box.take()))
+    }
+
+    private func peerIsUs(fd: Int32) -> Bool {
+        var uid = uid_t.max
+        var gid = gid_t.max
+        guard getpeereid(fd, &uid, &gid) == 0, uid == geteuid() else {
+            return false
+        }
+        guard let peerPid = peerPid(fd: fd) else {
+            return true
+        }
+        switch peerDescendsFromUs(peerPid) {
+        case true:
+            return true
+        case false:
+            return false
+        case nil:
+            return true
+        }
+    }
+
+    private func peerPid(fd: Int32) -> pid_t? {
+        var pid = pid_t(0)
+        var length = socklen_t(MemoryLayout<pid_t>.size)
+        let result = withUnsafeMutablePointer(to: &pid) { ptr in
+            getsockopt(
+                fd, SOL_LOCAL, LOCAL_PEERPID, ptr,
+                &length)
+        }
+        guard result == 0, pid > 0 else { return nil }
+        return pid
+    }
+
+    private func peerDescendsFromUs(_ peerPid: pid_t) -> Bool? {
+        var current = peerPid
+        let own = getpid()
+        for _ in 0..<64 {
+            if current == own { return true }
+            if current <= 1 { return false }
+            guard let parent = parentPid(of: current) else { return nil }
+            if parent == current { return nil }
+            current = parent
+        }
+        return nil
+    }
+
+    private func parentPid(of pid: pid_t) -> pid_t? {
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var info = kinfo_proc()
+        var length = MemoryLayout<kinfo_proc>.size
+        let result = mib.withUnsafeMutableBufferPointer { mibPtr in
+            withUnsafeMutablePointer(to: &info) { infoPtr in
+                sysctl(
+                    mibPtr.baseAddress, 4, infoPtr, &length, nil, 0)
+            }
+        }
+        guard result == 0 else { return nil }
+        return info.kp_eproc.e_ppid
+    }
+
+    private func readRequest(fd: Int32, into buffer: inout Data) -> (kind: String, text: String, token: String)? {
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if let parsed = AskPassFraming.parseRequest(buffer) {
+                buffer = parsed.rest
+                return (parsed.request.kind, parsed.request.text, parsed.token)
+            }
+            if buffer.count > AskPassFraming.maxBodyBytes + 1024 { return nil }
+            guard waitReadable(fd, ms: 500) else { continue }
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            let count = chunk.withUnsafeMutableBytes {
+                Darwin.read(fd, $0.baseAddress!, 4096)
+            }
+            if count == 0 { return nil }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            buffer.append(contentsOf: chunk[..<count])
+        }
+        return nil
     }
 
     private func waitReadable(_ fd: Int32, ms: Int32) -> Bool {
         var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         let result = poll(&pfd, 1, ms)
         return result > 0 && (pfd.revents & Int16(POLLIN)) != 0
-    }
-
-    private func readLine(fd: Int32, into buffer: inout Data) -> Data? {
-        let deadline = Date().addingTimeInterval(30)
-        while true {
-            if let end = buffer.firstIndex(of: 0x0A) {
-                var line = buffer[..<end]
-                buffer = buffer[buffer.index(after: end)...]
-                if line.last == 0x0D { line = line.dropLast() }
-                return Data(line)
-            }
-            if Date() > deadline { return nil }
-            guard waitReadable(fd, ms: 500) else { continue }
-            var chunk = [UInt8](repeating: 0, count: 4096)
-            let count = chunk.withUnsafeMutableBytes {
-                Darwin.read(fd, $0.baseAddress!, 4096)
-            }
-            if count <= 0 { return nil }
-            buffer.append(contentsOf: chunk[..<count])
-            if buffer.count > 1_000_000 { return nil }
-        }
     }
 
     private func writeAll(fd: Int32, _ data: Data) {
@@ -155,5 +313,28 @@ final class AskPassServer: @unchecked Sendable {
             }
             off += count
         }
+    }
+}
+
+private final class AnswerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answer: String?
+    private var decided = false
+
+    func set(_ answer: String?) {
+        lock.withLock {
+            if !decided {
+                decided = true
+                self.answer = answer
+            }
+        }
+    }
+
+    func take() -> String? {
+        lock.withLock { decided ? answer : nil }
+    }
+
+    var isDecided: Bool {
+        lock.withLock { decided }
     }
 }

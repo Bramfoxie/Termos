@@ -1,5 +1,64 @@
 @testable import TermosSSH
+import Foundation
 import Testing
+
+@Suite("Askpass framing")
+struct AskPassFramingTests {
+    @Test("Request round-trips multiline prompts")
+    func requestRoundTrip() {
+        let text = "line one\n.\nline three\nAre you sure?"
+        let data = AskPassFraming.formatRequest(token: "tok", kind: "", text: text)
+        let parsed = AskPassFraming.parseRequest(data)
+        #expect(parsed?.request.kind == "")
+        #expect(parsed?.request.text == text)
+        #expect(parsed?.token == "tok")
+        #expect(parsed?.rest.isEmpty == true)
+    }
+
+    @Test("Wrong token fails parsing only at verification, not parse")
+    func tokenCarried() {
+        let data = AskPassFraming.formatRequest(token: "a", kind: "k", text: "t")
+        #expect(AskPassFraming.parseRequest(data)?.token == "a")
+    }
+
+    @Test("Truncated frame is incomplete")
+    func truncatedFrame() {
+        let data = AskPassFraming.formatRequest(token: "a", kind: "k", text: "hello")
+        let partial = Data(data.dropLast(2))
+        if AskPassFraming.parseRequest(partial) != nil {
+            Issue.record("truncated frame parsed")
+        }
+        var wrongVersion = data
+        wrongVersion[0] = UInt8(ascii: "X")
+        if AskPassFraming.parseRequest(wrongVersion) != nil {
+            Issue.record("wrong version parsed")
+        }
+    }
+
+    @Test("Answers round-trip and decline is explicit")
+    func answerRoundTrip() {
+        let yes = AskPassFraming.formatAnswer("yes")
+        if case .some(.some(let bytes)) = AskPassFraming.parseAnswer(yes) {
+            #expect(String(data: bytes, encoding: .utf8) == "yes")
+        } else {
+            Issue.record("yes answer did not parse")
+        }
+        if case .some(nil) = AskPassFraming.parseAnswer(AskPassFraming.formatAnswer(nil)) {
+        } else {
+            Issue.record("decline did not parse as explicit empty")
+        }
+    }
+
+    @Test("Oversized length is rejected")
+    func oversizedRejected() {
+        if AskPassFraming.parseRequest(Data("v1\nt\nk\n2000000\n".utf8)) != nil {
+            Issue.record("oversized request parsed")
+        }
+        if case .some = AskPassFraming.parseAnswer(Data("2000000\n".utf8)) {
+            Issue.record("oversized answer parsed")
+        }
+    }
+}
 
 @Suite("Input validation")
 struct SSHValidationTests {

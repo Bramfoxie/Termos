@@ -1,6 +1,20 @@
 import Foundation
 
 enum SSHFailureClassifier {
+    static func isLocalFailure(stderr: String) -> Bool {
+        localFailurePatterns.contains { stderr.contains($0) }
+    }
+
+    private static let localFailurePatterns = [
+        "Could not open a connection to your authentication agent",
+        "Agent admitted failure to sign",
+        "agent failed",
+        "signing failed",
+        "no such identity",
+        "key_load_public: No such file or directory",
+        "cannot read private key",
+    ]
+
     static func classify(
         exitCode: Int32,
         stderr: String,
