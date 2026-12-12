@@ -21,13 +21,13 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
     /// Bytes the stage holds before they reach `output`.
     private static let stageCapBytes = 1 << 20
     /// Bytes read per event before yielding back to the queue.
-    private static let readBudgetBytes = 1 << 18
+    private static let readBudgetBytes = 1 << 20
 
     public let output: AsyncStream<Data>
 
-    private let stage: OutputStage
+    private let bridge: StreamBridge
     private let gate = ReadGate()
-    private let ioQueue = DispatchQueue(label: "com.termos.terminal.localprocess.io")
+    private let ioQueue = DispatchQueue(label: "com.termos.terminal.localprocess.io", qos: .userInitiated)
     private let ioKey = DispatchSpecificKey<Void>()
     private let writeQueue = DispatchQueue(label: "com.termos.terminal.localprocess.write")
     private let state = NSLock()
@@ -66,18 +66,15 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
     ) throws {
         self.cols = cols
         self.rows = rows
-        let stage = OutputStage(cap: Self.stageCapBytes)
-        self.stage = stage
         let gate = gate
+        let bridge = StreamBridge(cap: Self.stageCapBytes) { full in
+            gate.setFull(full)
+        }
+        self.bridge = bridge
         let stream = AsyncStream<Data> { continuation in
-            Task(priority: .userInitiated) { [stage, gate] in
-                while true {
-                    let (chunk, resume) = await stage.next()
-                    guard let chunk else { break }
+            Task(priority: .userInitiated) { [bridge] in
+                while let chunk = await bridge.next() {
                     continuation.yield(chunk)
-                    if resume {
-                        gate.setFull(false)
-                    }
                 }
                 continuation.finish()
             }
@@ -131,8 +128,7 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
         if readFD >= 0 { Darwin.close(readFD) }
         if writeFD >= 0 { Darwin.close(writeFD) }
         if pid > 0 { Darwin.kill(pid, SIGKILL) }
-        let stage = stage
-        Task { await stage.finish() }
+        bridge.finish()
     }
 
     public func write(_ data: Data) {
@@ -201,7 +197,7 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
                 if pid > 0 { Darwin.kill(pid, SIGKILL) }
             }
         }
-        Task { [stage] in await stage.finish() }
+        bridge.finish()
     }
 
     private func onIOQueue(_ body: () -> Void) {
@@ -225,10 +221,10 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
 
     private func handleReads(fd: Int32) {
         var chunk = Data()
-        chunk.reserveCapacity(1 << 16)
+        chunk.reserveCapacity(Self.readBudgetBytes)
         var budget = Self.readBudgetBytes
         var eof = false
-        var atom = [UInt8](repeating: 0, count: 1 << 15)
+        var atom = [UInt8](repeating: 0, count: 1 << 16)
         while budget > 0 {
             let n = atom.withUnsafeMutableBytes { raw -> Int in
                 Darwin.read(fd, raw.baseAddress!, min(raw.count, budget))
@@ -249,15 +245,11 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
             }
         }
         if !chunk.isEmpty {
-            let bytes = chunk
-            Task { [stage, gate] in
-                let full = await stage.push(bytes)
-                gate.setFull(full)
-            }
+            bridge.push(chunk)
         }
         if eof {
             teardownReads()
-            Task { [stage] in await stage.finish() }
+            bridge.finish()
         }
     }
 
@@ -275,7 +267,7 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
     }
 
     private func startReaper(pid: pid_t) {
-        Thread.detachNewThread { [weak self, stage] in
+        Thread.detachNewThread { [weak self, bridge] in
             var status: Int32 = 0
             let result = Darwin.waitpid(pid, &status, 0)
             var code: Int32?
@@ -288,7 +280,7 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
                     self._exited = true
                 }
             }
-            Task { await stage.finish() }
+            bridge.finish()
         }
     }
 }
@@ -357,68 +349,116 @@ private final class ReadGate: @unchecked Sendable {
 
 /// Bounded handoff between the PTY read handler and the `output` stream.
 ///
-/// `push` reports when the stage reached capacity; `next` reports when it
-/// drained below half. Bytes are never dropped, only delayed.
-private actor OutputStage {
+/// Pushes run synchronously on the read queue, so the hot path creates no
+/// tasks and takes no actor hops. One producer task drains the queue into
+/// the stream. Full and drained below half report through `onFull`, which
+/// suspends and resumes PTY reads. Bytes are never dropped, only delayed.
+private final class StreamBridge: @unchecked Sendable {
+    private let lock = NSLock()
     private var pending: [Data] = []
     private var pendingBytes = 0
-    private var takers: [CheckedContinuation<Data?, Never>] = []
+    private var taker: CheckedContinuation<Data?, Never>?
     private var finished = false
     private var full = false
     let cap: Int
+    let onFull: @Sendable (Bool) -> Void
 
-    init(cap: Int) {
+    init(cap: Int, onFull: @escaping @Sendable (Bool) -> Void) {
         self.cap = cap
+        self.onFull = onFull
     }
 
-    func push(_ data: Data) -> Bool {
-        guard !finished, !data.isEmpty else { return full }
-        if !takers.isEmpty {
-            takers.removeLast().resume(returning: data)
-            return false
-        }
-        pending.append(data)
-        pendingBytes += data.count
-        if pendingBytes >= cap {
-            full = true
-        }
-        return full
-    }
-
-    func next() async -> (Data?, Bool) {
-        if !pending.isEmpty {
-            let data = pending.removeFirst()
-            pendingBytes -= data.count
-            if full, pendingBytes < cap / 2 {
-                full = false
-                return (data, true)
+    func push(_ data: Data) {
+        var direct: CheckedContinuation<Data?, Never>?
+        var report: Bool?
+        lock.withLock {
+            guard !finished, !data.isEmpty else { return }
+            if let waiting = taker {
+                taker = nil
+                direct = waiting
+            } else {
+                pending.append(data)
+                pendingBytes += data.count
+                if !full, pendingBytes >= cap {
+                    full = true
+                    report = true
+                }
             }
-            return (data, false)
         }
-        if finished {
-            return (nil, false)
+        if let direct {
+            direct.resume(returning: data)
+        } else if let report {
+            onFull(report)
         }
-        let data = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
-            takers.append(continuation)
+    }
+
+    func next() async -> Data? {
+        var immediate: Data?
+        var report: Bool?
+        var parked = false
+        lock.withLock {
+            if !pending.isEmpty {
+                immediate = pending.removeFirst()
+                pendingBytes -= immediate!.count
+                if full, pendingBytes < cap / 2 {
+                    full = false
+                    report = false
+                }
+            } else {
+                parked = !finished
+            }
         }
-        return (data, false)
+        if let report {
+            onFull(report)
+        }
+        if let immediate {
+            return immediate
+        }
+        if !parked {
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            var resumeNow: Data?
+            var resumeDone = false
+            var reportNow: Bool?
+            lock.withLock {
+                if !pending.isEmpty {
+                    resumeNow = pending.removeFirst()
+                    pendingBytes -= resumeNow!.count
+                    if full, pendingBytes < cap / 2 {
+                        full = false
+                        reportNow = false
+                    }
+                } else if finished {
+                    resumeDone = true
+                } else {
+                    taker = continuation
+                }
+            }
+            if let reportNow {
+                onFull(reportNow)
+            }
+            if resumeNow != nil || resumeDone {
+                continuation.resume(returning: resumeNow)
+            }
+        }
     }
 
     func finish() {
-        guard !finished else { return }
-        finished = true
-        var index = 0
-        while index < takers.count, !pending.isEmpty {
-            let data = pending.removeFirst()
-            pendingBytes -= data.count
-            takers[index].resume(returning: data)
-            index += 1
+        var waiting: CheckedContinuation<Data?, Never>?
+        var first: Data?
+        lock.withLock {
+            guard !finished else { return }
+            finished = true
+            waiting = taker
+            taker = nil
+            if !pending.isEmpty {
+                first = pending.removeFirst()
+                pendingBytes -= first!.count
+            }
+            full = false
         }
-        while index < takers.count {
-            takers[index].resume(returning: nil)
-            index += 1
-        }
-        takers.removeAll()
+        waiting?.resume(returning: first)
     }
 }
 
