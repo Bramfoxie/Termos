@@ -18,12 +18,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         bench = Benchmark(quick: quick, outputPath: outputPath)
         Task { @MainActor in
-            await run()
-            NSApp.terminate(nil)
+            do {
+                try await run()
+                NSApp.terminate(nil)
+            } catch {
+                FileHandle.standardError.write(Data("terminal-benchmark: \(error)\n".utf8))
+                exit(1)
+            }
         }
     }
 
-    func run() async {
+    func run() async throws {
         let activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .latencyCritical],
             reason: "terminal benchmark")
@@ -33,13 +38,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let asciiBytes = quick ? 5_000_000 : 200_000_000
         let fixture = Workloads.asciiLog(targetBytes: asciiBytes)
+        defer { try? FileManager.default.removeItem(at: fixture.deletingLastPathComponent()) }
+        let expected = try fixture.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(UInt64.init)
         let yesSeconds = quick ? 3.0 : 10.0
         let repeatCount = quick ? 1 : 2
 
         for run in 1...repeatCount {
             await bench.runWorkload(
-                executable: "/bin/cat", args: [fixture.path],
-                workload: "ascii", run: run, timeout: 300)
+                executable: "/bin/sh", args: ["-c", "stty -opost && exec /bin/cat \"$1\"", "ascii", fixture.path],
+                workload: "ascii", run: run, timeout: 300, expected: expected)
         }
         for run in 1...repeatCount {
             await bench.runWorkload(
@@ -58,8 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hidden = await bench.probeHidden()
 
         let usesMetal = bench.runs.first?.note.hasPrefix("metal") == true
-        bench.report(usesMetal: usesMetal, hidden: hidden)
-        try? FileManager.default.removeItem(at: Workloads.directory())
+        try bench.report(usesMetal: usesMetal, hidden: hidden)
     }
 }
 
@@ -117,7 +123,7 @@ if let option = CommandLine.arguments.firstIndex(of: "--memory-probe"),
             let complete = !session.isRunning && session.transportError == nil && grid.cols == 200 && bytes == count * 202
             session.dispose()
             await session.waitForRendererShutdown()
-            let mb = peak.finish() * 1.048576
+            let mb = peak.finish(includeProcessPeak: true) * 1.048576
             print("mode=\(mode) grid=\(grid) history=\(history) peakMB=\(mb) bytes=\(bytes) complete=\(complete) queuePeak=\(queue) metal=\(rendered)")
             let meetsDefaultBudget = history > 10_000 || mb < 200
             exit(complete && meetsDefaultBudget && (mode != "metal" || rendered) ? 0 : 1)

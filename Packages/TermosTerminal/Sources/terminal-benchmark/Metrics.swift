@@ -106,15 +106,15 @@ final class PeakRss: @unchecked Sendable {
                 self.lock.withLock {
                     if rss > self.peak { self.peak = rss }
                 }
-                Thread.sleep(forTimeInterval: 0.1)
+                Thread.sleep(forTimeInterval: 0.01)
             }
         }
     }
 
-    func finish() -> Double {
+    func finish(includeProcessPeak: Bool = false) -> Double {
         lock.withLock { stop = true }
         var usage = rusage()
-        getrusage(RUSAGE_SELF, &usage)
+        if includeProcessPeak { getrusage(RUSAGE_SELF, &usage) }
         return Double(max(lock.withLock { peak }, residentBytes(), UInt64(usage.ru_maxrss))) / 1_048_576
     }
 }

@@ -21,6 +21,8 @@ struct RunRecord: Codable {
     var feedBatchesPerSec: Double
     var feedWorstGapMs: Double
     var expectedBytes: UInt64? = nil
+    var rssBeforeMB: Double = 0
+    var rssAfterTeardownMB: Double = 0
     var peakRssMB: Double
     var note: String
 }
@@ -132,18 +134,32 @@ final class Benchmark {
         session.setViewVisible(true)
     }
 
-    func runWorkload(executable: String, args: [String], workload: String, run: Int, timeout: TimeInterval) async {
-        let expected = workload == "ascii" ? Workloads.ptyBytes(at: URL(fileURLWithPath: args[0])) : nil
+    func runWorkload(
+        executable: String, args: [String], workload: String, run: Int,
+        timeout: TimeInterval, expected: UInt64? = nil
+    ) async {
         let peak = PeakRss()
         peak.start()
+        let before = residentBytes()
+        var record = await measureWorkload(
+            executable: executable, args: args, workload: workload, run: run, timeout: timeout, expected: expected)
+        record.rssBeforeMB = Double(before) / 1_000_000
+        record.rssAfterTeardownMB = Double(residentBytes()) / 1_000_000
+        record.peakRssMB = peak.finish() * 1.048576
+        runs.append(record)
+        print("run workload=\(workload) run=\(run) bytes=\(record.bytes) sec=\(String(format: "%.2f", record.seconds)) MiB/s=\(String(format: "%.1f", record.mibPerSec)) mainBusy=\(String(format: "%.0f", record.mainBusyPct))% updates=\(record.updates) worstGap=\(String(format: "%.2f", record.worstUpdateGapMs))ms draws=\(record.draws) feed=\(record.feedBatches)@\(String(format: "%.0f", record.feedBatchesPerSec))/s feedGap=\(String(format: "%.0f", record.feedWorstGapMs))ms peakRSS=\(String(format: "%.0f", record.peakRssMB))MB rssBefore=\(String(format: "%.0f", record.rssBeforeMB))MB rssAfter=\(String(format: "%.0f", record.rssAfterTeardownMB))MB \(record.note)")
+    }
+
+    private func measureWorkload(
+        executable: String, args: [String], workload: String, run: Int,
+        timeout: TimeInterval, expected: UInt64?
+    ) async -> RunRecord {
         updates.reset()
         let io: LocalProcessIO
         do {
             io = try LocalProcessIO(executable: executable, args: args)
         } catch {
-            _ = peak.finish()
-            runs.append(RunRecord(workload: workload, run: run, cols: 0, rows: 0, bytes: 0, seconds: 0, mibPerSec: 0, mainBusyPct: 0, updates: 0, updatesPerSec: 0, worstUpdateGapMs: 0, draws: 0, drawsPerSec: 0, feedBatches: 0, feedBatchesPerSec: 0, feedWorstGapMs: 0, peakRssMB: 0, note: "spawn failed: \(error)"))
-            return
+            return RunRecord(workload: workload, run: run, cols: 0, rows: 0, bytes: 0, seconds: 0, mibPerSec: 0, mainBusyPct: 0, updates: 0, updatesPerSec: 0, worstUpdateGapMs: 0, draws: 0, drawsPerSec: 0, feedBatches: 0, feedBatchesPerSec: 0, feedWorstGapMs: 0, peakRssMB: 0, note: "spawn failed: \(error)")
         }
         let meter = ByteMeter()
         let t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
@@ -159,9 +175,9 @@ final class Benchmark {
             }
             io.close()
         }
-        let deadline = Date().addingTimeInterval(30)
+        let deadline = Date().addingTimeInterval(timeout)
         while session.isRunning, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(for: .milliseconds(5))
         }
         let completed = !session.isRunning && session.transportError == nil
             && (workload != "ascii" || expected == meter.snapshot().bytes)
@@ -170,17 +186,18 @@ final class Benchmark {
         let measured = meter.snapshot()
         let presentCount = session.renderedFrames
         let queuePeak = await session.queuedPeak
+        let occlusion = window.occlusionState.rawValue
+        let refreshRate = window.screen?.maximumFramesPerSecond ?? 0
+        window.contentView = nil
         session.dispose()
         await session.waitForRendererShutdown()
-        let peakMB = peak.finish()
         let seconds = Double(t1 &- t0) / 1_000_000_000
         let (updateCount, gap) = updates.stats()
         let (feedBatches, feedPerSec, feedGap) = meter.feedStats()
         let active = NSApp.isActive
-        let occlusion = window.occlusionState.rawValue
         let busy = seconds > 0 ? (cpu1 - cpu0) / seconds * 100 : 0
         let bytes = measured.bytes
-        runs.append(RunRecord(
+        return RunRecord(
             workload: workload, run: run, cols: dims.cols, rows: dims.rows,
             bytes: bytes, seconds: seconds,
             mibPerSec: seconds > 0 ? Double(bytes) / seconds / 1_048_576 : 0,
@@ -189,9 +206,8 @@ final class Benchmark {
             worstUpdateGapMs: gap, draws: presentCount,
             drawsPerSec: seconds > 0 ? Double(presentCount) / seconds : 0,
             feedBatches: feedBatches, feedBatchesPerSec: feedPerSec, feedWorstGapMs: feedGap,
-            expectedBytes: expected, peakRssMB: peakMB,
-            note: "\(session.usesMetalRenderer ? "metal" : "core") active=\(active) occlusion=\(occlusion) complete=\(completed) queuePeak=\(queuePeak)"))
-        print("run workload=\(workload) run=\(run) bytes=\(bytes) sec=\(String(format: "%.2f", seconds)) MiB/s=\(String(format: "%.1f", seconds > 0 ? Double(bytes) / seconds / 1_048_576 : 0)) mainBusy=\(String(format: "%.0f", busy))% updates=\(updateCount) worstGap=\(String(format: "%.0f", gap))ms draws=\(presentCount) feed=\(feedBatches)@\(String(format: "%.0f", feedPerSec))/s feedGap=\(String(format: "%.0f", feedGap))ms active=\(active) occlusion=\(occlusion) peakRss=\(String(format: "%.0f", peakMB))MB")
+            expectedBytes: expected, peakRssMB: 0,
+            note: "\(session.usesMetalRenderer ? "metal" : "core") active=\(active) occlusion=\(occlusion) refresh=\(refreshRate)Hz complete=\(completed) queuePeak=\(queuePeak)")
     }
 
     func probeLatency(flooding: Bool) async {
@@ -298,7 +314,7 @@ final class Benchmark {
         return (parsed && redrawn && !session.hasUnseenOutput, during)
     }
 
-    func report(usesMetal: Bool, hidden: (Bool, Int)) {
+    func report(usesMetal: Bool, hidden: (Bool, Int)) throws {
         let families = Set(NSFontManager.shared.availableFontFamilies)
         let candidates = ["Fira Code", "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Hasklig", "PragmataPro", "Iosevka", "Dank Mono", "Victor Mono", "Monoid", "SF Mono"]
         let present = candidates.filter { families.contains($0) }
@@ -317,18 +333,16 @@ final class Benchmark {
             latencies: latencies,
             hiddenParsed: hidden.0,
             hiddenFramesWhileHidden: hidden.1,
-            rssAfterMB: Double(residentBytes()) / 1_048_576,
+            rssAfterMB: Double(residentBytes()) / 1_000_000,
             ligatureFamilies: present,
             jetBrainsMonoNLPresent: families.contains("JetBrains Mono NL"),
             tmuxPresent: tmux)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(report) {
-            let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-                .appendingPathComponent(outputPath)
-            try? data.write(to: url)
-            print("wrote \(url.path)")
-        }
+        let data = try encoder.encode(report)
+        let url = URL(fileURLWithPath: outputPath).standardizedFileURL
+        try data.write(to: url, options: .atomic)
+        print("wrote \(url.path)")
     }
 }
 

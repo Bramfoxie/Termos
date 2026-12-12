@@ -9,20 +9,6 @@ enum Workloads {
         return dir
     }
 
-    static func ptyBytes(at url: URL) -> UInt64? {
-        do {
-            let input = try FileHandle(forReadingFrom: url)
-            defer { try? input.close() }
-            var total: UInt64 = 0
-            while let data = try input.read(upToCount: 65536), !data.isEmpty {
-                total += UInt64(data.count + data.count(where: { $0 == 10 }))
-            }
-            return total
-        } catch {
-            return nil
-        }
-    }
-
     static func asciiLog(targetBytes: Int) -> URL {
         writeFile(name: "ascii-\(targetBytes).log", targetBytes: targetBytes) { i in
             let methods = ["GET", "POST", "PUT", "DELETE"]
@@ -30,7 +16,7 @@ enum Workloads {
             let method = methods[i % methods.count]
             let path = paths[(i / methods.count) % paths.count]
             let status = (i % 37 == 0) ? 500 : 200
-            return "2026-12-12T04:\(String(format: "%02d", (i / 3600) % 60)):\(String(format: "%02d", (i / 60) % 60)).000Z INFO worker-\(String(format: "%02d", i % 16)) request id=\(String(format: "%08x", i & 0xFF_FF_FF_FF)) method=\(method) path=\(path)?q=terminal status=\(status) latency=\(i % 120)ms\n"
+            return "2026-12-12T04:\(String(format: "%02d", (i / 3600) % 60)):\(String(format: "%02d", (i / 60) % 60)).000Z INFO worker-\(String(format: "%02d", i % 16)) request id=\(String(format: "%08x", i & 0xFF_FF_FF_FF)) method=\(method) path=\(path)?q=terminal status=\(status) latency=\(i % 120)ms\r\n"
         }
     }
 
@@ -48,7 +34,7 @@ enum Workloads {
         var chunk = ""
         chunk.reserveCapacity(1 << 20)
         while written < targetBytes {
-            chunk += line(i)
+            chunk += autoreleasepool { line(i) }
             i += 1
             if chunk.utf8.count >= (1 << 20) {
                 let data = Data(chunk.utf8)
