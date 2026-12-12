@@ -23,26 +23,38 @@ enum KnownHostsStore {
     }
 
     static func withLock<T>(file: String, _ body: () throws -> T) async throws -> T {
-        let fd = open(file + ".lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let path = file + ".lock"
+        let fd = open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw failure }
         defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+            info.st_uid == geteuid(), info.st_mode & 0o7777 == 0o600, info.st_nlink == 1
+        else { throw failure }
         let end = ContinuousClock.now + .seconds(30)
         while flock(fd, LOCK_EX | LOCK_NB) != 0 {
             guard errno == EWOULDBLOCK, ContinuousClock.now < end else { throw failure }
             try await Task.sleep(for: .milliseconds(10))
         }
+        var current = stat()
+        guard lstat(path, &current) == 0, current.st_dev == info.st_dev, current.st_ino == info.st_ino
+        else { throw failure }
         try Task.checkCancellation()
         return try body()
     }
 
     static func readStore(_ file: String) throws -> [String] {
-        var info = stat()
-        if lstat(file, &info) != 0 {
-            guard errno == ENOENT else { throw failure }
-            return []
+        let fd = open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { return [] }
+            throw failure
         }
-        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
-            let text = try? String(contentsOfFile: file, encoding: .utf8), !text.utf8.contains(0)
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+            info.st_uid == geteuid(), info.st_nlink == 1,
+            let data = try? (FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()),
+            let text = String(data: data, encoding: .utf8), !text.utf8.contains(0)
         else { throw failure }
         let lines = text.split(separator: "\n").map(String.init)
         for line in lines where !line.hasPrefix("#") {

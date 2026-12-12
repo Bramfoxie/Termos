@@ -210,6 +210,25 @@ struct SecurityTests {
         #expect(try Data(contentsOf: URL(fileURLWithPath: file)) == invalid)
     }
 
+    @Test func trustLockMustBePrivateRegularFile() async throws {
+        let root = try TestSupport.makeDirectory(named: "trust-lock")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let store = root + "/kh"
+        let lock = store + ".lock"
+        try #require(mkfifo(lock, 0o600) == 0)
+        await #expect(throws: KnownHostsStore.failure) {
+            try await KnownHostsStore.publish([], file: store)
+        }
+        #expect(!FileManager.default.fileExists(atPath: store))
+        try #require(unlink(lock) == 0)
+        try Data().write(to: URL(fileURLWithPath: lock))
+        try #require(chmod(lock, 0o644) == 0)
+        await #expect(throws: KnownHostsStore.failure) {
+            try await KnownHostsStore.publish([], file: store)
+        }
+        #expect(!FileManager.default.fileExists(atPath: store))
+    }
+
     @Test func rejectUnsafeRoot() throws {
         let root = try TestSupport.makeDirectory(named: "root")
         defer { try? FileManager.default.removeItem(atPath: root) }
