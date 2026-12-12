@@ -72,6 +72,20 @@ enum AskPassFraming {
         guard rest.count >= length else { return nil }
         return .some(.some(Data(rest.prefix(length))))
     }
+
+    /// Returns the declared body length once the four header lines are in.
+    /// Lets the server refuse an oversize frame before its body arrives.
+    static func statedLength(_ data: Data) -> Int? {
+        var remainder = data
+        for _ in 0..<4 {
+            guard let end = remainder.firstIndex(of: 0x0A) else { return nil }
+            remainder = Data(remainder[remainder.index(after: end)...])
+        }
+        let header = data.dropLast(remainder.count)
+        let lines = header.split(separator: 0x0A, omittingEmptySubsequences: false)
+        guard lines.count >= 4 else { return nil }
+        return Int(String(decoding: lines[3], as: UTF8.self))
+    }
 }
 
 final class AskPassServer: @unchecked Sendable {
@@ -307,6 +321,11 @@ final class AskPassServer: @unchecked Sendable {
                 return (parsed.request.kind, parsed.request.text, parsed.token)
             }
             if buffer.count > AskPassFraming.maxBodyBytes + 1024 { return nil }
+            if let stated = AskPassFraming.statedLength(buffer),
+                stated < 0 || stated > AskPassFraming.maxBodyBytes
+            {
+                return nil
+            }
             guard waitReadable(fd, ms: 500) else { continue }
             var chunk = [UInt8](repeating: 0, count: 4096)
             let count = chunk.withUnsafeMutableBytes {

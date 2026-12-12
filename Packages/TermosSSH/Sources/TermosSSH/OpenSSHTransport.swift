@@ -875,9 +875,12 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 matching.append(entry)
             }
         }
-        if matching.count == entries.count, !matching.isEmpty {
+        if matching.count == entries.count, !matching.isEmpty, entries.count == 1 {
             return
         }
+        // Otherwise re-resolve against the live key and commit exactly that
+        // line. This also collapses duplicates ssh appended concurrently
+        // outside the trust lock, and drops lines that no longer match.
         let scanned = (try? await scanHostKeys(
             endpoint: SSHEndpoint(host: host, port: port, username: ""),
             environment: connection.baseEnvironment)) ?? []

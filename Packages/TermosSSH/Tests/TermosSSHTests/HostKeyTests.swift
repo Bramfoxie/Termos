@@ -136,4 +136,285 @@ struct HostKeyTests {
         }
         #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
     }
+
+    @Test("Accepted key is the only pinned line")
+    func exactPinSingleLine() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let expected = try await hostFingerprint(
+            hostKeyPath: "\(context.server.directory)/host_ed.pub")
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        _ = try await connection.exec("echo hi", stdin: nil)
+        await connection.close()
+        let lines = try nonEmptyLines(context.stateDirectory)
+        #expect(lines.count == 1)
+        let parsed = try await fingerprintOfFirstLine(lines, context: context)
+        #expect(parsed.keyType == expected.keyType)
+        #expect(parsed.fingerprint == expected.fingerprint)
+    }
+
+    @Test("Rotation replaces the stale line instead of adding")
+    func rotationReplacesStaleLine() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let first = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        await first.close()
+        #expect(try nonEmptyLines(context.stateDirectory).count == 1)
+        try context.server.rotateHostKey()
+        let newFingerprint = try await hostFingerprint(
+            hostKeyPath: "\(context.server.directory)/host_ed.pub")
+        let second = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        _ = try await second.exec("echo hi", stdin: nil)
+        await second.close()
+        let lines = try nonEmptyLines(context.stateDirectory)
+        #expect(lines.count == 1)
+        let parsed = try await fingerprintOfFirstLine(lines, context: context)
+        #expect(parsed.keyType == newFingerprint.keyType)
+        #expect(parsed.fingerprint == newFingerprint.fingerprint)
+    }
+
+    @Test("Hashed entries are found without prompting")
+    func hashedEntriesWork() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        // Seed the file with the current key, then hash it like `ssh-keygen -H`.
+        let kh = "\(context.stateDirectory)/kh"
+        let first = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        await first.close()
+        let seeded = try String(contentsOfFile: kh, encoding: .utf8)
+        #expect(!seeded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        _ = try await hashKnownHosts(path: kh)
+        let hashed = try String(contentsOfFile: kh, encoding: .utf8)
+        #expect(hashed.contains("|1|"))
+        let seen = LockedArray<SSHPrompt>()
+        let second = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: { prompt in
+                seen.append(prompt)
+                return .decline
+            })
+        _ = try await second.exec("echo hi", stdin: nil)
+        await second.close()
+        #expect(
+            seen.all.allSatisfy {
+                if case .hostKeyUnknown = $0 { return false }
+                if case .hostKeyChanged = $0 { return false }
+                return true
+            })
+    }
+
+    @Test("Unreadable trust store fails closed")
+    func persistenceFailureFailsClosed() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        try? FileManager.default.removeItem(atPath: "\(context.stateDirectory)/kh")
+        try FileManager.default.createDirectory(
+            atPath: "\(context.stateDirectory)/kh", withIntermediateDirectories: false)
+        do {
+            _ = try await makeTransport(context).connect(
+                to: context.endpoint,
+                credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+                jumpHosts: [],
+                promptHandler: acceptHostKeys())
+            Issue.record("connect with a broken trust store must fail")
+        } catch {
+        }
+        #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
+        try? FileManager.default.removeItem(atPath: "\(context.stateDirectory)/kh")
+    }
+
+    @Test("Concurrent first use converges on one pin")
+    func concurrentPinsConverge() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let expected = try await hostFingerprint(
+            hostKeyPath: "\(context.server.directory)/host_ed.pub")
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<4 {
+                group.addTask {
+                    let connection = try await makeTransport(context).connect(
+                        to: context.endpoint,
+                        credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+                        jumpHosts: [],
+                        promptHandler: acceptHostKeys())
+                    _ = try await connection.exec("echo hi", stdin: nil)
+                    await connection.close()
+                }
+            }
+            try await group.waitForAll()
+        }
+        let lines = try nonEmptyLines(context.stateDirectory)
+        #expect(lines.count == 1)
+        let parsed = try await fingerprintOfFirstLine(lines, context: context)
+        #expect(parsed.keyType == expected.keyType)
+        #expect(parsed.fingerprint == expected.fingerprint)
+    }
+
+    @Test("Each port pins its own key")
+    func perPortPins() async throws {
+        let askpass = try skipIfMissingAskpass()
+        let keys = try SharedKeys.shared.get()
+        let first = try TestServer(authorizedKeys: [keys.ed25519Pub])
+        try first.start()
+        defer { first.stop() }
+        let second = try TestServer(authorizedKeys: [keys.ed25519Pub])
+        try second.start()
+        defer { second.stop() }
+        let username = ProcessInfo.processInfo.userName
+        let stateDirectory = try TestSupport.makeDirectory(named: "state")
+        defer { try? FileManager.default.removeItem(atPath: stateDirectory) }
+        let firstFP = try await hostFingerprint(hostKeyPath: "\(first.directory)/host_ed.pub")
+        let secondFP = try await hostFingerprint(hostKeyPath: "\(second.directory)/host_ed.pub")
+        #expect(firstFP.fingerprint != secondFP.fingerprint)
+        for port in [first.port, second.port] {
+            let transport = OpenSSHTransport(
+                configuration: OpenSSHConfiguration(
+                    stateDirectory: stateDirectory, askpassPath: askpass))
+            let connection = try await transport.connect(
+                to: SSHEndpoint(host: "127.0.0.1", port: port, username: username),
+                credentials: [.privateKey(pem: keys.ed25519PEM, passphrase: nil)],
+                jumpHosts: [],
+                promptHandler: acceptHostKeys())
+            _ = try await connection.exec("echo hi", stdin: nil)
+            await connection.close()
+        }
+        let lines = try nonEmptyLines(stateDirectory)
+        #expect(lines.count == 2)
+        let fingerprints = Set(
+            try await withThrowingTaskGroup(of: String.self) { group in
+                for line in lines {
+                    group.addTask {
+                        let result = try await ProcessRunner.run(
+                            path: "/usr/bin/ssh-keygen",
+                            arguments: ["/usr/bin/ssh-keygen", "-l", "-f", "-"],
+                            environment: ["PATH": "/usr/bin:/bin"],
+                            stdin: Data((line + "\n").utf8),
+                            timeout: 15)
+                        let text = String(data: result.stdout, encoding: .utf8) ?? ""
+                        let parts = text.split(whereSeparator: { $0.isWhitespace })
+                        return parts.count >= 2 ? String(parts[1]) : ""
+                    }
+                }
+                var out: [String] = []
+                for try await fp in group { out.append(fp) }
+                return out
+            })
+        #expect(fingerprints == [firstFP.fingerprint, secondFP.fingerprint])
+    }
+
+    @Test("Rotation at the jump hop prompts for the hop")
+    func hopRotation() async throws {
+        let askpass = try skipIfMissingAskpass()
+        let keys = try SharedKeys.shared.get()
+        let hop = try TestServer(authorizedKeys: [keys.ed25519Pub])
+        try hop.start()
+        defer { hop.stop() }
+        let target = try TestServer(authorizedKeys: [keys.protectedPub])
+        try target.start()
+        defer { target.stop() }
+        let username = ProcessInfo.processInfo.userName
+        let stateDirectory = try TestSupport.makeDirectory(named: "state")
+        defer { try? FileManager.default.removeItem(atPath: stateDirectory) }
+        func connect(
+            promptHandler: @escaping SSHPromptHandler
+        ) async throws -> any SSHConnection {
+            let transport = OpenSSHTransport(
+                configuration: OpenSSHConfiguration(
+                    stateDirectory: stateDirectory, askpassPath: askpass))
+            return try await transport.connect(
+                to: SSHEndpoint(host: "127.0.0.1", port: target.port, username: username),
+                credentials: [.privateKey(pem: keys.protectedPEM, passphrase: keys.passphrase)],
+                jumpHosts: [
+                    SSHJumpHost(
+                        endpoint: SSHEndpoint(
+                            host: "127.0.0.1", port: hop.port, username: username),
+                        credentials: [.privateKey(pem: keys.ed25519PEM, passphrase: nil)])
+                ],
+                promptHandler: promptHandler)
+        }
+        let first = try await connect(promptHandler: acceptHostKeys())
+        _ = try await first.exec("echo one", stdin: nil)
+        await first.close()
+        try hop.rotateHostKey()
+        let hopFP = try await hostFingerprint(hostKeyPath: "\(hop.directory)/host_ed.pub")
+        let seen = LockedArray<SSHPrompt>()
+        let second = try await connect(promptHandler: { prompt in
+            seen.append(prompt)
+            if case .hostKeyChanged(let endpoint, let keyType, _, let fingerprint) = prompt,
+                endpoint.port == hop.port, keyType == hopFP.keyType,
+                fingerprint == hopFP.fingerprint
+            {
+                return .accept
+            }
+            if case .hostKeyUnknown = prompt { return .accept }
+            return .decline
+        })
+        _ = try await second.exec("echo two", stdin: nil)
+        await second.close()
+        let changes = seen.all.filter {
+            if case .hostKeyChanged(let endpoint, _, _, _) = $0 {
+                return endpoint.port == hop.port
+            }
+            return false
+        }
+        #expect(changes.count == 1)
+    }
+}
+
+private func nonEmptyLines(_ stateDirectory: String) throws -> [String] {
+    let kh = (stateDirectory as NSString).appendingPathComponent("kh")
+    return try String(contentsOfFile: kh, encoding: .utf8)
+        .components(separatedBy: "\n")
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+}
+
+private func fingerprintOfFirstLine(
+    _ lines: [String], context: ConnectionTestContext
+) async throws -> (keyType: String, fingerprint: String) {
+    let result = try await ProcessRunner.run(
+        path: "/usr/bin/ssh-keygen",
+        arguments: ["/usr/bin/ssh-keygen", "-l", "-f", "-"],
+        environment: ["PATH": "/usr/bin:/bin"],
+        stdin: Data((lines[0] + "\n").utf8),
+        timeout: 15)
+    let text =
+        (String(data: result.stdout, encoding: .utf8) ?? "").trimmingCharacters(
+            in: .whitespacesAndNewlines)
+    let parts = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    guard parts.count >= 4 else {
+        throw TestError.socket
+    }
+    var keyType = parts[3]
+    if keyType.hasPrefix("("), keyType.hasSuffix(")") {
+        keyType = String(keyType.dropFirst().dropLast())
+    }
+    return (keyType, parts[1])
+}
+
+private func hashKnownHosts(path: String) async throws -> Int32 {
+    let result = try await ProcessRunner.run(
+        path: "/usr/bin/ssh-keygen",
+        arguments: ["/usr/bin/ssh-keygen", "-H", "-f", path],
+        environment: ["PATH": "/usr/bin:/bin"],
+        timeout: 15)
+    return result.exitCode
 }
