@@ -276,3 +276,50 @@ private func keyInput() -> SecretInput {
     #expect(try await fixture.identities.list().isEmpty)
     #expect(try secrets.listReferences().count == 1)
 }
+
+@Test func credentialDescriptionsRedactSecrets() {
+    let password = SecretInput.password("s3cret-pw")
+    #expect(!"\(password)".contains("s3cret-pw"))
+    #expect(!String(reflecting: password).contains("s3cret-pw"))
+    let key = SecretInput.privateKey(text: "key-bytes-9", keyInfo: ImportedKey(
+        isEncrypted: false, keyType: "ED25519", fingerprint: "SHA256:abc"))
+    #expect(!"\(key)".contains("key-bytes-9"))
+    #expect(!String(reflecting: key).contains("key-bytes-9"))
+    #expect("\(key)".contains("ED25519"))
+    #expect(!"\(SecretChange.set(password))".contains("s3cret-pw"))
+    #expect(!String(reflecting: PassphraseChange.set("phrase-9")).contains("phrase-9"))
+    let draft = NewIdentity(
+        name: "ops", username: "deploy", kind: .password,
+        secret: password, passphrase: "phrase-9")
+    #expect(!"\(draft)".contains("s3cret-pw"))
+    #expect(!"\(draft)".contains("phrase-9"))
+    #expect(!String(reflecting: draft).contains("s3cret-pw"))
+    #expect("\(draft)".contains("ops"))
+    let edit = IdentityEdit(
+        name: "ops", kind: .password, secret: .set(password),
+        passphrase: .set("phrase-9"))
+    #expect(!"\(edit)".contains("s3cret-pw"))
+    #expect(!String(reflecting: edit).contains("phrase-9"))
+    let credentials = IdentityCredentials(
+        username: "deploy", password: "s3cret-pw", privateKey: "key-bytes-9", passphrase: "phrase-9")
+    for rendered in ["\(credentials)", String(reflecting: credentials)] {
+        #expect(!rendered.contains("s3cret-pw"))
+        #expect(!rendered.contains("key-bytes-9"))
+        #expect(!rendered.contains("phrase-9"))
+        #expect(rendered.contains("deploy"))
+    }
+    let connection = HostConnectionSecrets(
+        host: HostSnapshot(
+            id: UUID(), label: "web", hostname: "example.com", port: 22,
+            folderID: nil, folderName: nil, identityID: nil, identityName: nil,
+            usernameOverride: "", jumpHostID: nil, jumpHostLabel: nil,
+            tint: nil, palette: nil, fontFamily: nil, fontSize: nil,
+            startupCommand: "", aiVisible: false, detectedOS: "",
+            sortIndex: 0, createdAt: Date(), lastConnectedAt: nil),
+        username: "deploy", password: "s3cret-pw", privateKey: "key-bytes-9", passphrase: "phrase-9")
+    for rendered in ["\(connection)", String(reflecting: connection)] {
+        #expect(!rendered.contains("s3cret-pw"))
+        #expect(!rendered.contains("key-bytes-9"))
+        #expect(!rendered.contains("phrase-9"))
+    }
+}

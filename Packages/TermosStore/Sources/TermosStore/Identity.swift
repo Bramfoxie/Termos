@@ -158,3 +158,11 @@ public struct IdentityCredentials: Sendable, Equatable {
         self.passphrase = passphrase
     }
 }
+
+extension IdentityCredentials: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "IdentityCredentials(username: \(username), password: \(password == nil ? "nil" : "<redacted>"), privateKey: \(privateKey == nil ? "nil" : "<redacted>"), passphrase: \(passphrase == nil ? "nil" : "<redacted>"))"
+    }
+
+    public var debugDescription: String { description }
+}

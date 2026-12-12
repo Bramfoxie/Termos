@@ -190,3 +190,11 @@ public struct HostConnectionSecrets: Sendable, Equatable {
         self.passphrase = passphrase
     }
 }
+
+extension HostConnectionSecrets: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "HostConnectionSecrets(username: \(username), password: \(password == nil ? "nil" : "<redacted>"), privateKey: \(privateKey == nil ? "nil" : "<redacted>"), passphrase: \(passphrase == nil ? "nil" : "<redacted>"))"
+    }
+
+    public var debugDescription: String { description }
+}

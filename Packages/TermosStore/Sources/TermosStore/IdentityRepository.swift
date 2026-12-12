@@ -21,14 +21,47 @@ public enum SecretInput: Sendable {
     }
 }
 
+extension SecretInput: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        switch self {
+        case .password: return "password(<redacted>)"
+        case .privateKey(_, let info): return "privateKey(<redacted>, \(info.keyType) \(info.fingerprint))"
+        }
+    }
+
+    public var debugDescription: String { description }
+}
+
 public enum SecretChange: Sendable {
     case set(SecretInput)
     case remove
 }
 
+extension SecretChange: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        switch self {
+        case .set(let input): return "set(\(input))"
+        case .remove: return "remove"
+        }
+    }
+
+    public var debugDescription: String { description }
+}
+
 public enum PassphraseChange: Sendable {
     case set(String)
     case remove
+}
+
+extension PassphraseChange: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        switch self {
+        case .set: return "set(<redacted>)"
+        case .remove: return "remove"
+        }
+    }
+
+    public var debugDescription: String { description }
 }
 
 public struct NewIdentity: Sendable {
@@ -440,5 +473,36 @@ public struct LiveIdentityRepository: IdentityRepository {
             guard secretKind == nil else { throw StoreError.secretNotAllowed }
             guard !passphrase else { throw StoreError.passphraseNotAllowed }
         }
+    }
+}
+
+extension NewIdentity: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "NewIdentity(name: \(name), username: \(username), kind: \(kind), secret: \(secretDescription), passphrase: \(passphrase == nil ? "nil" : "<redacted>"))"
+    }
+
+    public var debugDescription: String { description }
+
+    private var secretDescription: String {
+        guard let secret else { return "nil" }
+        return String(describing: secret)
+    }
+}
+
+extension IdentityEdit: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "IdentityEdit(name: \(name), username: \(username), kind: \(kind), secret: \(secretDescription), passphrase: \(passphraseDescription))"
+    }
+
+    public var debugDescription: String { description }
+
+    private var secretDescription: String {
+        guard let secret else { return "nil" }
+        return String(describing: secret)
+    }
+
+    private var passphraseDescription: String {
+        guard let passphrase else { return "nil" }
+        return String(describing: passphrase)
     }
 }
