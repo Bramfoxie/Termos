@@ -81,12 +81,15 @@ struct ProcessIdentity: Codable, Equatable, Sendable {
     let seconds: Int
     let micros: Int32
 
+    /// Nil for a process that is exiting or already a zombie: it keeps its
+    /// PID and start time until reaped but no longer serves anything.
     static func lookup(_ pid: pid_t) -> Self? {
         var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.size
         guard pid > 1, sysctl(&mib, 4, &info, &size, nil, 0) == 0,
-            size == MemoryLayout<kinfo_proc>.size, info.kp_proc.p_pid == pid
+            size == MemoryLayout<kinfo_proc>.size, info.kp_proc.p_pid == pid,
+            info.kp_proc.p_stat != SZOMB, info.kp_proc.p_flag & P_WEXIT == 0
         else { return nil }
         let time = info.kp_proc.p_un.__p_starttime
         return Self(pid: pid, parent: info.kp_eproc.e_ppid, seconds: time.tv_sec, micros: time.tv_usec)

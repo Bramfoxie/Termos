@@ -124,6 +124,30 @@ func processEnds(_ pid: pid_t, within period: Duration) async -> Bool {
   return ProcessIdentity.lookup(pid) == nil
 }
 
+extension ProcessTests {
+  @Test func unreapedChildIsNotAlive() async throws {
+    var pid: pid_t = 0
+    var argv: [UnsafeMutablePointer<CChar>?] = [strdup("/usr/bin/true"), nil]
+    defer { free(argv[0]) }
+    try #require(posix_spawn(&pid, "/usr/bin/true", nil, nil, &argv, nil) == 0)
+    let identity = ProcessIdentity(pid: pid, parent: getpid(), seconds: 0, micros: 0)
+    let end = ContinuousClock.now + .seconds(5)
+    var info = siginfo_t()
+    // WNOWAIT leaves the child a zombie, as a killed master is before its
+    // supervisor reaps it.
+    while waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT | WNOHANG) == 0, info.si_pid == 0,
+      ContinuousClock.now < end
+    {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(info.si_pid == pid)
+    #expect(ProcessIdentity.lookup(pid) == nil)
+    #expect(!identity.isAlive)
+    var status: Int32 = 0
+    #expect(waitpid(pid, &status, 0) == pid)
+  }
+}
+
 struct PTYTests {
   @Test func cancelledReadAllowsAnotherReader() async throws {
     let shell = try OpenSSHShell(argv: ["/bin/cat"], environment: [:], cols: 80, rows: 24)
