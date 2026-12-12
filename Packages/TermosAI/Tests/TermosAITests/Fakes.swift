@@ -37,6 +37,13 @@ final class ManualClock: AIClock, Sendable {
                     return ready.map(\.continuation)
                 }
                 ready.forEach { $0.resume() }
+                if Task.isCancelled {
+                    let stale = state.withLock { state -> Sleeper? in
+                        guard let index = state.sleepers.firstIndex(where: { $0.id == id }) else { return nil }
+                        return state.sleepers.remove(at: index)
+                    }
+                    stale?.continuation.resume(throwing: CancellationError())
+                }
             }
         } onCancel: {
             let cancelled = state.withLock { state -> Sleeper? in
@@ -59,6 +66,11 @@ final class ManualClock: AIClock, Sendable {
     }
 
     var sleeperCount: Int { state.withLock { $0.sleepers.count } }
+
+    /// Time left on every pending sleep, soonest first.
+    var remaining: [Duration] {
+        state.withLock { state in state.sleepers.map { $0.deadline - state.elapsed }.sorted() }
+    }
 
     /// Returns once at least `count` tasks are waiting on the clock.
     func waitForSleepers(_ count: Int = 1) async {
