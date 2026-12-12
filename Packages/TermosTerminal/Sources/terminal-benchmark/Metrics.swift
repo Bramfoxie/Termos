@@ -113,7 +113,8 @@ final class PeakRss: @unchecked Sendable {
 
     func finish() -> Double {
         lock.withLock { stop = true }
-        Thread.sleep(forTimeInterval: 0.15)
-        return Double(lock.withLock { peak }) / 1_048_576
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        return Double(max(lock.withLock { peak }, residentBytes(), UInt64(usage.ru_maxrss))) / 1_048_576
     }
 }

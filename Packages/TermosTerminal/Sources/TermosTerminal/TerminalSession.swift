@@ -282,6 +282,10 @@ public final class TerminalSession {
         }
     }
 
+    package func waitForRendererShutdown() async {
+        await rendererShutdown?.value
+    }
+
     private func startPipeline() {
         let io = io
         let pump = pump

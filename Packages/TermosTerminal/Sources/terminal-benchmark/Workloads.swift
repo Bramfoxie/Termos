@@ -9,6 +9,20 @@ enum Workloads {
         return dir
     }
 
+    static func ptyBytes(at url: URL) -> UInt64? {
+        do {
+            let input = try FileHandle(forReadingFrom: url)
+            defer { try? input.close() }
+            var total: UInt64 = 0
+            while let data = try input.read(upToCount: 65536), !data.isEmpty {
+                total += UInt64(data.count + data.count(where: { $0 == 10 }))
+            }
+            return total
+        } catch {
+            return nil
+        }
+    }
+
     static func asciiLog(targetBytes: Int) -> URL {
         writeFile(name: "ascii-\(targetBytes).log", targetBytes: targetBytes) { i in
             let methods = ["GET", "POST", "PUT", "DELETE"]

@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import SwiftTerm
 import SwiftUI
 import TermosTerminal
 
@@ -16,11 +15,12 @@ struct RunRecord: Codable {
     var updates: Int
     var updatesPerSec: Double
     var worstUpdateGapMs: Double
-    var presents: Int
-    var presentsPerSec: Double
+    var draws: Int
+    var drawsPerSec: Double
     var feedBatches: Int
     var feedBatchesPerSec: Double
     var feedWorstGapMs: Double
+    var expectedBytes: UInt64? = nil
     var peakRssMB: Double
     var note: String
 }
@@ -53,7 +53,6 @@ final class Benchmark {
     let quick: Bool
     let outputPath: String
     var window: NSWindow!
-    let frames = FrameCounter()
     let updates = FrameCounter()
     let mainCpu = MainThreadCpu()
     var runs: [RunRecord] = []
@@ -103,7 +102,7 @@ final class Benchmark {
         }
     }
 
-    func makeSession(io: LocalProcessIO, meter: ByteMeter = ByteMeter(), renderWhileHidden: Bool = false) -> TerminalSession {
+    func makeSession(io: LocalProcessIO, meter: ByteMeter = ByteMeter()) -> TerminalSession {
         let session = TerminalSession(io: io, byteTap: { batch in meter.add(batch.count) })
         let updates = updates
         session.onUpdate = {
@@ -134,27 +133,25 @@ final class Benchmark {
     }
 
     func runWorkload(executable: String, args: [String], workload: String, run: Int, timeout: TimeInterval) async {
-        frames.reset()
+        let expected = workload == "ascii" ? Workloads.ptyBytes(at: URL(fileURLWithPath: args[0])) : nil
+        let peak = PeakRss()
+        peak.start()
         updates.reset()
         let io: LocalProcessIO
         do {
             io = try LocalProcessIO(executable: executable, args: args)
         } catch {
-            runs.append(RunRecord(workload: workload, run: run, cols: 0, rows: 0, bytes: 0, seconds: 0, mibPerSec: 0, mainBusyPct: 0, updates: 0, updatesPerSec: 0, worstUpdateGapMs: 0, presents: 0, presentsPerSec: 0, feedBatches: 0, feedBatchesPerSec: 0, feedWorstGapMs: 0, peakRssMB: 0, note: "spawn failed: \(error)"))
+            _ = peak.finish()
+            runs.append(RunRecord(workload: workload, run: run, cols: 0, rows: 0, bytes: 0, seconds: 0, mibPerSec: 0, mainBusyPct: 0, updates: 0, updatesPerSec: 0, worstUpdateGapMs: 0, draws: 0, drawsPerSec: 0, feedBatches: 0, feedBatchesPerSec: 0, feedWorstGapMs: 0, peakRssMB: 0, note: "spawn failed: \(error)"))
             return
         }
         let meter = ByteMeter()
         let t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        let session = makeSession(io: io, meter: meter, renderWhileHidden: true)
+        let session = makeSession(io: io, meter: meter)
         show(session: session)
-        try? await Task.sleep(nanoseconds: 500_000_000)
+        window.contentView?.layoutSubtreeIfNeeded()
         let dims = session.dimensions
         io.resize(cols: dims.cols, rows: dims.rows)
-        frames.reset()
-        updates.reset()
-
-        let peak = PeakRss()
-        peak.start()
         let cpu0 = mainCpu.cpuSeconds()
         if workload == "yes" {
             for _ in 0..<Int(timeout * 2) {
@@ -166,25 +163,18 @@ final class Benchmark {
         while session.isRunning, Date() < deadline {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        let settle = Date().addingTimeInterval(2)
-        var calm = meter.snapshot()
-        while Date() < settle {
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            let next = meter.snapshot()
-            if next.bytes == calm.bytes {
-                break
-            }
-            calm = next
-        }
+        let completed = !session.isRunning && session.transportError == nil
+            && (workload != "ascii" || expected == meter.snapshot().bytes)
         let t1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         let cpu1 = mainCpu.cpuSeconds()
         let measured = meter.snapshot()
+        let presentCount = session.renderedFrames
+        let queuePeak = await session.queuedPeak
+        session.dispose()
+        await session.waitForRendererShutdown()
         let peakMB = peak.finish()
-        session.stop()
-        let lastByte = measured.last > 0 ? measured.last : t1
-        let seconds = Double(lastByte &- t0) / 1_000_000_000
+        let seconds = Double(t1 &- t0) / 1_000_000_000
         let (updateCount, gap) = updates.stats()
-        let (presentCount, _) = frames.stats()
         let (feedBatches, feedPerSec, feedGap) = meter.feedStats()
         let active = NSApp.isActive
         let occlusion = window.occlusionState.rawValue
@@ -196,12 +186,12 @@ final class Benchmark {
             mibPerSec: seconds > 0 ? Double(bytes) / seconds / 1_048_576 : 0,
             mainBusyPct: busy, updates: updateCount,
             updatesPerSec: seconds > 0 ? Double(updateCount) / seconds : 0,
-            worstUpdateGapMs: gap, presents: presentCount,
-            presentsPerSec: seconds > 0 ? Double(presentCount) / seconds : 0,
+            worstUpdateGapMs: gap, draws: presentCount,
+            drawsPerSec: seconds > 0 ? Double(presentCount) / seconds : 0,
             feedBatches: feedBatches, feedBatchesPerSec: feedPerSec, feedWorstGapMs: feedGap,
-            peakRssMB: peakMB,
-            note: "\(session.usesMetalRenderer ? "metal" : "core") active=\(active) occlusion=\(occlusion)"))
-        print("run workload=\(workload) run=\(run) bytes=\(bytes) sec=\(String(format: "%.2f", seconds)) MiB/s=\(String(format: "%.1f", seconds > 0 ? Double(bytes) / seconds / 1_048_576 : 0)) mainBusy=\(String(format: "%.0f", busy))% updates=\(updateCount) worstGap=\(String(format: "%.0f", gap))ms presents=\(presentCount) feed=\(feedBatches)@\(String(format: "%.0f", feedPerSec))/s feedGap=\(String(format: "%.0f", feedGap))ms active=\(active) occlusion=\(occlusion) peakRss=\(String(format: "%.0f", peakMB))MB")
+            expectedBytes: expected, peakRssMB: peakMB,
+            note: "\(session.usesMetalRenderer ? "metal" : "core") active=\(active) occlusion=\(occlusion) complete=\(completed) queuePeak=\(queuePeak)"))
+        print("run workload=\(workload) run=\(run) bytes=\(bytes) sec=\(String(format: "%.2f", seconds)) MiB/s=\(String(format: "%.1f", seconds > 0 ? Double(bytes) / seconds / 1_048_576 : 0)) mainBusy=\(String(format: "%.0f", busy))% updates=\(updateCount) worstGap=\(String(format: "%.0f", gap))ms draws=\(presentCount) feed=\(feedBatches)@\(String(format: "%.0f", feedPerSec))/s feedGap=\(String(format: "%.0f", feedGap))ms active=\(active) occlusion=\(occlusion) peakRss=\(String(format: "%.0f", peakMB))MB")
     }
 
     func probeLatency(flooding: Bool) async {
@@ -227,7 +217,7 @@ final class Benchmark {
             } catch {
                 latencies.append(LatencyRecord(flooding: true, ms: nil, note: "flood spawn failed"))
                 io.close()
-                session.stop()
+                session.dispose()
                 return
             }
         }
@@ -238,7 +228,6 @@ final class Benchmark {
         var found: Date?
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {
-            let dims = session.dimensions
             let texts = session.visibleRows
             if texts.joined().contains(marker) {
                 found = Date()
@@ -248,10 +237,10 @@ final class Benchmark {
         }
         if let (fsession, fio) = flood {
             fio.close()
-            fsession.stop()
+            fsession.dispose()
         }
         io.close()
-        session.stop()
+        session.dispose()
         if let found {
             let ms = found.timeIntervalSince(t0) * 1000
             latencies.append(LatencyRecord(flooding: flooding, ms: ms, note: ""))
@@ -261,26 +250,52 @@ final class Benchmark {
         }
     }
 
-    func probeHidden() async -> (parsed: Bool, frames: Int) {
-        let io: LocalProcessIO
-        do {
-            io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        } catch {
-            return (false, -1)
+    private func waitFor(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(10))
         }
+        return true
+    }
+
+    func probeHidden() async -> (parsed: Bool, frames: Int) {
+        guard let io = try? LocalProcessIO(executable: "/bin/cat"),
+              let peer = try? LocalProcessIO(executable: "/bin/cat") else { return (false, -1) }
         let session = makeSession(io: io)
+        let other = makeSession(io: peer)
+        defer { session.dispose(); other.dispose() }
+        if window == nil { return (false, -1) }
+        let host = NSView(frame: window.contentView!.bounds)
+        window.contentView = host
+        let front = NSHostingView(rootView: TerminalView(session: session))
+        let back = NSHostingView(rootView: TerminalView(session: other, wantsFocus: false))
+        for view in [back as NSView, front as NSView] {
+            view.frame = host.bounds
+            host.addSubview(view)
+        }
+        host.layoutSubtreeIfNeeded()
+        guard await waitFor({ session.renderedFrames > 0 }) else { return (false, -1) }
         session.setViewVisible(false)
-        let before = frames.stats().count
+        let before = session.renderedFrames
+        let old = session.dimensions
+        front.setFrameSize(NSSize(width: 880, height: 620))
+        front.layoutSubtreeIfNeeded()
+        let peerFrames = other.renderedFrames
+        peer.write(Data("active\n".utf8))
         io.write(Data("HIDDENTEXT-1\n".utf8))
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        let dims = session.dimensions
-        let texts = session.visibleRows.joined()
-        let parsed = texts.contains("HIDDENTEXT-1")
-        let during = frames.stats().count - before
-        io.close()
-        session.stop()
-        print("hidden parsed=\(parsed) framesWhileHidden=\(during)")
-        return (parsed, during)
+        let parsed = await waitFor {
+            session.hasUnseenOutput && session.visibleRows.joined().contains("HIDDENTEXT-1")
+                && other.renderedFrames > peerFrames
+        }
+        let during = session.renderedFrames - before
+        other.setViewVisible(false)
+        session.setViewVisible(true)
+        let redrawn = await waitFor {
+            session.dimensions != old && session.renderedFrames > before + during
+        }
+        print("hidden parsed=\(parsed) draws=\(during) resizedAndRedrawn=\(redrawn)")
+        return (parsed && redrawn && !session.hasUnseenOutput, during)
     }
 
     func report(usesMetal: Bool, hidden: (Bool, Int)) {
@@ -322,7 +337,7 @@ func machineInfo() -> String {
     sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
     var buffer = [CChar](repeating: 0, count: max(size, 1))
     sysctlbyname("machdep.cpu.brand_string", &buffer, &size, nil, 0)
-    let cpu = String(cString: buffer)
+    let cpu = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     var mem: UInt64 = 0
     var memSize = MemoryLayout<UInt64>.size
     sysctlbyname("hw.memsize", &mem, &memSize, nil, 0)

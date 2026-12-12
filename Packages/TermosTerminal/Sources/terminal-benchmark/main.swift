@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import SwiftTerm
+import TermosTerminal
 
 setlinebuf(stdout)
 
@@ -17,10 +17,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         bench = Benchmark(quick: quick, outputPath: outputPath)
-        let frames = bench.frames
-        TerminalView.onFramePresented = {
-            frames.record()
-        }
         Task { @MainActor in
             await run()
             NSApp.terminate(nil)
@@ -83,6 +79,47 @@ while index < CommandLine.arguments.count {
         break
     }
     index += 1
+}
+
+if let option = CommandLine.arguments.firstIndex(of: "--memory-probe"),
+   option + 1 < CommandLine.arguments.count {
+    let mode = CommandLine.arguments[option + 1]
+    guard ["idle", "parser", "metal"].contains(mode) else { exit(2) }
+    let peak = PeakRss()
+    peak.start()
+    let app = NSApplication.shared
+    app.setActivationPolicy(mode == "metal" ? .regular : .prohibited)
+    Task { @MainActor in
+        do {
+            let bench = Benchmark(quick: true, outputPath: "")
+            let meter = Benchmark.ByteMeter()
+            let count = mode == "idle" ? 0 : (quick ? 32768 : 262144)
+            let line = String(repeating: "x", count: 126)
+            let command = count == 0 ? "exit 0" : "/usr/bin/yes \(line) | /usr/bin/head -n \(count)"
+            let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c", command])
+            let session = bench.makeSession(io: io, meter: meter)
+            if mode == "metal" { bench.show(session: session, width: 640, height: 400) }
+            let deadline = ContinuousClock.now + .seconds(300)
+            while session.isRunning && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let bytes = meter.snapshot().bytes
+            let queue = await session.queuedPeak
+            let grid = session.dimensions
+            let rendered = session.usesMetalRenderer && session.renderedFrames > 0
+            let complete = !session.isRunning && session.transportError == nil && bytes == count * 128
+            session.dispose()
+            await session.waitForRendererShutdown()
+            let mb = peak.finish() * 1.048576
+            print("mode=\(mode) grid=\(grid) peakMB=\(mb) bytes=\(bytes) complete=\(complete) queuePeak=\(queue) metal=\(rendered)")
+            exit(complete && mb < 200 && (mode != "metal" || rendered) ? 0 : 1)
+        } catch {
+            print(error)
+            exit(1)
+        }
+    }
+    app.run()
+    exit(1)
 }
 
 let app = NSApplication.shared
