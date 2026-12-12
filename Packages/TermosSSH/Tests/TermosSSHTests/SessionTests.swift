@@ -569,7 +569,7 @@ struct SessionTests {
 
     @Test("Cancellation leaves no socket, key file or agent")
     func cancellationCleanup() async throws {
-        let context = try makeContext()
+        let context = try makeContext(authenticationMethods: "publickey,password")
         defer { context.cleanup() }
         let transport = makeTransport(context)
         let release = LockedBox<CheckedContinuation<SSHPromptResponse, Never>?>()
@@ -578,41 +578,53 @@ struct SessionTests {
             defer { finished.set(true) }
             _ = try await transport.connect(
                 to: context.endpoint,
-                credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: nil)],
+                credentials: [.privateKeyWithAdditionalAuthentication(
+                    pem: context.keys.ed25519PEM, passphrase: nil, authentication: .password(nil))],
                 jumpHosts: [],
                 promptHandler: { prompt in
                     if case .hostKeyUnknown = prompt { return .accept }
-                    guard case .passphrase = prompt else { return .decline }
+                    guard case .password(let endpoint) = prompt, endpoint == context.endpoint else {
+                        return .decline
+                    }
                     return await withCheckedContinuation { continuation in
                         release.set(continuation)
                     }
                 })
         }
-        let deadline = Date().addingTimeInterval(60)
+        let deadline = Date().addingTimeInterval(10)
         while release.get() == nil, !finished.get(), Date() < deadline {
             try await Task.sleep(for: .milliseconds(100))
         }
         guard release.get() != nil else {
-            Issue.record("passphrase prompt never arrived before the task ended")
+            Issue.record("Password prompt never arrived after public-key authentication")
             task.cancel()
             _ = await task.result
             return
         }
+        defer {
+            task.cancel()
+            release.get()?.resume(returning: .decline)
+        }
+        let runtime = try #require(FileManager.default.contentsOfDirectory(atPath: context.stateDirectory)
+            .first { $0.hasPrefix("c-") })
+        let directory = context.stateDirectory + "/" + runtime
+        let socket = try #require(FileManager.default.contentsOfDirectory(atPath: directory)
+            .first { $0.hasPrefix("g-") })
+        let keys = try await ProcessRunner.run(
+            path: "/usr/bin/ssh-add", arguments: ["-l"],
+            environment: ["SSH_AUTH_SOCK": directory + "/" + socket], timeout: 3)
+        let (_, expected) = try await KnownHostsStore.fingerprint(
+            context.keys.ed25519Pub, keygen: "/usr/bin/ssh-keygen", env: [:])
+        #expect(keys.exitCode == 0)
+        #expect(String(decoding: keys.stdout, as: UTF8.self).contains(expected))
         task.cancel()
-        defer { release.get()?.resume(returning: .decline) }
         do {
             _ = try await task.value
             Issue.record("cancelled connect must throw")
         } catch let error as SSHError {
             #expect(error == .cancelled)
         }
-        var gone = false
-        for _ in 0..<50 where !gone {
-            try await Task.sleep(for: .milliseconds(100))
-            gone = (try? await TestSupport.processesReferencing(context.stateDirectory))?.isEmpty
-                ?? false
-        }
-        #expect(gone)
+        #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
         let remaining = try FileManager.default.contentsOfDirectory(atPath: context.stateDirectory)
         #expect(remaining.isEmpty)
         _ = await task.result
