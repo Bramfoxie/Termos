@@ -13,9 +13,10 @@ actor FeedPump {
     private var tap: TerminalByteTap?
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    init(coalescer: FeedCoalescer = FeedCoalescer(), sink: @escaping Sink) {
+    init(coalescer: FeedCoalescer = FeedCoalescer(), sink: @escaping Sink, tap: TerminalByteTap? = nil) {
         self.coalescer = coalescer
         self.sink = sink
+        self.tap = tap
     }
 
     var pauseRequested: Bool {

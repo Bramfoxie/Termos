@@ -115,6 +115,7 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
     }
 
     deinit {
+        gate.invalidate()
         let (source, readFD, writeFD, pid): (DispatchSourceRead?, Int32, Int32, pid_t) = state.withLock {
             let source = readSource
             readSource = nil
@@ -261,6 +262,7 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
     }
 
     private func teardownReads() {
+        gate.invalidate()
         let (source, fd): (DispatchSourceRead?, Int32) = state.withLock {
             let source = readSource
             readSource = nil
@@ -301,12 +303,26 @@ private final class ReadGate: @unchecked Sendable {
     private var paused = false
     private var full = false
     private var suspended = false
+    private var invalidated = false
     private weak var source: DispatchSourceRead?
 
     func attach(source: DispatchSourceRead) {
         lock.withLock {
             self.source = source
             apply()
+        }
+    }
+
+    /// Releases the source, resuming it first so a later cancel never
+    /// releases a suspended object. Later calls change nothing.
+    func invalidate() {
+        lock.withLock {
+            invalidated = true
+            if suspended {
+                suspended = false
+                source?.resume()
+            }
+            source = nil
         }
     }
 
@@ -327,6 +343,7 @@ private final class ReadGate: @unchecked Sendable {
     }
 
     private func apply() {
+        guard !invalidated else { return }
         let want = paused || full
         if want, !suspended {
             suspended = true

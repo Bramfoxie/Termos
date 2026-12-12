@@ -34,10 +34,14 @@ public final class TerminalSession: TerminalViewDelegate {
     public var securityDelegate: (any TerminalSecurityDelegate)?
     public var byteTap: TerminalByteTap? {
         didSet { pushTap() }
-    }
-    /// Receives file URLs dropped on the terminal. The app decides the drop
+    }    /// Receives file URLs dropped on the terminal. The app decides the drop
     /// meaning; the session never touches the files itself.
     public var onDropURLs: (([URL]) -> Void)?
+
+    /// Fires on the main thread when the terminal reports changed rows.
+    /// The app can mirror it for badges or diagnostics; the session uses it
+    /// for `hasUnseenOutput` tracking.
+    public var onUpdate: (() -> Void)?
 
     public private(set) var title = ""
     public private(set) var currentDirectory: String?
@@ -83,9 +87,9 @@ public final class TerminalSession: TerminalViewDelegate {
         self.rows = view.terminalDimensions.rows
 
         let sender = view.feedSender
-        let pump = FeedPump { batch in
+        let pump = FeedPump(sink: { batch in
             sender.feed(byteArray: Array(batch)[...])
-        }
+        }, tap: byteTap)
         self.pump = pump
 
         view.terminalDelegate = self
@@ -101,23 +105,32 @@ public final class TerminalSession: TerminalViewDelegate {
         view.fontSizeHandler = { [weak self] delta in
             self?.adjustFontSize(delta: delta)
         }
+        view.didMoveToWindowHandler = { [weak self] in
+            self?.enableMetalIfPossible()
+        }
 
         applyAppearance()
 
-        do {
-            try view.setUseMetal(true)
-            usesMetalRenderer = view.isUsingMetalRenderer
-        } catch {
-            usesMetalRenderer = false
-            log.logger.info("Metal renderer unavailable, using CoreGraphics")
-        }
-
-        pushTap()
         startPipeline()
     }
 
     deinit {
         pipeline.shutdown()
+    }
+
+    /// Enables the Metal renderer once the view joins a window. SwiftTerm
+    /// requires the window for drawable setup; enabling earlier leaves the
+    /// frame driver without a present path.
+    private func enableMetalIfPossible() {
+        guard !usesMetalRenderer else { return }
+        guard terminalView.window != nil else { return }
+        do {
+            try terminalView.setUseMetal(true)
+            usesMetalRenderer = terminalView.isUsingMetalRenderer
+        } catch {
+            usesMetalRenderer = false
+            log.logger.info("Metal renderer unavailable, using CoreGraphics")
+        }
     }
 
     /// Restyles the running terminal without recreating its view.
@@ -175,15 +188,9 @@ public final class TerminalSession: TerminalViewDelegate {
     }
 
     private func startPipeline() {
-        let timer = DispatchSource.makeTimerSource(queue: pumpQueue)
-        timer.schedule(deadline: .now() + 1 / 60, repeating: 1 / 60, leeway: .milliseconds(2))
-        timer.setEventHandler { [pump] in
-            Task { await pump.flushTick() }
-        }
-        timer.resume()
-
         let io = io
         let pump = pump
+        let timer = Self.makeFlushTimer(pump: pump, queue: pumpQueue)
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             var iterator = io.output.makeAsyncIterator()
             var paused = false
@@ -202,6 +209,18 @@ public final class TerminalSession: TerminalViewDelegate {
             }
         }
         pipeline.start(io: io, timer: timer, task: task)
+    }
+
+    /// Builds the frame timer outside actor isolation so its handler never
+    /// carries MainActor isolation onto the pump queue.
+    nonisolated private static func makeFlushTimer(pump: FeedPump, queue: DispatchQueue) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1 / 60, repeating: 1 / 60, leeway: .milliseconds(2))
+        timer.setEventHandler {
+            Task { await pump.flushTick() }
+        }
+        timer.resume()
+        return timer
     }
 
     private func noteOutputEnded() {
@@ -363,6 +382,7 @@ public final class TerminalSession: TerminalViewDelegate {
         if !viewVisible {
             hasUnseenOutput = true
         }
+        onUpdate?()
     }
 
     public func notification(source: SwiftTerm.TerminalView, title: String, body: String) {}

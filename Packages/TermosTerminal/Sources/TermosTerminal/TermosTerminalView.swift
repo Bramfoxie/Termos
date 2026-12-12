@@ -14,8 +14,15 @@ public final class TermosTerminalView: SwiftTerm.TerminalView {
     public var dropHandler: (([URL]) -> Void)?
     /// Receives +1, -1, or 0 (reset) from the font size shortcuts.
     public var fontSizeHandler: ((CGFloat) -> Void)?
+    /// Fires when the view joins or leaves a window.
+    public var didMoveToWindowHandler: (() -> Void)?
 
     private var dropTypesRegistered = false
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        didMoveToWindowHandler?()
+    }
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
