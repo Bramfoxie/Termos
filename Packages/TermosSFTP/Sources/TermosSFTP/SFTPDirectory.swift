@@ -155,10 +155,3 @@ extension SFTPClient {
         return entries
     }
 }
-
-func validatedEntryName(_ name: String, in directory: String) throws -> String {
-    guard SFTPPath(name).isSingleComponent else {
-        throw SFTPError.pathEscapesBase(path: directory + "/" + name)
-    }
-    return name
-}

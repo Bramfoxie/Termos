@@ -19,6 +19,43 @@ import Testing
         }
     }
 
+    @Test func channelLossFailsEveryPendingRequest() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setFile("/c", Data("x".utf8))
+            $0.intercept = { _, _ in .hold }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let first = Task { _ = try await client.stat("/a") }
+            let second = Task { _ = try await client.stat("/b") }
+            let third = Task {
+                _ = try await client.download(remotePath: "/c", to: dir.appendingPathComponent("out.bin"))
+            }
+            await server.waitUntil { $0.heldCount == 3 }
+            server.disconnect()
+            await expectError(.connectionLost) { try await first.value }
+            await expectError(.connectionLost) { try await second.value }
+            await expectError(.connectionLost) { try await third.value }
+            await expectError(.connectionLost) { _ = try await client.stat("/d") }
+        }
+    }
+
+    @Test func cancelledRequestLeavesOthersRunning() async throws {
+        let server = MemoryServer()
+        server.configure { $0.intercept = { _, _ in .hold } }
+        try await withMemoryClient(server) { client, server in
+            let first = Task { _ = try await client.stat("/") }
+            let second = Task { _ = try await client.stat("/") }
+            await server.waitUntil { $0.heldCount == 2 }
+            first.cancel()
+            await expectCancellation { try await first.value }
+            server.configure { $0.intercept = nil }
+            #expect(server.releaseHeld() == 2)
+            _ = try await second.value
+            _ = try await client.stat("/")
+        }
+    }
+
     @Test func requestBeforeStartFailsWithNotStarted() async throws {
         let client = SFTPClient(channel: MemoryServer())
         await expectError(.notStarted) { _ = try await client.stat("/") }

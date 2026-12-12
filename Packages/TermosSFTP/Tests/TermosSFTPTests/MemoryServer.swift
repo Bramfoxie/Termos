@@ -295,9 +295,9 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
 
     /// Answers every held request with its default reply.
     @discardableResult
-    func releaseHeld() -> Int {
+    func releaseHeld(reversed: Bool = false) -> Int {
         let (replies, count): (Data, Int) = lock.withLock {
-            let requests = held
+            let requests = reversed ? held.reversed() : held
             held = []
             var out = Data()
             let before = outbound
@@ -347,6 +347,31 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
         let saved = outbound
         outbound = Data()
         status(id, code, message)
+        let packet = outbound
+        outbound = saved
+        return packet
+    }
+
+    func dataPacket(_ id: UInt32, _ data: Data) -> Data {
+        var writer = SFTPWriter()
+        writer.writeByte(SFTPPacketType.data.rawValue)
+        writer.writeUInt32(id)
+        writer.writeBytes(data)
+        return framedPacket(writer.data)
+    }
+
+    func attributesPacket(_ id: UInt32, _ attributes: SFTPAttributes) -> Data {
+        var writer = SFTPWriter()
+        writer.writeByte(SFTPPacketType.attrs.rawValue)
+        writer.writeUInt32(id)
+        writer.writeAttributes(attributes)
+        return framedPacket(writer.data)
+    }
+
+    private func framedPacket(_ body: Data) -> Data {
+        let saved = outbound
+        outbound = Data()
+        send(body)
         let packet = outbound
         outbound = saved
         return packet

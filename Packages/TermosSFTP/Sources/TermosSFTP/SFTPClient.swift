@@ -38,6 +38,8 @@ public actor SFTPClient {
     private let connection: SFTPConnection
     private var phase = Phase.idle
     private var startWaiters: [CheckedContinuation<Void, Error>] = []
+    var cachedLimits: SFTPLimits?
+    var limitsRead = false
 
     public init(channel: SFTPChannel, configuration: SFTPClientConfiguration = SFTPClientConfiguration()) {
         connection = SFTPConnection(

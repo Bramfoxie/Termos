@@ -1,6 +1,23 @@
 import Darwin
 import Foundation
 
+/// Runs blocking local file system calls on a private queue.
+struct LocalIO: Sendable {
+    private let queue = DispatchQueue(label: "com.termos.sftp.localio", qos: .utility)
+
+    func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do {
+                    continuation.resume(returning: try work())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+}
+
 func localFailure(_ path: String, _ code: Int32 = errno) -> SFTPError {
     .localFailure(path: path, code: code)
 }

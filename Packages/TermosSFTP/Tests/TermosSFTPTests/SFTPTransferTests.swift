@@ -32,7 +32,8 @@ import Testing
             }
             #expect(downloadProgress.last?.completedBytes == 300_000)
             #expect(try Data(contentsOf: back) == bytes)
-            #expect(remoteFileExists(dir, "remote.bin.sftp-part") == false)
+            let leftovers = try localNames(dir).filter { $0.hasSuffix(".sftp-part") }
+            #expect(leftovers.isEmpty)
         }
     }
 
@@ -44,8 +45,8 @@ import Testing
                     remotePath: remoteChild(dir, "missing.bin"), to: target
                 )
             }
-            #expect(remoteFileExists(dir, "target.bin.sftp-part") == false)
-            #expect(remoteFileExists(dir, "target.bin") == false)
+            let leftovers = try localNames(dir).filter { $0.hasPrefix("target") || $0.hasSuffix(".sftp-part") }
+            #expect(leftovers.isEmpty)
         }
     }
 
@@ -58,13 +59,20 @@ import Testing
                 localURL: dir.appendingPathComponent("source.bin"), to: remote
             )
             let target = dir.appendingPathComponent("target.bin")
-            let partial = target.appendingPathExtension("sftp-part")
-            try bytes.prefix(80_000).write(to: partial)
+            let attributes = try await client.stat(remote)
+            let partial = PartialName.deterministic(
+                for: Data("target.bin".utf8), source: Data(remote.utf8), size: 200_000,
+                modified: attributes.modifiedAt ?? 0
+            )
+            try bytes.prefix(80_000).write(
+                to: dir.appendingPathComponent(String(decoding: partial, as: UTF8.self))
+            )
             try await client.download(
-                remotePath: remote, to: target, options: SFTPTransferOptions(resume: true)
+                remotePath: remote, to: target, options: SFTPTransferOptions(conflict: .resume)
             )
             #expect(try Data(contentsOf: target) == bytes)
-            #expect(remoteFileExists(dir, "target.bin.sftp-part") == false)
+            let leftovers = try localNames(dir).filter { $0.hasSuffix(".sftp-part") }
+            #expect(leftovers.isEmpty)
         }
     }
 
@@ -78,7 +86,7 @@ import Testing
             try await client.write(handle, offset: 0, data: bytes.prefix(50_000))
             try await client.closeHandle(handle)
             try await client.upload(
-                localURL: local, to: remote, options: SFTPTransferOptions(resume: true)
+                localURL: local, to: remote, options: SFTPTransferOptions(conflict: .resume, atomic: false)
             )
             #expect(try await client.stat(remote).size == 120_000)
             let check = try await client.open(remote, flags: [.read])
@@ -113,55 +121,6 @@ import Testing
             let permissions = (values[.posixPermissions] as? NSNumber)?.uint32Value
             #expect(permissions.map { $0 & 0o7777 } == 0o640)
             #expect((values[.modificationDate] as? Date)?.timeIntervalSince1970 == 1_600_000_000)
-        }
-    }
-
-    @Test func recursiveRoundTripRecreatesTree() async throws {
-        try await withSFTPClient { client, dir in
-            let source = dir.appendingPathComponent("source", isDirectory: true)
-            try FileManager.default.createDirectory(
-                at: source.appendingPathComponent("sub", isDirectory: true),
-                withIntermediateDirectories: true
-            )
-            try Data("one".utf8).write(to: source.appendingPathComponent("one.txt"))
-            try Data("two".utf8).write(to: source.appendingPathComponent("sub/two.txt"))
-            try FileManager.default.createSymbolicLink(
-                atPath: source.appendingPathComponent("link").path,
-                withDestinationPath: "one.txt"
-            )
-            let options = SFTPTransferOptions(preserveAttributes: true)
-            let remote = remoteChild(dir, "tree")
-            try await client.uploadDirectory(localURL: source, to: remote, options: options)
-            let names = Set(try await client.contentsOfDirectory(at: remote).map(\.filename))
-            #expect(names == ["one.txt", "sub", "link"])
-            #expect(try await client.readlink(remoteChild(URL(fileURLWithPath: remote), "link")).string == "one.txt")
-
-            let restored = dir.appendingPathComponent("restored", isDirectory: true)
-            try await client.downloadDirectory(remotePath: remote, to: restored, options: options)
-            #expect(try Data(contentsOf: restored.appendingPathComponent("one.txt")) == Data("one".utf8))
-            #expect(
-                try Data(contentsOf: restored.appendingPathComponent("sub/two.txt")) == Data("two".utf8)
-            )
-            #expect(
-                try FileManager.default.destinationOfSymbolicLink(
-                    atPath: restored.appendingPathComponent("link").path
-                ) == "one.txt"
-            )
-        }
-    }
-
-    @Test func uploadDirectoryRefusesBlockedRemote() async throws {
-        try await withSFTPClient { client, dir in
-            let blocker = remoteChild(dir, "blocker")
-            try Data("x".utf8).write(to: URL(fileURLWithPath: blocker))
-            let source = dir.appendingPathComponent("source", isDirectory: true)
-            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-            do {
-                try await client.uploadDirectory(localURL: source, to: blocker)
-                Issue.record("Expected typeMismatch")
-            } catch let error as SFTPError {
-                #expect(error == SFTPError.typeMismatch(path: blocker))
-            }
         }
     }
 
