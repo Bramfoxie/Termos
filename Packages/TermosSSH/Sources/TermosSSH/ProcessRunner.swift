@@ -1,358 +1,280 @@
 import Foundation
 
 struct CompletedProcess: Sendable {
-    var exitCode: Int32
-    var stdout: Data
-    var stderr: Data
+  var exitCode: Int32
+  var stdout: Data
+  var stderr: Data
 }
 
-private final class PipeDrain: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-    private var eof = false
-    private var exceeded = false
-    private let handle: FileHandle
-    private let limit: Int?
+final class ChildStatus: @unchecked Sendable {
+  let pid: pid_t
+  private let lock = NSLock()
+  private var status: Int32?
 
-    /// Retains the read handle so the pipe cannot be closed and reused
-    /// out from under the drain thread. When `limit` is set, stops
-    /// retaining past it and reports `overLimit` instead of growing
-    /// without bound.
-    init(handle: FileHandle, limit: Int?) {
-        self.handle = handle
-        self.limit = limit
-        let thread = Thread {
-            var chunk = [UInt8](repeating: 0, count: 32768)
-            while true {
-                let count = chunk.withUnsafeMutableBytes {
-                    Darwin.read(handle.fileDescriptor, $0.baseAddress!, 32768)
-                }
-                if count < 0, errno == EINTR { continue }
-                if count <= 0 { break }
-                let hitLimit = self.lock.withLock { () -> Bool in
-                    if let limit, self.data.count + count > limit {
-                        self.exceeded = true
-                        return true
-                    }
-                    self.data.append(contentsOf: chunk[..<count])
-                    return false
-                }
-                if hitLimit { break }
-            }
-            self.lock.withLock { self.eof = true }
+  init(_ pid: pid_t) { self.pid = pid }
+
+  func pollExit() -> Int32? {
+    lock.withLock {
+      if let status { return status }
+      var raw: Int32 = 0
+      let result = waitpid(pid, &raw, WNOHANG)
+      if result == 0 || (result < 0 && errno == EINTR) { return nil }
+      status = result < 0 ? -1 : (raw & 127 == 0 ? (raw >> 8) & 255 : 128 + (raw & 127))
+      return status
+    }
+  }
+
+  func stop() {
+    lock.withLock {
+      if status == nil { Darwin.kill(pid, SIGKILL) }
+    }
+  }
+
+  func join() async -> Int32 {
+    await withCheckedContinuation { continuation in
+      Thread.detachNewThread {
+        while true {
+          if let code = self.pollExit() {
+            continuation.resume(returning: code)
+            return
+          }
+          usleep(10000)
         }
-        thread.name = "termos-pipe-drain"
-        thread.start()
+      }
     }
-
-    var snapshot: Data {
-        lock.withLock { data }
-    }
-
-    var overLimit: Bool {
-        lock.withLock { exceeded }
-    }
-
-    func waitForEOF(timeout: TimeInterval = 10) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !lock.withLock({ eof }), Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.01)
-        }
-    }
+  }
 }
 
 final class SpawnedProcess: @unchecked Sendable {
-    private let process: Process
-    private let lock = NSLock()
-    private var outDrain: PipeDrain?
-    private var errDrain: PipeDrain?
-    private var stdinPipe: Pipe?
-    private var outPipe: Pipe?
-    private var errPipe: Pipe?
+  let child: ChildStatus
+  var pid: Int32 { child.pid }
+  var isRunning: Bool { child.pollExit() == nil }
+  private let input: FileHandle?
+  private let output: FileHandle?
+  private let errors: FileHandle?
+  private let limit: Int
+  private let lock = NSLock()
+  private var diagnostic = Data()
+  private var pump: Task<Void, Never>?
+  var stderrText: String { lock.withLock { String(decoding: diagnostic, as: UTF8.self) } }
 
-    var pid: Int32 {
-        process.processIdentifier
+  init(
+    path: String, arguments: [String], environment: [String: String]?,
+    pipeStdout: Bool, pipeStderr: Bool, pipeStdin: Bool,
+    outputLimit: Int? = 65536, buffered: Bool = false
+  ) throws {
+    let failure = SSHError.unknown(text: "Could not launch process")
+    let pipes = [pipeStdin, pipeStdout, pipeStderr].map { $0 ? Pipe() : nil }
+    input = pipes[0]?.fileHandleForWriting
+    output = pipes[1]?.fileHandleForReading
+    errors = pipes[2]?.fileHandleForReading
+    limit = max(0, outputLimit ?? Int.max)
+    for handle in [input, output, errors].compactMap({ $0 }) {
+      let fd = handle.fileDescriptor
+      guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw failure }
     }
+    if let input {
+      guard fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw failure }
+    }
+    var actions: posix_spawn_file_actions_t?
+    var attrs: posix_spawnattr_t?
+    guard posix_spawn_file_actions_init(&actions) == 0 else { throw failure }
+    defer { posix_spawn_file_actions_destroy(&actions) }
+    guard posix_spawnattr_init(&attrs) == 0 else { throw failure }
+    defer { posix_spawnattr_destroy(&attrs) }
+    guard posix_spawnattr_setflags(&attrs, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0 else {
+      throw failure
+    }
+    for (i, pipe) in pipes.enumerated() {
+      let fd = Int32(i)
+      if let pipe {
+        let handle = i == 0 ? pipe.fileHandleForReading : pipe.fileHandleForWriting
+        guard posix_spawn_file_actions_adddup2(&actions, handle.fileDescriptor, fd) == 0 else {
+          throw failure
+        }
+      } else {
+        guard posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_RDWR, 0) == 0 else {
+          throw failure
+        }
+      }
+    }
+    let args = arguments.first == path ? arguments : [path] + arguments
+    let vars = (environment ?? ProcessInfo.processInfo.environment).map { "\($0.key)=\($0.value)" }
+    guard !args.contains(where: { $0.utf8.contains(0) }) else { throw failure }
+    var argv = args.map { strdup($0) } + [nil]
+    var envp = vars.map { strdup($0) } + [nil]
+    defer { for pointer in argv + envp { free(pointer) } }
+    var pid: pid_t = 0
+    guard posix_spawn(&pid, path, &actions, &attrs, &argv, &envp) == 0 else { throw failure }
+    child = ChildStatus(pid)
+    try? pipes[0]?.fileHandleForReading.close()
+    try? pipes[1]?.fileHandleForWriting.close()
+    try? pipes[2]?.fileHandleForWriting.close()
+    if !buffered, let errors {
+      pump = Task.detached { [weak self] in
+        var buffer = [UInt8](repeating: 0, count: 16384)
+        while !Task.isCancelled {
+          let n = Darwin.read(errors.fileDescriptor, &buffer, buffer.count)
+          if n > 0 {
+            self?.appendDiagnostic(buffer.prefix(n))
+          } else if n == 0 || (errno != EAGAIN && errno != EINTR) {
+            break
+          } else {
+            try? await Task.sleep(for: .milliseconds(10))
+          }
+        }
+      }
+    }
+  }
 
-    var isRunning: Bool {
-        process.isRunning
+  private func appendDiagnostic(_ bytes: ArraySlice<UInt8>) {
+    lock.withLock {
+      diagnostic.append(contentsOf: bytes)
+      if diagnostic.count > limit { diagnostic.removeFirst(diagnostic.count - limit) }
     }
+  }
 
-    init(
-        path: String,
-        arguments: [String],
-        environment: [String: String]?,
-        pipeStdout: Bool,
-        pipeStderr: Bool,
-        pipeStdin: Bool,
-        outputLimit: Int? = nil
-    ) throws {
-        // Arguments use the exec convention: arguments[0] names the program
-        // and is dropped because Process derives argv[0] from the executable.
-        let args = arguments.first == path ? Array(arguments.dropFirst()) : arguments
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: path)
-        proc.arguments = args
-        if let environment {
-            proc.environment = environment
-        }
-        if pipeStdout {
-            let pipe = Pipe()
-            Self.cloexec(pipe)
-            proc.standardOutput = pipe
-            self.outPipe = pipe
-        } else {
-            proc.standardOutput = FileHandle.nullDevice
-        }
-        if pipeStderr {
-            let pipe = Pipe()
-            Self.cloexec(pipe)
-            proc.standardError = pipe
-            self.errPipe = pipe
-        } else {
-            proc.standardError = FileHandle.nullDevice
-        }
-        if pipeStdin {
-            let pipe = Pipe()
-            Self.cloexec(pipe)
-            proc.standardInput = pipe
-            self.stdinPipe = pipe
-        } else {
-            proc.standardInput = FileHandle.nullDevice
-        }
-        do {
-            try proc.run()
-        } catch {
-            throw SSHError.unknown(text: "spawn \(path) failed: \(error)")
-        }
-        if let pipe = self.outPipe {
-            outDrain = PipeDrain(handle: pipe.fileHandleForReading, limit: outputLimit)
-            try? pipe.fileHandleForWriting.close()
-        }
-        if let pipe = self.errPipe {
-            errDrain = PipeDrain(handle: pipe.fileHandleForReading, limit: outputLimit)
-            try? pipe.fileHandleForWriting.close()
-        }
-        if let pipe = self.stdinPipe {
-            try? pipe.fileHandleForReading.close()
-        }
-        process = proc
-    }
+  func kill() { child.stop() }
+  func terminate() { kill() }
 
-    /// Spawned helpers must not inherit our pipe ends: a leaked write end
-    /// held by a grandchild would delay EOF forever.
-    private static func cloexec(_ pipe: Pipe) {
-        for fd in [pipe.fileHandleForReading.fileDescriptor, pipe.fileHandleForWriting.fileDescriptor] {
-            let flags = fcntl(fd, F_GETFD)
-            if flags >= 0 {
-                _ = fcntl(fd, F_SETFD, flags | FD_CLOEXEC)
-            }
+  @discardableResult
+  func waitForExit(timeout: TimeInterval = 5) -> Int32 {
+    let end = Date().addingTimeInterval(timeout)
+    while Date() < end {
+      if let code = child.pollExit() { return code }
+      usleep(10000)
+    }
+    return -1
+  }
+
+  func stop() async {
+    child.stop()
+    _ = await child.join()
+    pump?.cancel()
+    await pump?.value
+  }
+
+  deinit {
+    pump?.cancel()
+    if isRunning {
+      child.stop()
+      Task.detached { [child] in _ = await child.join() }
+    }
+  }
+
+  func communicate(
+    _ data: Data, deadline: ContinuousClock.Instant?, cancelled: @Sendable () -> Bool
+  ) throws -> CompletedProcess {
+    var offset = 0
+    var streams = [output, errors]
+    var results = [Data(), Data()]
+    var buffer = [UInt8](repeating: 0, count: 32768)
+    var writing = input
+    var overflow = false
+    while true {
+      if cancelled() { throw SSHError.cancelled }
+      if let deadline, ContinuousClock.now >= deadline {
+        throw SSHError.unknown(text: "Process timed out")
+      }
+      if let handle = writing, offset == data.count || overflow {
+        try handle.close()
+        writing = nil
+      }
+      var progress = false
+      for i in streams.indices {
+        guard let handle = streams[i] else { continue }
+        let n = Darwin.read(handle.fileDescriptor, &buffer, buffer.count)
+        if n > 0 {
+          if n > limit - results[i].count {
+            overflow = true
+            child.stop()
+          } else {
+            results[i].append(contentsOf: buffer.prefix(n))
+          }
+          progress = true
+        } else if n == 0 {
+          streams[i] = nil
+        } else if errno != EINTR && errno != EAGAIN {
+          throw SSHError.unknown(text: "Pipe read failed")
         }
-    }
-
-    /// Writes stdin within `deadline`; a blocked pipe fails instead of
-    /// stalling the timeout clock, and I/O errors propagate to the caller.
-    func writeStdin(_ data: Data, deadline: Date) throws {
-        guard let pipe = lock.withLock({ stdinPipe }) else { return }
-        let handle = pipe.fileHandleForWriting
-        let fd = handle.fileDescriptor
-        var off = 0
-        let bytes = [UInt8](data)
-        while off < bytes.count {
-            if Date() > deadline {
-                throw SSHError.unknown(text: "stdin write timed out")
-            }
-            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-            let ready = poll(&pfd, 1, 100)
-            if ready < 0 {
-                if errno == EINTR { continue }
-                throw SSHError.unknown(text: "stdin poll failed")
-            }
-            if ready == 0 { continue }
-            if pfd.revents & Int16(POLLERR | POLLNVAL) != 0 {
-                throw SSHError.unknown(text: "stdin pipe broken")
-            }
-            let count = bytes.withUnsafeBytes {
-                Darwin.write(fd, $0.baseAddress! + off, bytes.count - off)
-            }
-            if count > 0 {
-                off += count
-                continue
-            }
-            if count < 0 {
-                if errno == EINTR || errno == EAGAIN { continue }
-                throw SSHError.unknown(text: "stdin write failed")
-            }
+      }
+      if let handle = writing, !overflow {
+        let n = data.withUnsafeBytes {
+          Darwin.write(
+            handle.fileDescriptor, $0.baseAddress! + offset, min(16384, data.count - offset))
         }
-    }
-
-    func closeStdin() {
-        guard let pipe = lock.withLock({ stdinPipe }) else { return }
-        lock.withLock { stdinPipe = nil }
-        try? pipe.fileHandleForWriting.close()
-    }
-
-    @discardableResult
-    func waitForExit(timeout: TimeInterval = 5) -> Int32 {
-        let deadline = Date().addingTimeInterval(timeout)
-        while isRunning, Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
+        if n > 0 {
+          offset += n
+          progress = true
+        } else if errno != EINTR && errno != EAGAIN {
+          throw SSHError.unknown(text: "Pipe write failed")
         }
-        return process.terminationStatus
-    }
-
-    func terminate() {
-        if process.isRunning {
-            process.terminate()
+      }
+      if let code = child.pollExit(), streams.allSatisfy({ $0 == nil }) {
+        guard !overflow else { throw SSHError.unknown(text: "Process exceeded output limit") }
+        guard code >= 0, offset == data.count else {
+          throw SSHError.unknown(text: "Incomplete process I/O")
         }
-    }
-
-    func kill() {
-        if process.isRunning {
-            Darwin.kill(process.processIdentifier, SIGKILL)
+        return CompletedProcess(exitCode: code, stdout: results[0], stderr: results[1])
+      }
+      if !progress {
+        var fds = streams.compactMap {
+          $0.map { pollfd(fd: $0.fileDescriptor, events: Int16(POLLIN), revents: 0) }
         }
-    }
-
-    var stdoutData: Data {
-        if !process.isRunning {
-            outDrain?.waitForEOF()
+        if let writing {
+          fds.append(pollfd(fd: writing.fileDescriptor, events: Int16(POLLOUT), revents: 0))
         }
-        return outDrain?.snapshot ?? Data()
-    }
-
-    var stderrData: Data {
-        if !process.isRunning {
-            errDrain?.waitForEOF()
+        let count = nfds_t(fds.count)
+        if count == 0 {
+          usleep(2000)
+        } else if poll(&fds, count, 10) < 0 && errno != EINTR {
+          throw SSHError.unknown(text: "Pipe poll failed")
         }
-        return errDrain?.snapshot ?? Data()
+      }
     }
-
-    var overOutputLimit: Bool {
-        (outDrain?.overLimit ?? false) || (errDrain?.overLimit ?? false)
-    }
-
-    var stderrText: String {
-        String(data: stderrData, encoding: .utf8) ?? ""
-    }
+  }
 }
 
-private final class CancelledFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var flag = false
-
-    func set() {
-        lock.withLock { flag = true }
-    }
-
-    var isSet: Bool {
-        lock.withLock { flag }
-    }
-}
-private final class ProcessBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var process: SpawnedProcess?
-
-    func store(_ process: SpawnedProcess) {
-        lock.withLock { self.process = process }
-    }
-
-    func kill() {
-        lock.withLock { process }?.kill()
-    }
+private final class CancellationFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cancelled = false
+  func cancel() { lock.withLock { cancelled = true } }
+  var value: Bool { lock.withLock { cancelled } }
 }
 
 enum ProcessRunner {
-    static func run(
-        path: String,
-        arguments: [String],
-        environment: [String: String]? = nil,
-        stdin: Data? = nil,
-        timeout: TimeInterval? = 30,
-        stdinTimeout: TimeInterval = 30,
-        outputLimit: Int? = nil
-    ) async throws -> CompletedProcess {
-        let box = ProcessBox()
-        let cancelled = CancelledFlag()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                Thread.detachNewThread {
-                    let result: Result<CompletedProcess, Error>
-                    do {
-                        let proc = try SpawnedProcess(
-                            path: path,
-                            arguments: arguments,
-                            environment: environment,
-                            pipeStdout: true,
-                            pipeStderr: true,
-                            pipeStdin: stdin != nil,
-                            outputLimit: outputLimit)
-                        box.store(proc)
-                        if cancelled.isSet {
-                            proc.kill()
-                            _ = proc.waitForExit()
-                            result = .failure(SSHError.cancelled)
-                        } else {
-                            if let stdin {
-                                do {
-                                    try proc.writeStdin(
-                                        stdin,
-                                        deadline: Date().addingTimeInterval(stdinTimeout))
-                                } catch {
-                                    proc.kill()
-                                    _ = proc.waitForExit()
-                                    if cancelled.isSet {
-                                        result = .failure(SSHError.cancelled)
-                                    } else {
-                                        result = .failure(error)
-                                    }
-                                    continuation.resume(with: result)
-                                    return
-                                }
-                            }
-                            proc.closeStdin()
-                            let deadline = timeout.map { Date().addingTimeInterval($0) }
-                            while proc.isRunning, !proc.overOutputLimit,
-                                deadline.map({ Date() < $0 }) ?? true
-                            {
-                                if cancelled.isSet { break }
-                                Thread.sleep(forTimeInterval: 0.05)
-                            }
-                            if cancelled.isSet {
-                                proc.kill()
-                                _ = proc.waitForExit()
-                                result = .failure(SSHError.cancelled)
-                            } else if proc.overOutputLimit {
-                                proc.kill()
-                                _ = proc.waitForExit()
-                                result = .failure(
-                                    SSHError.unknown(
-                                        text: "\(path) exceeded output limit"))
-                            } else if proc.isRunning {
-                                proc.kill()
-                                _ = proc.waitForExit()
-                                result = .failure(SSHError.unknown(text: "\(path) timed out"))
-                            } else {
-                                let code = proc.waitForExit()
-                                result = .success(
-                                    CompletedProcess(
-                                        exitCode: code,
-                                        stdout: proc.stdoutData,
-                                        stderr: proc.stderrData))
-                            }
-                        }
-                    } catch {
-                        if cancelled.isSet, !(error is CancellationError) {
-                            result = .failure(SSHError.cancelled)
-                        } else {
-                            result = .failure(error)
-                        }
-                    }
-                    continuation.resume(with: result)
-                }
-            } as CompletedProcess
-        } onCancel: {
-            cancelled.set()
-            box.kill()
-        }
+  static func run(
+    path: String, arguments: [String], environment: [String: String]? = nil,
+    stdin: Data? = nil, timeout: TimeInterval? = 30, stdinTimeout: TimeInterval? = nil,
+    outputLimit: Int? = 1_048_576, started: (@Sendable (Int32) -> Void)? = nil
+  ) async throws -> CompletedProcess {
+    let flag = CancellationFlag()
+    let deadline = [timeout, stdinTimeout].compactMap { $0 }.min().map {
+      ContinuousClock.now + .seconds($0)
     }
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        Thread.detachNewThread {
+          continuation.resume(
+            with: Result {
+              guard !flag.value else { throw SSHError.cancelled }
+              let proc = try SpawnedProcess(
+                path: path, arguments: arguments, environment: environment,
+                pipeStdout: true, pipeStderr: true, pipeStdin: stdin != nil,
+                outputLimit: outputLimit, buffered: true)
+              started?(proc.pid)
+              do {
+                return try proc.communicate(stdin ?? Data(), deadline: deadline) { flag.value }
+              } catch {
+                proc.kill()
+                while proc.child.pollExit() == nil { usleep(1000) }
+                throw flag.value ? SSHError.cancelled : error
+              }
+            })
+        }
+      }
+    } onCancel: {
+      flag.cancel()
+    }
+  }
 }

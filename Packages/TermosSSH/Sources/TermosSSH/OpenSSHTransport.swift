@@ -146,7 +146,6 @@ private final class ConnectionAttempt: @unchecked Sendable {
             try validateEndpoint(hop.endpoint)
         }
         try validateEndpoint(endpoint)
-        SSHSignalHandling.ignoreSIGPIPE()
         await SSHStaleSweep.sweep(
             stateDirectory: configuration.stateDirectory, configuration: configuration)
         let connection = OpenSSHConnection(configuration: configuration, endpoint: endpoint)
