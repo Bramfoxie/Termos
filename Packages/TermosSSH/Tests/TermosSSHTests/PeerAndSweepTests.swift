@@ -73,7 +73,7 @@ struct AskPassServerTests {
         defer { Darwin.close(fd) }
         let request = AskPassFraming.formatRequest(token: "s3cret", kind: "", text: "prompt")
         try writeAll(fd: fd, request)
-        let reply = readUntilEOF(fd: fd, timeout: 10)
+        let reply = try readUntilEOF(fd: fd, timeout: 5)
         #expect(reply.isEmpty)
     }
 
@@ -90,7 +90,7 @@ struct AskPassServerTests {
         defer { Darwin.close(fd) }
         let request = AskPassFraming.formatRequest(token: "wrong", kind: "", text: "prompt")
         try writeAll(fd: fd, request)
-        let reply = readUntilEOF(fd: fd, timeout: 10)
+        let reply = try readUntilEOF(fd: fd, timeout: 5)
         #expect(reply.isEmpty)
     }
 
@@ -103,13 +103,17 @@ struct AskPassServerTests {
             answerTimeout: .seconds(10)) { _, _ in "hunter2" }
         try server.start()
         defer { server.stop() }
-        let fd = try unixConnect(path: "\(directory)/sock")
-        defer { Darwin.close(fd) }
-        var header = Data("v1\ns3cret\npassword\n5000000\n".utf8)
-        header.append(Data(repeating: 0x41, count: 1024))
-        try writeAll(fd: fd, header)
-        let reply = readUntilEOF(fd: fd, timeout: 10)
-        #expect(reply.isEmpty)
+        let header = directory + "/request"
+        try Data("v1\ns3cret\n\n5000000\n".utf8).write(to: URL(fileURLWithPath: header))
+        let result = try await ProcessRunner.run(
+            path: "/bin/sh",
+            arguments: [
+                "-c", "/usr/bin/nc -U \"$1\" < \"$2\"; exit $?", "sh", server.socketPath, header,
+            ], timeout: 3,
+            started: { server.bindChild($0, helper: "/usr/bin/nc") })
+        #expect(result.exitCode == 0)
+        #expect(result.stdout.isEmpty)
+        await server.finish()
     }
 }
 
@@ -199,9 +203,7 @@ private func writeAll(fd: Int32, _ data: Data) throws {
     }
 }
 
-/// Reads until the peer closes or the timeout expires. A clean refusal
-/// yields empty data; anything more means the server answered a rogue client.
-private func readUntilEOF(fd: Int32, timeout: TimeInterval) -> Data {
+private func readUntilEOF(fd: Int32, timeout: TimeInterval) throws -> Data {
     var out = Data()
     let deadline = Date().addingTimeInterval(timeout)
     var chunk = [UInt8](repeating: 0, count: 4096)
@@ -209,9 +211,12 @@ private func readUntilEOF(fd: Int32, timeout: TimeInterval) -> Data {
         var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         guard poll(&pfd, 1, 100) > 0 else { continue }
         let count = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress!, 4096) }
-        if count <= 0 { return out }
+        if count == 0 { return out }
+        if count < 0 {
+            if errno == EINTR { continue }
+            throw TestError.socket
+        }
         out.append(contentsOf: chunk[..<count])
     }
-    Issue.record("Peer did not close before deadline")
-    return out
+    throw SSHError.unknown(text: "Peer did not close before deadline")
 }
