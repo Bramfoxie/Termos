@@ -12,8 +12,11 @@ public enum SecretInput: Sendable {
         }
     }
 
-    public static func importedPrivateKey(_ text: String) throws -> SecretInput {
-        let keyInfo = try KeyImport.importKey(Data(text.utf8))
+    public static func importedPrivateKey(
+        _ text: String,
+        timeout: TimeInterval = KeyImport.importTimeout
+    ) async throws -> SecretInput {
+        let keyInfo = try await KeyImport.importKey(Data(text.utf8), timeout: timeout)
         return .privateKey(text: text, keyInfo: keyInfo)
     }
 }

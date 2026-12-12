@@ -29,6 +29,7 @@ public enum StoreError: DomainError, Equatable {
     case keyTooLarge
     case notPrivateKey
     case keyImportFailed
+    case keyImportTimeout
     case saveFailed
     case invalidTint
     case invalidFontSize
@@ -66,6 +67,7 @@ public enum StoreError: DomainError, Equatable {
         case .keyTooLarge: return "store.keyTooLarge"
         case .notPrivateKey: return "store.notPrivateKey"
         case .keyImportFailed: return "store.keyImportFailed"
+        case .keyImportTimeout: return "store.keyImportTimeout"
         case .saveFailed: return "store.saveFailed"
         case .invalidTint: return "store.invalidTint"
         case .invalidFontSize: return "store.invalidFontSize"
@@ -105,6 +107,7 @@ public enum StoreError: DomainError, Equatable {
         case .keyTooLarge: return "store.error.keyTooLarge"
         case .notPrivateKey: return "store.error.notPrivateKey"
         case .keyImportFailed: return "store.error.keyImportFailed"
+        case .keyImportTimeout: return "store.error.keyImportTimeout"
         case .saveFailed: return "store.error.saveFailed"
         case .invalidTint: return "store.error.invalidTint"
         case .invalidFontSize: return "store.error.invalidFontSize"
