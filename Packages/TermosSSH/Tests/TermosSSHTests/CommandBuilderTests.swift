@@ -17,7 +17,7 @@ struct CommandBuilderTests {
         #expect(argv.first == "/usr/bin/ssh")
         #expect(argv.contains("-N"))
         #expect(argv.contains("ControlMaster=yes"))
-        #expect(argv.contains("ControlPath=/tmp/x/cm"))
+        #expect(argv.contains("ControlPath=\"/tmp/x/cm\""))
         #expect(argv.contains("--"))
         #expect(argv.last == "target")
         assertNoSecrets(argv.joined(separator: " "))
@@ -153,7 +153,10 @@ struct CommandBuilderTests {
     func runSSHConfigCheck(config: String, alias: String) throws -> CompletedProcessForTest {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        task.arguments = ["-F", config, "-G", alias]
+        var argv = SSHCommandBuilder.masterArguments(
+            sshPath: "/usr/bin/ssh", configFile: config, controlSocket: "/tmp/a b/s", alias: alias)
+        argv[0] = "-G"
+        task.arguments = argv
         let out = Pipe()
         task.standardOutput = out
         task.standardError = FileHandle.nullDevice

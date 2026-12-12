@@ -26,6 +26,7 @@ enum SSHConfigBuilder {
             lines.append("  Port \(host.port)")
             lines.append("  User \(SSHInputValidation.configValue(host.user))")
             if host.slave {
+                lines.append("  ProxyCommand /usr/bin/false")
                 lines.append("  IdentityFile none")
                 lines.append("  IdentitiesOnly yes")
                 lines.append("  BatchMode yes")
@@ -54,6 +55,7 @@ enum SSHConfigBuilder {
             lines.append("  GlobalKnownHostsFile \(SSHInputValidation.configValue(globalKnownHosts))")
             lines.append(
                 "  StrictHostKeyChecking \(host.strictHostKeys ? "yes" : "ask")")
+            lines.append("  UpdateHostKeys no")
             lines.append("  ControlMaster no")
             lines.append("  ControlPath none")
             lines.append("  NumberOfPasswordPrompts 1")
@@ -70,7 +72,7 @@ enum SSHCommandBuilder {
     ) -> [String] {
         [
             sshPath, "-F", configFile, "-N", "-n", "-o", "ControlMaster=yes", "-o",
-            "ControlPath=\(controlSocket)", "--", alias,
+            "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))", "--", alias,
         ]
     }
 
@@ -78,7 +80,7 @@ enum SSHCommandBuilder {
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-O", "check", "-o", "ControlPath=\(controlSocket)",
+            sshPath, "-F", configFile, "-O", "check", "-o", "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))",
             "--", alias,
         ]
     }
@@ -87,7 +89,7 @@ enum SSHCommandBuilder {
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-O", "exit", "-o", "ControlPath=\(controlSocket)",
+            sshPath, "-F", configFile, "-O", "exit", "-o", "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))",
             "--", alias,
         ]
     }
@@ -96,7 +98,7 @@ enum SSHCommandBuilder {
     /// our own master counts as readiness; a stale socket handed to another
     /// owner must not satisfy us.
     static func checkOutputMatchesPid(_ text: String, pid: Int32) -> Bool {
-        text.split(whereSeparator: { !$0.isNumber }).contains { String($0) == String(pid) }
+        pid > 0 && text.trimmingCharacters(in: .whitespacesAndNewlines) == "Master running (pid=\(pid))"
     }
 
     static func execArguments(
@@ -104,7 +106,7 @@ enum SSHCommandBuilder {
         command: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-o", "ControlPath=\(controlSocket)", "-o",
+            sshPath, "-F", configFile, "-o", "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))", "-o",
             "ControlMaster=no", "-o", "BatchMode=yes", "--", alias, command,
         ]
     }
@@ -113,7 +115,7 @@ enum SSHCommandBuilder {
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-o", "ControlPath=\(controlSocket)", "-o",
+            sshPath, "-F", configFile, "-o", "ControlPath=\(SSHInputValidation.configValue(controlSocket, escapePercent: true))", "-o",
             "ControlMaster=no", "-o", "BatchMode=yes", "-tt", "--", alias,
         ]
     }
