@@ -1,0 +1,64 @@
+import AppKit
+import Testing
+@testable import TermosTerminal
+
+@MainActor struct HostingTests {
+    @Test func rebind() throws {
+        let first = ScriptIO()
+        let second = ScriptIO()
+        let a = TerminalSession(io: first)
+        let b = TerminalSession(io: second)
+        defer { a.dispose(); b.dispose() }
+        let box = PaddedContainer(frame: NSRect(x: 5, y: 8, width: 980, height: 600))
+        let frame = box.frame
+        var focus: [ObjectIdentifier] = []
+        box.requestFocus = { focus.append(ObjectIdentifier($0)) }
+        var wrapper = TerminalView(session: a, wantsFocus: false)
+        let coordinator = wrapper.makeCoordinator()
+        defer { coordinator.detach() }
+        wrapper.bind(box, coordinator: coordinator)
+        wrapper.wantsFocus = true
+        wrapper.bind(box, coordinator: coordinator)
+        wrapper.bind(box, coordinator: coordinator)
+        (box.hostedView as? TermosTerminalView)?.send(txt: "A")
+        wrapper.session = b
+        wrapper.bind(box, coordinator: coordinator)
+        (box.hostedView as? TermosTerminalView)?.send(txt: "B")
+        #expect(first.sent == Data("A".utf8))
+        #expect(second.sent == Data("B".utf8))
+        #expect(focus == [ObjectIdentifier(a.terminalView), ObjectIdentifier(b.terminalView)])
+        #expect(a.terminalView.isHidden && a.terminalView.superview == nil)
+        #expect(!b.terminalView.isHidden)
+        #expect(box.frame == frame)
+        #expect(b.terminalView.frame == box.bounds)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: [.command, .shift], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "+", charactersIgnoringModifiers: "=", isARepeat: false, keyCode: 24))
+        #expect(!coordinator.route(event, responder: a.terminalView))
+        let field = NSTextView()
+        b.terminalView.addSubview(field)
+        #expect(!coordinator.route(event, responder: field))
+        #expect(coordinator.route(event, responder: b.terminalView))
+        #expect(b.appearance.fontSize == a.appearance.fontSize + 1)
+    }
+
+    @Test func hiddenFeeds() async throws {
+        let session = TerminalSession(io: ScriptIO())
+        defer { session.dispose() }
+        session.setViewVisible(true)
+        session.unseenTracker.noteFeed()
+        session.setViewVisible(false)
+        session.unseenTracker.noteFeed()
+        session.setViewVisible(true)
+        session.setViewVisible(false)
+        await withCheckedContinuation { reply in DispatchQueue.main.async { reply.resume() } }
+        #expect(!session.hasUnseenOutput)
+        session.setViewVisible(true)
+        session.unseenTracker.noteFeed()
+        session.setViewVisible(false)
+        session.unseenTracker.noteFeed()
+        try await until { await session.hasUnseenOutput }
+        session.setViewVisible(true)
+        #expect(!session.hasUnseenOutput)
+    }
+}

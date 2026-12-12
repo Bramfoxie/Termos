@@ -20,33 +20,28 @@ public struct TerminalView: NSViewRepresentable {
     }
 
     public func makeNSView(context: Context) -> NSView {
-        let container = PaddedContainer()
-        container.padding = session.appearance.padding
-        host(session, in: container, coordinator: context.coordinator)
-        if wantsFocus {
-            focus(session.terminalView)
-        }
+        let container = PaddedContainer(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        bind(container, coordinator: context.coordinator)
         return container
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {
         guard let container = nsView as? PaddedContainer else { return }
+        bind(container, coordinator: context.coordinator)
+    }
+
+    func bind(_ container: PaddedContainer, coordinator: Coordinator) {
+        guard !session.disposed else { return }
         let padding = session.appearance.padding
         if container.padding != padding {
             container.padding = padding
             container.needsLayout = true
         }
-        // SwiftUI reuses this wrapper for another session when tabs switch.
-        // Without a rebind the old shell stays mounted and keeps the
-        // keyboard, so input lands in the wrong session. Swap the hosted
-        // view and the coordinator binding on identity change, and focus
-        // only then: unrelated updates must not steal the field focus.
-        if container.hostedSession != ObjectIdentifier(session) {
-            host(session, in: container, coordinator: context.coordinator)
-            if wantsFocus {
-                focus(session.terminalView)
-            }
-        }
+        let changed = container.hostedView !== session.terminalView
+        if changed { host(session, in: container, coordinator: coordinator) }
+        let activate = wantsFocus && (changed || !container.wantsFocus)
+        container.wantsFocus = wantsFocus
+        if activate { container.requestFocus(session.terminalView) }
     }
 
     /// Hosts `session`'s view in `container`, detaching whatever the
@@ -65,9 +60,7 @@ public struct TerminalView: NSViewRepresentable {
         if terminal.superview !== container {
             container.addSubview(terminal)
         }
-        container.frame = NSRect(x: 0, y: 0, width: 640, height: 400)
         terminal.frame = container.bounds.inset(by: session.appearance.padding)
-        container.hostedSession = ObjectIdentifier(session)
         coordinator.attach(to: terminal, session: session)
         session.setViewVisible(true)
     }
@@ -80,17 +73,6 @@ public struct TerminalView: NSViewRepresentable {
 
     public func makeCoordinator() -> Coordinator {
         Coordinator(session: session)
-    }
-
-    private func focus(_ terminal: TermosTerminalView) {
-        DispatchQueue.main.async {
-            guard let window = terminal.window, window.isKeyWindow else { return }
-            if let responder = window.firstResponder as? NSView,
-               responder === terminal || responder.isDescendant(of: terminal) {
-                return
-            }
-            window.makeFirstResponder(terminal)
-        }
     }
 
     /// Installs the font size shortcut monitor while the view is hosted.
@@ -108,42 +90,31 @@ public struct TerminalView: NSViewRepresentable {
             detach()
             self.terminal = terminal
             self.session = session
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak terminal] event in
-                guard let terminal,
-                      let window = terminal.window,
-                      event.window === window,
-                      let responder = window.firstResponder as? NSView,
-                      responder === terminal || responder.isDescendant(of: terminal),
-                      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                      !Self.isFindField(responder, terminal: terminal)
-                else {
-                    return event
-                }
-                // Command-Shift-= types "+" on US keyboards; the command
-                // characters may report either, with or without Shift.
-                let keys = [event.characters, event.charactersIgnoringModifiers].compactMap { $0 }
-                guard keys.contains("+") || keys.contains("=") || keys.contains("-") || keys.contains("0") else {
-                    return event
-                }
-                switch event.characters {
-                case "+", "=":
-                    terminal.fontSizeHandler?(1)
-                    return nil
-                case "-":
-                    terminal.fontSizeHandler?(-1)
-                    return nil
-                case "0":
-                    terminal.fontSizeHandler?(0)
-                    return nil
-                default:
-                    // Shifted variant: the unmodified key names the action.
-                    if keys.contains("+") || keys.contains("=") {
-                        terminal.fontSizeHandler?(1)
-                        return nil
-                    }
-                    return event
-                }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = event.window,
+                      window === self.terminal?.window, let responder = window.firstResponder as? NSView
+                else { return event }
+                return self.route(event, responder: responder) ? nil : event
             }
+        }
+
+        func route(_ event: NSEvent, responder: NSView) -> Bool {
+            guard let terminal, !terminal.isHidden,
+                  responder === terminal || responder.isDescendant(of: terminal),
+                  !Self.isFindField(responder, terminal: terminal) else { return false }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags == .command || flags == [.command, .shift] else { return false }
+            let keys = [event.characters, event.charactersIgnoringModifiers]
+            if keys.contains("+") || keys.contains("=") {
+                terminal.fontSizeHandler?(1)
+            } else if flags == .command, keys.contains("-") {
+                terminal.fontSizeHandler?(-1)
+            } else if flags == .command, keys.contains("0") {
+                terminal.fontSizeHandler?(0)
+            } else {
+                return false
+            }
+            return true
         }
 
         /// Whether `responder` is a text field inside the terminal (the find
@@ -164,10 +135,19 @@ public struct TerminalView: NSViewRepresentable {
     }
 }
 
-private final class PaddedContainer: NSView {
+final class PaddedContainer: NSView {
     var padding: CGFloat = 0
-    /// Identity of the session currently hosted, for rebind detection.
-    var hostedSession: ObjectIdentifier?
+    var wantsFocus = false
+    var requestFocus: (TermosTerminalView) -> Void = { terminal in
+        DispatchQueue.main.async { [weak terminal] in
+            guard let terminal, let container = terminal.superview as? PaddedContainer,
+                  container.wantsFocus, !terminal.isHidden,
+                  let window = terminal.window, window.isKeyWindow else { return }
+            if let responder = window.firstResponder as? NSView,
+               responder === terminal || responder.isDescendant(of: terminal) { return }
+            window.makeFirstResponder(terminal)
+        }
+    }
     var hostedView: NSView? {
         subviews.first
     }

@@ -84,7 +84,7 @@ public final class TerminalSession {
     private static let maxClipboardApprovalBytes = 1 << 20
 
     /// Coalesces hidden-output badges so one frame's feeds notify once.
-    private let unseenTracker = UnseenTracker()
+    let unseenTracker = UnseenTracker()
     private(set) var approval: Task<Void, Never>?
     var checkedOpen: (TerminalLinkRequest, String) -> Void = { $0.openDefault($1) }
     private(set) var disposed = false
@@ -126,15 +126,16 @@ public final class TerminalSession {
             unseen.noteFeed()
         }, tap: byteTap)
         self.pump = pump
-        unseen.onFirstFeed = { [weak self] in
+        unseen.onFirstFeed = { [weak self] generation in
             Task { @MainActor [weak self] in
-                self?.markUnseenFromFeed()
+                self?.markUnseenFromFeed(generation)
             }
         }
 
         bridge.owner = self
         view.terminalDelegate = bridge
         view.notifyUpdateChanges = true
+        view.isHidden = true
         view.suspendsRenderingWhenNotVisible = true
         view.pasteGate = { [weak self] in self?.paste($0) }
         view.dropHandler = { [weak self] urls in
@@ -202,17 +203,20 @@ public final class TerminalSession {
     /// Tells the session whether its view is on screen. Output that arrives
     /// while hidden sets `hasUnseenOutput`; showing clears it.
     public func setViewVisible(_ visible: Bool) {
+        guard !disposed, visible != viewVisible else { return }
+        unseenTracker.setVisible(visible)
         viewVisible = visible
+        terminalView.isHidden = !visible
         if visible {
             hasUnseenOutput = false
-            unseenTracker.reset()
+            terminalView.needsDisplay = true
         }
     }
 
     /// Output feeds call this on the main thread. The flag is set only
     /// while the view stays hidden, so a show that lands first wins.
-    private func markUnseenFromFeed() {
-        guard !disposed, !viewVisible else { return }
+    private func markUnseenFromFeed(_ generation: UInt64) {
+        guard !disposed, !viewVisible, unseenTracker.matches(generation) else { return }
         hasUnseenOutput = true
     }
 
@@ -254,7 +258,7 @@ public final class TerminalSession {
     public func dispose() {
         guard !disposed else { return }
         disposed = true
-        unseenTracker.reset()
+        unseenTracker.setVisible(true)
         bridge.owner = nil
         approval?.cancel()
         approval = nil
@@ -262,7 +266,6 @@ public final class TerminalSession {
         onUpdate = nil
         onDropURLs = nil
         byteTap = nil
-        setViewVisible(false)
         stop()
         terminalView.terminalDelegate = nil
         terminalView.pasteGate = nil
@@ -525,26 +528,32 @@ public final class TerminalSession {
 /// Thread safe: feeds arrive on the pump queue while visibility flips on
 /// the main thread. The first feed of a hidden stint fires `onFirstFeed`
 /// exactly once; showing resets the stint.
-private final class UnseenTracker: @unchecked Sendable {
+final class UnseenTracker: @unchecked Sendable {
     private let lock = NSLock()
+    private var generation: UInt64 = 0
     private var armed = false
-    var onFirstFeed: (() -> Void)?
+    private var visible = false
+    var onFirstFeed: (@Sendable (UInt64) -> Void)?
 
     func noteFeed() {
-        var handler: (() -> Void)?
-        lock.withLock {
-            if armed {
-                handler = nil
-            } else {
-                armed = true
-                handler = onFirstFeed
-            }
+        let token: UInt64? = lock.withLock {
+            guard !visible, !armed else { return nil }
+            armed = true
+            return generation
         }
-        handler?()
+        if let token { onFirstFeed?(token) }
     }
 
-    func reset() {
-        lock.withLock { armed = false }
+    func matches(_ token: UInt64) -> Bool {
+        lock.withLock { token == generation && !visible && armed }
+    }
+
+    func setVisible(_ value: Bool) {
+        lock.withLock {
+            visible = value
+            generation &+= 1
+            armed = false
+        }
     }
 }
 
