@@ -1,0 +1,171 @@
+import Foundation
+
+enum AIToolCatalogue {
+    static let hardInlineBytes = 8 * 1024 * 1024
+    static let maxForwardRules = 64
+
+    private static func uuid(_ name: String, _ description: String, required: Bool = true) -> AIProperty {
+        AIProperty(name: name, description: description, kind: .uuid, required: required)
+    }
+
+    private static func text(
+        _ name: String, _ description: String, max: Int = 1024, required: Bool = false
+    ) -> AIProperty {
+        AIProperty(name: name, description: description, kind: .string(.text(maxBytes: max)), required: required)
+    }
+
+    private static let port = ClosedRange<Int64>(uncheckedBounds: (1, 65535))
+
+    private static let approvalID = uuid(
+        "approval_id", "Approval id from a prior 'awaiting_user_approval' result", required: false)
+
+    static let schemas: [AIToolSchema] = [
+        AIToolSchema(
+            name: "list_hosts",
+            description: "List saved hosts exposed to AI. Hidden hosts never appear.",
+            properties: []),
+        AIToolSchema(
+            name: "get_host",
+            description: "Get one host by id. Hidden hosts report as not found.",
+            properties: [uuid("host_id", "Host UUID")]),
+        AIToolSchema(
+            name: "create_host",
+            description: "Create a host without credentials. The user adds credentials in the app and decides whether the host is exposed to AI.",
+            properties: [
+                text("label", "Display name"),
+                AIProperty(name: "hostname", description: "Hostname or IP", kind: .string(.hostname), required: true),
+                AIProperty(name: "port", description: "SSH port (default 22)", kind: .integer(port)),
+                AIProperty(name: "username", description: "SSH username", kind: .string(.username)),
+                AIProperty(name: "group_id", description: "Optional group UUID, or empty for none", kind: .optionalUUID),
+            ]),
+        AIToolSchema(
+            name: "update_host",
+            description: "Update a host's non-secret fields (label, hostname, port, username, os, group). Changing hostname, port or username detaches stored credentials.",
+            properties: [
+                uuid("host_id", "Host UUID"),
+                text("label", "Display name"),
+                AIProperty(name: "hostname", description: "Hostname or IP", kind: .string(.hostname)),
+                AIProperty(name: "port", description: "SSH port", kind: .integer(port)),
+                AIProperty(name: "username", description: "SSH username", kind: .string(.username)),
+                text("os", "Operating system label"),
+                AIProperty(name: "group_id", description: "Group UUID, or empty string to ungroup", kind: .optionalUUID),
+            ]),
+        AIToolSchema(
+            name: "delete_host",
+            description: "Delete a host.",
+            properties: [uuid("host_id", "Host UUID")]),
+        AIToolSchema(
+            name: "move_host",
+            description: "Move a host into a group, or ungroup it with an empty group_id.",
+            properties: [
+                uuid("host_id", "Host UUID"),
+                AIProperty(name: "group_id", description: "Group UUID, empty to ungroup", kind: .optionalUUID, required: true),
+            ]),
+        AIToolSchema(
+            name: "list_groups",
+            description: "List host groups that contain at least one AI-visible host or were created through this API.",
+            properties: []),
+        AIToolSchema(
+            name: "create_group",
+            description: "Create a host group.",
+            properties: [
+                AIProperty(name: "name", description: "Group name", kind: .string(.name(maxBytes: 256)), required: true),
+                text("symbol", "Optional SF Symbol name", max: 128),
+            ]),
+        AIToolSchema(
+            name: "delete_group",
+            description: "Delete a group. Its AI-visible hosts become ungrouped; hosts hidden from AI keep their group.",
+            properties: [uuid("group_id", "Group UUID")]),
+        AIToolSchema(
+            name: "list_port_forwards",
+            description: "List port forwards tied to AI-visible hosts, with live status.",
+            properties: []),
+        AIToolSchema(
+            name: "create_port_forward",
+            description: "Create a port forward through a host.",
+            properties: [
+                text("name", "Display name", max: 256),
+                AIProperty(
+                    name: "direction",
+                    description: "local_to_remote (this Mac listens) or remote_to_local (the server listens)",
+                    kind: .choice(["local_to_remote", "remote_to_local"]), required: true),
+                uuid("host_id", "Host UUID to tunnel through"),
+                AIProperty(
+                    name: "rules", description: "Port mappings",
+                    kind: .objects(
+                        [
+                            AIProperty(name: "listen_port", description: "Port bound on the source side",
+                                       kind: .integer(port), required: true),
+                            AIProperty(name: "dest_host", description: "Destination host (default per direction)",
+                                       kind: .string(.optionalHostname)),
+                            AIProperty(name: "dest_port", description: "Destination port",
+                                       kind: .integer(port), required: true),
+                        ], count: 1...maxForwardRules),
+                    required: true),
+            ]),
+        AIToolSchema(
+            name: "delete_port_forward",
+            description: "Delete a port forward.",
+            properties: [uuid("forward_id", "Port-forward UUID")]),
+        AIToolSchema(
+            name: "set_port_forward_enabled",
+            description: "Turn a port forward on or off.",
+            properties: [
+                uuid("forward_id", "Port-forward UUID"),
+                AIProperty(name: "enabled", description: "On/off", kind: .boolean, required: true),
+            ]),
+        AIToolSchema(
+            name: "ssh_connect",
+            description: "Open an SSH session to a host. Returns a session_id.",
+            properties: [uuid("host_id", "Host UUID")]),
+        AIToolSchema(
+            name: "ssh_run",
+            description: "Run a shell command in an open SSH session. On a confirm-each host the first call returns status 'awaiting_user_approval' with an 'approval_id'; call again with the same command and that approval_id after the user answers in the app. An approval covers exactly one call.",
+            properties: [
+                uuid("session_id", "Session id from ssh_connect"),
+                AIProperty(name: "command", description: "Shell command", kind: .string(.command), required: true),
+                approvalID,
+            ]),
+        AIToolSchema(
+            name: "ssh_upload",
+            description: "Upload a file to the host over SFTP. Provide bytes inline via 'content' (UTF-8 text) or 'content_base64', or set 'local_path' to an absolute file path on this Mac. Same approval flow as ssh_run; a local file transfer always needs approval. Inline content is limited by the 1 MiB request size; use local_path for larger files.",
+            properties: [
+                uuid("session_id", "Session id from ssh_connect"),
+                AIProperty(name: "remote_path", description: "Absolute destination path on the server",
+                           kind: .string(.remotePath), required: true),
+                AIProperty(name: "content", description: "File contents as UTF-8 text (use this OR content_base64 OR local_path)",
+                           kind: .string(.content(maxBytes: hardInlineBytes))),
+                AIProperty(name: "content_base64", description: "File contents as base64, for binary files",
+                           kind: .string(.content(maxBytes: hardInlineBytes * 4 / 3 + 4))),
+                AIProperty(name: "local_path", description: "Absolute local file path to read from",
+                           kind: .string(.localPath)),
+                approvalID,
+            ],
+            exactlyOneOf: ["content", "content_base64", "local_path"]),
+        AIToolSchema(
+            name: "ssh_download",
+            description: "Download a file from the host over SFTP. Omit 'local_path' to get contents back inline (text when valid UTF-8 without control characters, else base64; at most 8 MiB). Set 'local_path' to an absolute path to save there; an existing file is replaced, and a local file transfer always needs approval. Same approval flow as ssh_run.",
+            properties: [
+                uuid("session_id", "Session id from ssh_connect"),
+                AIProperty(name: "remote_path", description: "Absolute path of the file on the server",
+                           kind: .string(.remotePath), required: true),
+                AIProperty(name: "local_path", description: "Optional absolute local path to save to; omit to return contents inline",
+                           kind: .string(.localPath)),
+                approvalID,
+            ]),
+        AIToolSchema(
+            name: "ssh_disconnect",
+            description: "Close an SSH session.",
+            properties: [uuid("session_id", "Session id")]),
+        AIToolSchema(
+            name: "list_ssh_sessions",
+            description: "List open AI SSH sessions.",
+            properties: []),
+    ]
+
+    static func schema(named name: String) -> AIToolSchema? {
+        schemas.first { $0.name == name }
+    }
+
+    static func descriptors() -> [AIJSONValue] { schemas.map { $0.descriptor() } }
+}
