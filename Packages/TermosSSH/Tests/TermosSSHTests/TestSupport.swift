@@ -179,12 +179,12 @@ final class TestServer: @unchecked Sendable {
     let logPath: String
     private var daemon: SpawnedProcess?
 
-    init(authorizedKeys: [String]) throws {
+    init(authorizedKeys: [String], preferredPort: Int? = nil) throws {
         guard FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd") else {
             throw XCTSkip("sshd is not available at /usr/sbin/sshd")
         }
         directory = try TestSupport.makeDirectory(named: "sshd")
-        port = try TestSupport.freePort()
+        port = try preferredPort ?? TestSupport.freePort()
         logPath = "\(directory)/sshd.log"
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")

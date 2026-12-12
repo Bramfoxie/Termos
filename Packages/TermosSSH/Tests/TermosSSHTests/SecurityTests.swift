@@ -1,0 +1,311 @@
+import Foundation
+import Testing
+
+@testable import TermosSSH
+
+@Suite(.serialized)
+struct SecurityTests {
+    @Test func bindConflict() throws {
+        let first = try TestServer(authorizedKeys: [])
+        defer { first.stop() }
+        try first.start()
+        let second = try TestServer(authorizedKeys: [], preferredPort: first.port)
+        defer { second.stop() }
+        try second.start()
+        #expect(first.port != second.port)
+    }
+
+    @Test func secretsStayOutOfRuntime() async throws {
+        let ctx = try makeContext { [$0.protectedPub] }
+        defer { ctx.cleanup() }
+        let password = UUID().uuidString
+        let connection = try await makeTransport(ctx).connect(
+            to: ctx.endpoint,
+            credentials: [.password(password), .privateKey(pem: ctx.keys.protectedPEM, passphrase: ctx.keys.passphrase)],
+            jumpHosts: [], promptHandler: acceptHostKeys())
+        let native = try #require(connection as? OpenSSHConnection)
+        let processes = try await TestSupport.processesReferencing(native.paths.directory)
+        #expect(!processes.isEmpty)
+        #expect(!processes.contains { $0.contains("ssh-agent") })
+        var runtime = processes.joined() + native.baseEnvironment.values.joined()
+        for file in try FileManager.default.contentsOfDirectory(atPath: native.paths.directory) {
+            let path = native.paths.directory + "/" + file
+            var info = stat()
+            if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG {
+                runtime += try String(contentsOfFile: path, encoding: .utf8)
+            }
+        }
+        await connection.close()
+        for secret in [password, ctx.keys.passphrase, ctx.keys.protectedPEM] {
+            let leaked = runtime.contains(secret)
+            #expect(!leaked)
+        }
+    }
+
+    @Test func strictRetryRejectsAnotherKey() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let transport = makeTransport(ctx)
+        let credentials: [SSHCredential] = [.privateKey(pem: ctx.keys.ed25519PEM, passphrase: nil)]
+        let first = try await transport.connect(to: ctx.endpoint, credentials: credentials, jumpHosts: [], promptHandler: acceptHostKeys())
+        await first.close()
+        let url = URL(fileURLWithPath: ctx.stateDirectory + "/kh")
+        let original = try Data(contentsOf: url)
+        try ctx.server.rotateHostKey()
+        let changed = LockedArray<Bool>()
+        await #expect(throws: SSHError.self) {
+            try await transport.connect(to: ctx.endpoint, credentials: credentials, jumpHosts: []) { prompt in
+                guard case .hostKeyChanged = prompt else { return .decline }
+                do {
+                    try ctx.server.rotateHostKey()
+                    changed.append(true)
+                    return .accept
+                } catch {
+                    Issue.record(error)
+                    return .decline
+                }
+            }
+        }
+        #expect(changed.all == [true])
+        #expect(try Data(contentsOf: url) == original)
+    }
+
+    @Test func failedRotationPreservesHash() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let transport = makeTransport(ctx)
+        let good: [SSHCredential] = [.privateKey(pem: ctx.keys.ed25519PEM, passphrase: nil)]
+        let first = try await transport.connect(
+            to: ctx.endpoint, credentials: good, jumpHosts: [], promptHandler: acceptHostKeys())
+        await first.close()
+        let file = ctx.stateDirectory + "/kh"
+        let result = try await ProcessRunner.run(
+            path: "/usr/bin/ssh-keygen", arguments: ["-H", "-f", file])
+        #expect(result.exitCode == 0)
+        let old = try String(contentsOfFile: file, encoding: .utf8)
+        try ctx.server.rotateHostKey()
+        await #expect(throws: SSHError.authenticationFailed(endpoint: ctx.endpoint)) {
+            try await transport.connect(
+                to: ctx.endpoint, credentials: [.privateKey(pem: "invalid", passphrase: nil)],
+                jumpHosts: [], promptHandler: acceptHostKeys())
+        }
+        #expect(try String(contentsOfFile: file, encoding: .utf8) == old)
+        let second = try await transport.connect(
+            to: ctx.endpoint, credentials: good, jumpHosts: [], promptHandler: acceptHostKeys())
+        await second.close()
+        let changed = try String(contentsOfFile: file, encoding: .utf8)
+        #expect(changed != old)
+        #expect(changed.hasPrefix("|1|"))
+        #expect(changed.split(separator: " ").first == old.split(separator: " ").first)
+    }
+
+    @Test func trustStringRefusalAndProgress() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let states = LockedArray<SSHConnectionState>()
+        var transport = makeTransport(ctx)
+        transport.progress = { states.append($0) }
+        let rejection = SSHError.hostKeyRejected(endpoint: ctx.endpoint)
+        await #expect(throws: rejection) {
+            try await transport.connect(
+                to: ctx.endpoint, credentials: [.none], jumpHosts: [],
+                promptHandler: { _ in .value("yes") })
+        }
+        #expect(states.all == [.connecting, .authenticating, .disconnected(.lost(rejection))])
+        #expect(!FileManager.default.fileExists(atPath: ctx.stateDirectory + "/kh"))
+    }
+
+    @Test func failedHopDoesNotAdvanceTarget() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let destination = SSHEndpoint(host: "127.0.0.1", port: 1, username: "unreachable")
+        let seen = LockedArray<SSHPrompt>()
+        await #expect(throws: SSHError.authenticationFailed(endpoint: ctx.endpoint)) {
+            try await makeTransport(ctx).connect(
+                to: destination, credentials: [.agent, .none],
+                jumpHosts: [
+                    SSHJumpHost(
+                        endpoint: ctx.endpoint,
+                        credentials: [.privateKey(pem: "invalid", passphrase: nil)])
+                ],
+                promptHandler: acceptHostKeys(seen: seen))
+        }
+        #expect(seen.all.count == 1)
+    }
+
+    @Test func missingSocketAndInvalidInput() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let state = try TestSupport.makeDirectory(prefix: " ")
+        defer { try? FileManager.default.removeItem(atPath: state) }
+        let transport = OpenSSHTransport(
+            configuration: .init(stateDirectory: state, askpassPath: ctx.askpass))
+        let raw = try await transport.connect(
+            to: ctx.endpoint, credentials: [.privateKey(pem: ctx.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [], promptHandler: acceptHostKeys())
+        let connection = try #require(raw as? OpenSSHConnection)
+        for invalid in ["echo\0bad", "echo\ntrue", "echo\rtrue"] {
+            await #expect(throws: SSHError.unknown(text: "Invalid command")) {
+                try await connection.exec(invalid, stdin: nil)
+            }
+        }
+        #expect(try await connection.exec("echo hi", stdin: nil).stdoutText == "hi\n")
+        #expect(unlink(connection.paths.controlSocket) == 0)
+        await #expect(throws: SSHError.connectionLost) { try await connection.exec("true", stdin: nil) }
+        await connection.close()
+    }
+
+    @Test func storeSerialization() async throws {
+        let root = try TestSupport.makeDirectory(named: "trust")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let file = root + "/kh"
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for i in 0..<16 {
+                group.addTask {
+                    let name = "host\(i)"
+                    try await KnownHostsStore.publish(
+                        [.init(host: name, previous: [], candidate: name + " ssh-ed25519 AAAA")],
+                        file: file)
+                }
+            }
+            try await group.waitForAll()
+        }
+        #expect(try KnownHostsStore.readStore(file).count == 16)
+        let invalid = Data([255])
+        try invalid.write(to: URL(fileURLWithPath: file))
+        await #expect(throws: KnownHostsStore.failure) {
+            try await KnownHostsStore.publish([], file: file)
+        }
+        #expect(try Data(contentsOf: URL(fileURLWithPath: file)) == invalid)
+    }
+
+    @Test func rejectUnsafeRoot() throws {
+        let root = try TestSupport.makeDirectory(named: "root")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let link = root + "/link"
+        #expect(symlink(root, link) == 0)
+        #expect(throws: SSHError.self) { try SSHRuntimeValidation.prepareSocketDirectory(link) }
+        #expect(chmod(root, 0o755) == 0)
+        #expect(throws: SSHError.self) { try SSHRuntimeValidation.prepareSocketDirectory(root) }
+        #expect(!SSHRuntimeValidation.isPrivate(root))
+    }
+
+    @Test func privateBoundedLog() throws {
+        let root = try TestSupport.makeDirectory(named: "log")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        SSHDebugLog.record(.failed, directory: root)
+        let file = root + "/ssh-debug.log"
+        var info = stat()
+        #expect(lstat(file, &info) == 0)
+        #expect(info.st_mode & 0o777 == 0o600)
+        #expect(truncate(file, 65536) == 0)
+        SSHDebugLog.record(.connected, directory: root)
+        #expect(lstat(file, &info) == 0)
+        #expect(info.st_size == 65536)
+    }
+
+    @Test func localDenialIsRedacted() {
+        let endpoint = SSHEndpoint(host: "localhost", username: "u")
+        #expect(
+            SSHFailureClassifier.classify(
+                exitCode: 255, stderr: "open file secret: Permission denied", endpoint: endpoint)
+                == .unknown(text: "SSH process failed"))
+        #expect(!SSHCommandBuilder.checkOutputMatchesPid("unexpected number 42", pid: 42))
+    }
+
+    @Test func parentDeath() async throws {
+        let root = try TestSupport.makeDirectory(named: "death")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let helper = try TestSupport.askpassPath()
+        let script = """
+            "$1" --supervise $$ /bin/sleep 30 < /dev/fd/3 > "$2/pid" 2>/dev/null &
+            while [ ! -s "$2/pid" ]; do :; done
+            exit 0
+            """
+        let parent = try SpawnedProcess(
+            path: "/bin/sh", arguments: ["-c", "exec 3<&0; " + script, "sh", helper, root],
+            environment: nil, pipeStdout: false, pipeStderr: false, pipeStdin: true)
+        defer { parent.kill() }
+        let end = ContinuousClock.now + .seconds(5)
+        while parent.isRunning, ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!parent.isRunning)
+        let pid = try Data(contentsOf: URL(fileURLWithPath: root + "/pid")).withUnsafeBytes {
+            $0.loadUnaligned(as: pid_t.self)
+        }
+        try #require(pid > 1)
+        while kill(pid, 0) == 0, ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+        withExtendedLifetime(parent) {}
+    }
+
+    @Test func simultaneousClose() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let connection = try await makeTransport(ctx).connect(
+            to: ctx.endpoint,
+            credentials: [.privateKey(pem: ctx.keys.ed25519PEM, passphrase: nil)], jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let native = try #require(connection as? OpenSSHConnection)
+        let marker = ctx.stateDirectory + "/active"
+        let command = Task {
+            try await connection.exec(
+                "touch " + SSHRemoteCommand.quote(marker) + " && sleep 2", stdin: nil)
+        }
+        let end = ContinuousClock.now + .seconds(2)
+        while !FileManager.default.fileExists(atPath: marker), ContinuousClock.now < end {
+            await Task.yield()
+        }
+        #expect(FileManager.default.fileExists(atPath: marker))
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<4 {
+                group.addTask { await connection.close() }
+                group.addTask {
+                    if let shell = try? await connection.openShell(term: "xterm", cols: 80, rows: 24) {
+                        await shell.close()
+                    }
+                }
+            }
+        }
+        if case .success = await command.result { Issue.record("Close failed to cancel exec") }
+        #expect(!FileManager.default.fileExists(atPath: native.paths.directory))
+        #expect(try await TestSupport.processesReferencing(native.paths.directory).isEmpty)
+        #expect(await waitForDisconnected(connection) == .disconnected(.closed))
+    }
+
+    @Test func invalidPaths() async throws {
+        for path in ["/bad\npath", "/bad\rpath", "/bad\0path"] {
+            let config = OpenSSHConfiguration(stateDirectory: path, askpassPath: "/unused")
+            await #expect(throws: SSHError.unknown(text: "Invalid SSH path")) {
+                try await OpenSSHTransport(configuration: config).connect(
+                    to: .init(host: "localhost", username: "u"),
+                    credentials: [], jumpHosts: [], promptHandler: acceptHostKeys())
+            }
+        }
+    }
+
+    @Test func passwordNegotiation() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let seen = LockedArray<SSHPrompt>()
+        await #expect(throws: SSHError.authenticationFailed(endpoint: ctx.endpoint)) {
+            try await makeTransport(ctx).connect(
+                to: ctx.endpoint, credentials: [.password("invalid-test-password")],
+                jumpHosts: [], promptHandler: acceptHostKeys(seen: seen))
+        }
+        if !seen.all.contains(where: {
+            if case .keyboardInteractive = $0 { return true }
+            return false
+        }) {
+            print("PAM-disabled sshd offered no interactive challenge")
+        }
+        #expect(
+            seen.all.contains {
+                if case .password(let endpoint) = $0 { return endpoint == ctx.endpoint }
+                return false
+            })
+    }
+}

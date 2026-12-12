@@ -5,11 +5,7 @@ import Testing
 @Suite("Command building")
 struct CommandBuilderTests {
     let endpoint = SSHEndpoint(host: "127.0.0.1", port: 22239, username: "tester")
-    let secretPassword = "s3cr3t-pw-value"
-    let secretPassphrase = "pp-9182-secret"
-    let secretPEM = "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRETKEYDATA\n-----END KEY-----"
-
-    @Test("Master argv carries control socket and no secrets")
+    @Test("Master argv carries the control socket")
     func masterArguments() {
         let argv = SSHCommandBuilder.masterArguments(
             sshPath: "/usr/bin/ssh", configFile: "/tmp/x/cfg", controlSocket: "/tmp/x/cm",
@@ -20,7 +16,6 @@ struct CommandBuilderTests {
         #expect(argv.contains("ControlPath=\"/tmp/x/cm\""))
         #expect(argv.contains("--"))
         #expect(argv.last == "target")
-        assertNoSecrets(argv.joined(separator: " "))
     }
 
     @Test("Remote command stays one argv string")
@@ -58,12 +53,9 @@ struct CommandBuilderTests {
             base: base, askpassPath: "/tmp/termos-askpass", socketPath: "/tmp/x/ap.sock")
         #expect(full["SSH_ASKPASS_REQUIRE"] == "force")
         #expect(full["TERMOS_ASKPASS_SOCK"] == "/tmp/x/ap.sock")
-        for (_, value) in full {
-            assertNoSecrets(value)
-        }
     }
 
-    @Test("Config chains jumps and keeps secrets out")
+    @Test("Config chains jumps")
     func configWithJumps() {
         let hosts = [
             SSHHostBlock(
@@ -83,7 +75,6 @@ struct CommandBuilderTests {
         #expect(config.contains("GlobalKnownHostsFile \"/tmp/state/gh\""))
         #expect(config.contains("-F /dev/null") == false)
         #expect(config.contains("StrictHostKeyChecking ask"))
-        assertNoSecrets(config)
     }
 
     @Test("Slave blocks carry no identity material")
@@ -172,11 +163,6 @@ struct CommandBuilderTests {
         var stdout: Data
     }
 
-    func assertNoSecrets(_ text: String) {
-        #expect(!text.contains(secretPassword))
-        #expect(!text.contains(secretPassphrase))
-        #expect(!text.contains(secretPEM))
-    }
 }
 
 @Suite("Control paths")
