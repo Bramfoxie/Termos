@@ -198,6 +198,65 @@ struct DockerTests {
         }
     }
 
+    /// .none asks the prompt handler for the password.
+    @Test("Hops on the same host get their own password prompts")
+    func sameHostRoute() async throws {
+        try await withState { transport, _ in
+            let jump = try endpoint("jump")
+            // Seen from the jump container, 127.0.0.1:22 is its own sshd.
+            let target = SSHEndpoint(host: "127.0.0.1", port: 22, username: "other")
+            let asked = LockedArray<SSHEndpoint>()
+            let connection = try await transport.connect(
+                to: target, credentials: [.none],
+                jumpHosts: [SSHJumpHost(endpoint: jump, credentials: [.none])],
+                promptHandler: { prompt in
+                    switch prompt {
+                    case .hostKeyUnknown: return .accept
+                    case .password(let endpoint):
+                        asked.append(endpoint)
+                        return .value(endpoint == target ? "other-pass" : "jump-pass")
+                    default: return .decline
+                    }
+                })
+            #expect(try await connection.exec("id -un", stdin: nil).stdoutText == "other\n")
+            await connection.close()
+            #expect(asked.all == [jump, target])
+        }
+    }
+
+    @Test("Cancelling connect during a password prompt ends it promptly")
+    func cancelDuringPrompt() async throws {
+        try await withState { transport, state in
+            let target = try endpoint("password")
+            let prompted = LockedBox(false)
+            let attempt = Task {
+                try await transport.connect(
+                    to: target, credentials: [.none], jumpHosts: [],
+                    promptHandler: { prompt in
+                        switch prompt {
+                        case .hostKeyUnknown: return .accept
+                        case .password:
+                            prompted.set(true)
+                            try? await Task.sleep(for: .seconds(3600))
+                            return .value("fixture-pass")
+                        default: return .decline
+                        }
+                    })
+            }
+            let end = ContinuousClock.now + .seconds(20)
+            while !prompted.get(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(prompted.get())
+            let start = ContinuousClock.now
+            attempt.cancel()
+            let outcome = try #require(await SessionTests.within(10) { try await attempt.value })
+            #expect(throws: SSHError.cancelled) { _ = try outcome.get() }
+            #expect(ContinuousClock.now - start < .seconds(5))
+            let left = ((try? FileManager.default.contentsOfDirectory(atPath: state)) ?? [])
+                .filter { $0.hasPrefix("c-") }
+            #expect(left.isEmpty)
+        }
+    }
+
     @Test("Exec streams and shells work through a jump")
     func execAndShell() async throws {
         try await withState { transport, _ in

@@ -1,12 +1,16 @@
 #!/bin/sh
 # Configures sshd for one role and runs it in the foreground.
 # Environment: ROLE (password, kbdint, keypass), PASSWORD, CODE for
-# kbdint, AUTHORIZED_KEY for keypass. Host keys are generated on first
-# start, so a recreated container presents new keys.
+# kbdint, AUTHORIZED_KEY for keypass, and OTHER_PASSWORD to unlock the
+# second account. Host keys are generated on first start, so a recreated
+# container presents new keys.
 set -eu
 : "${ROLE:?}" "${PASSWORD:?}"
 ssh-keygen -A >/dev/null
 echo "tester:$PASSWORD" | chpasswd >/dev/null 2>&1
+if [ -n "${OTHER_PASSWORD:-}" ]; then
+    echo "other:$OTHER_PASSWORD" | chpasswd >/dev/null 2>&1
+fi
 sshd=/usr/sbin/sshd
 pubkey=no
 password=no

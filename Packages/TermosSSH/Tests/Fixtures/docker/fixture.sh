@@ -58,7 +58,7 @@ start() {
     password | loss | rotate) set -- -e ROLE=password -e PASSWORD=fixture-pass ;;
     kbdint) set -- -e ROLE=kbdint -e PASSWORD=kbd-pass -e CODE=424242 ;;
     keypass) set -- -e ROLE=keypass -e PASSWORD=second-pass -e AUTHORIZED_KEY ;;
-    jump) set -- -e ROLE=password -e PASSWORD=jump-pass ;;
+    jump) set -- -e ROLE=password -e PASSWORD=jump-pass -e OTHER_PASSWORD=other-pass ;;
     inner)
         set -- -e ROLE=password -e PASSWORD=inner-pass --network "$network" --network-alias inner
         publish=
