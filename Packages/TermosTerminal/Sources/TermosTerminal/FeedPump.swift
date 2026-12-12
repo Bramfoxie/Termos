@@ -11,7 +11,7 @@ actor FeedPump {
     private var coalescer: FeedCoalescer
     private let sink: Sink
     private var tap: TerminalByteTap?
-    private var waiters: [CheckedContinuation<Void, Error>] = []
+    private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
     private var finished = false
     private var tickInFlight = false
 
@@ -45,11 +45,29 @@ actor FeedPump {
 
     /// Parks the reader while the queue is full. Returns immediately
     /// otherwise, so the reader only pulls when there is room. Throws when
-    /// the pump is aborted while parked.
+    /// the pump is aborted, and promptly when the waiting task is cancelled.
     func waitForRoom() async throws {
         guard coalescer.pauseRequested, !finished else { return }
-        try await withCheckedThrowingContinuation { continuation in
-            waiters.append(continuation)
+        try Task.checkCancellation()
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    waiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
+    }
+
+    /// Wakes one parked reader with cancellation. The waiter is removed
+    /// first, so a racing abort or flush can never resume it twice.
+    private func cancelWaiter(_ id: UUID) {
+        if let waiter = waiters.removeValue(forKey: id) {
+            waiter.resume(throwing: CancellationError())
         }
     }
 
@@ -73,7 +91,7 @@ actor FeedPump {
         guard !waiters.isEmpty else { return }
         let pending = waiters
         waiters.removeAll()
-        for waiter in pending {
+        for waiter in pending.values {
             if let error {
                 waiter.resume(throwing: error)
             } else {

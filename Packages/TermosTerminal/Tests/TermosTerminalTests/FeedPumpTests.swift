@@ -93,6 +93,18 @@ struct FeedPumpTests {
         #expect(await pump.bufferedBytes == 0)
     }
 
+    @Test("Cancelling wakes a parked reader")
+    func cancelWakesReader() async {
+        let pump = FeedPump(coalescer: FeedCoalescer(maxBatchBytes: 64, queueCapBytes: 128), sink: { _ in })
+        await pump.append(Data(repeating: 0x41, count: 128))
+        let waiter = Task { try await pump.waitForRoom() }
+        await Task.yield()
+        waiter.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await waiter.value
+        }
+    }
+
     @Test("A claimed tick makes the next tick skip")
     func singleTickInFlight() async {
         let pump = FeedPump(sink: { _ in })
