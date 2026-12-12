@@ -131,6 +131,10 @@ struct LocalProcessIOTests {
         let reader = Task { try await io.read() }
         try await until { io.channel.queue.sync { io.channel.parked } }
         await #expect(throws: TerminalIOError.concurrentRead) { try await io.read() }
+        let overlap = Task { try await io.read() }
+        overlap.cancel()
+        await #expect(throws: TerminalIOError.concurrentRead) { try await overlap.value }
+        #expect(io.channel.queue.sync { io.channel.parked })
         reader.cancel()
         await #expect(throws: CancellationError.self) { try await reader.value }
         #expect(io.write(Data("after-pause\n".utf8)))

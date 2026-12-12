@@ -84,6 +84,7 @@ final class PTYChannel: @unchecked Sendable {
     private var reader: CheckedContinuation<Data?, Error>?
     private var staged = Data()
     var stagedBytes: Int { staged.count }
+    private var readID: UInt64 = 0
     private var reading = false
     private var eof = false
     private var failure: TerminalIOError?
@@ -128,11 +129,13 @@ final class PTYChannel: @unchecked Sendable {
     }
 
     func next() async throws -> Data? {
-        guard queue.sync(execute: {
-            guard !reading else { return false }
+        let id: UInt64? = queue.sync {
+            guard !reading else { return nil }
             reading = true
-            return true
-        }) else { throw TerminalIOError.concurrentRead }
+            readID &+= 1
+            return readID
+        }
+        guard let id else { throw TerminalIOError.concurrentRead }
         defer { queue.sync { reading = false } }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -154,7 +157,9 @@ final class PTYChannel: @unchecked Sendable {
                 }
             }
         } onCancel: {
-            self.queue.sync { self.complete(.failure(CancellationError())) }
+            self.queue.sync {
+                if self.readID == id { self.complete(.failure(CancellationError())) }
+            }
         }
     }
 
