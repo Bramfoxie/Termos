@@ -175,6 +175,8 @@ public protocol SSHShell: Sendable {
     /// input is available and returns nil once the shell has ended.
     /// Only one read may be in flight; concurrent reads throw.
     func read() async throws -> Data?
+    /// Writes all of data. Concurrent writes run one after another and
+    /// never interleave.
     func write(_ data: Data) async throws
     func resize(cols: Int, rows: Int) async throws
     func close() async

@@ -205,6 +205,37 @@ struct PTYTests {
     }
   }
 
+  @Test func concurrentShellWritesDoNotInterleave() async throws {
+    let root = try TestSupport.makeDirectory(named: "pty-write")
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let file = root + "/out"
+    let shell = try OpenSSHShell(
+      argv: ["/bin/sh", "-c", "stty raw -echo; echo ready; exec cat > \"$0\"", file],
+      environment: [:], cols: 80, rows: 24)
+    var banner = ""
+    let end = ContinuousClock.now + .seconds(5)
+    while !banner.contains("ready"), ContinuousClock.now < end,
+      case .chunk(let data) = await SessionTests.readSoon(shell, timeout: 5)
+    {
+      banner += String(decoding: data, as: UTF8.self)
+    }
+    try #require(banner.contains("ready"))
+    let size = 256 * 1024
+    let first = Data(repeating: UInt8(ascii: "a"), count: size)
+    let second = Data(repeating: UInt8(ascii: "b"), count: size)
+    async let one: Void = shell.write(first)
+    async let two: Void = shell.write(second)
+    _ = try await (one, two)
+    let deadline = ContinuousClock.now + .seconds(10)
+    var written = Data()
+    while written.count < 2 * size, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+      written = FileManager.default.contents(atPath: file) ?? Data()
+    }
+    await shell.close()
+    #expect(written == first + second || written == second + first)
+  }
+
   @Test func invalidDimensions() {
     for n in [0, 65536, Int.max] {
       #expect(throws: SSHError.self) {

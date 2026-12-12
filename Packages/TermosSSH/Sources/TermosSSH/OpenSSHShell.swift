@@ -10,6 +10,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     var ownsDescriptor: Bool { lock.withLock { !closed } }
     private var inFlightRead = false
     private var readWaiter: DescriptorWaiter?
+    private let writeGate = AsyncGate(capacity: 1)
     private let exitTask: Task<Int32, Never>
 
     init(
@@ -111,6 +112,10 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     }
 
     public func write(_ data: Data) async throws {
+        try await writeGate.withSlot { try await writeAll(data) }
+    }
+
+    private func writeAll(_ data: Data) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         var offset = 0
         while offset < data.count {
