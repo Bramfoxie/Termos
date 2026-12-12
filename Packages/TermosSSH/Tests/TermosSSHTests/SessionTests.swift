@@ -4,6 +4,98 @@ import Testing
 
 @Suite("Exec and shell", .serialized)
 struct SessionTests {
+    enum ShellOutcome: Sendable {
+        case chunk(Data)
+        case eof
+        case timeout
+    }
+
+    /// Timeout-bounded single read. A timeout cancels the underlying read
+    /// and clears the in-flight flag via read's defer, so the shell stays usable.
+    static func readSoon(_ shell: any SSHShell, timeout: TimeInterval) async -> ShellOutcome {
+        await withTaskGroup(of: ShellOutcome.self) { group in
+            group.addTask {
+                do {
+                    guard let data = try await shell.read() else { return .eof }
+                    return .chunk(data)
+                } catch is CancellationError {
+                    return .timeout
+                } catch {
+                    return .eof
+                }
+            }
+            group.addTask {
+                _ = try? await Task.sleep(for: .seconds(timeout))
+                return .timeout
+            }
+            guard let first = await group.next() else { return .timeout }
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// Reads until `predicate` matches the accumulated transcript or `timeout` expires.
+    /// Returns the transcript; the caller checks the predicate for the failure message.
+    static func readUntil(
+        _ shell: any SSHShell, timeout: TimeInterval,
+        predicate: (String) -> Bool, transcript: inout Data
+    ) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !predicate(String(data: transcript, encoding: .utf8) ?? "") {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { return }
+            switch await readSoon(shell, timeout: min(remaining, 5)) {
+            case .chunk(let data):
+                transcript.append(data)
+            case .eof:
+                return
+            case .timeout:
+                return
+            }
+        }
+    }
+
+    /// Drains output until the shell goes quiet for `quiet` seconds (or
+    /// `timeout` expires). Interactive shells can drop input typed while
+    /// they are still redrawing, so tests settle before each write.
+    static func drainQuiet(
+        _ shell: any SSHShell, quiet: TimeInterval = 1.5, timeout: TimeInterval = 20,
+        transcript: inout Data
+    ) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        var quietUntil = Date().addingTimeInterval(quiet)
+        while Date() < quietUntil, Date() < deadline {
+            let remaining = min(quietUntil.timeIntervalSinceNow, deadline.timeIntervalSinceNow)
+            guard remaining > 0 else { break }
+            switch await readSoon(shell, timeout: min(remaining, 5)) {
+            case .chunk(let data):
+                transcript.append(data)
+                quietUntil = Date().addingTimeInterval(quiet)
+            case .eof:
+                return
+            case .timeout:
+                return
+            }
+        }
+    }
+
+    /// Bounded wait for shell exit. Uses an unstructured task plus polling
+    /// because a task group would join a wedged waiter forever.
+    static func waitForExitBounded(_ shell: any SSHShell, timeout: TimeInterval = 20) async -> Int32? {        let holder = LockedBox<Int32?>(nil)
+        let task: Task<Void, Never> = Task {
+            let code = await shell.waitForExit()
+            holder.set(code)
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while holder.get() == nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard let code = holder.get() else {
+            task.cancel()
+            return nil
+        }
+        return code
+    }
     @Test("Exec splits stdout, stderr and exit status")
     func execSplit() async throws {
         let context = try makeContext()
@@ -47,50 +139,210 @@ struct SessionTests {
             jumpHosts: [],
             promptHandler: acceptHostKeys())
         let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
-        let output = LockedArray<Data>()
-        let reader = Task {
-            for await chunk in shell.output {
-                output.append(chunk)
+        var transcript = Data()
+        func text() -> String {
+            String(data: transcript, encoding: .utf8) ?? ""
+        }
+        await Self.drainQuiet(shell, transcript: &transcript)
+        try await shell.write(Data("stty size\n".utf8))
+        await Self.readUntil(shell, timeout: 15, predicate: { $0.contains("24 80") }, transcript: &transcript)
+        #expect(text().contains("24 80"), "initial size, got: \(text().suffix(200))")
+        await Self.drainQuiet(shell, transcript: &transcript)
+        try await shell.write(Data("echo shell-ok-1\n".utf8))
+        await Self.readUntil(shell, timeout: 15, predicate: { $0.contains("shell-ok-1") }, transcript: &transcript)
+        #expect(text().contains("shell-ok-1"))
+        try await shell.resize(cols: 120, rows: 40)
+        await Self.drainQuiet(shell, transcript: &transcript)
+        try await shell.write(Data("stty size\n".utf8))
+        await Self.readUntil(shell, timeout: 15, predicate: { $0.contains("40 120") }, transcript: &transcript)
+        #expect(text().contains("40 120"), "resized size, got: \(text().suffix(200))")
+        await Self.drainQuiet(shell, transcript: &transcript)
+        try await shell.write(Data("exit\n".utf8))
+        var exitTranscript = Data()
+        await Self.readUntil(shell, timeout: 20, predicate: { _ in false }, transcript: &exitTranscript)
+        guard let code = await Self.waitForExitBounded(shell) else {
+            Issue.record(
+                "shell did not exit; output: \(String(data: exitTranscript, encoding: .utf8)?.suffix(200) ?? "")")
+            await connection.close()
+            return
+        }
+        #expect(code == 0)
+        await connection.close()
+    }
+
+    @Test("Slow reader receives every byte")
+    func slowReader() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
+        var settle = Data()
+        await Self.drainQuiet(shell, transcript: &settle)
+        // Flood output while keeping the typed line short: a huge input
+        // line can stall interactive line editors, which is not what this
+        // test measures. head closes the pipeline so the shell prompt returns.
+        try await shell.write(Data("yes 0123456789abcdef | head -c 200000; echo; echo END\n".utf8))
+        var received = Data()
+        var chunks = 0
+        let deadline = Date().addingTimeInterval(60)
+        readLoop: while Date() < deadline {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            switch await Self.readSoon(shell, timeout: min(remaining, 10)) {
+            case .chunk(let chunk):
+                chunks += 1
+                #expect(chunk.count <= 32768)
+                received.append(chunk)
+                // PTY output translates LF to CRLF.
+                if (String(data: received, encoding: .utf8) ?? "").contains("END\r\n") {
+                    break readLoop
+                }
+                // Read deliberately slowly so output piles up behind us.
+                try await Task.sleep(for: .milliseconds(5))
+            case .eof:
+                break readLoop
+            case .timeout:
+                break readLoop
             }
         }
-        func text() -> String {
-            String(data: output.all.reduce(Data(), +), encoding: .utf8) ?? ""
+        let text = String(data: received, encoding: .utf8) ?? ""
+        #expect(text.contains("END\r\n"), "got \(received.count)B in \(chunks) chunks: \(text.suffix(200).debugDescription)")
+        #expect(chunks > 1)
+        #expect(text.count > 100000)
+        try await shell.write(Data("exit\n".utf8))
+        // Keep draining so the slave's TTY restore can complete; an
+        // undrained PTY can wedge the slave in tcsetattr at exit.
+        let exitDeadline = Date().addingTimeInterval(25)
+        drainExit: while Date() < exitDeadline {
+            let remaining = exitDeadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            switch await Self.readSoon(shell, timeout: min(remaining, 5)) {
+            case .chunk(let chunk):
+                received.append(chunk)
+            case .eof:
+                break drainExit
+            case .timeout:
+                break drainExit
+            }
         }
-        await shell.write(Data("stty size\n".utf8))
-        var sized = false
-        for _ in 0..<150 where !sized {
-            try await Task.sleep(for: .milliseconds(100))
-            sized = text().contains("24 80")
-        }
-        if !sized {
-            Issue.record("no initial size, captured: \(text().suffix(500))")
-        }
-        await shell.write(Data("echo shell-ok-1\n".utf8))
-        var found = false
-        for _ in 0..<150 where !found {
-            try await Task.sleep(for: .milliseconds(100))
-            found = text().contains("shell-ok-1")
-        }
-        if !found {
-            Issue.record("no echo, captured: \(text().prefix(500))")
-        }
-        await shell.resize(cols: 120, rows: 40)
-        await shell.write(Data("stty size\n".utf8))
-        found = false
-        for _ in 0..<150 where !found {
-            try await Task.sleep(for: .milliseconds(100))
-            found = text().contains("40 120")
-        }
-        if !found {
-            Issue.record("no resized size, captured: \(text().suffix(500))")
-        }
-        await shell.write(Data("exit\n".utf8))
-        let code = await shell.waitForExit()
-        if code != 0 {
-            Issue.record("shell exited with \(code), captured: \(text().suffix(500))")
-        }
-        await reader.value
+        _ = await Self.waitForExitBounded(shell)
         await connection.close()
+    }
+
+    @Test("Concurrent reads are rejected")
+    func concurrentReadRejected() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
+        // Settle so the pinned read below blocks instead of racing startup output.
+        var settle = Data()
+        await Self.drainQuiet(shell, transcript: &settle)
+        try await Task.sleep(for: .milliseconds(200))
+        let first = Task { try await shell.read() }
+        try await Task.sleep(for: .milliseconds(300))
+        var rejected = false
+        do {
+            _ = try await shell.read()
+        } catch {
+            rejected = true
+        }
+        #expect(rejected)
+        await shell.close()
+        _ = try? await first.value
+        await connection.close()
+    }
+
+    @Test("Closed shell reads nil and new shell works")
+    func descriptorReuse() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let first = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
+        var firstSettle = Data()
+        await Self.drainQuiet(first, transcript: &firstSettle)
+        try await first.write(Data("echo one\n".utf8))
+        let firstOutcome = await Self.readSoon(first, timeout: 15)
+        guard case .chunk = firstOutcome else {
+            Issue.record("no output from first shell: \(firstOutcome)")
+            await first.close()
+            await connection.close()
+            return
+        }
+        await first.close()
+        #expect(try await first.read() == nil)
+        let second = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
+        var secondSettle = Data()
+        await Self.drainQuiet(second, transcript: &secondSettle)
+        try await second.write(Data("echo two\n".utf8))
+        var secondTranscript = Data()
+        await Self.readUntil(
+            second, timeout: 15, predicate: { $0.contains("two") },
+            transcript: &secondTranscript)
+        #expect((String(data: secondTranscript, encoding: .utf8) ?? "").contains("two"))
+        await second.close()
+        await connection.close()
+    }
+
+    @Test("Final output survives shell exit")
+    func finalOutput() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
+        var settle = Data()
+        await Self.drainQuiet(shell, transcript: &settle)
+        try await shell.write(Data("echo final-marker-7; exit\n".utf8))
+        var transcript = Data()
+        let deadline = Date().addingTimeInterval(20)
+        readLoop: while Date() < deadline {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            switch await Self.readSoon(shell, timeout: min(remaining, 5)) {
+            case .chunk(let chunk):
+                transcript.append(chunk)
+            case .eof:
+                break readLoop
+            case .timeout:
+                break readLoop
+            }
+        }
+        #expect((String(data: transcript, encoding: .utf8) ?? "").contains("final-marker-7"))
+        #expect(await shell.waitForExit() == 0)
+        await connection.close()
+    }
+
+    @Test("Closing the connection forbids new shells")
+    func closeForbidsShells() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        await connection.close()
+        do {
+            _ = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
+            Issue.record("shell opened after close")
+        } catch {
+        }
     }
 
     @Test("Exec through one jump host")

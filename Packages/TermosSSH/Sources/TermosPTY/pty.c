@@ -29,14 +29,18 @@ int termos_pty_spawn(char *const *argv, int *masterFD, int rows, int cols) {
             sigaddset(&unblock, SIGWINCH);
             pthread_sigmask(SIG_UNBLOCK, &unblock, NULL);
         }
-        execvp(argv[0], argv);
+        execve(argv[0], argv, *(_NSGetEnviron()));
         _exit(127);
+    }
+    if (m >= 0) {
+        int flags = fcntl(m, F_GETFD);
+        if (flags >= 0) fcntl(m, F_SETFD, flags | FD_CLOEXEC);
+        int fl = fcntl(m, F_GETFL);
+        if (fl >= 0) fcntl(m, F_SETFL, fl | O_NONBLOCK);
     }
     *masterFD = m;
     return (int)pid;
 }
-
-#include <crt_externs.h>
 
 int termos_pty_spawn_env(
     char *const *argv, char *const *envp, int *masterFD, int rows, int cols)
@@ -56,49 +60,14 @@ int termos_pty_spawn_env(
             sigaddset(&unblock, SIGWINCH);
             pthread_sigmask(SIG_UNBLOCK, &unblock, NULL);
         }
-        char ***envpp = _NSGetEnviron();
-        char **env0 = envpp ? *envpp : NULL;
-        const char *errpath = NULL;
-        for (char **p = env0; p && *p; p++) {
-            if (strncmp(*p, "TERMOS_PTY_CHILD_STDERR=", 24) == 0) {
-                errpath = *p + 24;
-                break;
-            }
-        }
-        if (errpath && *errpath) {
-            int efd = open(errpath, O_WRONLY | O_CREAT | O_APPEND, 0600);
-            if (efd >= 0) {
-                dup2(efd, STDERR_FILENO);
-                if (efd != STDERR_FILENO) close(efd);
-            }
-        }
-        char **e = envpp ? *envpp : NULL;
-        while (e && *e) {
-            char *eq = strchr(*e, '=');
-            if (!eq) {
-                e++;
-                continue;
-            }
-            size_t nlen = (size_t)(eq - *e);
-            char *name = strndup(*e, nlen);
-            if (name) {
-                unsetenv(name);
-                free(name);
-            }
-            e = envpp ? *envpp : NULL;
-        }
-        for (char *const *q = envp; q && *q; q++) {
-            char *eq = strchr(*q, '=');
-            if (!eq) continue;
-            size_t nlen = (size_t)(eq - *q);
-            char *name = strndup(*q, nlen);
-            if (name) {
-                setenv(name, eq + 1, 1);
-                free(name);
-            }
-        }
-        execvp(argv[0], argv);
+        execve(argv[0], argv, envp);
         _exit(127);
+    }
+    if (m >= 0) {
+        int flags = fcntl(m, F_GETFD);
+        if (flags >= 0) fcntl(m, F_SETFD, flags | FD_CLOEXEC);
+        int fl = fcntl(m, F_GETFL);
+        if (fl >= 0) fcntl(m, F_SETFL, fl | O_NONBLOCK);
     }
     *masterFD = m;
     return (int)pid;
@@ -118,10 +87,14 @@ ssize_t termos_pty_read(int fd, char *buf, size_t len, int timeoutMs) {
     pfd.events = POLLIN;
     pfd.revents = 0;
     int r = poll(&pfd, 1, timeoutMs);
-    if (r < 0) return -2;
+    if (r < 0) {
+        if (errno == EINTR) return 0;
+        return -2;
+    }
     if (r == 0) return 0;
     if (pfd.revents & (POLLERR | POLLNVAL)) return -3;
     ssize_t n = read(fd, buf, len);
+    if (n < 0 && errno == EINTR) return 0;
     if (n < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
         if (errno == EIO) return -4;

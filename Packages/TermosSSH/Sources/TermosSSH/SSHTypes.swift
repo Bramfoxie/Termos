@@ -115,9 +115,12 @@ public protocol SSHConnection: Sendable {
 }
 
 public protocol SSHShell: Sendable {
-    var output: AsyncStream<Data> { get }
-    func write(_ data: Data) async
-    func resize(cols: Int, rows: Int) async
+    /// Reads at most one bounded chunk from the PTY. Suspends while no
+    /// input is available and returns nil once the shell has ended.
+    /// Only one read may be in flight; concurrent reads throw.
+    func read() async throws -> Data?
+    func write(_ data: Data) async throws
+    func resize(cols: Int, rows: Int) async throws
     func close() async
     func waitForExit() async -> Int32
 }

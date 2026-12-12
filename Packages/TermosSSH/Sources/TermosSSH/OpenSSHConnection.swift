@@ -33,6 +33,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     var lastExchanges: [AskPassExchange] = []
     var baseEnvironment: [String: String] = [:]
     var askpassEnvironment: [String: String] = [:]
+    var closing = false
 
     public var state: AsyncStream<SSHConnectionState> {
         stateStream
@@ -112,6 +113,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     }
 
     public func close() async {
+        lock.withLock { closing = true }
         for shell in lock.withLock({ shells }) {
             await shell.close()
         }
@@ -137,6 +139,17 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
 
     func trackShell(_ shell: OpenSSHShell) {
         lock.withLock { shells.append(shell) }
+        Task.detached { [weak self, weak shell] in
+            guard let shell else { return }
+            _ = await shell.waitForExit()
+            self?.untrackShell(shell)
+        }
+    }
+
+    private func untrackShell(_ shell: OpenSSHShell) {
+        lock.withLock {
+            shells.removeAll { $0 === shell }
+        }
     }
 
     func slaveText(_ result: CompletedProcess) -> String {
