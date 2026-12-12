@@ -117,14 +117,14 @@ public struct LiveIdentityRepository: IdentityRepository {
                 passphraseRef = try StoreSupport.stageSecret(passphrase, store: secrets)
             }
         } catch {
-            if let secretRef { secrets.delete(secretRef) }
-            if let passphraseRef { secrets.delete(passphraseRef) }
+            if let secretRef { try? secrets.delete(secretRef) }
+            if let passphraseRef { try? secrets.delete(passphraseRef) }
             throw error
         }
         let identities = try context.fetch(FetchDescriptor<Identity>())
         guard !identities.contains(where: { $0.id == input.id }) else {
-            if let secretRef { secrets.delete(secretRef) }
-            if let passphraseRef { secrets.delete(passphraseRef) }
+            if let secretRef { try? secrets.delete(secretRef) }
+            if let passphraseRef { try? secrets.delete(passphraseRef) }
             throw StoreError.saveFailed
         }
         let identity = Identity(
@@ -142,8 +142,8 @@ public struct LiveIdentityRepository: IdentityRepository {
         do {
             try StoreSupport.save(context)
         } catch {
-            if let secretRef { secrets.delete(secretRef) }
-            if let passphraseRef { secrets.delete(passphraseRef) }
+            if let secretRef { try? secrets.delete(secretRef) }
+            if let passphraseRef { try? secrets.delete(passphraseRef) }
             throw error
         }
         return IdentitySnapshot(identity)
@@ -191,8 +191,8 @@ public struct LiveIdentityRepository: IdentityRepository {
                 stagedPassphrase = try StoreSupport.stageSecret(input.value, store: secrets)
             }
         } catch {
-            if let stagedSecret { secrets.delete(stagedSecret) }
-            if let stagedPassphrase { secrets.delete(stagedPassphrase) }
+            if let stagedSecret { try? secrets.delete(stagedSecret) }
+            if let stagedPassphrase { try? secrets.delete(stagedPassphrase) }
             throw error
         }
         let replacedSecret = identity.secretRef
@@ -227,14 +227,14 @@ public struct LiveIdentityRepository: IdentityRepository {
         do {
             try StoreSupport.save(context)
         } catch {
-            if let stagedSecret { secrets.delete(stagedSecret) }
-            if let stagedPassphrase { secrets.delete(stagedPassphrase) }
+            if let stagedSecret { try? secrets.delete(stagedSecret) }
+            if let stagedPassphrase { try? secrets.delete(stagedPassphrase) }
             throw error
         }
-        if stagedSecret != nil, let replacedSecret { secrets.delete(replacedSecret) }
-        if stagedPassphrase != nil, let replacedPassphrase { secrets.delete(replacedPassphrase) }
-        if case .remove = edit.secret, let replacedSecret { secrets.delete(replacedSecret) }
-        if case .remove = edit.passphrase, let replacedPassphrase { secrets.delete(replacedPassphrase) }
+        if stagedSecret != nil, let replacedSecret { try secrets.delete(replacedSecret) }
+        if stagedPassphrase != nil, let replacedPassphrase { try secrets.delete(replacedPassphrase) }
+        if case .remove = edit.secret, let replacedSecret { try secrets.delete(replacedSecret) }
+        if case .remove = edit.passphrase, let replacedPassphrase { try secrets.delete(replacedPassphrase) }
         return IdentitySnapshot(identity)
     }
 
@@ -245,8 +245,8 @@ public struct LiveIdentityRepository: IdentityRepository {
         let passphraseRef = identity.passphraseRef
         context.delete(identity)
         try StoreSupport.save(context)
-        if let secretRef { secrets.delete(secretRef) }
-        if let passphraseRef { secrets.delete(passphraseRef) }
+        if let secretRef { try secrets.delete(secretRef) }
+        if let passphraseRef { try secrets.delete(passphraseRef) }
     }
 
     public func reorder(_ ids: [UUID]) throws -> [IdentitySnapshot] {
@@ -267,21 +267,21 @@ public struct LiveIdentityRepository: IdentityRepository {
         let context = ModelContext(container)
         let identity = try StoreSupport.identity(in: context, id: id)
         guard let ref = identity.secretRef, identity.kind == .password else { return nil }
-        return secrets.load(ref)
+        return try secrets.load(ref)
     }
 
     public func privateKey(for id: UUID) throws -> String? {
         let context = ModelContext(container)
         let identity = try StoreSupport.identity(in: context, id: id)
         guard let ref = identity.secretRef, identity.kind == .key else { return nil }
-        return secrets.load(ref)
+        return try secrets.load(ref)
     }
 
     public func passphrase(for id: UUID) throws -> String? {
         let context = ModelContext(container)
         let identity = try StoreSupport.identity(in: context, id: id)
         guard let ref = identity.passphraseRef else { return nil }
-        return secrets.load(ref)
+        return try secrets.load(ref)
     }
 
     public func reconcileOrphanSecrets() throws -> Int {
@@ -307,7 +307,7 @@ public struct LiveIdentityRepository: IdentityRepository {
         }
         var removed = 0
         for ref in stored.subtracting(referenced) {
-            secrets.delete(ref)
+            try secrets.delete(ref)
             removed += 1
         }
         return removed

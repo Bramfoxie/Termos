@@ -121,7 +121,7 @@ private func keyInput() -> SecretInput {
         name: "ops", kind: .password, secret: SecretInput(value: "pw")))
     let refs = try secrets.listReferences()
     #expect(refs.count == 1)
-    secrets.delete(refs.first!)
+    try secrets.delete(refs.first!)
     await #expect(throws: StoreError.secretMissing) { try await fixture.identities.credentials(for: created.id) }
     await #expect(throws: StoreError.recordNotFound) { try await fixture.identities.credentials(for: UUID()) }
 }

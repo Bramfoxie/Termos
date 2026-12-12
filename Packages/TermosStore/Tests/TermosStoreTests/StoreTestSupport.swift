@@ -28,9 +28,10 @@ struct FailingSecretStore: SecretStore {
         throw StoreError.secretWriteFailed
     }
 
-    func load(_ ref: UUID) -> String? { nil }
-    func delete(_ ref: UUID) {}
+    func load(_ ref: UUID) throws -> String? { nil }
+    func delete(_ ref: UUID) throws {}
     func listReferences() throws -> Set<UUID> { [] }
+    func creationDate(of ref: UUID) throws -> Date? { nil }
 }
 
 func workspaceTempDirectory() throws -> URL {

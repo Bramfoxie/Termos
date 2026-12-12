@@ -94,16 +94,21 @@ enum StoreSupport {
         switch identity.kind {
         case .password:
             guard let ref = identity.secretRef,
-                  let password = store.load(ref) else {
+                  let password = try store.load(ref) else {
                 throw StoreError.secretMissing
             }
             return IdentityCredentials(username: identity.username, password: password, privateKey: nil, passphrase: nil)
         case .key:
             guard let ref = identity.secretRef,
-                  let privateKey = store.load(ref) else {
+                  let privateKey = try store.load(ref) else {
                 throw StoreError.secretMissing
             }
-            let passphrase = identity.passphraseRef.flatMap { store.load($0) }
+            let passphrase: String?
+            if let passphraseRef = identity.passphraseRef {
+                passphrase = try store.load(passphraseRef)
+            } else {
+                passphrase = nil
+            }
             return IdentityCredentials(
                 username: identity.username,
                 password: nil,
