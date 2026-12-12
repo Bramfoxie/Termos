@@ -7,7 +7,9 @@ fi
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
-swift test --package-path "$root/Packages/TermosKit" --cache-path "$root/.agents/cache/swiftpm"
+for package in "$root"/Packages/*/; do
+    swift test --package-path "$package" --cache-path "$root/.agents/cache/swiftpm"
+done
 
 xcodebuild build -scheme Termos -project "$root/Termos.xcodeproj" \
     -derivedDataPath "$root/.agents/cache/DerivedData" \
