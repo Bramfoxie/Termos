@@ -2,7 +2,10 @@ import CryptoKit
 import Foundation
 
 struct SSHConnectionPaths: Sendable {
+    static let maxControlSocketLength = 86
+
     var directory: String
+    var socketDirectory: String
     var controlSocket: String
     var configFile: String
     var askpassSocket: String
@@ -16,18 +19,21 @@ struct SSHConnectionPaths: Sendable {
     ) -> SSHConnectionPaths {
         let digest = SHA256.hash(
             data: Data("\(endpoint.host):\(endpoint.port):\(endpoint.username):\(id)".utf8))
-        let name = "c-" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
-        let directory = (stateDirectory as NSString).appendingPathComponent(name)
+        let short = digest.prefix(3).map { String(format: "%02x", $0) }.joined()
+        let directory = (stateDirectory as NSString).appendingPathComponent("c-\(short)")
+        let sockets = (stateDirectory as NSString).appendingPathComponent("s")
         return SSHConnectionPaths(
             directory: directory,
-            controlSocket: (directory as NSString).appendingPathComponent("cm"),
+            socketDirectory: sockets,
+            controlSocket: (sockets as NSString).appendingPathComponent("cm-\(short)"),
             configFile: (directory as NSString).appendingPathComponent("cfg"),
-            askpassSocket: (directory as NSString).appendingPathComponent("ap.sock"),
-            knownHosts: (stateDirectory as NSString).appendingPathComponent("known_hosts"),
-            globalKnownHosts: (stateDirectory as NSString).appendingPathComponent("global_hosts"))
+            askpassSocket: (sockets as NSString).appendingPathComponent("ap-\(short)"),
+            knownHosts: (stateDirectory as NSString).appendingPathComponent("kh"),
+            globalKnownHosts: (stateDirectory as NSString).appendingPathComponent("gh"))
     }
 
     func agentSocket(index: Int) -> String {
-        (directory as NSString).appendingPathComponent("agent-\(index).sock")
+        let short = (controlSocket as NSString).lastPathComponent.dropFirst(3)
+        return (socketDirectory as NSString).appendingPathComponent("ag-\(short)-\(index)")
     }
 }

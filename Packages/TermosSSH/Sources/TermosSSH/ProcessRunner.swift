@@ -9,6 +9,7 @@ struct CompletedProcess: Sendable {
 private final class PipeDrain: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
+    private var eof = false
 
     init(fd: Int32) {
         let pipeFD = fd
@@ -24,6 +25,7 @@ private final class PipeDrain: @unchecked Sendable {
                 }
             }
             Darwin.close(pipeFD)
+            self.lock.withLock { self.eof = true }
         }
         thread.name = "termos-pipe-drain"
         thread.start()
@@ -31,6 +33,13 @@ private final class PipeDrain: @unchecked Sendable {
 
     var snapshot: Data {
         lock.withLock { data }
+    }
+
+    func waitForEOF(timeout: TimeInterval = 2) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !lock.withLock({ eof }), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
     }
 }
 
@@ -57,33 +66,36 @@ final class SpawnedProcess: @unchecked Sendable {
         pipeStderr: Bool,
         pipeStdin: Bool
     ) throws {
+        // Arguments use the exec convention: arguments[0] names the program
+        // and is dropped because Process derives argv[0] from the executable.
+        let args = arguments.first == path ? Array(arguments.dropFirst()) : arguments
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: path)
-        proc.arguments = arguments
+        proc.arguments = args
         if let environment {
             proc.environment = environment
         }
+        var outPipe: Pipe?
+        var errPipe: Pipe?
+        var inPipe: Pipe?
         if pipeStdout {
             let pipe = Pipe()
             proc.standardOutput = pipe
-            outDrain = PipeDrain(fd: pipe.fileHandleForReading.fileDescriptor)
-            try? pipe.fileHandleForWriting.close()
+            outPipe = pipe
         } else {
             proc.standardOutput = FileHandle.nullDevice
         }
         if pipeStderr {
             let pipe = Pipe()
             proc.standardError = pipe
-            errDrain = PipeDrain(fd: pipe.fileHandleForReading.fileDescriptor)
-            try? pipe.fileHandleForWriting.close()
+            errPipe = pipe
         } else {
             proc.standardError = FileHandle.nullDevice
         }
         if pipeStdin {
             let pipe = Pipe()
             proc.standardInput = pipe
-            stdinPipe = pipe
-            try? pipe.fileHandleForReading.close()
+            inPipe = pipe
         } else {
             proc.standardInput = FileHandle.nullDevice
         }
@@ -91,6 +103,18 @@ final class SpawnedProcess: @unchecked Sendable {
             try proc.run()
         } catch {
             throw SSHError.unknown(text: "spawn \(path) failed: \(error)")
+        }
+        if let pipe = outPipe {
+            outDrain = PipeDrain(fd: pipe.fileHandleForReading.fileDescriptor)
+            try? pipe.fileHandleForWriting.close()
+        }
+        if let pipe = errPipe {
+            errDrain = PipeDrain(fd: pipe.fileHandleForReading.fileDescriptor)
+            try? pipe.fileHandleForWriting.close()
+        }
+        if let pipe = inPipe {
+            try? pipe.fileHandleForReading.close()
+            stdinPipe = pipe
         }
         process = proc
     }
@@ -135,11 +159,17 @@ final class SpawnedProcess: @unchecked Sendable {
     }
 
     var stdoutData: Data {
-        outDrain?.snapshot ?? Data()
+        if !process.isRunning {
+            outDrain?.waitForEOF()
+        }
+        return outDrain?.snapshot ?? Data()
     }
 
     var stderrData: Data {
-        errDrain?.snapshot ?? Data()
+        if !process.isRunning {
+            errDrain?.waitForEOF()
+        }
+        return errDrain?.snapshot ?? Data()
     }
 
     var stderrText: String {

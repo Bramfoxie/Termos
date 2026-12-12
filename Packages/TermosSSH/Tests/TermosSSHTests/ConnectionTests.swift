@@ -1,0 +1,218 @@
+@testable import TermosSSH
+import Foundation
+import Testing
+import XCTest
+
+struct ConnectionTestContext: Sendable {
+    var server: TestServer
+    var stateDirectory: String
+    var askpass: String
+    var endpoint: SSHEndpoint
+    var keys: SharedKeys.Set
+}
+
+func makeContext(
+    authorize: (SharedKeys.Set) -> [String] = { [$0.ed25519Pub, $0.ecdsaPub, $0.rsaPub] }
+) throws -> ConnectionTestContext {
+    let askpass = try skipIfMissingAskpass()
+    let shared = SharedKeys()
+    let keys = try shared.get()
+    let server = try TestServer(authorizedKeys: authorize(keys))
+    try server.start()
+    let stateDirectory = try TestSupport.makeDirectory(named: "state")
+    return ConnectionTestContext(
+        server: server,
+        stateDirectory: stateDirectory,
+        askpass: askpass,
+        endpoint: SSHEndpoint(
+            host: "127.0.0.1", port: server.port, username: ProcessInfo.processInfo.userName),
+        keys: keys)
+}
+
+func makeTransport(_ context: ConnectionTestContext, systemAgent: String? = nil) -> OpenSSHTransport {
+    OpenSSHTransport(
+        configuration: OpenSSHConfiguration(
+            stateDirectory: context.stateDirectory,
+            askpassPath: context.askpass,
+            systemAgentSocket: systemAgent))
+}
+
+func acceptHostKeys(
+    expected: [String: String] = [:],
+    seen: LockedArray<SSHPrompt>? = nil
+) -> SSHPromptHandler {
+    { prompt in
+        seen?.append(prompt)
+        switch prompt {
+        case .hostKeyUnknown(_, let keyType, let fingerprint):
+            if let want = expected[keyType] {
+                guard want == fingerprint else { return .decline }
+            }
+            return .value("yes")
+        case .hostKeyChanged:
+            return .value("yes")
+        default:
+            return .decline
+        }
+    }
+}
+
+final class LockedArray<Element: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Element] = []
+
+    func append(_ item: Element) {
+        lock.withLock { items.append(item) }
+    }
+
+    var all: [Element] {
+        lock.withLock { items }
+    }
+}
+
+func collectStates(
+    _ connection: any SSHConnection, count: Int, timeout: TimeInterval = 15
+) async -> [SSHConnectionState] {
+    var states: [SSHConnectionState] = []
+    let deadline = Date().addingTimeInterval(timeout)
+    for await state in connection.state {
+        states.append(state)
+        if states.count >= count { break }
+        if Date() > deadline { break }
+    }
+    return states
+}
+
+func waitForDisconnected(
+    _ connection: any SSHConnection, timeout: TimeInterval = 15
+) async -> SSHConnectionState? {
+    let deadline = Date().addingTimeInterval(timeout)
+    for await state in connection.state {
+        if case .disconnected = state { return state }
+        if Date() > deadline { return nil }
+    }
+    return nil
+}
+
+func hostFingerprint(hostKeyPath: String) async throws -> (keyType: String, fingerprint: String) {
+    let result = try await ProcessRunner.run(
+        path: "/usr/bin/ssh-keygen",
+        arguments: ["/usr/bin/ssh-keygen", "-l", "-f", hostKeyPath],
+        timeout: 15)
+    let text = String(data: result.stdout, encoding: .utf8) ?? ""
+    let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .whitespaces)
+        .filter { !$0.isEmpty }
+    var keyType = parts.count >= 4 ? parts[3] : ""
+    if keyType.hasPrefix("("), keyType.hasSuffix(")") {
+        keyType = String(keyType.dropFirst().dropLast())
+    }
+    return (keyType, parts.count >= 2 ? parts[1] : "")
+}
+
+@Suite("Key authentication", .serialized)
+struct KeyAuthTests {
+    @Test("Connect with ed25519 key")
+    func ed25519() async throws {
+        let context = try makeContext()
+        defer { context.server.stop() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let states = await collectStates(connection, count: 3)
+        #expect(states == [.connecting, .authenticating, .connected])
+        let result = try await connection.exec("echo hello", stdin: nil)
+        #expect(result.stdoutText == "hello\n")
+        #expect(result.exitStatus == 0)
+        await connection.close()
+    }
+
+    @Test("Connect with ecdsa key")
+    func ecdsa() async throws {
+        let context = try makeContext()
+        defer { context.server.stop() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ecdsaPEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let result = try await connection.exec("echo hello", stdin: nil)
+        #expect(result.stdoutText == "hello\n")
+        await connection.close()
+    }
+
+    @Test("Connect with rsa key")
+    func rsa() async throws {
+        let context = try makeContext()
+        defer { context.server.stop() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.rsaPEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let result = try await connection.exec("echo hello", stdin: nil)
+        #expect(result.stdoutText == "hello\n")
+        await connection.close()
+    }
+
+    @Test("Passphrase key with stored passphrase")
+    func storedPassphrase() async throws {
+        let context = try makeContext(authorize: { [$0.protectedPub] })
+        defer { context.server.stop() }
+        let seen = LockedArray<SSHPrompt>()
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [
+                .privateKey(pem: context.keys.protectedPEM, passphrase: context.keys.passphrase)
+            ],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys(seen: seen))
+        let result = try await connection.exec("echo hello", stdin: nil)
+        #expect(result.stdoutText == "hello\n")
+        #expect(!seen.all.contains { if case .passphrase = $0 { return true }; return false })
+        await connection.close()
+    }
+
+    @Test("Passphrase key with handler passphrase")
+    func handlerPassphrase() async throws {
+        let context = try makeContext(authorize: { [$0.protectedPub] })
+        defer { context.server.stop() }
+        let seen = LockedArray<SSHPrompt>()
+        let passphrase = context.keys.passphrase
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: { prompt in
+                seen.append(prompt)
+                switch prompt {
+                case .hostKeyUnknown: return .value("yes")
+                case .passphrase: return .value(passphrase)
+                default: return .decline
+                }
+            })
+        let result = try await connection.exec("echo hello", stdin: nil)
+        #expect(result.stdoutText == "hello\n")
+        #expect(seen.all.contains { if case .passphrase = $0 { return true }; return false })
+        await connection.close()
+    }
+
+    @Test("Wrong passphrase fails authentication")
+    func wrongPassphrase() async throws {
+        let context = try makeContext(authorize: { [$0.protectedPub] })
+        defer { context.server.stop() }
+        do {
+            _ = try await makeTransport(context).connect(
+                to: context.endpoint,
+                credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: "wrong")],
+                jumpHosts: [],
+                promptHandler: acceptHostKeys())
+            Issue.record("connect with a wrong passphrase must fail")
+        } catch let error as SSHError {
+            #expect(error == .authenticationFailed(endpoint: context.endpoint))
+        }
+        let leftovers = try await TestSupport.processesReferencing(context.stateDirectory)
+        #expect(leftovers.isEmpty)
+    }
+}

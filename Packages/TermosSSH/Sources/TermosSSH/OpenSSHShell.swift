@@ -71,13 +71,13 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     }
 
     public func waitForExit() async -> Int32 {
+        let childPid = pid
         let task = lock.withLock { () -> Task<Int32, Never> in
             if let exitTask { return exitTask }
-            let pid = self.pid
             let continuation = self.outputContinuation
             let task = Task.detached {
                 var status: Int32 = 0
-                _ = termos_pty_waitpid(pid, &status, Int32.max / 1000)
+                _ = termos_pty_waitpid(childPid, &status, Int32.max / 1000)
                 let code: Int32
                 if status & 0x7F == 0 {
                     code = (status >> 8) & 0xFF
@@ -90,6 +90,22 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
             self.exitTask = task
             return task
         }
+        let winner = await withTaskGroup(of: Int32?.self, returning: Int32?.self) { group in
+            group.addTask { await task.value }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(30))
+                return nil
+            }
+            for await result in group {
+                group.cancelAll()
+                return result
+            }
+            return nil
+        }
+        if let code = winner {
+            return code
+        }
+        Darwin.kill(childPid, SIGKILL)
         return await task.value
     }
 

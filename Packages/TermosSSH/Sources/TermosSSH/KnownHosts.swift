@@ -40,6 +40,7 @@ enum KnownHostsStore {
             arguments: ["-R", canonicalHost(host: host, port: port), "-f", file],
             environment: environment,
             timeout: 15)
+        try? FileManager.default.removeItem(atPath: file + ".old")
     }
 
     static func appendEntry(line: String, file: String) throws {

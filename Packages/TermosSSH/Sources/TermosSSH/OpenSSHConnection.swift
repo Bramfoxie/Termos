@@ -15,6 +15,8 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     var master: SpawnedProcess?
     var agents: [AgentManager] = []
     var server: AskPassServer?
+    var lastExchanges: [AskPassExchange] = []
+    var lastMasterStderr: String = ""
     var baseEnvironment: [String: String] = [:]
     var askpassEnvironment: [String: String] = [:]
 
@@ -43,8 +45,12 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     }
 
     func finishConnect() {
-        lock.withLock { server }?.stop()
-        lock.withLock { server = nil }
+        let exchanges = lock.withLock { server?.recordedExchanges ?? [] }
+        lock.withLock {
+            lastExchanges = exchanges
+            server?.stop()
+            server = nil
+        }
         startMonitor()
     }
 
@@ -173,6 +179,10 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         for agent in running {
             agent.stop()
         }
+        let paths = paths
+        try? FileManager.default.removeItem(atPath: paths.controlSocket)
+        try? FileManager.default.removeItem(atPath: paths.askpassSocket)
+        try? FileManager.default.removeItem(atPath: paths.configFile)
         try? FileManager.default.removeItem(atPath: paths.directory)
     }
 }

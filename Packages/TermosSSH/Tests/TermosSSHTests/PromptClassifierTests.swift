@@ -7,7 +7,7 @@ struct PromptClassifierTests {
     func unknownHostConfirm() {
         let text = """
             The authenticity of host '[127.0.0.1]:22239 ([127.0.0.1]:22239)' can't be established.
-            ED25519 key fingerprint is SHA256:lZg7Yk+ABCD0123456789efghijklmnopqrstuv.
+            ED25519 key fingerprint is: SHA256:lZg7Yk+ABCD0123456789efghijklmnopqrstuv.
             This key is not known by any other names.
             Are you sure you want to continue connecting (yes/no/[fingerprint])?
             """
@@ -18,11 +18,25 @@ struct PromptClassifierTests {
                 changed: false))
     }
 
+    @Test("Unknown host confirm accepts the older colon-less form")
+    func unknownHostLegacy() {
+        let text = """
+            The authenticity of host 'example.com' can't be established.
+            RSA key fingerprint is SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.
+            Are you sure you want to continue connecting (yes/no/[fingerprint])?
+            """
+        #expect(
+            SSHPromptClassifier.classify(text) == .hostKeyConfirm(
+                keyType: "RSA",
+                fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                changed: false))
+    }
+
     @Test("Unknown host confirm accepts RSA with MD5 fingerprint")
     func unknownHostRSA() {
         let text = """
             The authenticity of host 'example.com (93.184.216.34)' can't be established.
-            RSA key fingerprint is MD5:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99.
+            RSA key fingerprint is: MD5:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99.
             Are you sure you want to continue connecting (yes/no/[fingerprint])?
             """
         #expect(

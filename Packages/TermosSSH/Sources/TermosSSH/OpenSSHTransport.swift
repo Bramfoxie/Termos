@@ -89,7 +89,9 @@ private final class ConnectionAttempt: @unchecked Sendable {
     private var forceHandlerPassword = false
     private var passphraseContext: String?
     private var handlerPassphraseConsulted = false
-    private var pendingHostKey: (endpoint: SSHEndpoint, changed: Bool)?
+    private var pendingHostKey: (
+        endpoint: SSHEndpoint, changed: Bool, keyType: String, fingerprint: String, declined: Bool
+    )?
     private var acceptedHostKey: (keyType: String, fingerprint: String)?
     private var knownFingerprints: [String: (keyType: String, fingerprint: String)] = [:]
 
@@ -158,6 +160,13 @@ private final class ConnectionAttempt: @unchecked Sendable {
 
     private func prepare(connection: OpenSSHConnection) async throws {
         let paths = connection.paths
+        guard paths.controlSocket.utf8.count <= SSHConnectionPaths.maxControlSocketLength else {
+            throw SSHError.unknown(text: "control socket path exceeds 86 bytes: \(paths.controlSocket)")
+        }
+        guard paths.askpassSocket.utf8.count < 104, paths.agentSocket(index: 0).utf8.count < 104
+        else {
+            throw SSHError.unknown(text: "socket path exceeds 104 bytes under \(paths.socketDirectory)")
+        }
         try FileManager.default.createDirectory(
             atPath: paths.directory, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
@@ -169,6 +178,9 @@ private final class ConnectionAttempt: @unchecked Sendable {
         if !FileManager.default.fileExists(atPath: paths.globalKnownHosts) {
             try Data().write(to: URL(fileURLWithPath: paths.globalKnownHosts), options: [.atomic])
         }
+        try FileManager.default.createDirectory(
+            atPath: paths.socketDirectory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let server = AskPassServer(socketPath: paths.askpassSocket) { [weak self] _, text in
             self?.decide(text: text)
         }
@@ -199,7 +211,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
     }
 
     private func knownHostsFile() -> String {
-        (configuration.stateDirectory as NSString).appendingPathComponent("known_hosts")
+        (configuration.stateDirectory as NSString).appendingPathComponent("kh")
     }
 
     private func fingerprintKey(host: String, port: Int) -> String {
@@ -388,27 +400,40 @@ private final class ConnectionAttempt: @unchecked Sendable {
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o600], ofItemAtPath: paths.configFile)
         try Task.checkCancellation()
-        let proc = try SpawnedProcess(
-            path: configuration.sshPath,
-            arguments: SSHCommandBuilder.masterArguments(
-                sshPath: configuration.sshPath, configFile: paths.configFile,
-                controlSocket: paths.controlSocket, alias: "target"),
-            environment: connection.askpassEnvironment,
-            pipeStdout: false,
-            pipeStderr: true,
-            pipeStdin: false)
-        connection.master = proc
-        do {
-            try await waitForMaster(proc: proc, connection: connection)
-        } catch {
-            if connection.master === proc {
-                connection.master = nil
+        var changedRetries = 0
+        while true {
+            let proc = try SpawnedProcess(
+                path: configuration.sshPath,
+                arguments: SSHCommandBuilder.masterArguments(
+                    sshPath: configuration.sshPath, configFile: paths.configFile,
+                    controlSocket: paths.controlSocket, alias: "target"),
+                environment: connection.askpassEnvironment,
+                pipeStdout: false,
+                pipeStderr: true,
+                pipeStdin: false)
+            connection.master = proc
+            do {
+                if try await waitForMaster(proc: proc, connection: connection) {
+                    if changedRetries >= jumpHosts.count + 1 {
+                        throw SSHError.hostKeyChanged(endpoint: endpoint)
+                    }
+                    changedRetries += 1
+                    continue
+                }
+                return
+            } catch {
+                if connection.master === proc {
+                    connection.master = nil
+                }
+                connection.lastMasterStderr = proc.stderrText
+                throw error
             }
-            throw error
         }
     }
 
-    private func waitForMaster(proc: SpawnedProcess, connection: OpenSSHConnection) async throws {
+    private func waitForMaster(proc: SpawnedProcess, connection: OpenSSHConnection) async throws
+        -> Bool
+    {
         let paths = connection.paths
         let check = SSHCommandBuilder.checkArguments(
             sshPath: configuration.sshPath, configFile: paths.configFile,
@@ -422,7 +447,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 throw SSHError.cancelled
             }
             if !proc.isRunning {
-                throw masterFailure(stderr: proc.stderrText)
+                return try await handleMasterExit(stderr: proc.stderrText, connection: connection)
             }
             if let ready = try? await ProcessRunner.run(
                 path: configuration.sshPath, arguments: check, environment: slaveEnv,
@@ -430,7 +455,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 ready.exitCode == 0
             {
                 lock.withLock { pendingHostKey = nil }
-                return
+                return false
             }
             try await Task.sleep(for: .milliseconds(200))
         }
@@ -439,22 +464,172 @@ private final class ConnectionAttempt: @unchecked Sendable {
         throw SSHError.timedOut(endpoint: endpoint)
     }
 
-    private func masterFailure(stderr: String) -> SSHError {
+    private func handleMasterExit(stderr: String, connection: OpenSSHConnection) async throws
+        -> Bool
+    {
         if Task.isCancelled {
-            return .cancelled
+            throw SSHError.cancelled
         }
         let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         if let pending = lock.withLock({ pendingHostKey }),
             trimmed.contains("Host key verification failed")
                 || trimmed.contains("host key is known for")
         {
-            return pending.changed
-                ? .hostKeyChanged(endpoint: pending.endpoint)
-                : .hostKeyRejected(endpoint: pending.endpoint)
+            if pending.declined || !pending.changed {
+                throw pending.changed
+                    ? SSHError.hostKeyChanged(endpoint: pending.endpoint)
+                    : SSHError.hostKeyRejected(endpoint: pending.endpoint)
+            }
+            return try await changedFlow(
+                endpoint: pending.endpoint, keyType: pending.keyType,
+                oldFingerprint: lock.withLock({
+                    knownFingerprints[fingerprintKey(host: pending.endpoint.host, port: pending.endpoint.port)]?
+                        .fingerprint
+                }),
+                newFingerprint: pending.fingerprint.isEmpty ? nil : pending.fingerprint,
+                scannedLines: [],
+                connection: connection)
         }
-        return SSHFailureClassifier.classify(exitCode: 255, stderr: stderr, endpoint: endpoint)
+        if trimmed.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+            || trimmed.contains("has changed and you have requested strict checking")
+        {
+            let changedEndpoint = parseChangedEndpoint(stderr: trimmed) ?? endpoint
+            let keyType = parseOffendingKeyType(stderr: trimmed) ?? ""
+            return try await changedFlow(
+                endpoint: changedEndpoint, keyType: keyType, oldFingerprint: nil,
+                newFingerprint: nil, scannedLines: nil, connection: connection)
+        }
+        throw SSHFailureClassifier.classify(exitCode: 255, stderr: stderr, endpoint: endpoint)
             ?? .unknown(text: trimmed)
     }
+
+    private func changedFlow(
+        endpoint changedEndpoint: SSHEndpoint,
+        keyType: String,
+        oldFingerprint: String?,
+        newFingerprint: String?,
+        scannedLines: [String]?,
+        connection: OpenSSHConnection
+    ) async throws -> Bool {
+        var resolvedKeyType = keyType
+        var resolvedNew = newFingerprint
+        var lines = scannedLines ?? []
+        if resolvedNew == nil {
+            guard jumpHosts.isEmpty else {
+                throw SSHError.hostKeyChanged(endpoint: changedEndpoint)
+            }
+            lines = (try? await scanHostKeys(
+                endpoint: changedEndpoint, environment: connection.baseEnvironment)) ?? []
+            if let line = pickKeyLine(lines, keyType: keyType),
+                let parsed = try? await KnownHostsStore.fingerprint(
+                    entryLine: line, keygenPath: configuration.keygenPath,
+                    environment: connection.baseEnvironment)
+            {
+                resolvedKeyType = parsed.keyType
+                resolvedNew = parsed.fingerprint
+            }
+        }
+        guard let newFingerprint = resolvedNew else {
+            throw SSHError.hostKeyChanged(endpoint: changedEndpoint)
+        }
+        var old = oldFingerprint
+        if old == nil {
+            old = try? await storedFingerprint(
+                endpoint: changedEndpoint, keyType: keyType,
+                environment: connection.baseEnvironment)
+        }
+        switch askHandler(
+            .hostKeyChanged(
+                endpoint: changedEndpoint, keyType: resolvedKeyType, oldFingerprint: old,
+                newFingerprint: newFingerprint))
+        {
+        case .value:
+            lock.withLock { acceptedHostKey = (resolvedKeyType, newFingerprint) }
+            if !lines.isEmpty {
+                try await KnownHostsStore.removeEntries(
+                    host: changedEndpoint.host, port: changedEndpoint.port,
+                    file: connection.paths.knownHosts, keygenPath: configuration.keygenPath,
+                    environment: connection.baseEnvironment)
+                for line in lines {
+                    try KnownHostsStore.appendEntry(
+                        line: line, file: connection.paths.knownHosts)
+                }
+            }
+            return true
+        case .decline:
+            throw SSHError.hostKeyChanged(endpoint: changedEndpoint)
+        }
+    }
+
+    private func scanHostKeys(endpoint: SSHEndpoint, environment: [String: String]) async throws
+        -> [String]
+    {
+        let scan = try await ProcessRunner.run(
+            path: configuration.keyscanPath,
+            arguments: [
+                configuration.keyscanPath, "-p", String(endpoint.port), "-t",
+                "rsa,ecdsa,ed25519", endpoint.host,
+            ],
+            environment: environment,
+            timeout: 15)
+        guard scan.exitCode == 0 else { return [] }
+        return (String(data: scan.stdout, encoding: .utf8) ?? "")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+    }
+
+    private func pickKeyLine(_ lines: [String], keyType: String) -> String? {
+        let want = keyType.lowercased()
+        return lines.first { $0.lowercased().contains(want) } ?? lines.first
+    }
+
+    private func storedFingerprint(
+        endpoint: SSHEndpoint, keyType: String, environment: [String: String]
+    ) async throws -> String? {
+        let entries = try await KnownHostsStore.findEntries(
+            host: endpoint.host, port: endpoint.port, file: knownHostsFile(),
+            keygenPath: configuration.keygenPath, environment: environment)
+        for entry in entries {
+            if let parsed = try await KnownHostsStore.fingerprint(
+                entryLine: entry, keygenPath: configuration.keygenPath, environment: environment),
+                parsed.keyType.lowercased() == keyType.lowercased()
+            {
+                return parsed.fingerprint
+            }
+        }
+        return nil
+    }
+
+    private func parseChangedEndpoint(stderr: String) -> SSHEndpoint? {
+        guard
+            let match = Self.changedEndpointPattern.firstMatch(
+                in: stderr, range: NSRange(stderr.startIndex..., in: stderr)),
+            match.range(at: 1).location != NSNotFound,
+            let range = Range(match.range(at: 1), in: stderr)
+        else {
+            return nil
+        }
+        let (host, port) = parseHostToken(String(stderr[range]))
+        return matchEndpoint(host: host, port: port)
+    }
+
+    private func parseOffendingKeyType(stderr: String) -> String? {
+        guard
+            let match = Self.offendingKeyPattern.firstMatch(
+                in: stderr, range: NSRange(stderr.startIndex..., in: stderr)),
+            match.range(at: 1).location != NSNotFound,
+            let range = Range(match.range(at: 1), in: stderr)
+        else {
+            return nil
+        }
+        return String(stderr[range])
+    }
+
+    private static let changedEndpointPattern = try! NSRegularExpression(
+        pattern: "Host key for (\\S+) has changed")
+    private static let offendingKeyPattern = try! NSRegularExpression(
+        pattern: "Offending (\\S+) key in")
 
     private func ensureKnownHostsEntry(connection: OpenSSHConnection) async throws {
         guard jumpHosts.isEmpty else { return }
@@ -497,7 +672,9 @@ private final class ConnectionAttempt: @unchecked Sendable {
             let old = lock.withLock {
                 knownFingerprints[fingerprintKey(host: hop.host, port: hop.port)]?.fingerprint
             }
-            lock.withLock { pendingHostKey = (hop, changed) }
+            lock.withLock {
+                pendingHostKey = (hop, changed, keyType, fingerprint, false)
+            }
             let prompt: SSHPrompt =
                 changed
                 ? .hostKeyChanged(
@@ -509,6 +686,12 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 lock.withLock { acceptedHostKey = (keyType, fingerprint) }
                 return "yes"
             case .decline:
+                lock.withLock {
+                    if var pending = pendingHostKey {
+                        pending.declined = true
+                        pendingHostKey = pending
+                    }
+                }
                 return "no"
             }
         case .passphrase(let description):

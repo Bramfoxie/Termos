@@ -117,7 +117,7 @@ enum SSHPromptClassifier {
     ]
 
     private static let unknownKeyPattern = try! NSRegularExpression(
-        pattern: "([A-Za-z0-9][A-Za-z0-9_\\-]*) key fingerprint is ((?:SHA256|MD5):[^\\s.,;]+)"
+        pattern: "([A-Za-z0-9][A-Za-z0-9_\\-]*) key fingerprint is:? +((?:SHA256|MD5):[^\\s.,;]+)"
     )
     private static let changedKeyPattern = try! NSRegularExpression(
         pattern:

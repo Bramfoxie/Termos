@@ -98,9 +98,29 @@ struct ControlPathTests {
     func shortSocketPath() {
         let paths = SSHConnectionPaths.make(
             stateDirectory: "/tmp/termos-state", endpoint: endpoint)
-        #expect(paths.controlSocket.count < 104)
+        #expect(paths.controlSocket.count == "/tmp/termos-state".count + 12)
+        #expect(paths.askpassSocket.count == "/tmp/termos-state".count + 12)
+        #expect(paths.agentSocket(index: 3).count == "/tmp/termos-state".count + 14)
+        #expect(paths.controlSocket.count <= 80)
+        #expect(paths.configFile.hasPrefix(paths.directory))
+    }
+
+    @Test("Socket paths stay short under a long state directory")
+    func shortSocketPathLongState() {
+        let state = "/tmp/" + String(repeating: "d", count: 60)
+        let paths = SSHConnectionPaths.make(stateDirectory: state, endpoint: endpoint)
+        #expect(paths.controlSocket.count == state.count + 12)
         #expect(paths.askpassSocket.count < 104)
-        #expect(paths.agentSocket(index: 3).count < 104)
+        #expect(paths.agentSocket(index: 11).count < 104)
+    }
+
+    @Test("Sockets live outside the per-connection directory")
+    func socketsOutsideConnectionDirectory() {
+        let paths = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
+        #expect(!paths.controlSocket.hasPrefix(paths.directory))
+        #expect(!paths.askpassSocket.hasPrefix(paths.directory))
+        #expect(!paths.agentSocket(index: 0).hasPrefix(paths.directory))
+        #expect(paths.configFile.hasPrefix(paths.directory))
     }
 
     @Test("Names are unique and filesystem-safe")
@@ -118,7 +138,7 @@ struct ControlPathTests {
     @Test("Known hosts live outside the per-connection directory")
     func sharedKnownHosts() {
         let paths = SSHConnectionPaths.make(stateDirectory: "/tmp/s", endpoint: endpoint)
-        #expect(paths.knownHosts == "/tmp/s/known_hosts")
+        #expect(paths.knownHosts == "/tmp/s/kh")
         #expect(!paths.knownHosts.hasPrefix(paths.directory))
     }
 }
