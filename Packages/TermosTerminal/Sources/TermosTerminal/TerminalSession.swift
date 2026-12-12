@@ -22,6 +22,7 @@ public typealias TerminalByteTap = @Sendable (Data) -> Void
 /// throttles on a full kernel buffer instead of this process accumulating
 /// memory.
 @MainActor
+@Observable
 public final class TerminalSession: TerminalViewDelegate {
     public let io: any TerminalIO
     public let terminalView: TermosTerminalView
@@ -50,8 +51,7 @@ public final class TerminalSession: TerminalViewDelegate {
 
     private let pump: FeedPump
     private let pumpQueue = DispatchQueue(label: "com.termos.terminal.pump", qos: .userInitiated)
-    private var flushTimer: DispatchSourceTimer?
-    private var readTask: Task<Void, Never>?
+    nonisolated(unsafe) private let pipeline = PipelineBox()
     private var viewVisible = false
     private let log = AppLog(category: .terminal)
 
@@ -117,8 +117,7 @@ public final class TerminalSession: TerminalViewDelegate {
     }
 
     deinit {
-        flushTimer?.cancel()
-        readTask?.cancel()
+        pipeline.shutdown()
     }
 
     /// Restyles the running terminal without recreating its view.
@@ -172,11 +171,7 @@ public final class TerminalSession: TerminalViewDelegate {
 
     /// Stops the pipeline and ends the IO. The view keeps its scrollback.
     public func stop() {
-        flushTimer?.cancel()
-        flushTimer = nil
-        readTask?.cancel()
-        readTask = nil
-        io.close()
+        pipeline.shutdown()
     }
 
     private func startPipeline() {
@@ -186,11 +181,10 @@ public final class TerminalSession: TerminalViewDelegate {
             Task { await pump.flushTick() }
         }
         timer.resume()
-        flushTimer = timer
 
         let io = io
         let pump = pump
-        readTask = Task.detached(priority: .userInitiated) { [weak self] in
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
             var iterator = io.output.makeAsyncIterator()
             var paused = false
             while !Task.isCancelled {
@@ -207,6 +201,7 @@ public final class TerminalSession: TerminalViewDelegate {
                 self?.noteOutputEnded()
             }
         }
+        pipeline.start(io: io, timer: timer, task: task)
     }
 
     private func noteOutputEnded() {
@@ -250,31 +245,31 @@ public final class TerminalSession: TerminalViewDelegate {
 
     // MARK: - TerminalViewDelegate
 
-    public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+    public func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {
         cols = newCols
         rows = newRows
         io.resize(cols: newCols, rows: newRows)
     }
 
-    public func setTerminalTitle(source: TerminalView, title: String) {
+    public func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {
         self.title = title
     }
 
-    public func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
+    public func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {
         currentDirectory = directory
     }
 
-    public func send(source: TerminalView, data: ArraySlice<UInt8>) {
+    public func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
         io.write(Data(data))
     }
 
-    public func scrolled(source: TerminalView, position: Double) {}
+    public func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
 
-    public func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+    public func requestOpenLink(source: SwiftTerm.TerminalView, request: TerminalLinkRequest) {
         openLink(request.link)
     }
 
-    public func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+    public func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
         openLink(link)
     }
 
@@ -296,12 +291,12 @@ public final class TerminalSession: TerminalViewDelegate {
         }
     }
 
-    public func bell(source: TerminalView) {
+    public func bell(source: SwiftTerm.TerminalView) {
         bellCount += 1
         NSSound.beep()
     }
 
-    public func clipboardCopy(source: TerminalView, content: Data) {
+    public func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
         guard let text = String(data: content, encoding: .utf8) else { return }
         switch policy.clipboardWriteApproval() {
         case .allowed:
@@ -324,23 +319,23 @@ public final class TerminalSession: TerminalViewDelegate {
         board.setString(text, forType: .string)
     }
 
-    public func clipboardRead(source: TerminalView) -> Data? {
+    public func clipboardRead(source: SwiftTerm.TerminalView) -> Data? {
         nil
     }
 
-    public func kittyClipboardCapabilities(source: TerminalView) -> KittyClipboardCapabilities {
+    public func kittyClipboardCapabilities(source: SwiftTerm.TerminalView) -> KittyClipboardCapabilities {
         []
     }
 
     public func kittyClipboardAvailableMimeTypes(
-        source: TerminalView,
+        source: SwiftTerm.TerminalView,
         location: KittyClipboardLocation
     ) -> [String]? {
         nil
     }
 
     public func kittyClipboardRead(
-        source: TerminalView,
+        source: SwiftTerm.TerminalView,
         location: KittyClipboardLocation,
         mimeType: String
     ) -> KittyClipboardReadResult? {
@@ -348,7 +343,7 @@ public final class TerminalSession: TerminalViewDelegate {
     }
 
     public func kittyClipboardWrite(
-        source: TerminalView,
+        source: SwiftTerm.TerminalView,
         location: KittyClipboardLocation,
         content: KittyClipboardWriteContent
     ) -> KittyClipboardWriteResult {
@@ -356,23 +351,57 @@ public final class TerminalSession: TerminalViewDelegate {
     }
 
     public func kittyClipboardRequestPermission(
-        source: TerminalView,
+        source: SwiftTerm.TerminalView,
         request: KittyClipboardPermissionRequest
     ) -> KittyClipboardPermissionResult {
         .deny
     }
 
-    public func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+    public func iTermContent(source: SwiftTerm.TerminalView, content: ArraySlice<UInt8>) {}
 
-    public func rangeChanged(source: TerminalView, startY: Int, endY: Int) {
+    public func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {
         if !viewVisible {
             hasUnseenOutput = true
         }
     }
 
-    public func notification(source: TerminalView, title: String, body: String) {}
+    public func notification(source: SwiftTerm.TerminalView, title: String, body: String) {}
 
-    public func progressReport(source: TerminalView, report: Terminal.ProgressReport) {}
+    public func progressReport(source: SwiftTerm.TerminalView, report: Terminal.ProgressReport) {}
+}
+
+/// Owns the cancellable pipeline pieces so both `stop` and `deinit` tear
+/// them down. Internals stay under one lock; closing the IO is safe from any
+/// thread.
+private final class PipelineBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var timer: DispatchSourceTimer?
+    private var task: Task<Void, Never>?
+    private var io: (any TerminalIO)?
+    private var stopped = false
+
+    func start(io: any TerminalIO, timer: DispatchSourceTimer, task: Task<Void, Never>) {
+        lock.withLock {
+            self.io = io
+            self.timer = timer
+            self.task = task
+        }
+    }
+
+    func shutdown() {
+        let (timer, task, io): (DispatchSourceTimer?, Task<Void, Never>?, (any TerminalIO)?) = lock.withLock {
+            guard !stopped else { return (nil, nil, nil) }
+            stopped = true
+            let parts = (self.timer, self.task, self.io)
+            self.timer = nil
+            self.task = nil
+            self.io = nil
+            return parts
+        }
+        timer?.cancel()
+        task?.cancel()
+        io?.close()
+    }
 }
 
 extension TerminalPalette {

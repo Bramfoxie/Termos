@@ -6,7 +6,7 @@ import SwiftTerm
 /// Adds three host hooks to the stock terminal: a paste gate for multiline
 /// confirmation, a file drop reporter, and font size shortcuts. Selection,
 /// copy, paste, and the find bar keep their standard behaviors.
-public final class TermosTerminalView: TerminalView {
+public final class TermosTerminalView: SwiftTerm.TerminalView {
     /// Returns true when it takes over this paste; `commit` then runs the
     /// real paste after the user approves.
     public var pasteGate: ((String, @escaping () -> Void) -> Bool)?
