@@ -236,6 +236,50 @@ struct HostKeyTests {
         try? FileManager.default.removeItem(atPath: "\(context.stateDirectory)/kh")
     }
 
+    @Test func approvedPinCannotBePublishedToBrokenStore() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let store = context.stateDirectory + "/kh"
+        await #expect(throws: KnownHostsStore.failure) {
+            try await makeTransport(context).connect(
+                to: context.endpoint,
+                credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+                jumpHosts: [],
+                promptHandler: { prompt in
+                    guard case .hostKeyUnknown = prompt, mkdir(store, 0o700) == 0 else {
+                        return .decline
+                    }
+                    return .accept
+                })
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store).isEmpty)
+        #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
+    }
+
+    @Test func inaccessibleRoutedTargetDoesNotPromptOrPublish() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let hop = try TestServer(authorizedKeys: [context.keys.ed25519Pub], allowTCPForwarding: false)
+        defer { hop.stop() }
+        try hop.start()
+        let endpoint = SSHEndpoint(host: "127.0.0.1", port: hop.port, username: context.endpoint.username)
+        let credential = SSHCredential.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)
+        let seen = LockedArray<SSHPrompt>()
+        await #expect(throws: SSHError.unknown(text: "SSH process failed")) {
+            try await makeTransport(context).connect(
+                to: context.endpoint, credentials: [credential],
+                jumpHosts: [.init(endpoint: endpoint, credentials: [credential])],
+                promptHandler: acceptHostKeys(seen: seen))
+        }
+        try #require(seen.all.count == 1)
+        guard case .hostKeyUnknown(let actual, _, _) = seen.all[0] else {
+            Issue.record("The jump host did not ask for trust")
+            return
+        }
+        #expect(actual == endpoint)
+        #expect(!FileManager.default.fileExists(atPath: context.stateDirectory + "/kh"))
+    }
+
     @Test("Concurrent first use converges on one pin")
     func concurrentPinsConverge() async throws {
         let context = try makeContext()
