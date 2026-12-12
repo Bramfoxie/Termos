@@ -87,6 +87,7 @@ public protocol IdentityRepository: Sendable {
     @StoreActor func privateKey(for id: UUID) throws -> String?
     @StoreActor func passphrase(for id: UUID) throws -> String?
     @StoreActor func reconcileOrphanSecrets() throws -> Int
+    @StoreActor func reconcileOrphanSecrets(gracePeriod: TimeInterval) throws -> Int
 }
 
 public struct LiveIdentityRepository: IdentityRepository {
@@ -309,6 +310,13 @@ public struct LiveIdentityRepository: IdentityRepository {
     }
 
     public func reconcileOrphanSecrets() throws -> Int {
+        try reconcileOrphanSecrets(gracePeriod: 900)
+    }
+
+    // gracePeriod is seconds an unreferenced secret must have existed
+    // before removal, so a concurrent saver still staging its reference
+    // never loses it to recovery.
+    public func reconcileOrphanSecrets(gracePeriod: TimeInterval) throws -> Int {
         let context = ModelContext(container)
         let identities: [Identity]
         do {
@@ -321,6 +329,7 @@ public struct LiveIdentityRepository: IdentityRepository {
             if let secret = identity.secret { referenced.insert(secret.ref) }
             if let ref = identity.passphraseRef { referenced.insert(ref) }
         }
+        let rows = try StoreSupport.ledgerEntries(in: context)
         let stored: Set<UUID>
         do {
             stored = try secrets.listReferences()
@@ -329,10 +338,29 @@ public struct LiveIdentityRepository: IdentityRepository {
         } catch {
             throw StoreError.secretListFailed
         }
+        let now = Date()
         var removed = 0
-        for ref in stored.subtracting(referenced) {
-            try secrets.delete(ref)
-            removed += 1
+        func resolved(_ ref: UUID, createdAt: Date?) throws -> Bool {
+            guard !referenced.contains(ref) else { return false }
+            guard let createdAt, now.timeIntervalSince(createdAt) > gracePeriod else { return false }
+            if stored.contains(ref) {
+                try secrets.delete(ref)
+                removed += 1
+            }
+            return true
+        }
+        var dirty = false
+        for row in rows {
+            if try resolved(row.ref, createdAt: row.createdAt) {
+                context.delete(row)
+                dirty = true
+            }
+        }
+        for ref in stored where !rows.contains(where: { $0.ref == ref }) {
+            _ = try resolved(ref, createdAt: try secrets.creationDate(of: ref))
+        }
+        if dirty {
+            try StoreSupport.save(context)
         }
         return removed
     }

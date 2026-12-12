@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 
 @testable import TermosStore
@@ -136,10 +137,50 @@ private func keyInput() -> SecretInput {
         name: "kept", kind: .password, secret: SecretInput.password("pw")))
     let orphan = UUID()
     try fixture.secrets.save("orphan", ref: orphan)
-    #expect(try await fixture.identities.reconcileOrphanSecrets() == 1)
+    #expect(try await fixture.identities.reconcileOrphanSecrets(gracePeriod: 0) == 1)
     #expect(try fixture.secrets.listReferences().count == 1)
     #expect(try await fixture.identities.password(for: kept.id) == "pw")
-    #expect(try await fixture.identities.reconcileOrphanSecrets() == 0)
+    #expect(try await fixture.identities.reconcileOrphanSecrets(gracePeriod: 0) == 0)
+}
+
+@Test func reconciliationKeepsFreshStagedReferences() async throws {
+    let fixture = try StoreFixture()
+    let ref = UUID()
+    try fixture.secrets.save("staged", ref: ref)
+    let context = ModelContext(fixture.container)
+    context.insert(SecretLedgerEntry(ref: ref, state: .staged))
+    try context.save()
+    #expect(try await fixture.identities.reconcileOrphanSecrets(gracePeriod: 3600) == 0)
+    #expect(try fixture.secrets.load(ref) == "staged")
+    #expect(try await fixture.identities.reconcileOrphanSecrets(gracePeriod: 0) == 1)
+    #expect(try fixture.secrets.load(ref) == nil)
+}
+
+@Test func reconciliationRemovesAgedStagedReferences() async throws {
+    let fixture = try StoreFixture()
+    let ref = UUID()
+    try fixture.secrets.save("staged", ref: ref)
+    let context = ModelContext(fixture.container)
+    context.insert(SecretLedgerEntry(
+        ref: ref, state: .staged, createdAt: Date().addingTimeInterval(-7200)))
+    try context.save()
+    #expect(try await fixture.identities.reconcileOrphanSecrets(gracePeriod: 3600) == 1)
+    #expect(try fixture.secrets.load(ref) == nil)
+}
+
+@Test func reconciliationKeepsReferencedRows() async throws {
+    let fixture = try StoreFixture()
+    let created = try await fixture.identities.create(NewIdentity(
+        name: "kept", kind: .password, secret: SecretInput.password("pw")))
+    let context = ModelContext(fixture.container)
+    let identities = try context.fetch(FetchDescriptor<Identity>())
+    let record = try #require(identities.first(where: { $0.id == created.id }))
+    let ref = try #require(record.secret?.ref)
+    context.insert(SecretLedgerEntry(
+        ref: ref, state: .retired, createdAt: Date().addingTimeInterval(-7200)))
+    try context.save()
+    #expect(try await fixture.identities.reconcileOrphanSecrets(gracePeriod: 0) == 0)
+    #expect(try await fixture.identities.password(for: created.id) == "pw")
 }
 
 @Test func identityKeyToPasswordRequiresFreshSecret() async throws {
