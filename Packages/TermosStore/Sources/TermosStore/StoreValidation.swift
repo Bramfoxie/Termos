@@ -83,19 +83,20 @@ public enum StoreValidation {
 
     public static func rules(_ rules: [ForwardRule], kind: ForwardKind) throws -> [ForwardRule] {
         guard !rules.isEmpty else { throw StoreError.incompleteRule }
-        var seenPorts = Set<Int>()
-        for entry in rules {
-            try rule(entry, kind: kind)
-            guard seenPorts.insert(entry.listenPort).inserted else {
+        let normalized = try rules.map { try rule($0, kind: kind) }
+        for index in normalized.indices {
+            for other in normalized[..<index] where conflicts(normalized[index], other) {
                 throw StoreError.duplicateListenPort
             }
         }
-        return rules
+        return normalized
     }
 
-    public static func rule(_ rule: ForwardRule, kind: ForwardKind) throws {
-        try port(rule.listenPort)
-        _ = try bindAddress(rule.bindAddress)
+    @discardableResult
+    public static func rule(_ rule: ForwardRule, kind: ForwardKind) throws -> ForwardRule {
+        var normalized = rule
+        normalized.listenPort = try port(rule.listenPort)
+        normalized.bindAddress = try bindAddress(rule.bindAddress)
         switch kind {
         case .local, .remote:
             guard let host = rule.destinationHost,
@@ -103,13 +104,26 @@ public enum StoreValidation {
                   let destPort = rule.destinationPort else {
                 throw StoreError.incompleteRule
             }
-            _ = try hostname(host)
-            try port(destPort)
+            normalized.destinationHost = try hostname(host)
+            normalized.destinationPort = try port(destPort)
         case .dynamic:
             guard rule.destinationHost == nil, rule.destinationPort == nil else {
                 throw StoreError.incompleteRule
             }
+            normalized.destinationHost = nil
+            normalized.destinationPort = nil
         }
+        return normalized
+    }
+
+    private static func conflicts(_ first: ForwardRule, _ second: ForwardRule) -> Bool {
+        guard first.listenPort == second.listenPort else { return false }
+        if first.bindAddress == second.bindAddress { return true }
+        return isWildcardBind(first.bindAddress) || isWildcardBind(second.bindAddress)
+    }
+
+    private static func isWildcardBind(_ bindAddress: String) -> Bool {
+        bindAddress == "0.0.0.0" || bindAddress == "::"
     }
 
     public static func jumpHost(

@@ -105,9 +105,50 @@ import Testing
 
 @Test func rejectsDuplicateListenPorts() {
     let first = ForwardRule(bindAddress: "127.0.0.1", listenPort: 8080, destinationHost: "a", destinationPort: 80)
-    let second = ForwardRule(bindAddress: "0.0.0.0", listenPort: 8080, destinationHost: "b", destinationPort: 80)
+    let second = ForwardRule(bindAddress: "127.0.0.1", listenPort: 8080, destinationHost: "b", destinationPort: 80)
     #expect(throws: StoreError.duplicateListenPort) {
         try StoreValidation.rules([first, second], kind: .local)
+    }
+}
+
+@Test func normalizesRuleEndpoints() throws {
+    let padded = ForwardRule(
+        bindAddress: "  127.0.0.1 ", listenPort: 8080,
+        destinationHost: "  example.org  ", destinationPort: 80)
+    let normalized = try StoreValidation.rules([padded], kind: .local)
+    #expect(normalized.count == 1)
+    #expect(normalized[0].bindAddress == "127.0.0.1")
+    #expect(normalized[0].destinationHost == "example.org")
+    #expect(normalized[0].id == padded.id)
+}
+
+@Test func allowsDistinctBindsOnOnePort() throws {
+    let first = ForwardRule(bindAddress: "127.0.0.1", listenPort: 8080, destinationHost: "a", destinationPort: 80)
+    let second = ForwardRule(bindAddress: "192.168.1.1", listenPort: 8080, destinationHost: "b", destinationPort: 80)
+    #expect(try StoreValidation.rules([first, second], kind: .local).count == 2)
+}
+
+@Test func rejectsWildcardOverlap() {
+    let wildcard = ForwardRule(bindAddress: "0.0.0.0", listenPort: 8080, destinationHost: "a", destinationPort: 80)
+    let specific = ForwardRule(bindAddress: "127.0.0.1", listenPort: 8080, destinationHost: "b", destinationPort: 80)
+    #expect(throws: StoreError.duplicateListenPort) {
+        try StoreValidation.rules([wildcard, specific], kind: .local)
+    }
+    let wildcard6 = ForwardRule(bindAddress: "::", listenPort: 8080, destinationHost: "a", destinationPort: 80)
+    let specific6 = ForwardRule(bindAddress: "::1", listenPort: 8080, destinationHost: "b", destinationPort: 80)
+    #expect(throws: StoreError.duplicateListenPort) {
+        try StoreValidation.rules([wildcard6, specific6], kind: .local)
+    }
+}
+
+@Test func rejectsRemotePortZeroAndWildcardShorthand() {
+    let zero = ForwardRule(bindAddress: "127.0.0.1", listenPort: 0, destinationHost: "a", destinationPort: 80)
+    #expect(throws: StoreError.invalidPort) {
+        try StoreValidation.rules([zero], kind: .remote)
+    }
+    let star = ForwardRule(bindAddress: "*", listenPort: 8080, destinationHost: "a", destinationPort: 80)
+    #expect(throws: StoreError.invalidBindAddress) {
+        try StoreValidation.rules([star], kind: .local)
     }
 }
 
