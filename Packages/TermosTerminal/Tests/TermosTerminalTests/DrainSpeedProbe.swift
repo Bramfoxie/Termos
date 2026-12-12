@@ -32,6 +32,6 @@ struct DrainSpeedProbe {
         print("DRAIN bytes=\(bytes) sec=\(String(format: "%.2f", seconds)) MiB/s=\(String(format: "%.1f", Double(bytes) / seconds / 1_048_576))")
         io.close()
         let expected = UInt64(total) + UInt64(total / 151)
-        #expect(abs(Int64(bytes) - Int64(expected)) < 1024)
+        #expect(bytes == expected)
     }
 }
