@@ -60,6 +60,7 @@ public enum SFTPError: Error, Sendable, Equatable {
     case unexpectedEndOfFile
     case requestTooLarge(length: Int)
     case notStarted
+    case localFailure(path: String, code: Int32)
     case timedOut
 
     /// Text supplied by the server, present only for serverStatus.
@@ -89,6 +90,7 @@ extension SFTPError: DomainError {
         case .unexpectedEndOfFile: return "sftp.unexpectedEndOfFile"
         case .requestTooLarge: return "sftp.requestTooLarge"
         case .notStarted: return "sftp.notStarted"
+        case .localFailure: return "sftp.localFailure"
         case .timedOut: return "sftp.timedOut"
         }
     }
@@ -110,6 +112,7 @@ extension SFTPError: DomainError {
         case .unexpectedEndOfFile: return "sftp.error.unexpectedEndOfFile"
         case .requestTooLarge: return "sftp.error.requestTooLarge"
         case .notStarted: return "sftp.error.notStarted"
+        case .localFailure: return "sftp.error.localFailure"
         case .timedOut: return "sftp.error.timedOut"
         }
     }
