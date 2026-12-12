@@ -11,12 +11,20 @@ public enum SecurityApproval: Sendable, Equatable, Hashable {
 ///
 /// Clipboard reads back to the server are always denied and Sixel reporting
 /// is always off; neither has a setting. Decisions that need the user go
-/// through `TerminalSecurityDelegate` so the app shows its own dialogs.
+/// through `TerminalSecurityDelegate` so the app shows its own dialogs. With
+/// no delegate, every decision that needs the user is denied.
+///
+/// Image limits are captured by the session at creation: SwiftTerm exposes
+/// no public API to adjust them on a running terminal, so changing the
+/// image rules requires a new session.
 public struct TerminalSecurityPolicy: Sendable, Equatable, Hashable {
     /// What a server OSC 52 clipboard write does. Default asks.
     public var clipboardWrite: ClipboardWriteRule = .ask
     /// Link schemes that open without asking, compared case-insensitively.
     public var allowedLinkSchemes: Set<String> = ["https", "http", "ssh", "mailto"]
+    /// Link schemes that never open, even with a delegate. Script and data
+    /// URLs are never legitimate terminal link targets.
+    public var deniedLinkSchemes: Set<String> = ["javascript", "data", "vbscript"]
     /// Whether a risky paste is previewed and confirmed first. Default on.
     public var confirmMultilinePaste = true
     /// Whether Kitty inline images render. Off disables them entirely.
@@ -35,13 +43,18 @@ public struct TerminalSecurityPolicy: Sendable, Equatable, Hashable {
         }
     }
 
-    /// Allowlisted schemes open directly, everything else asks. An empty or
-    /// unparseable link also asks rather than opening blind.
+    /// Allowlisted schemes open directly, denylisted schemes never open,
+    /// everything else asks. An empty or unparseable link also asks rather
+    /// than opening blind. Unsafe file targets are additionally blocked by
+    /// SwiftTerm's checked opener even when the scheme is allowlisted.
     public func linkApproval(for link: String) -> SecurityApproval {
         guard let scheme = URL(string: link)?.scheme?.lowercased(),
               !scheme.isEmpty
         else {
             return .needsApproval
+        }
+        if deniedLinkSchemes.contains(scheme) {
+            return .denied
         }
         return allowedLinkSchemes.contains(scheme) ? .allowed : .needsApproval
     }

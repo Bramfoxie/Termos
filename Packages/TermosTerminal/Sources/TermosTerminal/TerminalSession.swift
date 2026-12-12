@@ -25,11 +25,21 @@ public typealias TerminalByteTap = @Sendable (Data) -> Void
 @Observable
 public final class TerminalSession: TerminalViewDelegate {
     public let io: any TerminalIO
+    /// The SwiftTerm view this session owns. The session sets its delegate,
+    /// paste gate and handlers at creation: replacing them bypasses the link,
+    /// clipboard and paste policy, so hosts must go through the session.
     public let terminalView: TermosTerminalView
 
     public var appearance: TerminalAppearance {
         didSet { applyAppearance() }
     }
+    /// Security policy for link, clipboard, paste and image decisions.
+    ///
+    /// Image and parser limits are captured when the session is created:
+    /// SwiftTerm exposes no public API to adjust them on a running
+    /// terminal, so changing `allowKittyImages` or
+    /// `maxKittyImageBytesPerScreen` requires a new session. All other
+    /// rules are consulted per request and apply immediately.
     public var policy: TerminalSecurityPolicy
     public var securityDelegate: (any TerminalSecurityDelegate)?
     public var byteTap: TerminalByteTap? {
@@ -57,6 +67,20 @@ public final class TerminalSession: TerminalViewDelegate {
     private let pumpQueue = DispatchQueue(label: "com.termos.terminal.pump", qos: .userInitiated)
     nonisolated(unsafe) private let pipeline = PipelineBox()
     private var viewVisible = false
+    /// Largest OSC 52 clipboard write held for approval. Larger writes are
+    /// denied outright instead of piling unbounded text in approval tasks.
+    private static let maxClipboardApprovalBytes = 1 << 20
+
+    /// Coalesces hidden-output badges so one frame's feeds notify once.
+    private let unseenTracker = UnseenTracker()
+    /// Approval tasks awaiting a user dialog. Cancelled by `dispose`.
+    private var approvalTasks: [Task<Void, Never>] = []
+    /// Whether a clipboard approval dialog is already pending. New OSC 52
+    /// writes are denied while one waits, so concurrent requests cannot
+    /// pile unbounded text in approval tasks.
+    private var clipboardApprovalPending = false
+    /// Permanent disposal already ran. Temporary hiding uses `setViewVisible`.
+    private var disposed = false
     private let log = AppLog(category: .terminal)
 
     public init(
@@ -87,16 +111,27 @@ public final class TerminalSession: TerminalViewDelegate {
         self.rows = view.terminalDimensions.rows
 
         let sender = view.feedSender
+        let unseen = unseenTracker
         let pump = FeedPump(sink: { batch in
             sender.feed(byteArray: Array(batch)[...])
+            // Badges must not depend on frame effects: every completed feed
+            // while hidden marks unseen output, even for a detached view.
+            unseen.noteFeed()
         }, tap: byteTap)
         self.pump = pump
+        unseen.onFirstFeed = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.markUnseenFromFeed()
+            }
+        }
 
         view.terminalDelegate = self
         view.notifyUpdateChanges = true
         view.suspendsRenderingWhenNotVisible = true
         view.pasteGate = { [weak self] text, commit in
-            guard let self else { return false }
+            // A gone session denies: returning false would fall through to
+            // an ungated paste of unapproved bytes.
+            guard let self else { return true }
             return self.deferPasteIfNeeded(text: text, commit: commit)
         }
         view.dropHandler = { [weak self] urls in
@@ -115,6 +150,8 @@ public final class TerminalSession: TerminalViewDelegate {
     }
 
     deinit {
+        let pump = pump
+        Task { await pump.abort() }
         pipeline.shutdown()
     }
 
@@ -162,7 +199,15 @@ public final class TerminalSession: TerminalViewDelegate {
         viewVisible = visible
         if visible {
             hasUnseenOutput = false
+            unseenTracker.reset()
         }
+    }
+
+    /// Output feeds call this on the main thread. The flag is set only
+    /// while the view stays hidden, so a show that lands first wins.
+    private func markUnseenFromFeed() {
+        guard !disposed, !viewVisible else { return }
+        hasUnseenOutput = true
     }
 
     /// Selects the next match for `term` in scrollback.
@@ -189,11 +234,38 @@ public final class TerminalSession: TerminalViewDelegate {
 
     /// Stops the pipeline and ends the IO. Queued bytes are dropped;
     /// only a natural EOF drains them first. The view keeps its scrollback.
+    /// Temporary hiding uses `setViewVisible`; permanent tab closure uses
+    /// `dispose`, which also releases delegates and pending approvals.
     public func stop() {
         Task { [pump] in
             await pump.abort()
         }
         pipeline.shutdown()
+    }
+
+    /// Permanently tears the session down for tab closure. Unlike `stop`,
+    /// this cancels pending approval dialogs, clears every host callback
+    /// and detaches the view delegate so no later output can reach the app.
+    /// The view keeps its last frame; `stop` is enough for temporary hiding.
+    public func dispose() {
+        guard !disposed else { return }
+        disposed = true
+        unseenTracker.reset()
+        for task in approvalTasks {
+            task.cancel()
+        }
+        approvalTasks.removeAll()
+        clipboardApprovalPending = false
+        onUpdate = nil
+        onDropURLs = nil
+        byteTap = nil
+        setViewVisible(false)
+        stop()
+        terminalView.terminalDelegate = nil
+        terminalView.pasteGate = nil
+        terminalView.dropHandler = nil
+        terminalView.fontSizeHandler = nil
+        terminalView.didMoveToWindowHandler = nil
     }
 
     private func startPipeline() {
@@ -261,13 +333,26 @@ public final class TerminalSession: TerminalViewDelegate {
 
     private func deferPasteIfNeeded(text: String, commit: @escaping () -> Void) -> Bool {
         guard policy.pasteNeedsConfirmation(text) else { return false }
+        // No delegate means no approval: consume the paste and send nothing.
+        // Falling through would hand unapproved bytes to the shell.
         guard let delegate = securityDelegate else { return true }
-        Task {
-            if await delegate.confirmPaste(text: text) {
+        let task = Task { [weak self] in
+            guard let self else { return }
+            let approved = await delegate.confirmPaste(text: text)
+            guard approved, !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, !self.disposed else { return }
                 commit()
             }
         }
+        trackApproval(task)
         return true
+    }
+
+    /// Tracks an approval dialog task so `dispose` can cancel it.
+    private func trackApproval(_ task: Task<Void, Never>) {
+        approvalTasks.removeAll(where: \.isCancelled)
+        approvalTasks.append(task)
     }
 
     private static func resolveFont(name: String, size: CGFloat) -> NSFont {
@@ -308,10 +393,52 @@ public final class TerminalSession: TerminalViewDelegate {
     public func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
 
     public func requestOpenLink(source: SwiftTerm.TerminalView, request: TerminalLinkRequest) {
-        openLink(request.link)
+        openCheckedLink(request)
     }
 
     public func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
+        openLegacyLink(link)
+    }
+
+    /// Opens a link through SwiftTerm's checked opener. SwiftTerm blocks
+    /// unsafe local files and confirms unusual targets; the session adds
+    /// its own scheme policy and host approval on top. Without a delegate,
+    /// anything needing approval is denied.
+    private func openCheckedLink(_ request: TerminalLinkRequest) {
+        let link = request.link
+        switch policy.linkApproval(for: link) {
+        case .denied:
+            return
+        case .allowed:
+            guard request.isAllowedByDefaultPolicy(link) else { return }
+            request.openDefault()
+        case .needsApproval:
+            guard let url = URL(string: link),
+                  let delegate = securityDelegate,
+                  request.isAllowedByDefaultPolicy(link)
+            else { return }
+            let task = Task { [weak self] in
+                guard let self else { return }
+                let approved = await delegate.confirmLinkOpen(url: url)
+                guard approved, !Task.isCancelled else { return }
+                await MainActor.run { [weak self, request] in
+                    guard let self, !self.disposed else { return }
+                    // Revalidate against both policies: neither may have
+                    // widened while the dialog stood open.
+                    guard self.policy.linkApproval(for: link) == .needsApproval,
+                          request.isAllowedByDefaultPolicy(link)
+                    else { return }
+                    request.openDefault()
+                }
+            }
+            trackApproval(task)
+        }
+    }
+
+    /// Deprecated-path entry: the caller already carries a checked URL
+    /// (SwiftTerm hands the approved target back through this method), so
+    /// the session applies its own scheme policy before opening.
+    private func openLegacyLink(_ link: String) {
         openLink(link)
     }
 
@@ -346,12 +473,28 @@ public final class TerminalSession: TerminalViewDelegate {
         case .denied:
             break
         case .needsApproval:
+            // No delegate means no approval: deny rather than writing blind.
             guard let delegate = securityDelegate else { return }
-            Task {
-                if await delegate.confirmClipboardWrite(text: text) {
-                    writeClipboard(text)
+            // One pending approval at a time, and bounded text: concurrent
+            // OSC 52 writes must not pile unbounded payloads in tasks.
+            guard !clipboardApprovalPending,
+                  text.utf8.count <= Self.maxClipboardApprovalBytes
+            else { return }
+            clipboardApprovalPending = true
+            let task = Task { [weak self] in
+                guard let self else { return }
+                let approved = await delegate.confirmClipboardWrite(text: text)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.clipboardApprovalPending = false
+                    guard approved, !Task.isCancelled, !self.disposed else { return }
+                    // Revalidate: the policy may have tightened to deny
+                    // while the dialog stood open.
+                    guard self.policy.clipboardWriteApproval() == .needsApproval else { return }
+                    self.writeClipboard(text)
                 }
             }
+            trackApproval(task)
         }
     }
 
@@ -411,6 +554,34 @@ public final class TerminalSession: TerminalViewDelegate {
     public func notification(source: SwiftTerm.TerminalView, title: String, body: String) {}
 
     public func progressReport(source: SwiftTerm.TerminalView, report: Terminal.ProgressReport) {}
+}
+
+/// Coalesces hidden-output badges so one frame's feeds notify once.
+///
+/// Thread safe: feeds arrive on the pump queue while visibility flips on
+/// the main thread. The first feed of a hidden stint fires `onFirstFeed`
+/// exactly once; showing resets the stint.
+private final class UnseenTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = false
+    var onFirstFeed: (() -> Void)?
+
+    func noteFeed() {
+        var handler: (() -> Void)?
+        lock.withLock {
+            if armed {
+                handler = nil
+            } else {
+                armed = true
+                handler = onFirstFeed
+            }
+        }
+        handler?()
+    }
+
+    func reset() {
+        lock.withLock { armed = false }
+    }
 }
 
 /// Owns the cancellable pipeline pieces so both `stop` and `deinit` tear

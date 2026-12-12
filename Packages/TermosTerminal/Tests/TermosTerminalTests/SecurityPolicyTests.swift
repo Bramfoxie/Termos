@@ -35,13 +35,26 @@ struct LinkPolicyTests {
     @Test("Everything else asks, case-insensitively")
     func askForRest() {
         let policy = TerminalSecurityPolicy()
-        for link in ["file:///etc/passwd", "javascript:alert(1)", "myapp://open", "HTTPS://EXAMPLE.COM"] {
+        for link in ["file:///etc/passwd", "myapp://open", "HTTPS://EXAMPLE.COM"] {
             let approval = policy.linkApproval(for: link)
             if link.hasPrefix("HTTPS") {
                 #expect(approval == .allowed)
             } else {
                 #expect(approval == .needsApproval)
             }
+        }
+    }
+
+    @Test("Script and data URLs never open")
+    func deniedSchemes() {
+        let policy = TerminalSecurityPolicy()
+        for link in [
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "data:text/html,<h1>hi</h1>",
+            "vbscript:msgbox(1)",
+        ] {
+            #expect(policy.linkApproval(for: link) == .denied)
         }
     }
 
