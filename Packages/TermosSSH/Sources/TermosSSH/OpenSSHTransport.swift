@@ -400,12 +400,15 @@ private struct Hop: Sendable {
                 try Task.checkCancellation()
                 guard ContinuousClock.now < deadline else { throw SSHError.timedOut(endpoint: endpoint) }
                 if FileManager.default.fileExists(atPath: socket) {
+                    let duration = ContinuousClock.now.duration(to: deadline).components
+                    let remaining = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
+                    guard remaining > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
                     let result = try await ProcessRunner.run(
                         path: configuration.sshPath,
                         arguments: SSHCommandBuilder.checkArguments(
                             sshPath: configuration.sshPath,
                             configFile: paths.slaveConfigFile, controlSocket: socket, alias: "target"),
-                        environment: base, timeout: 5)
+                        environment: base, timeout: min(5, remaining))
                     if result.exitCode == 0,
                         SSHCommandBuilder.checkOutputMatchesPid(
                             String(decoding: result.stdout + result.stderr, as: UTF8.self), pid: proc.pid

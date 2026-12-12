@@ -118,8 +118,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         let argv = SSHCommandBuilder.execArguments(
             sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
             controlSocket: paths.controlSocket, alias: "target", command: command)
-        let remaining = ContinuousClock.now.duration(to: end).components
-        let seconds = Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
+        let seconds = remainingSeconds(until: end)
         guard seconds > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
         let limit = configuration.execOutputLimit
         let result: CompletedProcess
@@ -141,19 +140,30 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             throw error
         }
         if result.exitCode == 255 {
-            // A dead master surfaces as 255, sometimes with empty stderr, so
-            // every 255 is confirmed against the master itself: a live master
-            // means a genuine remote status, a dead one means transport loss.
-            if await masterResponds() {
+            guard master?.isRunning == true else {
+                noteDeadMaster()
+                throw SSHError.connectionLost
+            }
+            let remaining = remainingSeconds(until: end)
+            guard remaining > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
+            if await masterResponds(timeout: min(remaining, 10)) {
                 return ExecResult(
                     stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
             }
             try Task.checkCancellation()
+            if ContinuousClock.now >= end, master?.isRunning == true {
+                throw SSHError.timedOut(endpoint: endpoint)
+            }
             noteDeadMaster()
             throw SSHError.connectionLost
         }
         return ExecResult(
             stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
+    }
+
+    private func remainingSeconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
+        let duration = ContinuousClock.now.duration(to: deadline).components
+        return Double(duration.seconds) + Double(duration.attoseconds) / 1e18
     }
 
     /// Confirms master loss independently of the slave's stderr text, so a
