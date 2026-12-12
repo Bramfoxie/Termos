@@ -2,79 +2,113 @@ import Foundation
 import Testing
 @testable import TermosTerminal
 
-@Suite("Local process IO")
+struct Deadline: Error {}
+
+func beforeDeadline<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
+    try await withThrowingTaskGroup(of: T.self) { group in
+        group.addTask(operation: body)
+        group.addTask {
+            try await Task.sleep(for: .seconds(10))
+            throw Deadline()
+        }
+        defer { group.cancelAll() }
+        return try await group.next()!
+    }
+}
+
+func until(_ condition: @escaping @Sendable () async -> Bool) async throws {
+    try await beforeDeadline {
+        while !(await condition()) {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+    }
+}
+
+private func collect(_ io: LocalProcessIO, minimum: Int = .max) async throws -> Data {
+    try await beforeDeadline {
+        var output = Data()
+        while output.count < minimum, let chunk = try await io.read() {
+            #expect(chunk.count <= terminalChunkLimit)
+            output.append(chunk)
+        }
+        return output
+    }
+}
+
 struct LocalProcessIOTests {
-    @Test("Echo round trip through cat")
-    func echo() async throws {
-        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        defer { io.close() }
-        io.write(Data("hello-123\n".utf8))
-        var received = Data()
-        let deadline = Date().addingTimeInterval(5)
-        while received.count < "hello-123\r\n".count, Date() < deadline {
-            if let chunk = try await io.read() {
-                received.append(chunk)
-            }
-        }
-        let text = String(data: received, encoding: .utf8) ?? ""
-        #expect(text.contains("hello-123"))
-    }
-
-    @Test("Exit code is reported when the child ends")
-    func exitCode() async throws {
-        let io = try LocalProcessIO(executable: "/usr/bin/true", args: [])
-        defer { io.close() }
-        while try await io.read() != nil {}
-        let deadline = Date().addingTimeInterval(5)
-        while io.isRunning, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        #expect(!io.isRunning)
+    @Test func reapBeforePull() async throws {
+        let io = try LocalProcessIO(executable: "/bin/echo", args: ["last"])
+        try await until { !io.isRunning }
         #expect(io.exitCode == 0)
+        #expect(io.channel.queue.sync { io.channel.pid } == -1)
+        let result = try await collect(io)
+        #expect(Array(result) == Array("last\r\n".utf8))
+        io.close()
     }
 
-    @Test("A large single write arrives whole")
-    func largeWrite() async throws {
-        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("termos-largewrite-\(ProcessInfo.processInfo.processIdentifier).bin")
-        try? FileManager.default.removeItem(at: url)
-        // cat > file, so the file size proves every written byte arrived,
-        // independent of echo output on the terminal side.
-        let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c", "cat > " + url.path])
-        defer {
-            io.close()
-            try? FileManager.default.removeItem(at: url)
-        }
-        var line = Data(repeating: 0x41, count: 60)
-        line.append(0x0A)
-        var blob = Data()
-        for _ in 0..<1024 {
-            blob.append(line)
-        }
-        io.write(blob)
-        let drain = Task<Void, Never> {
-            while !Task.isCancelled {
-                guard (try? await io.read()) != nil else { break }
-            }
-        }
-        defer { drain.cancel() }
-        var size = 0
-        let deadline = Date().addingTimeInterval(20)
-        while size < blob.count, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 50_000_000)
-            size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        }
-        #expect(size == blob.count)
+    @Test func eofBeforeExit() async throws {
+        let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c", "exec /bin/sleep 30 </dev/null >/dev/null 2>&1"])
+        defer { io.close() }
+        io.channel.queue.sync { io.channel.endOutput() }
+        #expect(try await collect(io).isEmpty)
+        #expect(io.isRunning)
     }
 
-    @Test("Read suspends until output arrives")
-    func readSuspends() async throws {
-        let io = try LocalProcessIO(executable: "/bin/cat", args: [])
+    @Test func floodWithoutDemand() async throws {
+        let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c", "exec /bin/dd if=/dev/zero bs=65536 count=256 2>/dev/null"])
+        defer { io.close() }
+        let channel = io.channel
+        #expect(channel.queue.sync { fcntl(channel.fd, F_GETFD) & FD_CLOEXEC != 0 })
+        try await until {
+            channel.queue.sync { channel.stagedBytes == terminalChunkLimit }
+        }
+        #expect(io.isRunning)
+        #expect(try await collect(io) == Data(repeating: 0, count: 16 << 20))
+    }
+
+    @Test func exclusiveReader() async throws {
+        let io = try LocalProcessIO(executable: "/bin/cat")
         defer { io.close() }
         let reader = Task { try await io.read() }
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        #expect(!reader.isCancelled)
-        io.write(Data("after-pause\n".utf8))
-        let chunk = try await reader.value
-        #expect(chunk.map { String(data: $0, encoding: .utf8)?.contains("after-pause") } == true)
+        try await until { io.channel.queue.sync { io.channel.parked } }
+        await #expect(throws: TerminalIOError.concurrentRead) { try await io.read() }
+        reader.cancel()
+        await #expect(throws: CancellationError.self) { try await reader.value }
+        #expect(io.write(Data("after-pause\n".utf8)))
+        let marker = Data("after-pause\r\n".utf8)
+        #expect(try await collect(io, minimum: marker.count).starts(with: marker))
+    }
+
+    @Test func blockedWrite() async throws {
+        let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c",
+            "stty raw -echo; printf R; kill -STOP $$; exec /bin/cat"])
+        defer { io.close() }
+        #expect(try await collect(io, minimum: 1) == Data([82]))
+        let channel = io.channel
+        try await until {
+            channel.queue.sync {
+                var status: Int32 = 0
+                return channel.pid > 0 && waitpid(channel.pid, &status, WUNTRACED | WNOHANG) > 0 && status & 255 == 127
+            }
+        }
+        let blob = Data((0..<(1 << 18)).map { UInt8(truncatingIfNeeded: $0) })
+        #expect(io.write(blob))
+        #expect(channel.queue.sync { channel.blockedWrites > 0 })
+        #expect(!io.write(Data(count: 1 << 20)))
+        channel.queue.sync { if channel.pid > 0 { kill(channel.pid, SIGCONT) } }
+        #expect(try await collect(io, minimum: blob.count) == blob)
+    }
+
+    @Test func releaseBlockedWriter() async throws {
+        var io: LocalProcessIO? = try LocalProcessIO(executable: "/bin/sh", args: ["-c", "stty raw -echo; printf R; exec /bin/sleep 30"])
+        _ = try await collect(io!, minimum: 1)
+        weak var owner = io
+        let channel = io!.channel
+        #expect(io!.write(Data(count: 1 << 20)))
+        #expect(channel.queue.sync { channel.blockedWrites > 0 })
+        io = nil
+        #expect(owner == nil)
+        try await until { channel.queue.sync { channel.pid == -1 } }
     }
 }

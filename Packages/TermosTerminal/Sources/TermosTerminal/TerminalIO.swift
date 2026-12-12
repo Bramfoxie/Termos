@@ -14,11 +14,14 @@ public protocol TerminalIO: Sendable {
     /// nil at end of stream. Chunks arrive in order and are never empty.
     /// Throws `TerminalIOError` on transport failure; a task cancelled
     /// while parked throws `CancellationError`.
+    /// Exactly one read may be outstanding. A second throws concurrentRead.
+    /// Each result holds at most terminalChunkLimit bytes.
     func read() async throws -> Data?
 
     /// Bytes going to the process, such as user keystrokes. Queued and
     /// written in order without blocking the caller.
-    func write(_ data: Data)
+    /// False rejects the entire write when capacity is exhausted or closed.
+    @discardableResult func write(_ data: Data) -> Bool
 
     /// Reports the current grid size so the process can follow it.
     func resize(cols: Int, rows: Int)
@@ -35,6 +38,11 @@ public protocol TerminalIO: Sendable {
 public enum TerminalIOError: Error, Sendable, Equatable {
     /// The source ended from the outside, usually `close` racing a read.
     case closed
+    case concurrentRead
+    case oversizedChunk
+    case inputRejected
     /// The transport failed; the message names the cause.
     case transport(String)
 }
+
+public let terminalChunkLimit = 65536
