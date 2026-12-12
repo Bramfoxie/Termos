@@ -189,6 +189,21 @@ import Testing
         #expect(try reader.readStringBytes() == raw)
     }
 
+    @Test func anEntryWithUnknownAttributeFlagsIsNamedInTheError() throws {
+        var writer = SFTPWriter()
+        writer.writeUInt32(1)
+        writer.writeUInt32(2)
+        writer.writeString("fine")
+        writer.writeString("fine")
+        writer.writeAttributes(SFTPAttributes())
+        writer.writeString("weird")
+        writer.writeString("weird")
+        writer.writeUInt32(0x40)
+        #expect(throws: SFTPError.malformedEntry(name: "weird")) {
+            _ = try SFTPProtocol.decodeResponse(type: SFTPPacketType.name.rawValue, payload: writer.data)
+        }
+    }
+
     @Test func statusWithoutMessageOrLanguageTagDecodes() throws {
         var writer = SFTPWriter()
         writer.writeUInt32(5)

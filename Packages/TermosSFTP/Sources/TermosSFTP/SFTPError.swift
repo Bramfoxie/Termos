@@ -66,6 +66,7 @@ public enum SFTPError: Error, Sendable, Equatable {
     case unsupportedFileType(path: String)
     case nameCollision(path: String)
     case symlinkLoop(path: String)
+    case malformedEntry(name: String)
 
     /// Text supplied by the server, present only for serverStatus.
     public var serverMessage: String? {
@@ -100,6 +101,7 @@ extension SFTPError: DomainError {
         case .unsupportedFileType: return "sftp.unsupportedFileType"
         case .nameCollision: return "sftp.nameCollision"
         case .symlinkLoop: return "sftp.symlinkLoop"
+        case .malformedEntry: return "sftp.malformedEntry"
         }
     }
 
@@ -126,6 +128,7 @@ extension SFTPError: DomainError {
         case .unsupportedFileType: return "sftp.error.unsupportedFileType"
         case .nameCollision: return "sftp.error.nameCollision"
         case .symlinkLoop: return "sftp.error.symlinkLoop"
+        case .malformedEntry: return "sftp.error.malformedEntry"
         }
     }
 }

@@ -18,8 +18,13 @@ public struct SFTPClientConfiguration: Sendable {
 /// SFTP version 3 client (draft-ietf-secsh-filexfer-02) over an abstract byte
 /// channel. Replies are matched to requests by id, so any number of requests
 /// can be in flight; cancelling one request leaves the others running.
+/// A request that was cancelled after it was sent may still run on the server,
+/// so a cancelled remove, rename or mkdir can have taken effect.
 /// Channel writes are serialized by the client. A failure of the connection
 /// fails every pending request with the same error and closes the channel.
+///
+/// Transfers can run in parallel on one client. All requests share the limit
+/// set by SFTPClientConfiguration.maximumOutstandingRequests.
 ///
 /// Call close() when done. A client that is dropped ends the connection in the
 /// background.

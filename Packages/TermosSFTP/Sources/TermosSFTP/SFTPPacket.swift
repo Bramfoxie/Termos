@@ -293,7 +293,12 @@ enum SFTPProtocol {
             for _ in 0..<count {
                 let name = try reader.readPath()
                 let longname = try reader.readString()
-                let attributes = try reader.readAttributes()
+                let attributes: SFTPAttributes
+                do {
+                    attributes = try reader.readAttributes()
+                } catch SFTPError.badMessage {
+                    throw SFTPError.malformedEntry(name: name.string)
+                }
                 entries.append(SFTPEntry(name: name, longname: longname, attributes: attributes))
             }
             return .name(id: id, entries: entries)
