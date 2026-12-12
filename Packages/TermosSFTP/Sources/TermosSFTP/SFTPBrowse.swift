@@ -3,6 +3,7 @@ import Foundation
 /// Async sequence over the entries of a remote directory. The handle opens on
 /// first iteration and closes at the end; close the iterator when stopping
 /// early, otherwise the remote handle stays open until the server gives up.
+/// Dot entries are skipped: they are never transfer targets.
 public struct SFTPDirectorySequence: AsyncSequence, Sendable {
     public typealias Element = SFTPEntry
 
@@ -22,22 +23,23 @@ public struct SFTPDirectorySequence: AsyncSequence, Sendable {
 
         public mutating func next() async throws -> SFTPEntry? {
             do {
-                while buffer.isEmpty, !finished {
+                while !finished {
                     if handle == nil {
                         handle = try await client.openDirectory(path)
                     }
-                    guard let entries = try await client.readDirectory(handle!) else {
-                        finished = true
-                        try await client.close(handle!)
-                        handle = nil
-                        return nil
+                    if buffer.isEmpty {
+                        guard let entries = try await client.readDirectory(handle!) else {
+                            finished = true
+                            try await client.close(handle!)
+                            handle = nil
+                            return nil
+                        }
+                        buffer = entries.filter { $0.filename != "." && $0.filename != ".." }
+                        continue
                     }
-                    buffer = entries
+                    return buffer.removeFirst()
                 }
-                guard !buffer.isEmpty else {
-                    return nil
-                }
-                return buffer.removeFirst()
+                return nil
             } catch {
                 await abandon()
                 throw error
