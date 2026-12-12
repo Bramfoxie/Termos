@@ -25,12 +25,23 @@ final class TermosTerminalView: SwiftTerm.TerminalView {
     var fontSizeHandler: ((CGFloat) -> Void)?
     /// Fires when the view joins or leaves a window.
     var didMoveToWindowHandler: (() -> Void)?
+    var visibilityChangedHandler: (() -> Void)?
 
     private var dropTypesRegistered = false
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         didMoveToWindowHandler?()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        visibilityChangedHandler?()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        visibilityChangedHandler?()
     }
 
     override func viewDidMoveToSuperview() {

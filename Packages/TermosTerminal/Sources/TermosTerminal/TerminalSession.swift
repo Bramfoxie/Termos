@@ -67,9 +67,9 @@ public final class TerminalSession {
 
     public private(set) var transportError: (any Error)?
     private let pump: FeedPump
+    private let feedClock: FeedClock
     private let input: AsyncStream<PendingInput>.Continuation
     private var inputTask: Task<Void, Never>?
-    private let pumpQueue = DispatchQueue(label: "com.termos.terminal.pump", qos: .userInitiated)
     nonisolated private let pipeline = PipelineBox()
     private var viewVisible = false
     private static let maximumPasteBytes = 64 << 20
@@ -114,6 +114,7 @@ public final class TerminalSession {
             unseen.noteFeed()
         }, tap: byteTap)
         self.pump = pump
+        self.feedClock = FeedClock(pump: pump)
         unseen.onFirstFeed = { [weak self] generation in
             Task { @MainActor [weak self] in
                 self?.markUnseenFromFeed(generation)
@@ -132,9 +133,13 @@ public final class TerminalSession {
         view.fontSizeHandler = { [weak self] delta in
             self?.adjustFontSize(delta: delta)
         }
-        view.didMoveToWindowHandler = { [weak self] in
-            self?.enableMetalIfPossible()
+        view.didMoveToWindowHandler = { [weak self, weak view] in
+            guard let self, let view else { return }
+            feedClock.bind(to: view)
+            enableMetalIfPossible()
         }
+        view.visibilityChangedHandler = { [weak feedClock] in feedClock?.refresh() }
+        feedClock.bind(to: view)
 
         applyAppearance()
 
@@ -261,6 +266,7 @@ public final class TerminalSession {
     /// Temporary hiding uses `setViewVisible`; permanent tab closure uses
     /// `dispose`, which also releases delegates and pending approvals.
     public func stop() {
+        feedClock.stop()
         pump.cancel()
         input.finish()
         inputTask?.cancel()
@@ -288,6 +294,7 @@ public final class TerminalSession {
         terminalView.dropHandler = nil
         terminalView.fontSizeHandler = nil
         terminalView.didMoveToWindowHandler = nil
+        terminalView.visibilityChangedHandler = nil
         terminalView.removeFromSuperview()
         rendererShutdown = Task { [pump, terminalView, shutdownRenderer] in
             await pump.abort()
@@ -304,7 +311,6 @@ public final class TerminalSession {
     private func startPipeline() {
         let io = io
         let pump = pump
-        let timer = Self.makeFlushTimer(pump: pump, queue: pumpQueue)
         let task = Task.detached(priority: .userInitiated) { [weak self, io, pump] in
             var cause: (any Error)?
             do {
@@ -330,22 +336,11 @@ public final class TerminalSession {
                 self.noteOutputEnded()
             }
         }
-        pipeline.start(io: io, timer: timer, task: task)
-    }
-
-    /// Builds the frame timer outside actor isolation so its handler never
-    /// carries MainActor isolation onto the pump queue.
-    nonisolated private static func makeFlushTimer(pump: FeedPump, queue: DispatchQueue) -> DispatchSourceTimer {
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 1 / 60, repeating: 1 / 60, leeway: .milliseconds(2))
-        timer.setEventHandler {
-            pump.scheduleTick()
-        }
-        timer.resume()
-        return timer
+        pipeline.start(io: io, task: task)
     }
 
     private func noteOutputEnded() {
+        feedClock.stop()
         isRunning = false
     }
 
@@ -587,38 +582,32 @@ final class UnseenTracker: @unchecked Sendable {
 /// thread.
 private final class PipelineBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var timer: DispatchSourceTimer?
     private var task: Task<Void, Never>?
     private var io: (any TerminalIO)?
     private var stopped = false
 
-    func start(io: any TerminalIO, timer: DispatchSourceTimer, task: Task<Void, Never>) {
+    func start(io: any TerminalIO, task: Task<Void, Never>) {
         lock.withLock {
             self.io = io
-            self.timer = timer
             self.task = task
         }
     }
 
     func outputEnded() {
         lock.withLock {
-            timer?.cancel()
-            timer = nil
             task = nil
         }
     }
 
     func shutdown() {
-        let (timer, task, io): (DispatchSourceTimer?, Task<Void, Never>?, (any TerminalIO)?) = lock.withLock {
-            guard !stopped else { return (nil, nil, nil) }
+        let (task, io): (Task<Void, Never>?, (any TerminalIO)?) = lock.withLock {
+            guard !stopped else { return (nil, nil) }
             stopped = true
-            let parts = (self.timer, self.task, self.io)
-            self.timer = nil
+            let parts = (self.task, self.io)
             self.task = nil
             self.io = nil
             return parts
         }
-        timer?.cancel()
         task?.cancel()
         io?.close()
     }
