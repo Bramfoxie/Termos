@@ -34,6 +34,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     var baseEnvironment: [String: String] = [:]
     var askpassEnvironment: [String: String] = [:]
     var closing = false
+    private var execTasks: [UUID: Task<ExecResult, Error>] = [:]
 
     public var state: AsyncStream<SSHConnectionState> {
         stateStream
@@ -88,32 +89,103 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         }
     }
 
-    public func exec(_ command: String, stdin: Data?) async throws -> ExecResult {
-        guard lock.withLock({ alive && !finished }) else {
+    public func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws
+        -> ExecResult
+    {
+        guard lock.withLock({ alive && !finished && !closing }) else {
             throw SSHError.connectionLost
         }
+        let task = Task<ExecResult, Error> {
+            try await self.runExec(command, stdin: stdin, timeout: timeout)
+        }
+        let id = UUID()
+        lock.withLock { execTasks[id] = task }
+        defer { lock.withLock { execTasks.removeValue(forKey: id) } }
+        do {
+            return try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+        } catch is CancellationError {
+            throw SSHError.cancelled
+        }
+    }
+
+    private func runExec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws
+        -> ExecResult
+    {
+        try Task.checkCancellation()
         let argv = SSHCommandBuilder.execArguments(
             sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
             controlSocket: paths.controlSocket, alias: "target", command: command)
-        let result = try await ProcessRunner.run(
-            path: configuration.sshPath,
-            arguments: argv,
-            environment: baseEnvironment,
-            stdin: stdin,
-            timeout: nil)
-        if result.exitCode == 255, isControlFailure(text: slaveText(result)) {
+        let limit = configuration.execOutputLimit
+        let result: CompletedProcess
+        do {
+            result = try await ProcessRunner.run(
+                path: configuration.sshPath,
+                arguments: argv,
+                environment: baseEnvironment,
+                stdin: stdin,
+                timeout: timeout ?? configuration.execTimeout,
+                outputLimit: limit)
+        } catch is CancellationError {
+            throw SSHError.cancelled
+        } catch let error as SSHError {
+            if case .unknown(let text) = error, text.contains("timed out") {
+                throw SSHError.timedOut(endpoint: endpoint)
+            }
+            throw error
+        }
+        if result.exitCode == 255 {
+            // A dead master surfaces as 255, sometimes with empty stderr, so
+            // every 255 is confirmed against the master itself: a live master
+            // means a genuine remote status, a dead one means transport loss.
+            if await masterResponds() {
+                return ExecResult(
+                    stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
+            }
             noteDeadMaster()
             throw SSHError.connectionLost
         }
         SSHDebugLog.log(
-            "exec exit=\(result.exitCode) out=\(result.stdout.count)B err=\(result.stderr.count)B: \(command.prefix(80))",
+            "exec exit=\(result.exitCode) out=\(result.stdout.count)B err=\(result.stderr.count)B cmd=\(command.utf8.count)B",
             tag: (configuration.stateDirectory as NSString).lastPathComponent)
         return ExecResult(
             stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
     }
 
+    /// Confirms master loss independently of the slave's stderr text, so a
+    /// remote command exiting 255 with matching diagnostics is not mistaken
+    /// for transport failure.
+    private func masterResponds() async -> Bool {
+        let check = try? await ProcessRunner.run(
+            path: configuration.sshPath,
+            arguments: SSHCommandBuilder.checkArguments(
+                sshPath: configuration.sshPath, configFile: paths.slaveConfigFile,
+                controlSocket: paths.controlSocket, alias: "target"),
+            environment: baseEnvironment,
+            timeout: 10)
+        guard check?.exitCode == 0 else { return false }
+        guard let pid = lock.withLock({ master })?.pid, pid > 0 else { return false }
+        // `ssh -O check` reports `Master running (pid=1234)`; only our own
+        // master counts as a live transport. The report may land on either
+        // stream depending on the OpenSSH version.
+        let text =
+            (String(data: check?.stdout ?? Data(), encoding: .utf8) ?? "") + "\n"
+            + (String(data: check?.stderr ?? Data(), encoding: .utf8) ?? "")
+        return SSHCommandBuilder.checkOutputMatchesPid(text, pid: pid)
+    }
+
     public func close() async {
         lock.withLock { closing = true }
+        let inFlight = lock.withLock { Array(execTasks.values) }
+        for task in inFlight {
+            task.cancel()
+        }
+        for task in inFlight {
+            _ = await task.result
+        }
         for shell in lock.withLock({ shells }) {
             await shell.close()
         }
@@ -152,21 +224,14 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         }
     }
 
-    func slaveText(_ result: CompletedProcess) -> String {
-        String(data: result.stderr, encoding: .utf8) ?? ""
-    }
-
-    func isControlFailure(text: String) -> Bool {
-        text.contains("Control socket connect")
-            || (text.contains("ControlPath") && text.contains("No such file"))
-    }
-
     private func startMonitor() {
         monitor = Task { [weak self] in
             while let self, !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 if Task.isCancelled { break }
-                let aliveNow = self.lock.withLock { self.alive && !self.finished }
+                let aliveNow = self.lock.withLock {
+                    self.alive && !self.finished && !self.closing
+                }
                 guard aliveNow else { break }
                 let check = try? await ProcessRunner.run(
                     path: self.configuration.sshPath,
@@ -176,7 +241,13 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
                         controlSocket: self.paths.controlSocket, alias: "target"),
                     environment: self.lock.withLock { self.baseEnvironment },
                     timeout: 10)
-                if check?.exitCode != 0 {
+                let text =
+                    (String(data: check?.stdout ?? Data(), encoding: .utf8) ?? "") + "\n"
+                    + (String(data: check?.stderr ?? Data(), encoding: .utf8) ?? "")
+                let pid = self.lock.withLock { self.master?.pid ?? -1 }
+                if check?.exitCode != 0
+                    || !SSHCommandBuilder.checkOutputMatchesPid(text, pid: pid)
+                {
                     self.noteDeadMaster()
                     break
                 }
@@ -187,7 +258,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     func noteDeadMaster() {
         var continuation: AsyncStream<SSHConnectionState>.Continuation?
         lock.withLock {
-            if alive && !finished {
+            if alive && !finished && !closing {
                 alive = false
                 continuation = stateContinuation
             }

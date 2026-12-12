@@ -65,6 +65,20 @@ enum SSHInputValidation {
     }
 }
 
+enum SSHSignalHandling {
+    /// Pipes and sockets to short-lived helpers break routinely (a child
+    /// that exits while stdin is written, an askpass peer that disconnects
+    /// mid-answer). Without this the first such EPIPE would terminate the
+    /// app; with it every write reports an error the caller handles.
+    static func ignoreSIGPIPE() {
+        _ = once
+    }
+
+    private static let once: Void = {
+        signal(SIGPIPE, SIG_IGN)
+    }()
+}
+
 enum SSHRuntimeValidation {
     static func prepareSocketDirectory(_ path: String) throws {
         var isDirectory: ObjCBool = false

@@ -109,9 +109,19 @@ public protocol SSHConnection: Sendable {
     /// literal argument with SSHRemoteCommand.quote. Never interpolate
     /// secrets into the string; pass them over stdin instead.
     func exec(_ command: String, stdin: Data?) async throws -> ExecResult
+    /// Bounded exec. A nil timeout uses the connection default; exceeding
+    /// it fails with timedOut. Buffered output past the configured limit
+    /// fails the exec instead of growing memory without bound.
+    func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult
     func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell
     /// Idempotent. Yields disconnected once, then finishes the state stream.
     func close() async
+}
+
+extension SSHConnection {
+    public func exec(_ command: String, stdin: Data?) async throws -> ExecResult {
+        try await exec(command, stdin: stdin, timeout: nil)
+    }
 }
 
 public protocol SSHShell: Sendable {

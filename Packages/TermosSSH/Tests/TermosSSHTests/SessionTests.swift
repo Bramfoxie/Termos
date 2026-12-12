@@ -343,6 +343,170 @@ struct SessionTests {
             Issue.record("shell opened after close")
         } catch {
         }
+        do {
+            _ = try await connection.exec("echo hi", stdin: nil)
+            Issue.record("exec ran after close")
+        } catch let error as SSHError {
+            #expect(error == .connectionLost)
+        }
+    }
+
+    @Test("Close unblocks a pending shell read")
+    func closeUnblocksReader() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
+        var settle = Data()
+        await Self.drainQuiet(shell, transcript: &settle)
+        let reader = Task { try await shell.read() }
+        try await Task.sleep(for: .milliseconds(300))
+        await connection.close()
+        let outcome = try await reader.value
+        #expect(outcome == nil)
+    }
+
+    @Test("Exec output past the limit fails instead of growing")
+    func execOutputLimit() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let transport = OpenSSHTransport(
+            configuration: OpenSSHConfiguration(
+                stateDirectory: context.stateDirectory,
+                askpassPath: context.askpass,
+                execOutputLimit: 4096))
+        let connection = try await transport.connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        do {
+            _ = try await connection.exec("head -c 100000 /dev/zero", stdin: nil)
+            Issue.record("over-limit exec must fail")
+        } catch let error as SSHError {
+            guard case .unknown(let text) = error else {
+                Issue.record("wrong error: \(error)")
+                await connection.close()
+                return
+            }
+            #expect(text.contains("output limit"))
+        }
+        await connection.close()
+    }
+
+    @Test("Exec timeout surfaces timedOut")
+    func execTimeout() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        do {
+            _ = try await connection.exec("sleep 5", stdin: nil, timeout: 1)
+            Issue.record("timed-out exec must fail")
+        } catch let error as SSHError {
+            #expect(error == .timedOut(endpoint: context.endpoint))
+        }
+        await connection.close()
+    }
+
+    @Test("Cancelling exec reports cancelled")
+    func execCancellation() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let task = Task {
+            try await connection.exec("sleep 30", stdin: nil)
+        }
+        try await Task.sleep(for: .seconds(1))
+        task.cancel()
+        do {
+            _ = try await task.value
+            Issue.record("cancelled exec must throw")
+        } catch let error as SSHError {
+            #expect(error == .cancelled)
+        }
+        await connection.close()
+    }
+
+    @Test("Exec carries multi-megabyte stdin")
+    func execLargeStdin() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let input = Data((0..<(5 * 1024 * 1024)).map { UInt8($0 & 0xFF) })
+        let result = try await connection.exec("cat", stdin: input)
+        #expect(result.stdout == input)
+        #expect(result.exitStatus == 0)
+        await connection.close()
+    }
+
+    @Test("Killing the master during exec reports loss")
+    func killDuringExec() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let task = Task {
+            try await connection.exec("sleep 30", stdin: nil)
+        }
+        let deadline = Date().addingTimeInterval(10)
+        var pid: Int32?
+        while pid == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            if let native = connection as? OpenSSHConnection {
+                pid = native.master?.pid
+            }
+        }
+        guard let pid else {
+            Issue.record("master never appeared")
+            task.cancel()
+            _ = await task.result
+            await connection.close()
+            return
+        }
+        Darwin.kill(pid, SIGKILL)
+        do {
+            _ = try await task.value
+            Issue.record("exec past master death must throw")
+        } catch let error as SSHError {
+            #expect(error == .connectionLost)
+        }
+        await connection.close()
+    }
+
+    @Test("A remote exit 255 is not mistaken for transport loss")
+    func remoteExit255() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let result = try await connection.exec("sh -c 'exit 255'", stdin: nil)
+        #expect(result.exitStatus == 255)
+        // The connection must still be usable afterwards.
+        let again = try await connection.exec("echo alive", stdin: nil)
+        #expect(again.stdoutText == "alive\n")
+        await connection.close()
     }
 
     @Test("Exec through one jump host")

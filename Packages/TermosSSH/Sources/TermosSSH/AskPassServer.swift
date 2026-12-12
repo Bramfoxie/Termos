@@ -80,6 +80,7 @@ final class AskPassServer: @unchecked Sendable {
     let socketPath: String
     let tag: String
     private let token: String
+    private let answerTimeout: DispatchTimeInterval
     private let lock = NSLock()
     private var listenFD: Int32 = -1
     private var running = false
@@ -87,10 +88,14 @@ final class AskPassServer: @unchecked Sendable {
     private var exchanges: [AskPassExchange] = []
     private var thread: Thread?
 
-    init(socketPath: String, tag: String, token: String, responder: @escaping Responder) {
+    init(
+        socketPath: String, tag: String, token: String, answerTimeout: DispatchTimeInterval,
+        responder: @escaping Responder
+    ) {
         self.socketPath = socketPath
         self.tag = tag
         self.token = token
+        self.answerTimeout = answerTimeout
         self.responder = responder
     }
 
@@ -147,6 +152,7 @@ final class AskPassServer: @unchecked Sendable {
             Darwin.close(fd)
             throw SSHError.unknown(text: "askpass: listen failed")
         }
+        Self.markCloseOnExec(fd)
         do {
             try FileManager.default.setAttributes(
                 [.posixPermissions: 0o600], ofItemAtPath: socketPath)
@@ -195,6 +201,8 @@ final class AskPassServer: @unchecked Sendable {
         defer { Darwin.close(client) }
         SSHDebugLog.log("askpass-accept", tag: tag)
         guard peerIsUs(fd: client) else { return }
+        Self.markCloseOnExec(client)
+        Self.disableSIGPIPE(client)
         var buffer = Data()
         guard let request = readRequest(fd: client, into: &buffer) else { return }
         guard request.token == token else { return }
@@ -206,11 +214,31 @@ final class AskPassServer: @unchecked Sendable {
             box.set(response)
             semaphore.signal()
         }
-        semaphore.wait()
+        // Bounded so a stuck responder cannot occupy the handler past the
+        // prompt deadline; stop() closes the socket but cannot unblock this
+        // wait, so the bound is the backstop.
+        if semaphore.wait(timeout: .now() + answerTimeout) == .timedOut {
+            writeAll(fd: client, AskPassFraming.formatAnswer(nil))
+            return
+        }
         lock.withLock {
             exchanges.append(AskPassExchange(kind: request.kind, text: request.text))
         }
         writeAll(fd: client, AskPassFraming.formatAnswer(box.take()))
+    }
+
+    /// Spawned ssh children must not inherit our sockets.
+    private static func markCloseOnExec(_ fd: Int32) {
+        let flags = fcntl(fd, F_GETFD)
+        if flags >= 0 {
+            _ = fcntl(fd, F_SETFD, flags | FD_CLOEXEC)
+        }
+    }
+
+    /// A peer that vanished mid-answer reports EPIPE instead of killing us.
+    private static func disableSIGPIPE(_ fd: Int32) {
+        var off: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &off, socklen_t(MemoryLayout<Int32>.size))
     }
 
     private func peerIsUs(fd: Int32) -> Bool {

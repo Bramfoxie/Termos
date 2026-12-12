@@ -92,6 +92,13 @@ enum SSHCommandBuilder {
         ]
     }
 
+    /// `ssh -O check` reports `Master running (pid=1234)`. Only output naming
+    /// our own master counts as readiness; a stale socket handed to another
+    /// owner must not satisfy us.
+    static func checkOutputMatchesPid(_ text: String, pid: Int32) -> Bool {
+        text.split(whereSeparator: { !$0.isNumber }).contains { String($0) == String(pid) }
+    }
+
     static func execArguments(
         sshPath: String, configFile: String, controlSocket: String, alias: String,
         command: String

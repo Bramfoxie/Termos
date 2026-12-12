@@ -15,6 +15,8 @@ public struct OpenSSHConfiguration: Sendable {
     /// Caps buffered exec output in bytes. Exceeding it fails the exec
     /// instead of growing memory without bound. Nil disables the cap.
     public var execOutputLimit: Int?
+    /// Default deadline for exec when the caller passes no timeout.
+    public var execTimeout: TimeInterval
 
     public init(
         sshDirectory: String = "/usr/bin",
@@ -23,7 +25,8 @@ public struct OpenSSHConfiguration: Sendable {
         systemAgentSocket: String? = nil,
         masterTimeout: TimeInterval = 30,
         promptTimeout: TimeInterval = 300,
-        execOutputLimit: Int? = 64 * 1024 * 1024
+        execOutputLimit: Int? = 64 * 1024 * 1024,
+        execTimeout: TimeInterval = 60
     ) {
         self.sshDirectory = sshDirectory
         self.stateDirectory = stateDirectory
@@ -32,6 +35,7 @@ public struct OpenSSHConfiguration: Sendable {
         self.masterTimeout = masterTimeout
         self.promptTimeout = promptTimeout
         self.execOutputLimit = execOutputLimit
+        self.execTimeout = execTimeout
     }
 
     var sshPath: String { sshDirectory + "/ssh" }
@@ -142,6 +146,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
             try validateEndpoint(hop.endpoint)
         }
         try validateEndpoint(endpoint)
+        SSHSignalHandling.ignoreSIGPIPE()
         await SSHStaleSweep.sweep(
             stateDirectory: configuration.stateDirectory, configuration: configuration)
         let connection = OpenSSHConnection(configuration: configuration, endpoint: endpoint)
@@ -213,7 +218,8 @@ private final class ConnectionAttempt: @unchecked Sendable {
         let token = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }
             .joined()
         let server = AskPassServer(
-            socketPath: paths.askpassSocket, tag: tag(), token: token
+            socketPath: paths.askpassSocket, tag: tag(), token: token,
+            answerTimeout: .seconds(Int(configuration.promptTimeout) + 30)
         ) { [weak self] _, text in
             await self?.decide(text: text)
         }
@@ -628,6 +634,13 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 timeout: 10),
                 ready.exitCode == 0
             {
+                // `ssh -O check` reports on either stream depending on version.
+                let text =
+                    (String(data: ready.stdout, encoding: .utf8) ?? "")
+                    + "\n" + (String(data: ready.stderr, encoding: .utf8) ?? "")
+                guard SSHCommandBuilder.checkOutputMatchesPid(text, pid: proc.pid) else {
+                    continue
+                }
                 lock.withLock { pendingHostKey = nil }
                 return false
             }
@@ -648,7 +661,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
         let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         sshLog.logger.info(
             "master exited: \(trimmed.prefix(500), privacy: .public)")
-        SSHDebugLog.log("master-exit: \(trimmed)", tag: tag())
+        SSHDebugLog.log("master-exit: \(trimmed.prefix(500))", tag: tag())
         if let pending = lock.withLock({ pendingHostKey }),
             trimmed.contains("Host key verification failed")
                 || trimmed.contains("host key is known for")
@@ -888,7 +901,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
         let classified = SSHPromptClassifier.classify(text)
         sshLog.logger.debug("askpass prompt: \(String(describing: classified), privacy: .public)")
         SSHDebugLog.log("askpass-classified: \(String(describing: classified))", tag: tag())
-        SSHDebugLog.log("askpass-text: \(text)", tag: tag())
+        SSHDebugLog.log("askpass-text len=\(text.count)", tag: tag())
         switch classified {
         case .hostKeyConfirm(let keyType, let fingerprint, let changed):
             let hop = resolveHostKeyEndpoint(text: text) ?? endpoint
