@@ -1,0 +1,45 @@
+import CoreGraphics
+import Foundation
+
+/// How the terminal shows text, independent of any live view.
+///
+/// Assigning a new value to `TerminalSession.appearance` restyles the running
+/// terminal without recreating its view or losing scrollback.
+public struct TerminalAppearance: Sendable, Equatable, Hashable {
+    /// Font family name, such as "SF Mono" or "JetBrains Mono NL". An empty
+    /// name selects the system monospaced font.
+    public var fontName: String
+    public var fontSize: CGFloat
+    public var palette: TerminalPalette
+    public var cursor: TerminalCursorStyle
+    /// Points of padding between the view edge and the grid.
+    public var padding: CGFloat
+
+    public init(
+        fontName: String = "",
+        fontSize: CGFloat = 13,
+        palette: TerminalPalette = .dracula,
+        cursor: TerminalCursorStyle = .blinkingBlock,
+        padding: CGFloat = 0
+    ) {
+        self.fontName = fontName
+        self.fontSize = fontSize
+        self.palette = palette
+        self.cursor = cursor
+        self.padding = padding
+    }
+
+    public var fontPointSize: CGFloat {
+        min(max(fontSize, 9), 22)
+    }
+}
+
+/// Cursor shapes the terminal can show.
+public enum TerminalCursorStyle: Sendable, Equatable, Hashable, CaseIterable {
+    case blinkingBlock
+    case steadyBlock
+    case blinkingUnderline
+    case steadyUnderline
+    case blinkingBar
+    case steadyBar
+}
