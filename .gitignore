@@ -1,0 +1,10 @@
+AGENTS.md
+/.agents
+Spikes/
+.build/
+DerivedData/
+SourcePackages/
+xcuserdata/
+*.xcuserstate
+.DS_Store
+.swiftpm/
