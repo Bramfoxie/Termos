@@ -3,8 +3,19 @@ import Testing
 
 @testable import TermosStore
 
-private func keychainEnabled() -> Bool {
-    ProcessInfo.processInfo.environment["TERMOS_STORE_TEST_KEYCHAIN"] == "1"
+private func keychainBackendAvailable() -> Bool {
+    guard ProcessInfo.processInfo.environment["TERMOS_STORE_TEST_KEYCHAIN"] == "1" else { return false }
+    let probe = KeychainSecretStore(service: uniqueService())
+    do {
+        let ref = UUID()
+        try probe.save("probe", ref: ref)
+        try probe.delete(ref)
+        return true
+    } catch StoreError.secretStoreUnavailable {
+        return false
+    } catch {
+        return true
+    }
 }
 
 private func uniqueService() -> String {
@@ -19,7 +30,7 @@ private func cleanup(_ store: KeychainSecretStore) throws {
 }
 
 @Test func keychainRoundTrip() async throws {
-    guard keychainEnabled() else { return }
+    guard keychainBackendAvailable() else { return }
     let store = KeychainSecretStore(service: uniqueService())
     defer { try? cleanup(store) }
     let ref = UUID()
@@ -33,7 +44,7 @@ private func cleanup(_ store: KeychainSecretStore) throws {
 }
 
 @Test func keychainListsAndCleansEverything() async throws {
-    guard keychainEnabled() else { return }
+    guard keychainBackendAvailable() else { return }
     let store = KeychainSecretStore(service: uniqueService())
     defer { try? cleanup(store) }
     #expect(try store.load(UUID()) == nil)
