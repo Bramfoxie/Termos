@@ -20,3 +20,21 @@ struct ProcessTests {
     }
   }
 }
+
+struct PTYTests {
+  @Test func naturalEOF() async throws {
+    let shell = try OpenSSHShell(argv: ["/usr/bin/true"], environment: [:], cols: 80, rows: 24)
+    #expect(await shell.waitForExit() == 0)
+    #expect(try await shell.read() == nil)
+    #expect(!shell.ownsDescriptor)
+    await shell.close()
+  }
+
+  @Test func invalidDimensions() {
+    for n in [0, 65536, Int.max] {
+      #expect(throws: SSHError.self) {
+        try OpenSSHShell(argv: ["/usr/bin/true"], environment: [:], cols: n, rows: 24)
+      }
+    }
+  }
+}
