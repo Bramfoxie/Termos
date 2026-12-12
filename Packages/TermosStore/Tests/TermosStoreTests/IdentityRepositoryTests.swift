@@ -141,3 +141,61 @@ private func keyInput() -> SecretInput {
     #expect(try await fixture.identities.password(for: kept.id) == "pw")
     #expect(try await fixture.identities.reconcileOrphanSecrets() == 0)
 }
+
+@Test func identityKeyToPasswordRequiresFreshSecret() async throws {
+    let fixture = try StoreFixture()
+    let created = try await fixture.identities.create(NewIdentity(
+        name: "laptop", username: "root", kind: .key, secret: keyInput()))
+    let before = try await fixture.secrets.listReferences()
+    await #expect(throws: StoreError.secretChangeRequired) {
+        try await fixture.identities.update(created.id, IdentityEdit(
+            name: "laptop", username: "root", kind: .password))
+    }
+    let converted = try await fixture.identities.update(created.id, IdentityEdit(
+        name: "laptop", username: "root", kind: .password,
+        secret: .set(.password("fresh"))))
+    #expect(converted.kind == .password)
+    #expect(converted.publicKeyFingerprint == nil)
+    #expect(try await fixture.identities.password(for: created.id) == "fresh")
+    #expect(try await fixture.identities.privateKey(for: created.id) == nil)
+    let after = try await fixture.secrets.listReferences()
+    #expect(after.count == 1)
+    #expect(after.isDisjoint(with: before))
+}
+
+@Test func identityPasswordToKeyRequiresFreshSecret() async throws {
+    let fixture = try StoreFixture()
+    let created = try await fixture.identities.create(NewIdentity(
+        name: "ops", username: "deploy", kind: .password, secret: .password("pw")))
+    await #expect(throws: StoreError.secretChangeRequired) {
+        try await fixture.identities.update(created.id, IdentityEdit(
+            name: "ops", username: "deploy", kind: .key))
+    }
+    let converted = try await fixture.identities.update(created.id, IdentityEdit(
+        name: "ops", username: "deploy", kind: .key, secret: .set(keyInput())))
+    #expect(converted.kind == .key)
+    #expect(converted.publicKeyFingerprint == "SHA256:abc")
+    #expect(try await fixture.identities.privateKey(for: created.id) == "private-key-material")
+    #expect(try await fixture.identities.password(for: created.id) == nil)
+}
+
+@Test func identityKeyRotationRequiresPassphraseDecision() async throws {
+    let fixture = try StoreFixture()
+    let created = try await fixture.identities.create(NewIdentity(
+        name: "laptop", username: "root", kind: .key,
+        secret: keyInput(), passphrase: "old"))
+    await #expect(throws: StoreError.passphraseChangeRequired) {
+        try await fixture.identities.update(created.id, IdentityEdit(
+            name: "laptop", username: "root", kind: .key, secret: .set(keyInput())))
+    }
+    let rotated = try await fixture.identities.update(created.id, IdentityEdit(
+        name: "laptop", username: "root", kind: .key,
+        secret: .set(keyInput()), passphrase: .remove))
+    #expect(!rotated.hasPassphrase)
+    #expect(try await fixture.identities.passphrase(for: created.id) == nil)
+    let rotatedAgain = try await fixture.identities.update(created.id, IdentityEdit(
+        name: "laptop", username: "root", kind: .key,
+        secret: .set(keyInput()), passphrase: .set("new")))
+    #expect(rotatedAgain.hasPassphrase)
+    #expect(try await fixture.identities.passphrase(for: created.id) == "new")
+}

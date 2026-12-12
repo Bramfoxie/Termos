@@ -17,6 +17,8 @@ public enum StoreError: DomainError, Equatable {
     case secretRequired
     case secretNotAllowed
     case passphraseNotAllowed
+    case secretChangeRequired
+    case passphraseChangeRequired
     case keyInfoRequired
     case secretStoreUnavailable
     case secretReadFailed
@@ -51,6 +53,8 @@ public enum StoreError: DomainError, Equatable {
         case .recordNotFound: return "store.recordNotFound"
         case .secretRequired: return "store.secretRequired"
         case .secretNotAllowed: return "store.secretNotAllowed"
+        case .secretChangeRequired: return "store.secretChangeRequired"
+        case .passphraseChangeRequired: return "store.passphraseChangeRequired"
         case .passphraseNotAllowed: return "store.passphraseNotAllowed"
         case .keyInfoRequired: return "store.keyInfoRequired"
         case .secretStoreUnavailable: return "store.secretStoreUnavailable"
@@ -88,6 +92,8 @@ public enum StoreError: DomainError, Equatable {
         case .recordNotFound: return "store.error.recordNotFound"
         case .secretRequired: return "store.error.secretRequired"
         case .secretNotAllowed: return "store.error.secretNotAllowed"
+        case .secretChangeRequired: return "store.error.secretChangeRequired"
+        case .passphraseChangeRequired: return "store.error.passphraseChangeRequired"
         case .passphraseNotAllowed: return "store.error.passphraseNotAllowed"
         case .keyInfoRequired: return "store.error.keyInfoRequired"
         case .secretStoreUnavailable: return "store.error.secretStoreUnavailable"

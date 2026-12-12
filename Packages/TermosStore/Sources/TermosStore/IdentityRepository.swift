@@ -180,7 +180,16 @@ public struct LiveIdentityRepository: IdentityRepository {
             case .remove: return false
             }
         }()
+        if edit.kind != identity.kind, keptKind != nil {
+            guard case .set = edit.secret else {
+                throw StoreError.secretChangeRequired
+            }
+        }
         try checkConsistency(kind: edit.kind, secretKind: keptKind, passphrase: keepsPassphrase)
+        if case .set(.privateKey) = edit.secret,
+           identity.passphraseRef != nil, edit.passphrase == nil {
+            throw StoreError.passphraseChangeRequired
+        }
         if edit.kind == .key, keptKind == .key,
            edit.secret == nil, identity.publicKeyFingerprint == nil {
             throw StoreError.keyInfoRequired
