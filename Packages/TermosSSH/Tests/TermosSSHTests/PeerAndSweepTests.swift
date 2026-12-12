@@ -119,17 +119,48 @@ struct StaleSweepTests {
     func sweep() async throws {
         let state = try TestSupport.makeDirectory(named: "state")
         defer { try? FileManager.default.removeItem(atPath: state) }
-        let unknown = state + "/c-not-a-session"
+        let unknown = state + "/c-abcdefghijklmnop"
         try SSHRuntimeValidation.prepareSocketDirectory(unknown)
+        try Data("keep".utf8).write(to: URL(fileURLWithPath: unknown + "/marker"))
         let live = state + "/c-1234567890123456"
         let lease = try RuntimeLease(directory: live)
         #expect(throws: (any Error).self) { try RuntimeLease(directory: live) }
-        let configuration = OpenSSHConfiguration(stateDirectory: state, askpassPath: "/unused")
-        await SSHStaleSweep.sweep(stateDirectory: state, configuration: configuration)
+        SSHStaleSweep.sweep(stateDirectory: state)
         withExtendedLifetime(lease) {
             #expect(FileManager.default.fileExists(atPath: live + "/owner"))
-            #expect(FileManager.default.fileExists(atPath: unknown))
+            #expect(FileManager.default.fileExists(atPath: unknown + "/marker"))
         }
+    }
+
+    @Test func sweepRequiresDeadOwnerAndReadableChildRecords() async throws {
+        let state = try TestSupport.makeDirectory(named: "stale")
+        defer { try? FileManager.default.removeItem(atPath: state) }
+        let directory = state + "/c-0123456789abcdef"
+        try SSHRuntimeValidation.prepareSocketDirectory(directory)
+        let child = try SpawnedProcess(
+            path: "/bin/sleep", arguments: ["30"], environment: nil,
+            pipeStdout: false, pipeStderr: false, pipeStdin: false)
+        defer { child.kill() }
+        let owner = try #require(ProcessIdentity.lookup(child.pid))
+        let marker = directory + "/owner"
+        let fd = open(marker, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        try #require(fd >= 0)
+        defer { Darwin.close(fd) }
+        var info = stat()
+        try #require(fstat(fd, &info) == 0)
+        try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(
+            contentsOf: JSONEncoder().encode(LeaseRecord(directory: directory, owner: owner, inode: info.st_ino)))
+        SSHStaleSweep.sweep(stateDirectory: state)
+        #expect(FileManager.default.fileExists(atPath: marker))
+        child.kill()
+        _ = await child.child.join()
+        let fifo = directory + "/child-123"
+        try #require(mkfifo(fifo, 0o600) == 0)
+        SSHStaleSweep.sweep(stateDirectory: state)
+        #expect(FileManager.default.fileExists(atPath: marker))
+        try #require(unlink(fifo) == 0)
+        SSHStaleSweep.sweep(stateDirectory: state)
+        #expect(!FileManager.default.fileExists(atPath: directory))
     }
 }
 

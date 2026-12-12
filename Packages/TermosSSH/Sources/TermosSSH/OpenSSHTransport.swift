@@ -82,8 +82,7 @@ public struct OpenSSHTransport: SSHTransport {
                 throw SSHError.unknown(text: "Invalid SSH configuration")
             }
             try SSHRuntimeValidation.prepareSocketDirectory(configuration.stateDirectory)
-            await SSHStaleSweep.sweep(
-                stateDirectory: configuration.stateDirectory, configuration: configuration)
+            SSHStaleSweep.sweep(stateDirectory: configuration.stateDirectory)
             let (paths, lease) = try RuntimeLease.reserve {
                 SSHConnectionPaths.make(stateDirectory: configuration.stateDirectory, endpoint: endpoint)
             }

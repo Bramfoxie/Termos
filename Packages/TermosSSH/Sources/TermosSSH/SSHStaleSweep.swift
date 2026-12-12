@@ -1,6 +1,6 @@
 import Foundation
 
-private struct LeaseRecord: Codable {
+struct LeaseRecord: Codable {
     let directory: String
     let owner: ProcessIdentity
     let inode: ino_t
@@ -32,7 +32,7 @@ final class RuntimeLease: Sendable {
             if errno == EEXIST { throw Collision() }
             throw failure
         }
-        let path = directory + "/owner"
+        let path = directory + "/.owner"
         let fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         var reserved = false
         defer {
@@ -50,7 +50,9 @@ final class RuntimeLease: Sendable {
         else { throw failure }
         let marker = try JSONEncoder().encode(
             LeaseRecord(directory: directory, owner: owner, inode: info.st_ino))
-        guard marker.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == marker.count else {
+        guard marker.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == marker.count,
+            renamex_np(path, directory + "/owner", UInt32(RENAME_EXCL)) == 0
+        else {
             throw failure
         }
         descriptor = fd
@@ -92,7 +94,7 @@ struct ProcessIdentity: Codable, Equatable, Sendable {
 }
 
 enum SSHStaleSweep {
-    static func sweep(stateDirectory: String, configuration: OpenSSHConfiguration) async {
+    static func sweep(stateDirectory: String) {
         guard SSHRuntimeValidation.isPrivate(stateDirectory),
             let names = try? FileManager.default.contentsOfDirectory(atPath: stateDirectory)
         else { return }
@@ -103,29 +105,36 @@ enum SSHStaleSweep {
             let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             guard fd >= 0 else { continue }
             defer { close(fd) }
-            var info = stat()
-            var bytes = [UInt8](repeating: 0, count: 512)
-            guard flock(fd, LOCK_EX | LOCK_NB) == 0, fstat(fd, &info) == 0,
-                info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_nlink == 1,
-                info.st_size > 0, info.st_size < bytes.count,
-                read(fd, &bytes, bytes.count) == info.st_size,
-                let record = try? JSONDecoder().decode(
-                    LeaseRecord.self, from: Data(bytes.prefix(Int(info.st_size)))),
+            guard flock(fd, LOCK_EX | LOCK_NB) == 0,
+                let (record, info) = readMarker(LeaseRecord.self, fd: fd),
                 record.directory == directory, record.inode == info.st_ino,
                 record.owner.pid > 1, record.owner.seconds > 0, kill(record.owner.pid, 0) == -1,
                 errno == ESRCH,
                 let files = try? FileManager.default.contentsOfDirectory(atPath: directory),
                 files.filter({ $0.hasPrefix("child-") }).allSatisfy({ file in
-                    let url = URL(fileURLWithPath: directory + "/" + file)
-                    guard let data = try? Data(contentsOf: url),
-                        let child = try? JSONDecoder().decode(ProcessIdentity.self, from: data),
+                    let marker = open(directory + "/" + file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                    guard marker >= 0 else { return false }
+                    defer { close(marker) }
+                    guard let (child, _) = readMarker(ProcessIdentity.self, fd: marker),
                         child.pid > 1, child.seconds > 0, file == "child-" + String(child.pid)
                     else { return false }
                     return kill(child.pid, 0) == -1 && errno == ESRCH
                 })
             else { continue }
-            // Supervisors hold the lease until their children exit. Never signal a recorded PID.
+            // Supervisors hold the lease until their children exit.
             try? FileManager.default.removeItem(atPath: directory)
         }
+    }
+
+    private static func readMarker<Record: Decodable>(_ type: Record.Type, fd: Int32) -> (Record, stat)? {
+        var info = stat()
+        var bytes = [UInt8](repeating: 0, count: 512)
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+            info.st_uid == geteuid(), info.st_nlink == 1,
+            info.st_size > 0, info.st_size < bytes.count,
+            read(fd, &bytes, bytes.count) == info.st_size,
+            let record = try? JSONDecoder().decode(type, from: Data(bytes.prefix(Int(info.st_size))))
+        else { return nil }
+        return (record, info)
     }
 }
