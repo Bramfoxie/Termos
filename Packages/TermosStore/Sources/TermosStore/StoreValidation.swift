@@ -133,9 +133,10 @@ public enum StoreValidation {
     ) throws -> UUID? {
         guard let jumpHostID else { return nil }
         guard jumpHostID != hostID else { throw StoreError.jumpHostCycle }
+        var seen: Set<UUID> = [hostID]
         var next = links.first(where: { $0.id == jumpHostID })?.jumpHostID
         while let current = next {
-            guard current != hostID else { throw StoreError.jumpHostCycle }
+            guard seen.insert(current).inserted else { throw StoreError.jumpHostCycle }
             next = links.first(where: { $0.id == current })?.jumpHostID
         }
         return jumpHostID

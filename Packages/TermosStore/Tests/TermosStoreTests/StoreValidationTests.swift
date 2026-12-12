@@ -155,6 +155,17 @@ import Testing
     }
 }
 
+@Test func rejectsPreexistingJumpCycles() {
+    let first = UUID()
+    let second = UUID()
+    let third = UUID()
+    #expect(throws: StoreError.jumpHostCycle) {
+        try StoreValidation.jumpHost(
+            hostID: third, jumpHostID: first,
+            links: [(id: first, jumpHostID: second), (id: second, jumpHostID: first)])
+    }
+}
+
 @Test func detectsJumpHostCycles() async throws {
     let alice = UUID()
     let bob = UUID()
