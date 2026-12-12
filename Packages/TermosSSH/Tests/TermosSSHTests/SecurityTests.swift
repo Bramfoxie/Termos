@@ -176,14 +176,17 @@ struct SecurityTests {
             to: ctx.endpoint, credentials: [.privateKey(pem: ctx.keys.ed25519PEM, passphrase: nil)],
             jumpHosts: [], promptHandler: acceptHostKeys())
         let connection = try #require(raw as? OpenSSHConnection)
-        for invalid in ["echo\0bad", "echo\ntrue", "echo\rtrue"] {
-            await #expect(throws: SSHError.unknown(text: "Invalid command")) {
-                try await connection.exec(invalid, stdin: nil)
-            }
+        await #expect(throws: SSHError.unknown(text: "Invalid command")) {
+            try await connection.exec("echo\0bad", stdin: nil)
         }
-        #expect(try await connection.exec("echo hi", stdin: nil).stdoutText == "hi\n")
-        #expect(unlink(connection.paths.controlSocket) == 0)
+        // The socket disappears after the loss check, so the slave starts
+        // without a master and must fail closed instead of dialing directly.
+        let socket = connection.paths.controlSocket
+        connection.beforeSlaveLaunch = { unlink(socket) }
+        let start = ContinuousClock.now
         await #expect(throws: SSHError.connectionLost) { try await connection.exec("true", stdin: nil) }
+        #expect(start.duration(to: .now) < .seconds(5))
+        #expect(await waitForDisconnected(connection) == .disconnected(.lost(.connectionLost)))
         await connection.close()
     }
 

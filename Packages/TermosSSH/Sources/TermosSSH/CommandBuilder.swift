@@ -100,12 +100,14 @@ enum SSHCommandBuilder {
         pid > 0 && text.trimmingCharacters(in: .whitespacesAndNewlines) == "Master running (pid=\(pid))"
     }
 
+    /// `log` receives the slave's own diagnostics, which keeps them apart
+    /// from the remote command's stderr.
     static func execArguments(
         sshPath: String, configFile: String, controlSocket: String, alias: String,
-        command: String
+        log: String, command: String
     ) -> [String] {
         [
-            sshPath, "-F", configFile, "-S", controlSocket, "-o",
+            sshPath, "-F", configFile, "-S", controlSocket, "-E", log, "-o",
             "ControlMaster=no", "-o", "BatchMode=yes", "--", alias, command,
         ]
     }

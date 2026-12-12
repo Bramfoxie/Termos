@@ -23,7 +23,7 @@ struct CommandBuilderTests {
         let command = "sh -c 'echo on-out; echo on-err >&2; exit 41'"
         let argv = SSHCommandBuilder.execArguments(
             sshPath: "/usr/bin/ssh", configFile: "/tmp/x/cfg", controlSocket: "/tmp/x/cm",
-            alias: "target", command: command)
+            alias: "target", log: "x.log", command: command)
         #expect(argv.last == command)
         #expect(argv.contains("BatchMode=yes"))
         #expect(argv.firstIndex(of: "--")! < argv.firstIndex(of: "target")!)

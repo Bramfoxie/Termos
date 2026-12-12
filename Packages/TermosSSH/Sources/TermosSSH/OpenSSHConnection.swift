@@ -23,6 +23,9 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     }
     private var operations: [UUID: Operation] = [:]
     private var lost = false
+    private var controlSocketIdentity: (dev_t, ino_t)?
+    /// Runs after an exec passed its loss check and before the slave starts.
+    var beforeSlaveLaunch: (@Sendable () -> Void)?
 
     public var state: AsyncStream<SSHConnectionState> {
         stateStream
@@ -44,7 +47,25 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         continuation?.yield(value)
     }
 
-    func finishConnect() { startMonitor() }
+    func finishConnect() {
+        var info = stat()
+        if lstat(paths.controlSocket, &info) == 0 {
+            lock.withLock { controlSocketIdentity = (info.st_dev, info.st_ino) }
+        }
+        startMonitor()
+    }
+
+    /// Positive evidence that the transport is gone: a master process we own
+    /// has exited, or the control socket was removed or replaced. A slow or
+    /// failed control request is not evidence.
+    func transportLost() -> Bool {
+        let (children, identity) = lock.withLock { (masters, controlSocketIdentity) }
+        if children.contains(where: { !$0.isRunning }) { return true }
+        guard let identity else { return false }
+        var info = stat()
+        if lstat(paths.controlSocket, &info) != 0 { return errno == ENOENT }
+        return info.st_dev != identity.0 || info.st_ino != identity.1
+    }
 
     func discard() async {
         await cleanup()
@@ -109,15 +130,17 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             throw SSHError.timedOut(endpoint: endpoint)
         }
         let end = ContinuousClock.now + .seconds(interval)
-        guard await masterResponds(timeout: min(interval, 10)) else {
-            if ContinuousClock.now >= end { throw SSHError.timedOut(endpoint: endpoint) }
-            try Task.checkCancellation()
+        guard !transportLost() else {
             noteDeadMaster()
             throw SSHError.connectionLost
         }
+        beforeSlaveLaunch?()
+        let log = "x-" + UUID().uuidString + ".log"
+        defer { unlink(paths.path(log)) }
         let argv = SSHCommandBuilder.execArguments(
             sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
-            controlSocket: SSHConnectionPaths.controlSocketName, alias: "target", command: command)
+            controlSocket: SSHConnectionPaths.controlSocketName, alias: "target", log: log,
+            command: command)
         let seconds = remainingSeconds(until: end)
         guard seconds > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
         let limit = configuration.execOutputLimit
@@ -140,54 +163,27 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             throw error
         }
         if result.exitCode == 255 {
-            guard master?.isRunning == true else {
+            if transportLost() {
                 noteDeadMaster()
                 throw SSHError.connectionLost
             }
-            let remaining = remainingSeconds(until: end)
-            guard remaining > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
-            if await masterResponds(timeout: min(remaining, 10)) {
-                return ExecResult(
-                    stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
-            }
-            try Task.checkCancellation()
-            if ContinuousClock.now >= end, master?.isRunning == true {
-                throw SSHError.timedOut(endpoint: endpoint)
-            }
-            noteDeadMaster()
-            throw SSHError.connectionLost
+            // With -E the slave writes its own diagnostics to the log and the
+            // remote command's stderr to the pipe, so an empty log means the
+            // remote command produced the 255.
+            if Self.hasDiagnostics(paths.path(log)) { throw SSHError.sessionFailed }
         }
         return ExecResult(
             stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
     }
 
+    static func hasDiagnostics(_ file: String) -> Bool {
+        var info = stat()
+        return lstat(file, &info) == 0 && info.st_size > 0
+    }
+
     private func remainingSeconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
         let duration = ContinuousClock.now.duration(to: deadline).components
         return Double(duration.seconds) + Double(duration.attoseconds) / 1e18
-    }
-
-    /// Confirms master loss independently of the slave's stderr text, so a
-    /// remote command exiting 255 with matching diagnostics is not mistaken
-    /// for transport failure.
-    func masterResponds(timeout: TimeInterval = 10) async -> Bool {
-        guard let lease else { return false }
-        let check = try? await ProcessRunner.run(
-            path: configuration.sshPath,
-            arguments: SSHCommandBuilder.checkArguments(
-                sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
-                controlSocket: SSHConnectionPaths.controlSocketName, alias: "target"),
-            environment: baseEnvironment,
-            timeout: timeout, supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease))
-        guard check?.exitCode == 0 else { return false }
-        guard let master, master.isRunning else { return false }
-        let pid = master.pid
-        // `ssh -O check` reports `Master running (pid=1234)`; only our own
-        // master counts as a live transport. The report may land on either
-        // stream depending on the OpenSSH version.
-        let text =
-            (String(data: check?.stdout ?? Data(), encoding: .utf8) ?? "") + "\n"
-            + (String(data: check?.stderr ?? Data(), encoding: .utf8) ?? "")
-        return SSHCommandBuilder.checkOutputMatchesPid(text, pid: pid)
     }
 
     private var teardown: Task<Void, Never>?
@@ -221,9 +217,9 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     private func startMonitor() {
         monitor = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .milliseconds(500))
                 guard let self, !Task.isCancelled else { return }
-                if !(await self.masterResponds()), !Task.isCancelled {
+                if self.transportLost() {
                     self.noteDeadMaster()
                     return
                 }

@@ -461,7 +461,10 @@ struct SessionTests {
             promptHandler: acceptHostKeys())
         let marker = context.stateDirectory + "/started"
         let task = Task {
-            try await connection.exec("touch " + SSHRemoteCommand.quote(marker) + " && sleep 30", stdin: nil)
+            // The loop ends with the server session, so no remote process outlives the test.
+            try await connection.exec(
+                "touch " + SSHRemoteCommand.quote(marker)
+                    + "; parent=$PPID; while kill -0 $parent 2>/dev/null; do sleep 0.2; done", stdin: nil)
         }
         let deadline = Date().addingTimeInterval(10)
         var pid: Int32?
@@ -503,6 +506,57 @@ struct SessionTests {
         let again = try await connection.exec("echo alive", stdin: nil)
         #expect(again.stdoutText == "alive\n")
         await connection.close()
+    }
+
+    @Test("A session refused by the server leaves the connection up")
+    func refusedSessionKeepsConnection() async throws {
+        let askpass = try skipIfMissingAskpass()
+        let keys = try SharedKeys.shared.get()
+        let server = try TestServer(authorizedKeys: [keys.ed25519Pub], extraOptions: ["MaxSessions 1"])
+        try server.start()
+        defer { server.stop() }
+        let state = try TestSupport.makeDirectory(named: "state")
+        defer { try? FileManager.default.removeItem(atPath: state) }
+        let connection = try await OpenSSHTransport(
+            configuration: OpenSSHConfiguration(stateDirectory: state, askpassPath: askpass)
+        ).connect(
+            to: SSHEndpoint(host: "127.0.0.1", port: server.port, username: ProcessInfo.processInfo.userName),
+            credentials: [.privateKey(pem: keys.ed25519PEM, passphrase: nil)], jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let marker = state + "/busy"
+        let busy = Task {
+            try await connection.exec("touch " + SSHRemoteCommand.quote(marker) + "; sleep 2", stdin: nil)
+        }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !FileManager.default.fileExists(atPath: marker), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await #expect(throws: SSHError.sessionFailed) { try await connection.exec("true", stdin: nil) }
+        #expect(try await busy.value.exitStatus == 0)
+        #expect(try await connection.exec("echo alive", stdin: nil).stdoutText == "alive\n")
+        await connection.close()
+        #expect(await waitForDisconnected(connection) == .disconnected(.closed))
+    }
+
+    @Test("A stopped master is slow, not lost")
+    func stoppedMasterIsNotLoss() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [], promptHandler: acceptHostKeys())
+        let native = try #require(connection as? OpenSSHConnection)
+        let pid = try #require(native.master?.pid)
+        try #require(kill(pid, SIGSTOP) == 0)
+        await #expect(throws: SSHError.timedOut(endpoint: context.endpoint)) {
+            try await connection.exec("true", stdin: nil, timeout: 1)
+        }
+        try await Task.sleep(for: .seconds(1.5))
+        kill(pid, SIGCONT)
+        #expect(try await connection.exec("echo resumed", stdin: nil).stdoutText == "resumed\n")
+        await connection.close()
+        #expect(await waitForDisconnected(connection) == .disconnected(.closed))
     }
 
     @Test("Wrong password falls back to the key")

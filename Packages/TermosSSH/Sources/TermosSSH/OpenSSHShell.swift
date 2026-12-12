@@ -197,8 +197,7 @@ extension OpenSSHConnection {
             throw SSHError.unknown(text: "Invalid terminal type")
         }
         return try await admitted { [self] in
-            guard await masterResponds() else {
-                try Task.checkCancellation()
+            guard !transportLost() else {
                 noteDeadMaster()
                 throw SSHError.connectionLost
             }

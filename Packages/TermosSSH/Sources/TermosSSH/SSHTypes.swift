@@ -156,6 +156,8 @@ public enum SSHError: Error, Sendable, Equatable {
     case hostKeyChanged(endpoint: SSHEndpoint)
     case invalidTrustStore
     case trustChangedDuringConnect
+    /// The server refused or broke one session while the connection stayed up.
+    case sessionFailed
     case connectionLost
     case cancelled
     case unknown(text: String)
@@ -172,6 +174,7 @@ extension SSHError: DomainError {
         case .hostKeyChanged: return "ssh.hostKeyChanged"
         case .invalidTrustStore: return "ssh.invalidTrustStore"
         case .trustChangedDuringConnect: return "ssh.trustChangedDuringConnect"
+        case .sessionFailed: return "ssh.sessionFailed"
         case .connectionLost: return "ssh.connectionLost"
         case .cancelled: return "ssh.cancelled"
         case .unknown: return "ssh.unknown"
@@ -188,6 +191,7 @@ extension SSHError: DomainError {
         case .hostKeyChanged: return "ssh.error.hostKeyChanged"
         case .invalidTrustStore: return "ssh.error.invalidTrustStore"
         case .trustChangedDuringConnect: return "ssh.error.trustChangedDuringConnect"
+        case .sessionFailed: return "ssh.error.sessionFailed"
         case .connectionLost: return "ssh.error.connectionLost"
         case .cancelled: return "ssh.error.cancelled"
         case .unknown: return "ssh.error.unknown"
