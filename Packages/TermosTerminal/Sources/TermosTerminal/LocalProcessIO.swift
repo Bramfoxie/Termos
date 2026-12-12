@@ -87,7 +87,7 @@ final class PTYChannel: @unchecked Sendable {
     private var reading = false
     private var eof = false
     private var failure: TerminalIOError?
-    private var pending = Data()
+    private(set) var pending = Data()
     private(set) var blockedWrites = 0
     var parked: Bool { reader != nil }
 
@@ -216,6 +216,9 @@ final class PTYChannel: @unchecked Sendable {
             if n > 0 {
                 pending.removeFirst(n)
             } else if n < 0 && errno == EAGAIN {
+                if pending.startIndex != 0 {
+                    pending = pending.subdata(in: pending.startIndex..<pending.endIndex)
+                }
                 blockedWrites += 1
                 return
             } else if n == 0 || errno != EINTR {

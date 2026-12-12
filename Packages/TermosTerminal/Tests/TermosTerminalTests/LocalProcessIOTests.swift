@@ -129,6 +129,10 @@ struct LocalProcessIOTests {
         let blob = Data((0..<(1 << 18)).map { UInt8(truncatingIfNeeded: $0) })
         #expect(io.write(blob))
         #expect(channel.queue.sync { channel.blockedWrites > 0 })
+        let queued = channel.queue.sync { channel.pending }
+        #expect(queued.startIndex == 0)
+        #expect(queued.count < blob.count && !queued.isEmpty)
+        #expect(queued == blob.suffix(queued.count))
         #expect(!io.write(Data(count: 1 << 20)))
         channel.queue.sync { if channel.pid > 0 { kill(channel.pid, SIGCONT) } }
         #expect(try await collect(io, minimum: blob.count) == blob)
