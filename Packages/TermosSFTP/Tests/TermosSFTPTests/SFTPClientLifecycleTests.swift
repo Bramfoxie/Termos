@@ -192,6 +192,44 @@ import Testing
         }
     }
 
+    @Test func cancelledOpenClosesTheHandleThatArrivesLater() async throws {
+        let server = MemoryServer()
+        server.setFile("/f", Data("x".utf8))
+        server.configure {
+            $0.intercept = { request, _ in
+                request.type == SFTPPacketType.open.rawValue ? .hold : .handle
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            let task = Task { try await client.open("/f", flags: [.read]) }
+            await server.waitUntil { $0.heldCount == 1 }
+            task.cancel()
+            await expectCancellation { _ = try await task.value }
+            server.releaseHeld()
+            await server.waitUntil { $0.opens == 1 && $0.closes == 1 }
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func cancelledOpendirClosesTheHandleThatArrivesLater() async throws {
+        let server = MemoryServer()
+        server.setDirectory("/d")
+        server.configure {
+            $0.intercept = { request, _ in
+                request.type == SFTPPacketType.opendir.rawValue ? .hold : .handle
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            let task = Task { try await client.openDirectory("/d") }
+            await server.waitUntil { $0.heldCount == 1 }
+            task.cancel()
+            await expectCancellation { _ = try await task.value }
+            server.releaseHeld()
+            await server.waitUntil { $0.opendirs == 1 && $0.closes == 1 }
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
     @Test func requestIDsSkipLiveSlotsAfterWrapping() throws {
         let table = PendingTable(firstID: UInt32.max)
         table.markRunning()
@@ -213,6 +251,16 @@ func expectError(
         Issue.record("Expected \(expected)")
     } catch let error as SFTPError {
         #expect(error == expected)
+    } catch {
+        Issue.record("Wrong error type: \(error)")
+    }
+}
+
+func expectCancellation(of body: @Sendable () async throws -> Void) async {
+    do {
+        try await body()
+        Issue.record("Expected cancellation")
+    } catch is CancellationError {
     } catch {
         Issue.record("Wrong error type: \(error)")
     }

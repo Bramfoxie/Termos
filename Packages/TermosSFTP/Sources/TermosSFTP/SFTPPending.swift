@@ -27,7 +27,9 @@ final class PendingTable: @unchecked Sendable {
         lock.withLock { running = true }
     }
 
-    func claim() throws -> (id: UInt32, slot: ExchangeSlot) {
+    func claim(onLateReply: (@Sendable (SFTPResponse) -> Void)? = nil) throws -> (
+        id: UInt32, slot: ExchangeSlot
+    ) {
         lock.lock()
         defer { lock.unlock() }
         if let terminal {
@@ -43,7 +45,7 @@ final class PendingTable: @unchecked Sendable {
         }
         let id = nextID
         nextID &+= 1
-        let slot = ExchangeSlot()
+        let slot = ExchangeSlot(onLateReply: onLateReply)
         slots[id] = slot
         return (id, slot)
     }
@@ -54,9 +56,16 @@ final class PendingTable: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// A slot with a late-reply handler stays in the table, so a reply that
+    /// arrives after the caller left still reaches the handler.
     func cancel(id: UInt32) {
         lock.lock()
-        let slot = slots.removeValue(forKey: id)
+        let slot: ExchangeSlot?
+        if let existing = slots[id], existing.keepsLateReply {
+            slot = existing
+        } else {
+            slot = slots.removeValue(forKey: id)
+        }
         lock.unlock()
         slot?.complete(.failure(CancellationError()))
     }
@@ -107,6 +116,15 @@ final class ExchangeSlot: @unchecked Sendable {
     private let lock = NSLock()
     private var waiter: CheckedContinuation<SFTPResponse, Error>?
     private var result: Result<SFTPResponse, Error>?
+    private var onLateReply: (@Sendable (SFTPResponse) -> Void)?
+
+    init(onLateReply: (@Sendable (SFTPResponse) -> Void)? = nil) {
+        self.onLateReply = onLateReply
+    }
+
+    var keepsLateReply: Bool {
+        lock.withLock { onLateReply != nil }
+    }
 
     func setWaiter(_ continuation: CheckedContinuation<SFTPResponse, Error>) {
         lock.lock()
@@ -122,10 +140,21 @@ final class ExchangeSlot: @unchecked Sendable {
     func complete(_ newResult: Result<SFTPResponse, Error>) {
         lock.lock()
         guard result == nil else {
+            // The caller left before the reply came.
+            let late = onLateReply
+            onLateReply = nil
             lock.unlock()
+            if let late, case .success(let response) = newResult {
+                late(response)
+            }
             return
         }
         result = newResult
+        if case .failure(let error) = newResult, error is CancellationError {
+            // Keep the handler for the reply that is still on its way.
+        } else {
+            onLateReply = nil
+        }
         let waiter = self.waiter
         self.waiter = nil
         lock.unlock()
@@ -141,12 +170,6 @@ final class ExchangeSlot: @unchecked Sendable {
             return try await withCheckedThrowingContinuation { continuation in
                 self.setWaiter(continuation)
             }
-        }
-        do {
-            try Task.checkCancellation()
-        } catch {
-            table.abandon(id: id)
-            throw error
         }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in

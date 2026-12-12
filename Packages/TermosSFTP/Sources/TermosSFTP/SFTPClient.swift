@@ -190,7 +190,7 @@ public actor SFTPClient {
         flags: SFTPOpenFlags,
         attributes: SFTPAttributes = SFTPAttributes()
     ) async throws -> SFTPHandle {
-        let response = try await exchange(type: .open) { writer in
+        let response = try await exchange(type: .open, returnsHandle: true) { writer in
             writer.writePath(path.sftpPath)
             writer.writeUInt32(flags.rawValue)
             writer.writeAttributes(attributes)
@@ -339,7 +339,9 @@ public actor SFTPClient {
     }
 
     func openDirectory(_ path: some SFTPPathConvertible) async throws -> SFTPHandle {
-        try requireHandle(try await exchange(type: .opendir) { $0.writePath(path.sftpPath) })
+        try requireHandle(
+            try await exchange(type: .opendir, returnsHandle: true) { $0.writePath(path.sftpPath) }
+        )
     }
 
     /// Reads one directory batch. Returns nil at end of directory.
@@ -367,9 +369,46 @@ public actor SFTPClient {
     /// Replies are matched by id, so concurrent exchanges never wait for each
     /// other. With cancellable false the call ignores cancellation of the
     /// calling task and ends with the reply or a failure of the connection.
+    /// With returnsHandle a cancelled caller does not leak the handle: when
+    /// the reply arrives later, the client closes the handle it carries.
     nonisolated func exchange(
         type: SFTPPacketType,
         cancellable: Bool = true,
+        returnsHandle: Bool = false,
+        fill: (inout SFTPWriter) -> Void
+    ) async throws -> SFTPResponse {
+        try await Self.exchange(
+            on: connection, type: type, cancellable: cancellable, returnsHandle: returnsHandle,
+            fill: fill
+        )
+    }
+
+    nonisolated private static func lateHandleCloser(
+        on connection: SFTPConnection
+    ) -> @Sendable (SFTPResponse) -> Void {
+        { response in
+            guard case .handle(_, let handle) = response else {
+                return
+            }
+            Task.detached {
+                await SFTPClient.closeLate(handle, on: connection)
+            }
+        }
+    }
+
+    nonisolated private static func closeLate(
+        _ handle: SFTPHandle, on connection: SFTPConnection
+    ) async {
+        _ = try? await exchange(
+            on: connection, type: .close, cancellable: false, returnsHandle: false
+        ) { $0.writeHandle(handle) }
+    }
+
+    nonisolated private static func exchange(
+        on connection: SFTPConnection,
+        type: SFTPPacketType,
+        cancellable: Bool,
+        returnsHandle: Bool,
         fill: (inout SFTPWriter) -> Void
     ) async throws -> SFTPResponse {
         if cancellable {
@@ -379,7 +418,8 @@ public actor SFTPClient {
             await connection.limiter.acquireIgnoringCancellation()
         }
         defer { connection.limiter.release() }
-        let claim = try connection.pending.claim()
+        let late = returnsHandle ? lateHandleCloser(on: connection) : nil
+        let claim = try connection.pending.claim(onLateReply: late)
         let packet: Data
         do {
             packet = try SFTPProtocol.requestPacket(type: type, id: claim.id, fill: fill)
