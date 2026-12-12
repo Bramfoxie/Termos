@@ -134,6 +134,7 @@ public struct LiveHostRepository: HostRepository {
     public func create(_ input: NewHost) throws -> HostSnapshot {
         let context = ModelContext(container)
         let hosts = try context.fetch(FetchDescriptor<Host>())
+        guard !hosts.contains(where: { $0.id == input.id }) else { throw StoreError.saveFailed }
         let folder = try StoreSupport.folderChecked(in: context, id: input.folderID, kind: .hosts)
         let identity = try identityChecked(in: context, id: input.identityID)
         let jumpHost = try jumpHostChecked(in: context, id: input.jumpHostID, hostID: input.id, hosts: hosts)

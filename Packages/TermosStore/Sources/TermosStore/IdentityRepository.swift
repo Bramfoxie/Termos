@@ -122,6 +122,11 @@ public struct LiveIdentityRepository: IdentityRepository {
             throw error
         }
         let identities = try context.fetch(FetchDescriptor<Identity>())
+        guard !identities.contains(where: { $0.id == input.id }) else {
+            if let secretRef { secrets.delete(secretRef) }
+            if let passphraseRef { secrets.delete(passphraseRef) }
+            throw StoreError.saveFailed
+        }
         let identity = Identity(
             id: input.id,
             name: name,

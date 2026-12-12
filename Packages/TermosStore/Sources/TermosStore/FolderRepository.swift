@@ -61,6 +61,7 @@ public struct LiveFolderRepository: FolderRepository {
         let context = ModelContext(container)
         let name = try StoreValidation.label(input.name)
         let folders = try context.fetch(FetchDescriptor<Folder>())
+        guard !folders.contains(where: { $0.id == input.id }) else { throw StoreError.saveFailed }
         let folder = Folder(
             id: input.id,
             name: name,

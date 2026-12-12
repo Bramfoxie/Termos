@@ -107,6 +107,7 @@ public struct LiveForwardRepository: ForwardRepository {
         let host = try hostChecked(in: context, id: input.hostID)
         let folder = try StoreSupport.folderChecked(in: context, id: input.folderID, kind: .forwards)
         let forwards = try context.fetch(FetchDescriptor<Forward>())
+        guard !forwards.contains(where: { $0.id == input.id }) else { throw StoreError.saveFailed }
         guard let rulesData = Forward.encodeRules(rules) else { throw StoreError.saveFailed }
         let forward = Forward(
             id: input.id,
