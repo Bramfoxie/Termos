@@ -262,11 +262,13 @@ public actor SFTPClient {
         )
     }
 
-    public func makeDirectory(_ path: some SFTPPathConvertible) async throws {
+    /// Creates a directory. The permissions, when given, are subject to the
+    /// server's umask.
+    public func makeDirectory(_ path: some SFTPPathConvertible, permissions: UInt32? = nil) async throws {
         try checked(
             try await exchange(type: .mkdir) { writer in
                 writer.writePath(path.sftpPath)
-                writer.writeAttributes(SFTPAttributes())
+                writer.writeAttributes(SFTPAttributes(permissions: permissions.map { $0 & 0o7777 }))
             }
         )
     }
