@@ -7,11 +7,13 @@ public final class SFTPDirectoryReader: @unchecked Sendable {
     private let client: SFTPClient
     private let path: SFTPPath
     private var handle: SFTPHandle?
+    private let validatesNames: Bool
     private var finished = false
 
-    init(client: SFTPClient, path: SFTPPath) {
+    init(client: SFTPClient, path: SFTPPath, validatesNames: Bool = true) {
         self.client = client
         self.path = path
+        self.validatesNames = validatesNames
     }
 
     deinit {
@@ -41,7 +43,7 @@ public final class SFTPDirectoryReader: @unchecked Sendable {
                     if entry.name.bytes == Data([0x2E]) || entry.name.bytes == Data([0x2E, 0x2E]) {
                         continue
                     }
-                    guard entry.name.isSingleComponent else {
+                    guard !validatesNames || entry.name.isSingleComponent else {
                         throw SFTPError.pathEscapesBase(path: path.appending(entry.name).string)
                     }
                     kept.append(entry)
@@ -144,6 +146,17 @@ extension SFTPClient {
 
     public nonisolated func directoryBatches(at path: some SFTPPathConvertible) -> SFTPDirectoryBatches {
         SFTPDirectoryBatches(client: self, path: path.sftpPath)
+    }
+
+    /// Every entry of a directory, names unchecked, so the caller can reject
+    /// a hostile name for that entry alone.
+    func uncheckedEntries(at path: SFTPPath) async throws -> [SFTPEntry] {
+        let reader = SFTPDirectoryReader(client: self, path: path, validatesNames: false)
+        var entries: [SFTPEntry] = []
+        while let batch = try await reader.nextBatch() {
+            entries.append(contentsOf: batch)
+        }
+        return entries
     }
 
     /// Loads a whole directory. Use directoryEntries for large ones.

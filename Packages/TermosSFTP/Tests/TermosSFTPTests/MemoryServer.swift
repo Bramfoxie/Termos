@@ -426,10 +426,15 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     }
 
     private func resolve(_ path: SFTPPath, followLast: Bool, depth: Int = 0) -> SFTPPath {
-        guard followLast, depth < 16, case .symlink(let target)? = nodes[path]?.kind else {
+        guard depth < 16, path.bytes.count > 1 else {
             return path
         }
-        let next = target.bytes.first == 0x2F ? target : path.parent.appending(target)
+        let parent = resolve(path.parent, followLast: true, depth: depth)
+        let joined = parent.appending(path.lastComponent)
+        guard followLast, case .symlink(let target)? = nodes[joined]?.kind else {
+            return joined
+        }
+        let next = target.bytes.first == 0x2F ? target : parent.appending(target)
         return resolve(next, followLast: true, depth: depth + 1)
     }
 
@@ -678,7 +683,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
             guard let path = try? reader.readPath() else {
                 return status(id, .badMessage)
             }
-            sendName(id, resolve(path, followLast: false))
+            sendName(id, resolve(path, followLast: true))
         case SFTPPacketType.extended.rawValue:
             guard let name = try? reader.readString() else {
                 return status(id, .badMessage)

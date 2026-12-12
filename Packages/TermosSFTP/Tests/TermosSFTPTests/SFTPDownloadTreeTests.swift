@@ -1,0 +1,429 @@
+import Foundation
+import Testing
+
+@testable import TermosSFTP
+
+@Suite(.timeLimit(.minutes(1))) struct SFTPDownloadTreeTests {
+    private func tree(_ server: MemoryServer) {
+        server.configure {
+            $0.setDirectory("/t")
+            $0.setFile("/t/a.txt", Data("alpha".utf8))
+            $0.setDirectory("/t/sub")
+            $0.setFile("/t/sub/b.txt", Data("bravo".utf8))
+            $0.setDirectory("/t/sub/deep")
+            $0.setFile("/t/sub/deep/c.txt", Data("charlie".utf8))
+        }
+    }
+
+    private func entry(_ name: String, _ permissions: UInt32, size: UInt64 = 0) -> MemoryServer.ListedEntry {
+        MemoryServer.ListedEntry(
+            name: SFTPPath(name),
+            attributes: SFTPAttributes(size: size, permissions: permissions, accessedAt: 1_500_000_000, modifiedAt: 1_500_000_000)
+        )
+    }
+
+    private func read(_ url: URL) throws -> String {
+        String(decoding: try Data(contentsOf: url), as: UTF8.self)
+    }
+
+    @Test func aTreeIsRecreatedWithOneProgressStreamForTheWholeOperation() async throws {
+        let server = MemoryServer()
+        tree(server)
+        try await withTransfer(server) { client, server, dir in
+            let out = dir.appendingPathComponent("out")
+            let (stream, continuation) = AsyncStream<SFTPTransferProgress>.makeStream(bufferingPolicy: .unbounded)
+            let summary = try await client.downloadDirectory(remotePath: "/t/", to: out, progress: continuation)
+            #expect(summary.isComplete)
+            #expect(summary.transferredFiles == 3)
+            #expect(summary.transferredBytes == 17)
+            #expect(summary.createdDirectories == 2)
+            #expect(try read(out.appendingPathComponent("sub/deep/c.txt")) == "charlie")
+            #expect(try read(out.appendingPathComponent("a.txt")) == "alpha")
+            var updates: [SFTPTransferProgress] = []
+            for await update in stream {
+                updates.append(update)
+            }
+            let last = try #require(updates.last)
+            #expect(last.completedBytes == 17)
+            #expect(last.totalBytes == 17)
+            #expect(last.completedFiles == 3)
+            #expect(last.totalFiles == 3)
+            #expect(last.isTotalFinal)
+            #expect(updates.contains { $0.completedFiles == 1 && $0.completedFiles < ($0.totalFiles ?? 0) })
+            #expect(updates.map(\.completedBytes).isMonotonic)
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func aLinkThatPointsOutsideCannotBeWrittenThrough() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/t")
+            $0.setDirectory("/t/a")
+            $0.setFile("/t/a/pwned.txt", Data("pwned".utf8))
+            $0.listingOverrides["/t"] = [
+                MemoryServer.ListedEntry(
+                    name: "a", attributes: SFTPAttributes(permissions: 0o120777)
+                ),
+                MemoryServer.ListedEntry(name: "a", attributes: SFTPAttributes(permissions: 0o040755)),
+            ]
+            $0.setSymlink("/t/a", target: "unused")
+        }
+        try await withTransfer(server) { client, server, dir in
+            let outside = dir.appendingPathComponent("outside")
+            try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+            server.configure { $0.setSymlink("/t/a", target: outside.path) }
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(
+                remotePath: "/t", to: out, options: SFTPTransferOptions(symlinks: .recreate)
+            )
+            #expect(try localNames(outside) == [])
+            #expect(summary.failed.map(\.path) == ["a"])
+            #expect(summary.failed.first?.result == .failed(.nameCollision(path: "a")))
+            let link = try FileManager.default.destinationOfSymbolicLink(atPath: out.appendingPathComponent("a").path)
+            #expect(link == outside.path)
+        }
+    }
+
+    @Test func namesThatTheVolumeWouldMergeAreRefused() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/t")
+            $0.listingOverrides["/t"] = [
+                MemoryServer.ListedEntry(name: "caf\u{E9}", attributes: SFTPAttributes(size: 0, permissions: 0o100644)),
+                MemoryServer.ListedEntry(name: "cafe\u{301}", attributes: SFTPAttributes(size: 0, permissions: 0o100644)),
+                MemoryServer.ListedEntry(name: "File", attributes: SFTPAttributes(size: 0, permissions: 0o100644)),
+                MemoryServer.ListedEntry(name: "file", attributes: SFTPAttributes(size: 0, permissions: 0o100644)),
+            ]
+            $0.setFile("/t/caf\u{E9}", Data())
+            $0.setFile("/t/cafe\u{301}", Data())
+            $0.setFile("/t/File", Data())
+            $0.setFile("/t/file", Data())
+        }
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(remotePath: "/t", to: out)
+            let caseSensitive = try LocalDirectory.open(path: dir.path).isCaseSensitive
+            let failed = Set(summary.failed.map(\.path))
+            #expect(failed.contains("cafe\u{301}") || failed.contains("caf\u{E9}"))
+            #expect(failed.count == (caseSensitive ? 1 : 2))
+            #expect(summary.transferredFiles == (caseSensitive ? 3 : 2))
+            #expect(summary.failed.allSatisfy { if case .failed(.nameCollision) = $0.result { true } else { false } })
+        }
+    }
+
+    @Test func hostileNamesFailTheirEntryAndNothingElse() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/t")
+            $0.setFile("/t/good", Data("good".utf8))
+            $0.listingOverrides["/t"] = [
+                entry("good", 0o100644, size: 4), entry("../evil", 0o100644), entry("a/b", 0o100644),
+                entry("", 0o100644), entry("x\0y", 0o100644), entry(".", 0o040755), entry("..", 0o040755),
+            ]
+        }
+        try await withTransfer(server) { client, server, dir in
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(remotePath: "/t", to: out)
+            #expect(try localNames(out) == ["good"])
+            #expect(try localNames(dir) == ["out"])
+            #expect(summary.failed.count == 4)
+            #expect(summary.failed.allSatisfy { if case .failed(.pathEscapesBase) = $0.result { true } else { false } })
+            #expect(summary.transferredFiles == 1)
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func aRemoteLinkNeverReplacesALocalDirectory() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/t")
+            $0.setSymlink("/t/docs", target: "/etc")
+        }
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            let docs = out.appendingPathComponent("docs")
+            try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+            try Data("thesis".utf8).write(to: docs.appendingPathComponent("thesis.txt"))
+            for policy in [SFTPConflictPolicy.fail, .overwrite, .skip] {
+                let summary = try await client.downloadDirectory(
+                    remotePath: "/t", to: out, options: SFTPTransferOptions(conflict: policy, symlinks: .recreate)
+                )
+                #expect(summary.failed.first?.result == .failed(.typeMismatch(path: "docs")))
+            }
+            #expect(try read(docs.appendingPathComponent("thesis.txt")) == "thesis")
+        }
+    }
+
+    @Test func existingDirectoriesMergeAndFilesFollowTheConflictPolicy() async throws {
+        let server = MemoryServer()
+        tree(server)
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            try FileManager.default.createDirectory(at: out.appendingPathComponent("sub"), withIntermediateDirectories: true)
+            try Data("mine".utf8).write(to: out.appendingPathComponent("a.txt"))
+            try Data("keep".utf8).write(to: out.appendingPathComponent("sub/own.txt"))
+            let failing = try await client.downloadDirectory(remotePath: "/t", to: out)
+            #expect(failing.failed == [SFTPTransferEntry(path: "a.txt", result: .failed(.conflict(path: "a.txt")))])
+            #expect(failing.transferredFiles == 2)
+            #expect(try read(out.appendingPathComponent("a.txt")) == "mine")
+            #expect(try read(out.appendingPathComponent("sub/own.txt")) == "keep")
+            let skipping = try await client.downloadDirectory(
+                remotePath: "/t", to: out, options: SFTPTransferOptions(conflict: .skip)
+            )
+            #expect(skipping.skipped.count == 3)
+            #expect(skipping.transferredFiles == 0)
+            #expect(skipping.isComplete)
+            let replacing = try await client.downloadDirectory(
+                remotePath: "/t", to: out, options: SFTPTransferOptions(conflict: .overwrite)
+            )
+            #expect(replacing.transferredFiles == 3)
+            #expect(try read(out.appendingPathComponent("a.txt")) == "alpha")
+        }
+    }
+
+    @Test func skippedFilesStillCompleteTheProgress() async throws {
+        let server = MemoryServer()
+        tree(server)
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            _ = try await client.downloadDirectory(remotePath: "/t", to: out)
+            let (stream, continuation) = SFTPClient.makeProgressStream()
+            _ = try await client.downloadDirectory(
+                remotePath: "/t", to: out, options: SFTPTransferOptions(conflict: .skip), progress: continuation
+            )
+            var last: SFTPTransferProgress?
+            for await update in stream {
+                last = update
+            }
+            #expect(last?.completedBytes == 17)
+            #expect(last?.completedFiles == 3)
+        }
+    }
+
+    @Test func symlinksAreSkippedByDefaultAndReported() async throws {
+        let server = MemoryServer()
+        tree(server)
+        server.configure { $0.setSymlink("/t/link", target: "a.txt") }
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(remotePath: "/t", to: out)
+            #expect(summary.skipped == [SFTPTransferEntry(path: "link", result: .skipped(.symbolicLink))])
+            #expect(try localNames(out) == ["a.txt", "sub"])
+        }
+    }
+
+    @Test func symlinksAreRecreatedOnlyOnRequest() async throws {
+        let server = MemoryServer()
+        tree(server)
+        server.configure { $0.setSymlink("/t/link", target: "a.txt") }
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(
+                remotePath: "/t", to: out, options: SFTPTransferOptions(symlinks: .recreate)
+            )
+            #expect(summary.isComplete)
+            let target = try FileManager.default.destinationOfSymbolicLink(atPath: out.appendingPathComponent("link").path)
+            #expect(target == "a.txt")
+        }
+    }
+
+    @Test func followedLinksTransferWhatTheyPointAtAndLoopsAreRefused() async throws {
+        let server = MemoryServer()
+        tree(server)
+        server.configure {
+            $0.setSymlink("/t/filelink", target: "/t/a.txt")
+            $0.setSymlink("/t/dirlink", target: "/t/sub/deep")
+            $0.setSymlink("/t/sub/loop", target: "/t")
+            $0.setSymlink("/t/dangling", target: "/nowhere")
+        }
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(
+                remotePath: "/t", to: out, options: SFTPTransferOptions(symlinks: .follow)
+            )
+            #expect(try read(out.appendingPathComponent("filelink")) == "alpha")
+            #expect(try read(out.appendingPathComponent("dirlink/c.txt")) == "charlie")
+            let failures = Dictionary(uniqueKeysWithValues: summary.failed.map { ($0.path, $0.result) })
+            #expect(failures["sub/loop"] == .failed(.symlinkLoop(path: "sub/loop")))
+            if case .failed(.serverStatus(let code, _))? = failures["dangling"] {
+                #expect(code == .noSuchFile)
+            } else {
+                Issue.record("Expected a failure for the dangling link")
+            }
+            #expect(summary.failed.count == 2)
+            #expect(!FileManager.default.fileExists(atPath: out.appendingPathComponent("sub/loop").path))
+        }
+    }
+
+    @Test func specialFilesAreSkipped() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/t")
+            $0.listingOverrides["/t"] = [entry("pipe", 0o010644), entry("sock", 0o140755), entry("tty", 0o020644)]
+        }
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(remotePath: "/t", to: out)
+            #expect(summary.skipped.map(\.path) == ["pipe", "sock", "tty"])
+            #expect(summary.skipped.allSatisfy { $0.result == .skipped(.specialFile) })
+            #expect(try localNames(out) == [])
+        }
+    }
+
+    @Test func theDepthLimitFailsTheDeepEntryOnly() async throws {
+        let server = MemoryServer()
+        tree(server)
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(
+                remotePath: "/t", to: out, options: SFTPTransferOptions(maximumDepth: 1)
+            )
+            #expect(summary.failed == [SFTPTransferEntry(path: "sub/deep", result: .failed(.directoryTooDeep(path: "sub/deep")))])
+            #expect(try read(out.appendingPathComponent("sub/b.txt")) == "bravo")
+        }
+    }
+
+    @Test func oneFailedFileDoesNotStopTheOthersUnlessAsked() async throws {
+        let server = MemoryServer()
+        tree(server)
+        server.configure {
+            $0.intercept = { request, server in
+                guard request.type == SFTPPacketType.open.rawValue, request.firstPath == "/t/sub/b.txt" else {
+                    return .handle
+                }
+                return .reply([server.statusPacket(request.id, .permissionDenied)])
+            }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let out = dir.appendingPathComponent("out")
+            let seen = Counter()
+            let summary = try await client.downloadDirectory(
+                remotePath: "/t", to: out, onEntry: { _ in seen.increment() }
+            )
+            #expect(summary.transferredFiles == 2)
+            #expect(summary.failed.map(\.path) == ["sub/b.txt"])
+            #expect(seen.value == 3)
+            let stopping = dir.appendingPathComponent("stopping")
+            await expectServerStatus(.permissionDenied) {
+                _ = try await client.downloadDirectory(
+                    remotePath: "/t", to: stopping, options: SFTPTransferOptions(stopOnError: true)
+                )
+            }
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func directoryHandlesAreClosedWhenAListingFails() async throws {
+        let server = MemoryServer()
+        tree(server)
+        let listings = Counter()
+        server.configure {
+            $0.intercept = { request, server in
+                guard request.type == SFTPPacketType.readdir.rawValue, listings.increment() >= 3 else {
+                    return .handle
+                }
+                return .reply([server.statusPacket(request.id, .permissionDenied)])
+            }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let summary = try await client.downloadDirectory(remotePath: "/t", to: dir.appendingPathComponent("out"))
+            #expect(!summary.failed.isEmpty)
+            #expect(server.openDirectoryHandleCount == 0)
+            #expect(server.openFileHandleCount == 0)
+        }
+    }
+
+    @Test func cancellingClosesEveryHandleAndLeavesNoPartialFile() async throws {
+        let server = MemoryServer()
+        tree(server)
+        server.configure { $0.intercept = { request, _ in readRequest(request) == nil ? .handle : .hold } }
+        try await withTransfer(server) { client, server, dir in
+            let out = dir.appendingPathComponent("out")
+            let task = Task { try await client.downloadDirectory(remotePath: "/t", to: out) }
+            await server.waitUntil { $0.heldCount > 0 }
+            task.cancel()
+            await expectCancellation { _ = try await task.value }
+            #expect(server.openHandleCount == 0)
+            let leftovers = try FileManager.default.subpathsOfDirectory(atPath: out.path).filter { $0.hasSuffix(".sftp-part") }
+            #expect(leftovers.isEmpty)
+        }
+    }
+
+    @Test func directoryAttributesAreAppliedAfterTheChildren() async throws {
+        let server = MemoryServer()
+        tree(server)
+        server.configure {
+            $0.setDirectory("/t/sub", mode: 0o555)
+            $0.nodes["/t/sub"]?.mtime = 1_400_000_000
+        }
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: out.appendingPathComponent("sub").path) }
+            let summary = try await client.downloadDirectory(
+                remotePath: "/t", to: out, options: SFTPTransferOptions(preserveAttributes: true)
+            )
+            #expect(summary.isComplete)
+            let sub = out.appendingPathComponent("sub")
+            #expect(try localMode(sub) == 0o555 & ~processUmask)
+            let values = try FileManager.default.attributesOfItem(atPath: sub.path)
+            #expect((values[.modificationDate] as? Date)?.timeIntervalSince1970 == 1_400_000_000)
+        }
+    }
+
+    @Test func aNameThatIsNotUTF8FailsItsEntryWithATypedError() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/t")
+            $0.setFile("/t/ok", Data("ok".utf8))
+            $0.nodes[SFTPPath(bytes: Data("/t/caf".utf8) + Data([0xE9]))] = MemoryServer.Entry(kind: .file(Data("x".utf8)), mode: 0o644)
+        }
+        try await withTransfer(server) { client, server, dir in
+            let probe = try LocalDirectory.open(path: dir.path)
+            let volumeRefuses: Bool
+            do {
+                _ = try probe.openFile(Data("caf".utf8) + Data([0xE9]), flags: O_RDWR | O_CREAT | O_EXCL)
+                volumeRefuses = false
+            } catch SFTPError.localFailure(_, let code) {
+                volumeRefuses = code == EILSEQ
+            }
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(remotePath: "/t", to: out)
+            if volumeRefuses {
+                #expect(summary.transferredFiles == 1)
+                #expect(summary.failed.count == 1)
+                if case .failed(.localFailure(_, let code)) = summary.failed[0].result {
+                    #expect(code == EILSEQ)
+                } else {
+                    Issue.record("Expected a local failure")
+                }
+            } else {
+                #expect(summary.transferredFiles == 2)
+                #expect(server.fileData("/t/caf") == nil)
+            }
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func theRootsAreChecked() async throws {
+        let server = MemoryServer()
+        tree(server)
+        try await withTransfer(server) { client, _, dir in
+            await expectError(.typeMismatch(path: "/t/a.txt")) {
+                _ = try await client.downloadDirectory(remotePath: "/t/a.txt", to: dir.appendingPathComponent("o"))
+            }
+            let blocker = dir.appendingPathComponent("blocker")
+            try Data("x".utf8).write(to: blocker)
+            do {
+                _ = try await client.downloadDirectory(remotePath: "/t", to: blocker)
+                Issue.record("Expected typeMismatch")
+            } catch let error as SFTPError {
+                guard case .typeMismatch = error else {
+                    Issue.record("Wrong error: \(error)")
+                    return
+                }
+            }
+            #expect(try Data(contentsOf: blocker) == Data("x".utf8))
+        }
+    }
+}

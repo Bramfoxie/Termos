@@ -81,7 +81,8 @@ public struct SFTPTransferOptions: Sendable {
 
 /// Progress of one transfer call, a single file or a whole tree.
 public struct SFTPTransferProgress: Sendable, Equatable {
-    /// Bytes done so far, including a resumed prefix.
+    /// Bytes processed so far, including a resumed prefix and files that
+    /// were skipped.
     public var completedBytes: UInt64
     /// Bytes known so far. For a tree this grows while it is being listed
     /// until isTotalFinal is true.
@@ -155,8 +156,7 @@ func isFatalTransferError(_ error: Error) -> Bool {
         return true
     }
     switch error {
-    case .connectionLost, .closed, .timedOut, .notStarted, .badMessage, .packetTooLarge,
-        .unexpectedResponse, .unsupportedServerVersion:
+    case .connectionLost, .closed, .timedOut, .notStarted, .packetTooLarge:
         return true
     default:
         return false
@@ -174,6 +174,8 @@ final class TransferTracker: @unchecked Sendable {
     private var totalFiles = 0
     private var isFinal = false
     private var current: String?
+    private var fileBase: UInt64 = 0
+    private var fileSize: UInt64 = 0
     private var summary = SFTPTransferSummary()
     /// True for recursive transfers, which count discovered entries and
     /// finished files themselves.
@@ -224,6 +226,23 @@ final class TransferTracker: @unchecked Sendable {
     func advance(bytes: UInt64) {
         let value = lock.withLock {
             completedBytes &+= bytes
+            return snapshot()
+        }
+        publish(value)
+    }
+
+    /// Marks the start of a file inside a tree, so that a skipped or failed
+    /// file still counts its bytes as processed.
+    func fileStart(size: UInt64) {
+        lock.withLock {
+            fileBase = completedBytes
+            fileSize = size
+        }
+    }
+
+    func fileEnd() {
+        let value = lock.withLock {
+            completedBytes = max(completedBytes, fileBase &+ fileSize)
             return snapshot()
         }
         publish(value)
