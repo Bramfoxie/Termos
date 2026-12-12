@@ -110,7 +110,7 @@ final class SharedKeys: @unchecked Sendable {
     static let shared = SharedKeys()
 
     private let lock = NSLock()
-    private var directory: String?
+    private var keys: Set?
 
     struct Set: Sendable {
         var ed25519PEM: String
@@ -125,13 +125,15 @@ final class SharedKeys: @unchecked Sendable {
     }
 
     func get() throws -> Set {
-        if let directory = lock.withLock({ directory }) {
-            return try load(directory: directory)
+        try lock.withLock {
+            if let keys { return keys }
+            let dir = try TestSupport.makeDirectory(named: "keys")
+            defer { try? FileManager.default.removeItem(atPath: dir) }
+            try generate(in: dir)
+            let loaded = try load(directory: dir)
+            keys = loaded
+            return loaded
         }
-        let dir = try TestSupport.makeDirectory(named: "keys")
-        try generate(in: dir)
-        lock.withLock { directory = dir }
-        return try load(directory: dir)
     }
 
     private func keygen(_ args: [String]) throws {
@@ -173,9 +175,9 @@ final class SharedKeys: @unchecked Sendable {
 
 final class TestServer: @unchecked Sendable {
     let directory: String
-    let port: Int
+    private(set) var port: Int
     let logPath: String
-    private var pid: pid_t?
+    private var daemon: Process?
 
     init(authorizedKeys: [String]) throws {
         guard FileManager.default.isExecutableFile(atPath: "/usr/sbin/sshd") else {
@@ -200,9 +202,8 @@ final class TestServer: @unchecked Sendable {
             PidFile \(directory)/sshd.pid
             AuthorizedKeysFile \(directory)/authorized_keys
             StrictModes no
-            PasswordAuthentication no
-            KbdInteractiveAuthentication no
-            ChallengeResponseAuthentication no
+            PasswordAuthentication yes
+            KbdInteractiveAuthentication yes
             UsePAM no
             PubkeyAuthentication yes
             UseDNS no
@@ -213,19 +214,34 @@ final class TestServer: @unchecked Sendable {
     }
 
     func start() throws {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/sshd")
-        proc.arguments = ["-D", "-f", "\(directory)/sshd_config", "-E", logPath]
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        try proc.run()
-        pid = proc.processIdentifier
-        if !TestSupport.waitForPort(port) {
-            stop()
-            throw XCTSkip(
-                "sshd did not start listening on 127.0.0.1:\(port); see \(logPath)")
+        let config = "\(directory)/sshd_config"
+        for attempt in 0..<5 {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/sshd")
+            proc.arguments = ["-D", "-f", config, "-E", logPath]
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            try proc.run()
+            daemon = proc
+            let deadline = Date().addingTimeInterval(5)
+            while proc.isRunning, Date() < deadline {
+                if let pid = try? String(contentsOfFile: "\(directory)/sshd.pid", encoding: .utf8),
+                    pid.trimmingCharacters(in: .whitespacesAndNewlines) == String(proc.processIdentifier),
+                    TestSupport.waitForPort(port, timeout: 0.2), proc.isRunning { return }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            killDaemon()
+            guard attempt < 4, logTail().contains("Address already in use") else { break }
+            let old = port
+            port = try TestSupport.freePort()
+            try String(contentsOfFile: config, encoding: .utf8)
+                .replacingOccurrences(of: "Port \(old)", with: "Port \(port)")
+                .write(toFile: config, atomically: true, encoding: .utf8)
         }
+        throw TestError.socket
     }
+
+    deinit { stop() }
 
     func stop() {
         killDaemon()
@@ -249,24 +265,10 @@ final class TestServer: @unchecked Sendable {
     }
 
     private func killDaemon() {
-        guard let pid else { return }
-        Darwin.kill(pid, SIGTERM)
-        var status: Int32 = 0
-        var reaped = false
-        let deadline = Date().addingTimeInterval(3)
-        while Date() < deadline {
-            let result = Darwin.waitpid(pid, &status, WNOHANG)
-            if result == pid || result < 0 {
-                reaped = true
-                break
-            }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        if !reaped {
-            Darwin.kill(pid, SIGKILL)
-            _ = Darwin.waitpid(pid, &status, 0)
-        }
-        self.pid = nil
+        guard let daemon else { return }
+        if daemon.isRunning { daemon.terminate() }
+        daemon.waitUntilExit()
+        self.daemon = nil
     }
 
     func hostPublicKey() throws -> String {
