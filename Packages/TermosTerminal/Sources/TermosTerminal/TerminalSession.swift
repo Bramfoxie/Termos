@@ -17,8 +17,8 @@ public typealias TerminalByteTap = @Sendable (Data) -> Void
 /// `suspendsRenderingWhenNotVisible`.
 ///
 /// Memory under a flood stays bounded: the PTY stage holds at most 1 MiB,
-/// the feed queue at most 8 MiB, and one frame batch at most 4 MiB, plus a
-/// single in flight chunk. A full queue pauses the source, so the child
+/// the feed queue at most 8 MiB plus one in flight source chunk, and one
+/// frame batch at most 4 MiB. A full queue stops the reader, so the child
 /// throttles on a full kernel buffer instead of this process accumulating
 /// memory.
 @MainActor
@@ -196,18 +196,11 @@ public final class TerminalSession: TerminalViewDelegate {
         let io = io
         let pump = pump
         let timer = Self.makeFlushTimer(pump: pump, queue: pumpQueue)
-        let task = Task.detached(priority: .userInitiated) { [weak self] in
-            var iterator = io.output.makeAsyncIterator()
-            var paused = false
+        let task = Task.detached(priority: .userInitiated) { [weak self, io, pump] in
             while !Task.isCancelled {
                 await pump.waitForRoom()
-                guard let chunk = await iterator.next() else { break }
+                guard let chunk = try? await io.read() else { break }
                 await pump.append(chunk)
-                let wantPause = await pump.pauseRequested
-                if wantPause != paused {
-                    paused = wantPause
-                    (io as? any PausableTerminalIO)?.setOutputPaused(wantPause)
-                }
             }
             await MainActor.run { [weak self] in
                 self?.noteOutputEnded()

@@ -5,9 +5,9 @@ import Foundation
 /// Bytes arrive off the main thread in arbitrary chunks. The session appends
 /// each chunk and drains at most one batch per display frame, so the
 /// terminal parses once per frame instead of once per network packet. When
-/// buffered bytes reach the cap the session pauses the source; it resumes
-/// once the buffer drains below half. No decoding happens here: the queue
-/// holds raw bytes end to end.
+/// buffered bytes reach the cap the reader waits; it resumes once the
+/// buffer drains below half. No decoding happens here: the queue holds raw
+/// bytes end to end.
 struct FeedCoalescer {
     /// Largest single batch handed to the terminal, in bytes.
     let maxBatchBytes: Int

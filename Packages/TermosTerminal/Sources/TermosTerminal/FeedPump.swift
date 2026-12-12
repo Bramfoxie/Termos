@@ -3,8 +3,8 @@ import Foundation
 /// Runs the output pipeline between one `TerminalIO` and one terminal.
 ///
 /// The read loop appends each chunk and the frame timer drains at most one
-/// batch per tick. When the queue fills, a pausable source stops producing;
-/// other sources are stopped by no longer pulling until the queue drains.
+/// batch per tick. When the queue fills, the reader waits instead of
+/// pulling, which applies backpressure to the source through `read`.
 actor FeedPump {
     typealias Sink = @Sendable (Data) -> Void
 
@@ -32,7 +32,7 @@ actor FeedPump {
     }
 
     /// Parks the reader while the queue is full. Returns immediately
-    /// otherwise, so a pausable source simply stops being pulled.
+    /// otherwise, so the reader only pulls when there is room.
     func waitForRoom() async {
         guard coalescer.pauseRequested else { return }
         await withCheckedContinuation { continuation in

@@ -13,17 +13,15 @@ public enum LocalProcessError: Error, Sendable {
 /// Used for tests, previews and benchmarks. Production SSH sessions adapt
 /// their shell to `TerminalIO` instead.
 ///
-/// Flow control is real: output crosses a 1 MiB stage, and both an explicit
-/// pause (`setOutputPaused`) and a full stage suspend PTY reads. While reads
-/// are suspended the child throttles on a full kernel buffer instead of this
+/// Pull based: `read` takes from a 1 MiB stage fed by PTY reads, and a full
+/// stage suspends PTY reads until the reader catches up. While reads are
+/// suspended the child throttles on a full kernel buffer instead of this
 /// process accumulating memory.
-public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
-    /// Bytes the stage holds before they reach `output`.
+public final class LocalProcessIO: TerminalIO, @unchecked Sendable {
+    /// Bytes the stage holds before they reach `read`.
     private static let stageCapBytes = 1 << 20
     /// Bytes read per event before yielding back to the queue.
     private static let readBudgetBytes = 1 << 20
-
-    public let output: AsyncStream<Data>
 
     private let bridge: StreamBridge
     private let gate = ReadGate()
@@ -71,15 +69,6 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
             gate.setFull(full)
         }
         self.bridge = bridge
-        let stream = AsyncStream<Data> { continuation in
-            Task(priority: .userInitiated) { [bridge] in
-                while let chunk = await bridge.next() {
-                    continuation.yield(chunk)
-                }
-                continuation.finish()
-            }
-        }
-        self.output = stream
         ioQueue.setSpecific(key: ioKey, value: ())
 
         let env = environment ?? Terminal.getEnvironmentVariables(termName: "xterm-256color")
@@ -131,6 +120,12 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
         bridge.finish()
     }
 
+    /// Takes the next output chunk, suspends while none is available, and
+    /// returns nil once the child has exited and its output is drained.
+    public func read() async throws -> Data? {
+        try await bridge.next()
+    }
+
     public func write(_ data: Data) {
         guard !data.isEmpty else { return }
         writeQueue.async { [weak self] in
@@ -165,10 +160,6 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
         }
     }
 
-    public func setOutputPaused(_ paused: Bool) {
-        gate.setPaused(paused)
-    }
-
     public func close() {
         let already = state.withLock { () -> Bool in
             let was = closed
@@ -179,13 +170,23 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
         onIOQueue {
             teardownReads()
         }
-        writeQueue.sync {
-            state.withLock {
-                writeValid = false
-                if writeFD >= 0 {
-                    Darwin.close(writeFD)
-                    writeFD = -1
-                }
+        // Invalidate synchronously, but close the descriptor on the write
+        // queue behind any in-flight write: the in-flight write observes the
+        // invalid flag on its next check and stops, so nothing here waits on
+        // a backpressured writer and shutdown cannot wedge behind it.
+        // Queued writes after this point are dropped.
+        state.withLock {
+            writeValid = false
+        }
+        writeQueue.async { [weak self] in
+            guard let self else { return }
+            let fd: Int32 = self.state.withLock {
+                let fd = self.writeFD
+                self.writeFD = -1
+                return fd
+            }
+            if fd >= 0 {
+                Darwin.close(fd)
             }
         }
         let pid = state.withLock { childPID }
@@ -285,14 +286,13 @@ public final class LocalProcessIO: PausableTerminalIO, @unchecked Sendable {
     }
 }
 
-/// Suspends PTY reads while paused or the output stage is full.
+/// Suspends PTY reads while the output stage is full.
 ///
 /// All state changes under one lock, and suspend and resume calls balance
 /// through the `suspended` flag. `DispatchSource` suspend and resume are safe
 /// to call from any thread.
 private final class ReadGate: @unchecked Sendable {
     private let lock = NSLock()
-    private var paused = false
     private var full = false
     private var suspended = false
     private var invalidated = false
@@ -318,13 +318,6 @@ private final class ReadGate: @unchecked Sendable {
         }
     }
 
-    func setPaused(_ paused: Bool) {
-        lock.withLock {
-            self.paused = paused
-            apply()
-        }
-    }
-
     func setFull(_ full: Bool) {
         lock.withLock {
             if self.full != full {
@@ -336,11 +329,10 @@ private final class ReadGate: @unchecked Sendable {
 
     private func apply() {
         guard !invalidated else { return }
-        let want = paused || full
-        if want, !suspended {
+        if full, !suspended {
             suspended = true
             source?.suspend()
-        } else if !want, suspended {
+        } else if !full, suspended {
             suspended = false
             source?.resume()
         }
@@ -357,7 +349,7 @@ private final class StreamBridge: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: [Data] = []
     private var pendingBytes = 0
-    private var taker: CheckedContinuation<Data?, Never>?
+    private var taker: CheckedContinuation<Data?, any Error>?
     private var finished = false
     private var full = false
     let cap: Int
@@ -369,8 +361,7 @@ private final class StreamBridge: @unchecked Sendable {
     }
 
     func push(_ data: Data) {
-        var direct: CheckedContinuation<Data?, Never>?
-        var report: Bool?
+        var direct: CheckedContinuation<Data?, any Error>?
         lock.withLock {
             guard !finished, !data.isEmpty else { return }
             if let waiting = taker {
@@ -381,20 +372,18 @@ private final class StreamBridge: @unchecked Sendable {
                 pendingBytes += data.count
                 if !full, pendingBytes >= cap {
                     full = true
-                    report = true
+                    // Reported here, under the same lock that flips the flag,
+                    // so a concurrent drain cannot invert suspend and resume.
+                    onFull(true)
                 }
             }
         }
-        if let direct {
-            direct.resume(returning: data)
-        } else if let report {
-            onFull(report)
-        }
+        direct?.resume(returning: data)
     }
 
-    func next() async -> Data? {
+    func next() async throws -> Data? {
+        try Task.checkCancellation()
         var immediate: Data?
-        var report: Bool?
         var parked = false
         lock.withLock {
             if !pending.isEmpty {
@@ -402,14 +391,13 @@ private final class StreamBridge: @unchecked Sendable {
                 pendingBytes -= immediate!.count
                 if full, pendingBytes < cap / 2 {
                     full = false
-                    report = false
+                    // Reported here, under the same lock that flips the flag,
+                    // so a concurrent push cannot invert resume and suspend.
+                    onFull(false)
                 }
             } else {
                 parked = !finished
             }
-        }
-        if let report {
-            onFull(report)
         }
         if let immediate {
             return immediate
@@ -417,48 +405,60 @@ private final class StreamBridge: @unchecked Sendable {
         if !parked {
             return nil
         }
-        return await withCheckedContinuation { continuation in
-            var resumeNow: Data?
-            var resumeDone = false
-            var reportNow: Bool?
-            lock.withLock {
-                if !pending.isEmpty {
-                    resumeNow = pending.removeFirst()
-                    pendingBytes -= resumeNow!.count
-                    if full, pendingBytes < cap / 2 {
-                        full = false
-                        reportNow = false
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                var resumeNow: Data?
+                var resumeDone = false
+                var cancelled = false
+                lock.withLock {
+                    if !pending.isEmpty {
+                        resumeNow = pending.removeFirst()
+                        pendingBytes -= resumeNow!.count
+                        if full, pendingBytes < cap / 2 {
+                            full = false
+                            onFull(false)
+                        }
+                    } else if finished {
+                        resumeDone = true
+                    } else {
+                        taker = continuation
+                        cancelled = Task.isCancelled
+                        if cancelled {
+                            taker = nil
+                        }
                     }
-                } else if finished {
-                    resumeDone = true
-                } else {
-                    taker = continuation
+                }
+                if cancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else if resumeNow != nil || resumeDone {
+                    continuation.resume(returning: resumeNow)
                 }
             }
-            if let reportNow {
-                onFull(reportNow)
+        } onCancel: { [weak self] in
+            // A parked read ends here instead of staying parked forever.
+            // Each side takes the taker under the lock, exactly once.
+            guard let self else { return }
+            let waiting = lock.withLock { () -> CheckedContinuation<Data?, any Error>? in
+                let waiting = taker
+                taker = nil
+                return waiting
             }
-            if resumeNow != nil || resumeDone {
-                continuation.resume(returning: resumeNow)
-            }
+            waiting?.resume(throwing: CancellationError())
         }
     }
 
     func finish() {
-        var waiting: CheckedContinuation<Data?, Never>?
-        var first: Data?
+        var waiting: CheckedContinuation<Data?, any Error>?
         lock.withLock {
             guard !finished else { return }
             finished = true
             waiting = taker
             taker = nil
-            if !pending.isEmpty {
-                first = pending.removeFirst()
-                pendingBytes -= first!.count
-            }
+            // Pending bytes stay queued; next() drains them before reporting
+            // end of stream, so EOF never loses output.
             full = false
         }
-        waiting?.resume(returning: first)
+        waiting?.resume(returning: nil)
     }
 }
 

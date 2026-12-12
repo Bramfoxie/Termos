@@ -24,7 +24,7 @@ struct DrainSpeedProbe {
         let io = try LocalProcessIO(executable: "/bin/cat", args: [url.path])
         let t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         var bytes: UInt64 = 0
-        for await chunk in io.output {
+        while let chunk = try await io.read() {
             bytes += UInt64(chunk.count)
         }
         let t1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
