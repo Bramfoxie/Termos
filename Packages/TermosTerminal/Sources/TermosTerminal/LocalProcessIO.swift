@@ -135,15 +135,19 @@ public final class LocalProcessIO: TerminalIO, @unchecked Sendable {
             data.withUnsafeBytes { raw in
                 var ptr = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
                 var left = raw.count
-                while left > 0 {
+                while left > 0, self.state.withLock({ self.writeValid }) {
                     let n = Darwin.write(fd, ptr, left)
                     if n > 0 {
                         ptr += n
                         left -= n
-                    } else if n < 0, errno == EINTR {
                         continue
-                    } else {
+                    }
+                    if n == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
                         break
+                    }
+                    if errno == EAGAIN || errno == EWOULDBLOCK {
+                        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                        _ = Darwin.poll(&pfd, 1, 100)
                     }
                 }
             }
