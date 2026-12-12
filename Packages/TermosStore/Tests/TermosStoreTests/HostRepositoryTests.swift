@@ -11,7 +11,7 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
     let fixture = try StoreFixture()
     let folder = try await fixture.folders.create(NewFolder(name: "prod", kind: .hosts))
     let identity = try await fixture.identities.create(NewIdentity(
-        name: "ops", username: "deploy", kind: .password, secret: SecretInput(value: "pw")))
+        name: "ops", username: "deploy", kind: .password, secret: SecretInput.password("pw")))
     let created = try await fixture.hosts.create(NewHost(
         label: "web 1", hostname: "example.com", port: 2222,
         folderID: folder.id, identityID: identity.id,
@@ -107,7 +107,7 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
 @Test func deletingIdentityKeepsHostWithoutCredentials() async throws {
     let fixture = try StoreFixture()
     let identity = try await fixture.identities.create(NewIdentity(
-        name: "ops", kind: .password, secret: SecretInput(value: "pw")))
+        name: "ops", kind: .password, secret: SecretInput.password("pw")))
     let host = try await fixture.hosts.create(NewHost(
         label: "web", hostname: "example.com", identityID: identity.id))
     try await fixture.identities.delete(identity.id)
@@ -121,7 +121,7 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
 @Test func connectionSecretsResolveUsernames() async throws {
     let fixture = try StoreFixture()
     let identity = try await fixture.identities.create(NewIdentity(
-        name: "ops", username: "deploy", kind: .password, secret: SecretInput(value: "pw")))
+        name: "ops", username: "deploy", kind: .password, secret: SecretInput.password("pw")))
     let plain = try await fixture.hosts.create(NewHost(label: "plain", hostname: "h.example.com"))
     #expect(try await fixture.hosts.connectionSecrets(for: plain.id).username == "")
     let linked = try await fixture.hosts.create(NewHost(

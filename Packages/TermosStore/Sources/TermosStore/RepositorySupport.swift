@@ -80,32 +80,55 @@ enum StoreSupport {
         }
     }
 
-    static func stageSecret(_ secret: String, store: any SecretStore) throws -> UUID {
+    static func stageSecret(_ input: SecretInput, store: any SecretStore) throws -> SecretReference {
+        let ref = UUID()
         do {
-            return try store.save(secret, ref: UUID())
+            switch input {
+            case .password(let value):
+                try store.save(value, ref: ref)
+            case .privateKey(let text, _):
+                try store.save(text, ref: ref)
+            }
         } catch let error as StoreError {
             throw error
         } catch {
             throw StoreError.secretWriteFailed
         }
+        switch input {
+        case .password: return .password(ref)
+        case .privateKey: return .privateKey(ref)
+        }
+    }
+
+    static func stagePassphrase(_ value: String, store: any SecretStore) throws -> UUID {
+        let ref = UUID()
+        do {
+            try store.save(value, ref: ref)
+        } catch let error as StoreError {
+            throw error
+        } catch {
+            throw StoreError.secretWriteFailed
+        }
+        return ref
     }
 
     static func credentials(for identity: Identity, store: any SecretStore) throws -> IdentityCredentials {
-        switch identity.kind {
-        case .password:
-            guard let ref = identity.secretRef,
-                  let password = try store.load(ref) else {
+        switch identity.secret {
+        case .password(let ref):
+            guard let password = try store.load(ref) else {
                 throw StoreError.secretMissing
             }
             return IdentityCredentials(username: identity.username, password: password, privateKey: nil, passphrase: nil)
-        case .key:
-            guard let ref = identity.secretRef,
-                  let privateKey = try store.load(ref) else {
+        case .privateKey(let ref):
+            guard let privateKey = try store.load(ref) else {
                 throw StoreError.secretMissing
             }
             let passphrase: String?
             if let passphraseRef = identity.passphraseRef {
-                passphrase = try store.load(passphraseRef)
+                guard let loaded = try store.load(passphraseRef) else {
+                    throw StoreError.secretMissing
+                }
+                passphrase = loaded
             } else {
                 passphrase = nil
             }
@@ -115,7 +138,10 @@ enum StoreSupport {
                 privateKey: privateKey,
                 passphrase: passphrase
             )
-        case .agent:
+        case nil:
+            guard identity.kind == .agent else {
+                throw StoreError.secretMissing
+            }
             return IdentityCredentials(username: identity.username, password: nil, privateKey: nil, passphrase: nil)
         }
     }

@@ -7,13 +7,48 @@ public enum IdentityKind: Int, Codable, Sendable, CaseIterable {
     case agent = 2
 }
 
+public enum SecretReference: Sendable, Equatable, Hashable {
+    case password(UUID)
+    case privateKey(UUID)
+
+    public var ref: UUID {
+        switch self {
+        case .password(let ref), .privateKey(let ref): return ref
+        }
+    }
+
+    public var kind: IdentityKind {
+        switch self {
+        case .password: return .password
+        case .privateKey: return .key
+        }
+    }
+
+    public var storage: String {
+        switch self {
+        case .password(let ref): return "password:\(ref.uuidString)"
+        case .privateKey(let ref): return "privateKey:\(ref.uuidString)"
+        }
+    }
+
+    public init?(storage: String) {
+        let parts = storage.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, let ref = UUID(uuidString: parts[1]) else { return nil }
+        switch parts[0] {
+        case "password": self = .password(ref)
+        case "privateKey": self = .privateKey(ref)
+        default: return nil
+        }
+    }
+}
+
 @Model
 public final class Identity {
     @Attribute(.unique) public var id: UUID = UUID()
     public var name: String = ""
     public var username: String = ""
     public var kindRaw: Int = IdentityKind.password.rawValue
-    public var secretRef: UUID? = nil
+    public var secretStorage: String? = nil
     public var passphraseRef: UUID? = nil
     public var publicKeyFingerprint: String? = nil
     public var keyType: String? = nil
@@ -28,7 +63,7 @@ public final class Identity {
         name: String = "",
         username: String = "",
         kind: IdentityKind = .password,
-        secretRef: UUID? = nil,
+        secret: SecretReference? = nil,
         passphraseRef: UUID? = nil,
         publicKeyFingerprint: String? = nil,
         keyType: String? = nil,
@@ -39,7 +74,7 @@ public final class Identity {
         self.name = name
         self.username = username
         self.kindRaw = kind.rawValue
-        self.secretRef = secretRef
+        self.secretStorage = secret?.storage
         self.passphraseRef = passphraseRef
         self.publicKeyFingerprint = publicKeyFingerprint
         self.keyType = keyType
@@ -50,6 +85,11 @@ public final class Identity {
     public var kind: IdentityKind {
         get { IdentityKind(rawValue: kindRaw) ?? .password }
         set { kindRaw = newValue.rawValue }
+    }
+
+    public var secret: SecretReference? {
+        get { secretStorage.flatMap(SecretReference.init(storage:)) }
+        set { secretStorage = newValue?.storage }
     }
 }
 
@@ -95,7 +135,7 @@ public struct IdentitySnapshot: Sendable, Equatable, Identifiable {
             name: identity.name,
             username: identity.username,
             kind: identity.kind,
-            hasSecret: identity.secretRef != nil,
+            hasSecret: identity.secret != nil,
             hasPassphrase: identity.passphraseRef != nil,
             publicKeyFingerprint: identity.publicKeyFingerprint,
             keyType: identity.keyType,

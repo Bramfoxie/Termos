@@ -4,14 +4,14 @@ import Testing
 @testable import TermosStore
 
 private func keyInput() -> SecretInput {
-    SecretInput(value: "private-key-material", keyInfo: ImportedKey(
+    SecretInput.privateKey(text: "private-key-material", keyInfo: ImportedKey(
         isEncrypted: false, keyType: "ED25519", fingerprint: "SHA256:abc"))
 }
 
 @Test func identityPasswordRoundTrip() async throws {
     let fixture = try StoreFixture()
     let created = try await fixture.identities.create(NewIdentity(
-        name: "ops", username: "deploy", kind: .password, secret: SecretInput(value: "s3cret")))
+        name: "ops", username: "deploy", kind: .password, secret: SecretInput.password("s3cret")))
     #expect(created.hasSecret)
     #expect(!created.hasPassphrase)
     let credentials = try await fixture.identities.credentials(for: created.id)
@@ -44,7 +44,7 @@ private func keyInput() -> SecretInput {
     #expect(credentials.privateKey == nil)
     await #expect(throws: StoreError.secretNotAllowed) {
         try await fixture.identities.create(NewIdentity(
-            name: "bad", kind: .agent, secret: SecretInput(value: "x")))
+            name: "bad", kind: .agent, secret: SecretInput.password("x")))
     }
 }
 
@@ -56,23 +56,27 @@ private func keyInput() -> SecretInput {
     await #expect(throws: StoreError.passphraseNotAllowed) {
         try await fixture.identities.create(NewIdentity(
             name: "passphrase", kind: .password,
-            secret: SecretInput(value: "x"), passphrase: "y"))
+            secret: SecretInput.password("x"), passphrase: "y"))
     }
     await #expect(throws: StoreError.secretRequired) {
         try await fixture.identities.create(NewIdentity(name: "nokey", kind: .key))
     }
-    await #expect(throws: StoreError.keyInfoRequired) {
+    await #expect(throws: StoreError.secretNotAllowed) {
         try await fixture.identities.create(NewIdentity(
-            name: "noinfo", kind: .key, secret: SecretInput(value: "key-bytes")))
+            name: "noinfo", kind: .key, secret: SecretInput.password("key-bytes")))
+    }
+    await #expect(throws: StoreError.secretNotAllowed) {
+        try await fixture.identities.create(NewIdentity(
+            name: "mismatch", kind: .password, secret: keyInput()))
     }
 }
 
 @Test func identityUpdateRotatesSecrets() async throws {
     let fixture = try StoreFixture()
     let created = try await fixture.identities.create(NewIdentity(
-        name: "ops", kind: .password, secret: SecretInput(value: "old")))
+        name: "ops", kind: .password, secret: SecretInput.password("old")))
     let updated = try await fixture.identities.update(created.id, IdentityEdit(
-        name: "ops", kind: .password, secret: .set(SecretInput(value: "new"))))
+        name: "ops", kind: .password, secret: .set(SecretInput.password("new"))))
     #expect(updated.hasSecret)
     #expect(try await fixture.identities.password(for: created.id) == "new")
     #expect(try fixture.secrets.listReferences().count == 1)
@@ -83,7 +87,7 @@ private func keyInput() -> SecretInput {
     let first = try await fixture.identities.create(NewIdentity(
         name: "a", kind: .key, secret: keyInput(), passphrase: "phrase"))
     let second = try await fixture.identities.create(NewIdentity(
-        name: "b", kind: .password, secret: SecretInput(value: "pw")))
+        name: "b", kind: .password, secret: SecretInput.password("pw")))
     #expect(try fixture.secrets.listReferences().count == 3)
     try await fixture.identities.delete(first.id)
     #expect(try fixture.secrets.listReferences().count == 1)
@@ -95,10 +99,10 @@ private func keyInput() -> SecretInput {
     let fixture = try StoreFixture()
     let fixedID = UUID()
     _ = try await fixture.identities.create(NewIdentity(
-        id: fixedID, name: "first", kind: .password, secret: SecretInput(value: "pw")))
+        id: fixedID, name: "first", kind: .password, secret: SecretInput.password("pw")))
     await #expect(throws: StoreError.self) {
         try await fixture.identities.create(NewIdentity(
-            id: fixedID, name: "second", kind: .password, secret: SecretInput(value: "staged")))
+            id: fixedID, name: "second", kind: .password, secret: SecretInput.password("staged")))
     }
     #expect(try await fixture.identities.list().count == 1)
     #expect(try fixture.secrets.listReferences().count == 1)
@@ -109,7 +113,7 @@ private func keyInput() -> SecretInput {
     let container = try makeStoreContainer(inMemory: true)
     let failing = LiveIdentityRepository(container: container, secretStore: FailingSecretStore())
     await #expect(throws: StoreError.secretWriteFailed) {
-        try await failing.create(NewIdentity(name: "x", kind: .password, secret: SecretInput(value: "pw")))
+        try await failing.create(NewIdentity(name: "x", kind: .password, secret: SecretInput.password("pw")))
     }
     #expect(try await failing.list().isEmpty)
 }
@@ -118,7 +122,7 @@ private func keyInput() -> SecretInput {
     let secrets = InMemorySecretStore()
     let fixture = try StoreFixture(secrets: secrets)
     let created = try await fixture.identities.create(NewIdentity(
-        name: "ops", kind: .password, secret: SecretInput(value: "pw")))
+        name: "ops", kind: .password, secret: SecretInput.password("pw")))
     let refs = try secrets.listReferences()
     #expect(refs.count == 1)
     try secrets.delete(refs.first!)
@@ -129,7 +133,7 @@ private func keyInput() -> SecretInput {
 @Test func identityReconciliationRemovesOrphans() async throws {
     let fixture = try StoreFixture()
     let kept = try await fixture.identities.create(NewIdentity(
-        name: "kept", kind: .password, secret: SecretInput(value: "pw")))
+        name: "kept", kind: .password, secret: SecretInput.password("pw")))
     let orphan = UUID()
     try fixture.secrets.save("orphan", ref: orphan)
     #expect(try await fixture.identities.reconcileOrphanSecrets() == 1)

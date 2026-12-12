@@ -1,18 +1,30 @@
 import Foundation
 import SwiftData
 
-public struct SecretInput: Sendable {
-    public var value: String
-    public var keyInfo: ImportedKey?
+public enum SecretInput: Sendable {
+    case password(String)
+    case privateKey(text: String, keyInfo: ImportedKey)
 
-    public init(value: String, keyInfo: ImportedKey? = nil) {
-        self.value = value
-        self.keyInfo = keyInfo
+    public var kind: IdentityKind {
+        switch self {
+        case .password: return .password
+        case .privateKey: return .key
+        }
+    }
+
+    public static func importedPrivateKey(_ text: String) throws -> SecretInput {
+        let keyInfo = try KeyImport.importKey(Data(text.utf8))
+        return .privateKey(text: text, keyInfo: keyInfo)
     }
 }
 
 public enum SecretChange: Sendable {
     case set(SecretInput)
+    case remove
+}
+
+public enum PassphraseChange: Sendable {
+    case set(String)
     case remove
 }
 
@@ -46,14 +58,14 @@ public struct IdentityEdit: Sendable {
     public var username: String
     public var kind: IdentityKind
     public var secret: SecretChange?
-    public var passphrase: SecretChange?
+    public var passphrase: PassphraseChange?
 
     public init(
         name: String,
         username: String = "",
         kind: IdentityKind,
         secret: SecretChange? = nil,
-        passphrase: SecretChange? = nil
+        passphrase: PassphraseChange? = nil
     ) {
         self.name = name
         self.username = username
@@ -103,46 +115,48 @@ public struct LiveIdentityRepository: IdentityRepository {
         let context = ModelContext(container)
         let name = try StoreValidation.label(input.name)
         let username = try StoreValidation.username(input.username)
-        try checkConsistency(kind: input.kind, secret: input.secret != nil, passphrase: input.passphrase != nil)
-        if input.kind == .key, input.secret != nil, input.secret?.keyInfo == nil {
-            throw StoreError.keyInfoRequired
-        }
-        var secretRef: UUID?
+        try checkConsistency(kind: input.kind, secret: input.secret, passphrase: input.passphrase != nil)
+        var stagedSecret: SecretReference?
         var passphraseRef: UUID?
         do {
             if let secret = input.secret {
-                secretRef = try StoreSupport.stageSecret(secret.value, store: secrets)
+                stagedSecret = try StoreSupport.stageSecret(secret, store: secrets)
             }
             if let passphrase = input.passphrase {
-                passphraseRef = try StoreSupport.stageSecret(passphrase, store: secrets)
+                passphraseRef = try StoreSupport.stagePassphrase(passphrase, store: secrets)
             }
         } catch {
-            if let secretRef { try? secrets.delete(secretRef) }
+            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
             if let passphraseRef { try? secrets.delete(passphraseRef) }
             throw error
         }
         let identities = try context.fetch(FetchDescriptor<Identity>())
         guard !identities.contains(where: { $0.id == input.id }) else {
-            if let secretRef { try? secrets.delete(secretRef) }
+            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
             if let passphraseRef { try? secrets.delete(passphraseRef) }
             throw StoreError.saveFailed
+        }
+        let keyInfo: ImportedKey?
+        switch input.secret {
+        case .privateKey(_, let info): keyInfo = info
+        case .password, nil: keyInfo = nil
         }
         let identity = Identity(
             id: input.id,
             name: name,
             username: username,
             kind: input.kind,
-            secretRef: secretRef,
+            secret: stagedSecret,
             passphraseRef: passphraseRef,
-            publicKeyFingerprint: input.secret?.keyInfo?.fingerprint,
-            keyType: input.secret?.keyInfo?.keyType,
+            publicKeyFingerprint: keyInfo?.fingerprint,
+            keyType: keyInfo?.keyType,
             sortIndex: StoreSupport.nextSortIndex(identities.map(\.sortIndex))
         )
         context.insert(identity)
         do {
             try StoreSupport.save(context)
         } catch {
-            if let secretRef { try? secrets.delete(secretRef) }
+            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
             if let passphraseRef { try? secrets.delete(passphraseRef) }
             throw error
         }
@@ -154,12 +168,10 @@ public struct LiveIdentityRepository: IdentityRepository {
         let identity = try StoreSupport.identity(in: context, id: id)
         let name = try StoreValidation.label(edit.name)
         let username = try StoreValidation.username(edit.username)
-        let keepsSecret: Bool = {
-            switch edit.secret {
-            case .none: return identity.secretRef != nil
-            case .set: return true
-            case .remove: return false
-            }
+        let keptKind: IdentityKind? = {
+            if case .set(let input) = edit.secret { return input.kind }
+            if edit.secret == nil { return identity.secret?.kind }
+            return nil
         }()
         let keepsPassphrase: Bool = {
             switch edit.passphrase {
@@ -168,46 +180,38 @@ public struct LiveIdentityRepository: IdentityRepository {
             case .remove: return false
             }
         }()
-        try checkConsistency(kind: edit.kind, secret: keepsSecret, passphrase: keepsPassphrase)
-        if edit.kind == .key {
-            let needsKeyInfo: Bool = {
-                if case .set = edit.secret { return true }
-                if edit.secret == nil, identity.publicKeyFingerprint == nil { return true }
-                return false
-            }()
-            if needsKeyInfo {
-                guard case .set(let input) = edit.secret, input.keyInfo != nil else {
-                    throw StoreError.keyInfoRequired
-                }
-            }
+        try checkConsistency(kind: edit.kind, secretKind: keptKind, passphrase: keepsPassphrase)
+        if edit.kind == .key, keptKind == .key,
+           edit.secret == nil, identity.publicKeyFingerprint == nil {
+            throw StoreError.keyInfoRequired
         }
-        var stagedSecret: UUID?
+        var stagedSecret: SecretReference?
         var stagedPassphrase: UUID?
         do {
             if case .set(let input) = edit.secret {
-                stagedSecret = try StoreSupport.stageSecret(input.value, store: secrets)
+                stagedSecret = try StoreSupport.stageSecret(input, store: secrets)
             }
-            if case .set(let input) = edit.passphrase {
-                stagedPassphrase = try StoreSupport.stageSecret(input.value, store: secrets)
+            if case .set(let passphrase) = edit.passphrase {
+                stagedPassphrase = try StoreSupport.stagePassphrase(passphrase, store: secrets)
             }
         } catch {
-            if let stagedSecret { try? secrets.delete(stagedSecret) }
+            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
             if let stagedPassphrase { try? secrets.delete(stagedPassphrase) }
             throw error
         }
-        let replacedSecret = identity.secretRef
+        let replacedSecret = identity.secret
         let replacedPassphrase = identity.passphraseRef
         identity.name = name
         identity.username = username
         identity.kind = edit.kind
         if let stagedSecret {
-            identity.secretRef = stagedSecret
-            if case .set(let input) = edit.secret {
-                identity.publicKeyFingerprint = input.keyInfo?.fingerprint
-                identity.keyType = input.keyInfo?.keyType
+            identity.secret = stagedSecret
+            if case .set(.privateKey(_, let info)) = edit.secret {
+                identity.publicKeyFingerprint = info.fingerprint
+                identity.keyType = info.keyType
             }
         } else if case .remove = edit.secret {
-            identity.secretRef = nil
+            identity.secret = nil
             identity.publicKeyFingerprint = nil
             identity.keyType = nil
         }
@@ -221,19 +225,19 @@ public struct LiveIdentityRepository: IdentityRepository {
             identity.keyType = nil
         }
         if edit.kind == .agent {
-            identity.secretRef = nil
+            identity.secret = nil
             identity.passphraseRef = nil
         }
         do {
             try StoreSupport.save(context)
         } catch {
-            if let stagedSecret { try? secrets.delete(stagedSecret) }
+            if let stagedSecret { try? secrets.delete(stagedSecret.ref) }
             if let stagedPassphrase { try? secrets.delete(stagedPassphrase) }
             throw error
         }
-        if stagedSecret != nil, let replacedSecret { try secrets.delete(replacedSecret) }
+        if stagedSecret != nil, let replacedSecret { try secrets.delete(replacedSecret.ref) }
         if stagedPassphrase != nil, let replacedPassphrase { try secrets.delete(replacedPassphrase) }
-        if case .remove = edit.secret, let replacedSecret { try secrets.delete(replacedSecret) }
+        if case .remove = edit.secret, let replacedSecret { try secrets.delete(replacedSecret.ref) }
         if case .remove = edit.passphrase, let replacedPassphrase { try secrets.delete(replacedPassphrase) }
         return IdentitySnapshot(identity)
     }
@@ -241,11 +245,11 @@ public struct LiveIdentityRepository: IdentityRepository {
     public func delete(_ id: UUID) throws {
         let context = ModelContext(container)
         let identity = try StoreSupport.identity(in: context, id: id)
-        let secretRef = identity.secretRef
+        let secret = identity.secret
         let passphraseRef = identity.passphraseRef
         context.delete(identity)
         try StoreSupport.save(context)
-        if let secretRef { try secrets.delete(secretRef) }
+        if let secret { try secrets.delete(secret.ref) }
         if let passphraseRef { try secrets.delete(passphraseRef) }
     }
 
@@ -266,22 +270,25 @@ public struct LiveIdentityRepository: IdentityRepository {
     public func password(for id: UUID) throws -> String? {
         let context = ModelContext(container)
         let identity = try StoreSupport.identity(in: context, id: id)
-        guard let ref = identity.secretRef, identity.kind == .password else { return nil }
-        return try secrets.load(ref)
+        guard case .password(let ref) = identity.secret else { return nil }
+        guard let value = try secrets.load(ref) else { throw StoreError.secretMissing }
+        return value
     }
 
     public func privateKey(for id: UUID) throws -> String? {
         let context = ModelContext(container)
         let identity = try StoreSupport.identity(in: context, id: id)
-        guard let ref = identity.secretRef, identity.kind == .key else { return nil }
-        return try secrets.load(ref)
+        guard case .privateKey(let ref) = identity.secret else { return nil }
+        guard let value = try secrets.load(ref) else { throw StoreError.secretMissing }
+        return value
     }
 
     public func passphrase(for id: UUID) throws -> String? {
         let context = ModelContext(container)
         let identity = try StoreSupport.identity(in: context, id: id)
         guard let ref = identity.passphraseRef else { return nil }
-        return try secrets.load(ref)
+        guard let value = try secrets.load(ref) else { throw StoreError.secretMissing }
+        return value
     }
 
     public func reconcileOrphanSecrets() throws -> Int {
@@ -294,7 +301,7 @@ public struct LiveIdentityRepository: IdentityRepository {
         }
         var referenced = Set<UUID>()
         for identity in identities {
-            if let ref = identity.secretRef { referenced.insert(ref) }
+            if let secret = identity.secret { referenced.insert(secret.ref) }
             if let ref = identity.passphraseRef { referenced.insert(ref) }
         }
         let stored: Set<UUID>
@@ -313,15 +320,23 @@ public struct LiveIdentityRepository: IdentityRepository {
         return removed
     }
 
-    private func checkConsistency(kind: IdentityKind, secret: Bool, passphrase: Bool) throws {
+    private func checkConsistency(kind: IdentityKind, secret: SecretInput?, passphrase: Bool) throws {
+        try checkConsistency(kind: kind, secretKind: secret?.kind, passphrase: passphrase)
+    }
+
+    private func checkConsistency(kind: IdentityKind, secretKind: IdentityKind?, passphrase: Bool) throws {
         switch kind {
         case .password:
-            guard secret else { throw StoreError.secretRequired }
+            guard secretKind == .password else {
+                throw secretKind == nil ? StoreError.secretRequired : StoreError.secretNotAllowed
+            }
             guard !passphrase else { throw StoreError.passphraseNotAllowed }
         case .key:
-            guard secret else { throw StoreError.secretRequired }
+            guard secretKind == .key else {
+                throw secretKind == nil ? StoreError.secretRequired : StoreError.secretNotAllowed
+            }
         case .agent:
-            guard !secret else { throw StoreError.secretNotAllowed }
+            guard secretKind == nil else { throw StoreError.secretNotAllowed }
             guard !passphrase else { throw StoreError.passphraseNotAllowed }
         }
     }
