@@ -22,7 +22,8 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         let join: @Sendable () async -> Void
     }
     private var operations: [UUID: Operation] = [:]
-    private var lost = false
+    var lost = false
+    var streams: [UUID: ExecStreamReference] = [:]
     private var controlSocketIdentity: (dev_t, ino_t)?
     let execGate: AsyncGate
     /// Runs after an exec passed its loss check and before the slave starts.
@@ -202,9 +203,18 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             if case .lost = reason { lost = true }
             let pending = Array(operations.values)
             let active = shells.compactMap { $0.value }
+            let running = Array(streams.values)
+            let streamReason: SSHError = lost ? .connectionLost : .cancelled
             let task = Task.detached { [self] in
                 for work in pending { work.cancel() }
                 for shell in active { await shell.close() }
+                for reference in running {
+                    if let stream = reference.value {
+                        await stream.stop(streamReason)
+                    } else {
+                        _ = await reference.process.child.terminate()
+                    }
+                }
                 for work in pending { await work.join() }
                 await cleanup()
                 lock.withLock {

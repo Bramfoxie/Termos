@@ -130,6 +130,10 @@ public protocol SSHConnection: Sendable {
     /// it fails with timedOut. Buffered output past the configured limit
     /// fails the exec instead of growing memory without bound.
     func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult
+    /// Starts command like exec but hands its streams to the caller instead
+    /// of buffering them, so output of any size uses bounded memory. The
+    /// command holds one of the connection's exec slots until it ends.
+    func execStream(_ command: String) async throws -> any SSHExecStream
     func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell
     /// Idempotent. Yields disconnected once, then finishes the state stream.
     func close() async
@@ -139,6 +143,31 @@ extension SSHConnection {
     public func exec(_ command: String, stdin: Data?) async throws -> ExecResult {
         try await exec(command, stdin: stdin, timeout: nil)
     }
+}
+
+/// A running remote command. Nothing is buffered beyond the pipes, so a
+/// command blocks once the caller stops reading; read both streams to their
+/// end to let it finish.
+public protocol SSHExecStream: Sendable {
+    /// Next chunk of stdout, at most 64 KiB, or nil at end of stream. One
+    /// read per stream may be in flight; a concurrent read throws.
+    /// Cancelling a read fails that read only.
+    func readStdout() async throws -> Data?
+    /// Next chunk of stderr, with the same rules as readStdout.
+    func readStderr() async throws -> Data?
+    /// Writes all of data to the command's stdin. Concurrent writes run one
+    /// after another and never interleave.
+    func write(_ data: Data) async throws
+    /// Closes stdin so the command sees end of input. A write in progress
+    /// fails.
+    func closeInput() async
+    /// Waits for the command to end and returns its exit status. Fails with
+    /// connectionLost when the transport went away, sessionFailed when the
+    /// server refused the session, and cancelled after cancel. Cancelling
+    /// the wait fails the wait only.
+    func exitStatus() async throws -> Int32
+    /// Ends the command. Pending and later calls fail with cancelled.
+    func cancel() async
 }
 
 public protocol SSHShell: Sendable {

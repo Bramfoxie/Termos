@@ -9,7 +9,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     var hasPendingRead: Bool { lock.withLock { inFlightRead } }
     var ownsDescriptor: Bool { lock.withLock { !closed } }
     private var inFlightRead = false
-    private var readWaiter: PTYReadWaiter?
+    private var readWaiter: DescriptorWaiter?
     private let exitTask: Task<Int32, Never>
 
     init(
@@ -92,7 +92,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     }
 
     private func waitForReadiness() async throws {
-        let waiter = PTYReadWaiter()
+        let waiter = DescriptorWaiter(.read)
         defer { lock.withLock { readWaiter = nil } }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -149,45 +149,6 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     }
 
     public func waitForExit() async -> Int32 { await exitTask.value }
-}
-
-private final class PTYReadWaiter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var result: Result<Void, any Error>?
-    private var continuation: CheckedContinuation<Void, any Error>?
-    private var source: (any DispatchSourceRead)?
-
-    func start(fd: Int32, continuation: CheckedContinuation<Void, any Error>) {
-        lock.withLock {
-            if let result {
-                continuation.resume(with: result)
-                return
-            }
-            // The source owns its descriptor until the kernel removes the event registration.
-            let watched = fcntl(fd, F_DUPFD_CLOEXEC, 0)
-            guard watched >= 0 else {
-                continuation.resume(throwing: SSHError.unknown(text: "Cannot watch shell output"))
-                return
-            }
-            let source = DispatchSource.makeReadSource(fileDescriptor: watched, queue: .global())
-            source.setCancelHandler { Darwin.close(watched) }
-            source.setEventHandler { [weak self] in self?.finish(.success(())) }
-            self.continuation = continuation
-            self.source = source
-            source.resume()
-        }
-    }
-
-    func finish(_ result: Result<Void, any Error>) {
-        lock.withLock {
-            guard self.result == nil else { return }
-            self.result = result
-            source?.cancel()
-            source = nil
-            continuation?.resume(with: result)
-            continuation = nil
-        }
-    }
 }
 
 extension OpenSSHConnection {

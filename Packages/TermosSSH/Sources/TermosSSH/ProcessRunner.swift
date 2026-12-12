@@ -144,9 +144,9 @@ final class SpawnedProcess: @unchecked Sendable {
     let child: ChildStatus
     var pid: Int32 { child.pid }
     var isRunning: Bool { child.pollExit() == nil }
-    private let input: FileHandle?
-    private let output: FileHandle?
-    private let errors: FileHandle?
+    let input: FileHandle?
+    let output: FileHandle?
+    let errors: FileHandle?
     private let limit: Int
     private let lock = NSLock()
     private var diagnostic = Data()

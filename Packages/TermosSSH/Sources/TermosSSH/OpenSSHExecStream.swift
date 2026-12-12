@@ -1,0 +1,257 @@
+import Foundation
+
+final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
+    static let chunkSize = 65536
+
+    let process: SpawnedProcess
+    private let lock = NSLock()
+    private let writeGate = AsyncGate(capacity: 1)
+    private var inputOpen: Bool
+    private var ended = [false, false]
+    private var reading = [false, false]
+    private var waiters: [UUID: DescriptorWaiter] = [:]
+    private var stopReason: SSHError?
+    private var outcome: Result<Int32, SSHError>?
+    private var exitWaiters: [UUID: CheckedContinuation<Result<Int32, SSHError>, Never>] = [:]
+
+    /// classify runs once after the process exits, unless the stream was
+    /// stopped first, and turns the raw status into the reported outcome.
+    init(process: SpawnedProcess, classify: @escaping @Sendable (Int32) -> Result<Int32, SSHError>) {
+        self.process = process
+        inputOpen = process.input != nil
+        Task.detached { [weak self, process] in
+            let code = await process.child.join()
+            let classified = classify(code)
+            guard let self else { return }
+            resolve(stopped.map { .failure($0) } ?? classified)
+        }
+    }
+
+    deinit {
+        if process.isRunning {
+            Task.detached { [process] in _ = await process.child.terminate() }
+        }
+    }
+
+    private var stopped: SSHError? { lock.withLock { stopReason } }
+
+    private func resolve(_ result: Result<Int32, SSHError>) {
+        let waiting = lock.withLock {
+            if outcome == nil { outcome = result }
+            defer { exitWaiters.removeAll() }
+            return (Array(exitWaiters.values), outcome!)
+        }
+        for continuation in waiting.0 { continuation.resume(returning: waiting.1) }
+    }
+
+    func readStdout() async throws -> Data? { try await read(0) }
+
+    func readStderr() async throws -> Data? { try await read(1) }
+
+    private func read(_ index: Int) async throws -> Data? {
+        let handle = index == 0 ? process.output : process.errors
+        guard let fd = handle?.fileDescriptor else { return nil }
+        try lock.withLock {
+            guard !reading[index] else { throw SSHError.unknown(text: "Exec: concurrent read") }
+            reading[index] = true
+        }
+        defer { lock.withLock { reading[index] = false } }
+        var buffer = [UInt8](repeating: 0, count: Self.chunkSize)
+        while true {
+            if Task.isCancelled { throw SSHError.cancelled }
+            let count = try lock.withLock {
+                if let stopReason { throw stopReason }
+                if ended[index] { return 0 }
+                let n = Darwin.read(fd, &buffer, buffer.count)
+                if n == 0 { ended[index] = true }
+                if n < 0 && errno != EAGAIN && errno != EINTR {
+                    throw SSHError.unknown(text: "Exec read failed")
+                }
+                return n
+            }
+            if count == 0 { return nil }
+            if count > 0 { return Data(buffer.prefix(count)) }
+            try await wait(.read) { fd }
+        }
+    }
+
+    func write(_ data: Data) async throws {
+        do {
+            try await writeGate.withSlot { try await writeAll(data) }
+        } catch is CancellationError {
+            throw SSHError.cancelled
+        }
+    }
+
+    private func writeAll(_ data: Data) async throws {
+        var offset = 0
+        while offset < data.count {
+            if Task.isCancelled { throw SSHError.cancelled }
+            let count = try lock.withLock {
+                if let stopReason { throw stopReason }
+                guard inputOpen, let fd = process.input?.fileDescriptor else {
+                    throw SSHError.unknown(text: "Exec input closed")
+                }
+                let n = data.withUnsafeBytes {
+                    Darwin.write(fd, $0.baseAddress! + offset, min(Self.chunkSize, data.count - offset))
+                }
+                if n < 0 && errno != EAGAIN && errno != EINTR {
+                    throw SSHError.unknown(text: "Exec input closed")
+                }
+                return n
+            }
+            if count > 0 {
+                offset += count
+            } else {
+                try await wait(.write) { [self] in
+                    guard inputOpen, let fd = process.input?.fileDescriptor else {
+                        throw SSHError.unknown(text: "Exec input closed")
+                    }
+                    return fd
+                }
+            }
+        }
+    }
+
+    /// descriptor runs under the stream lock, so the descriptor cannot be
+    /// closed between lookup and the waiter taking its own copy.
+    private func wait(_ kind: DescriptorWaiter.Kind, descriptor: () throws -> Int32) async throws {
+        let waiter = DescriptorWaiter(kind)
+        let id = UUID()
+        defer { _ = lock.withLock { waiters.removeValue(forKey: id) } }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                lock.withLock {
+                    do {
+                        if let stopReason { throw stopReason }
+                        let fd = try descriptor()
+                        waiters[id] = waiter
+                        waiter.start(fd: fd, continuation: continuation)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            waiter.finish(.failure(SSHError.cancelled))
+        }
+    }
+
+    func closeInput() async {
+        lock.withLock {
+            guard inputOpen else { return }
+            inputOpen = false
+            // A waiter's copy of the descriptor would keep stdin open.
+            for waiter in waiters.values where waiter.kind == .write {
+                waiter.finish(.failure(SSHError.unknown(text: "Exec input closed")))
+            }
+            process.closeInput()
+        }
+    }
+
+    func exitStatus() async throws -> Int32 {
+        let id = UUID()
+        let result = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Result<Int32, SSHError>, Never>) in
+                lock.withLock {
+                    if let outcome {
+                        continuation.resume(returning: outcome)
+                    } else if Task.isCancelled {
+                        continuation.resume(returning: .failure(.cancelled))
+                    } else {
+                        exitWaiters[id] = continuation
+                    }
+                }
+            }
+        } onCancel: {
+            let continuation = lock.withLock { exitWaiters.removeValue(forKey: id) }
+            continuation?.resume(returning: .failure(.cancelled))
+        }
+        return try result.get()
+    }
+
+    func cancel() async { await stop(.cancelled) }
+
+    /// Ends the command for reason unless it already ended.
+    func stop(_ reason: SSHError) async {
+        let pending = lock.withLock { () -> [DescriptorWaiter] in
+            if stopReason == nil && outcome == nil { stopReason = reason }
+            return Array(waiters.values)
+        }
+        for waiter in pending { waiter.finish(.failure(reason)) }
+        _ = await process.child.terminate()
+    }
+}
+
+final class ExecStreamReference: Sendable {
+    nonisolated(unsafe) weak var value: OpenSSHExecStream?
+    let process: SpawnedProcess
+
+    init(_ stream: OpenSSHExecStream) {
+        value = stream
+        process = stream.process
+    }
+}
+
+extension OpenSSHConnection {
+    public func execStream(_ command: String) async throws -> any SSHExecStream {
+        guard !command.utf8.contains(0) else {
+            throw SSHError.unknown(text: "Invalid command")
+        }
+        return try await admitted { [self] in
+            try await execGate.acquire()
+            do {
+                return try startStream(command)
+            } catch {
+                execGate.release()
+                throw error
+            }
+        }
+    }
+
+    private func startStream(_ command: String) throws -> OpenSSHExecStream {
+        try Task.checkCancellation()
+        guard !transportLost() else {
+            noteDeadMaster()
+            throw SSHError.connectionLost
+        }
+        beforeSlaveLaunch?()
+        let log = "x-" + UUID().uuidString + ".log"
+        let logPath = paths.path(log)
+        let argv = SSHCommandBuilder.execArguments(
+            sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
+            controlSocket: SSHConnectionPaths.controlSocketName, alias: "target", log: log,
+            command: command)
+        let id = UUID()
+        do {
+            return try lock.withLock {
+                guard alive && !finished && !closing, let lease else { throw SSHError.connectionLost }
+                let supervision = ChildSupervision(helper: configuration.askpassPath, lease: lease)
+                let process = try SpawnedProcess(
+                    path: supervision.helper, arguments: supervision.arguments(argv),
+                    environment: baseEnvironment, pipeStdout: true, pipeStderr: true, pipeStdin: true,
+                    buffered: true, lease: lease)
+                let stream = OpenSSHExecStream(process: process) { [self] code in
+                    defer {
+                        unlink(logPath)
+                        _ = lock.withLock { streams.removeValue(forKey: id) }
+                        execGate.release()
+                    }
+                    if lock.withLock({ lost }) { return .failure(.connectionLost) }
+                    guard code == 255 else { return .success(code) }
+                    if transportLost() {
+                        noteDeadMaster()
+                        return .failure(.connectionLost)
+                    }
+                    if Self.hasDiagnostics(logPath) { return .failure(.sessionFailed) }
+                    return .success(code)
+                }
+                streams[id] = ExecStreamReference(stream)
+                return stream
+            }
+        } catch {
+            unlink(logPath)
+            throw error
+        }
+    }
+}
