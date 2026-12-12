@@ -183,9 +183,6 @@ struct SessionTests {
         let shell = try await connection.openShell(term: "xterm-256color", cols: 80, rows: 24)
         var settle = Data()
         await Self.drainQuiet(shell, transcript: &settle)
-        // Flood output while keeping the typed line short: a huge input
-        // line can stall interactive line editors, which is not what this
-        // test measures. head closes the pipeline so the shell prompt returns.
         try await shell.write(Data("head -c 200000 /dev/zero | tr '\\000' X; echo; echo E\"\"ND\n".utf8))
         var received = Data()
         var chunks = 0
@@ -297,6 +294,7 @@ struct SessionTests {
         await Self.drainQuiet(shell, transcript: &settle)
         try await shell.write(Data("echo final-marker-$((3+4)); exit\n".utf8))
         var transcript = Data()
+        var reachedEOF = false
         let deadline = Date().addingTimeInterval(20)
         readLoop: while Date() < deadline {
             let remaining = deadline.timeIntervalSinceNow
@@ -305,13 +303,15 @@ struct SessionTests {
             case .chunk(let chunk):
                 transcript.append(chunk)
             case .eof:
+                reachedEOF = true
                 break readLoop
             case .timeout:
                 break readLoop
             }
         }
         #expect((String(data: transcript, encoding: .utf8) ?? "").contains("final-marker-7"))
-        #expect(await shell.waitForExit() == 0)
+        #expect(reachedEOF)
+        #expect(await Self.waitForExitBounded(shell) == 0)
         await connection.close()
     }
 
