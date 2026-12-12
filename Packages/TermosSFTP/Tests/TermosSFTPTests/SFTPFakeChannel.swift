@@ -130,8 +130,17 @@ final class FakeSFTPChannel: SFTPChannel, @unchecked Sendable {
 
     private func takeChunkLocked() -> Data {
         let count = min(maxChunk, inbound.count)
-        let chunk = Data(inbound.prefix(count))
-        inbound.removeFirst(count)
+        var chunk = Data()
+        chunk.reserveCapacity(count)
+        chunk.append(contentsOf: inbound.prefix(count))
+        if count == inbound.count {
+            inbound = Data()
+        } else {
+            var rest = Data()
+            rest.reserveCapacity(inbound.count - count)
+            rest.append(contentsOf: inbound.dropFirst(count))
+            inbound = rest
+        }
         return chunk
     }
 

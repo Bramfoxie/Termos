@@ -348,10 +348,15 @@ struct SFTPPacketParser {
         let payload = Data(buffer[(base + 5)..<(base + total)])
         consumed += total
         if consumed == buffer.count {
-            buffer.removeAll(keepingCapacity: true)
+            buffer = Data()
             consumed = 0
         } else if consumed > 1024 * 1024 {
-            buffer.removeFirst(consumed)
+            // Copy the tail: removeFirst only moves startIndex and keeps
+            // every byte received so far alive.
+            var fresh = Data()
+            fresh.reserveCapacity(buffer.count - consumed)
+            fresh.append(contentsOf: buffer[(buffer.startIndex + consumed)..<buffer.endIndex])
+            buffer = fresh
             consumed = 0
         }
         return (type, payload)
