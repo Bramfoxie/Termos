@@ -27,6 +27,9 @@ final class AgentManager: @unchecked Sendable {
             pipeStdout: false,
             pipeStderr: true,
             pipeStdin: false)
+        let tag = URL(fileURLWithPath: socketPath).deletingLastPathComponent()
+            .deletingLastPathComponent().lastPathComponent
+        SSHDebugLog.log("agent-spawned pid=\(proc.pid)", tag: tag)
         lock.withLock { agent = proc }
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {

@@ -6,9 +6,12 @@
 #include <errno.h>
 #include <poll.h>
 #include <time.h>
+#include <signal.h>
+#include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <util.h>
+#include <crt_externs.h>
 
 int termos_pty_spawn(char *const *argv, int *masterFD, int rows, int cols) {
     struct winsize ws;
@@ -19,6 +22,13 @@ int termos_pty_spawn(char *const *argv, int *masterFD, int rows, int cols) {
     pid_t pid = forkpty(&m, NULL, NULL, &ws);
     if (pid < 0) return -1;
     if (pid == 0) {
+        signal(SIGWINCH, SIG_DFL);
+        {
+            sigset_t unblock;
+            sigemptyset(&unblock);
+            sigaddset(&unblock, SIGWINCH);
+            pthread_sigmask(SIG_UNBLOCK, &unblock, NULL);
+        }
         execvp(argv[0], argv);
         _exit(127);
     }
@@ -39,7 +49,29 @@ int termos_pty_spawn_env(
     pid_t pid = forkpty(&m, NULL, NULL, &ws);
     if (pid < 0) return -1;
     if (pid == 0) {
+        signal(SIGWINCH, SIG_DFL);
+        {
+            sigset_t unblock;
+            sigemptyset(&unblock);
+            sigaddset(&unblock, SIGWINCH);
+            pthread_sigmask(SIG_UNBLOCK, &unblock, NULL);
+        }
         char ***envpp = _NSGetEnviron();
+        char **env0 = envpp ? *envpp : NULL;
+        const char *errpath = NULL;
+        for (char **p = env0; p && *p; p++) {
+            if (strncmp(*p, "TERMOS_PTY_CHILD_STDERR=", 24) == 0) {
+                errpath = *p + 24;
+                break;
+            }
+        }
+        if (errpath && *errpath) {
+            int efd = open(errpath, O_WRONLY | O_CREAT | O_APPEND, 0600);
+            if (efd >= 0) {
+                dup2(efd, STDERR_FILENO);
+                if (efd != STDERR_FILENO) close(efd);
+            }
+        }
         char **e = envpp ? *envpp : NULL;
         while (e && *e) {
             char *eq = strchr(*e, '=');
@@ -55,11 +87,11 @@ int termos_pty_spawn_env(
             }
             e = envpp ? *envpp : NULL;
         }
-        for (char *const *p = envp; p && *p; p++) {
-            char *eq = strchr(*p, '=');
+        for (char *const *q = envp; q && *q; q++) {
+            char *eq = strchr(*q, '=');
             if (!eq) continue;
-            size_t nlen = (size_t)(eq - *p);
-            char *name = strndup(*p, nlen);
+            size_t nlen = (size_t)(eq - *q);
+            char *name = strndup(*q, nlen);
             if (name) {
                 setenv(name, eq + 1, 1);
                 free(name);

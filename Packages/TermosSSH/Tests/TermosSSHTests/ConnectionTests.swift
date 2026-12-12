@@ -9,14 +9,18 @@ struct ConnectionTestContext: Sendable {
     var askpass: String
     var endpoint: SSHEndpoint
     var keys: SharedKeys.Set
+
+    func cleanup() {
+        server.stop()
+        try? FileManager.default.removeItem(atPath: stateDirectory)
+    }
 }
 
 func makeContext(
     authorize: (SharedKeys.Set) -> [String] = { [$0.ed25519Pub, $0.ecdsaPub, $0.rsaPub] }
 ) throws -> ConnectionTestContext {
     let askpass = try skipIfMissingAskpass()
-    let shared = SharedKeys()
-    let keys = try shared.get()
+    let keys = try SharedKeys.shared.get()
     let server = try TestServer(authorizedKeys: authorize(keys))
     try server.start()
     let stateDirectory = try TestSupport.makeDirectory(named: "state")
@@ -114,7 +118,7 @@ struct KeyAuthTests {
     @Test("Connect with ed25519 key")
     func ed25519() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let connection = try await makeTransport(context).connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
@@ -131,7 +135,7 @@ struct KeyAuthTests {
     @Test("Connect with ecdsa key")
     func ecdsa() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let connection = try await makeTransport(context).connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.ecdsaPEM, passphrase: nil)],
@@ -145,7 +149,7 @@ struct KeyAuthTests {
     @Test("Connect with rsa key")
     func rsa() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let connection = try await makeTransport(context).connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.rsaPEM, passphrase: nil)],
@@ -159,7 +163,7 @@ struct KeyAuthTests {
     @Test("Passphrase key with stored passphrase")
     func storedPassphrase() async throws {
         let context = try makeContext(authorize: { [$0.protectedPub] })
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let seen = LockedArray<SSHPrompt>()
         let connection = try await makeTransport(context).connect(
             to: context.endpoint,
@@ -177,7 +181,7 @@ struct KeyAuthTests {
     @Test("Passphrase key with handler passphrase")
     func handlerPassphrase() async throws {
         let context = try makeContext(authorize: { [$0.protectedPub] })
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let seen = LockedArray<SSHPrompt>()
         let passphrase = context.keys.passphrase
         let connection = try await makeTransport(context).connect(
@@ -201,7 +205,7 @@ struct KeyAuthTests {
     @Test("Wrong passphrase fails authentication")
     func wrongPassphrase() async throws {
         let context = try makeContext(authorize: { [$0.protectedPub] })
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         do {
             _ = try await makeTransport(context).connect(
                 to: context.endpoint,

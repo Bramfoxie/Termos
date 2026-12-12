@@ -31,7 +31,10 @@ let connected = withUnsafePointer(to: &addr) {
         Darwin.connect(fd, $0, addrLen)
     }
 }
-guard connected == 0 else { fail("termos-askpass: connect failed") }
+guard connected == 0 else {
+    let code = errno
+    fail("termos-askpass: connect failed errno=\(code)")
+}
 
 func writeAll(_ data: Data) {
     data.withUnsafeBytes { raw in

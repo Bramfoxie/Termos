@@ -7,7 +7,7 @@ struct HostKeyTests {
     @Test("Unknown host accept records the key")
     func unknownAccept() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let expected = try await hostFingerprint(
             hostKeyPath: "\(context.server.directory)/host_ed.pub")
         let seen = LockedArray<SSHPrompt>()
@@ -39,7 +39,7 @@ struct HostKeyTests {
     @Test("Unknown host decline fails closed")
     func unknownDecline() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         do {
             _ = try await makeTransport(context).connect(
                 to: context.endpoint,
@@ -60,7 +60,7 @@ struct HostKeyTests {
     @Test("Changed host key accept reconnects cleanly")
     func changedAccept() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let first = try await makeTransport(context).connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
@@ -112,7 +112,7 @@ struct HostKeyTests {
     @Test("Changed host key decline reports the change")
     func changedDecline() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let first = try await makeTransport(context).connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],

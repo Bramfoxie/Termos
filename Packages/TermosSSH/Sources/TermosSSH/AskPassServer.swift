@@ -10,6 +10,7 @@ final class AskPassServer: @unchecked Sendable {
     typealias Responder = @Sendable (String, String) -> String?
 
     let socketPath: String
+    private let tag: String
     private let lock = NSLock()
     private var listenFD: Int32 = -1
     private var running = false
@@ -17,8 +18,9 @@ final class AskPassServer: @unchecked Sendable {
     private var exchanges: [AskPassExchange] = []
     private var thread: Thread?
 
-    init(socketPath: String, responder: @escaping Responder) {
+    init(socketPath: String, tag: String, responder: @escaping Responder) {
         self.socketPath = socketPath
+        self.tag = tag
         self.responder = responder
     }
 
@@ -63,6 +65,7 @@ final class AskPassServer: @unchecked Sendable {
             listenFD = fd
             running = true
         }
+        SSHDebugLog.log("askpass-listen \(socketPath)", tag: tag)
         let thread = Thread { [weak self] in self?.acceptLoop() }
         thread.name = "termos-askpass-server"
         thread.start()
@@ -70,6 +73,7 @@ final class AskPassServer: @unchecked Sendable {
     }
 
     func stop() {
+        SSHDebugLog.log("askpass-stop", tag: tag)
         lock.withLock { running = false }
         let fd = lock.withLock { listenFD }
         if fd >= 0 {
@@ -93,6 +97,7 @@ final class AskPassServer: @unchecked Sendable {
 
     private func handle(client: Int32) {
         defer { Darwin.close(client) }
+        SSHDebugLog.log("askpass-accept", tag: tag)
         var buffer = Data()
         guard let kindData = readLine(fd: client, into: &buffer) else { return }
         let kind = String(data: kindData, encoding: .utf8) ?? ""

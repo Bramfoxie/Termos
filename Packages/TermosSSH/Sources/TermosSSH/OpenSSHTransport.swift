@@ -1,4 +1,7 @@
 import Foundation
+import TermosCore
+
+private let sshLog = AppLog(category: .ssh)
 
 public struct OpenSSHConfiguration: Sendable {
     public var sshDirectory: String
@@ -167,21 +170,27 @@ private final class ConnectionAttempt: @unchecked Sendable {
         else {
             throw SSHError.unknown(text: "socket path exceeds 104 bytes under \(paths.socketDirectory)")
         }
-        try FileManager.default.createDirectory(
-            atPath: paths.directory, withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        if !FileManager.default.fileExists(atPath: paths.knownHosts) {
-            try Data().write(to: URL(fileURLWithPath: paths.knownHosts), options: [.atomic])
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600], ofItemAtPath: paths.knownHosts)
+        do {
+            try FileManager.default.createDirectory(
+                atPath: paths.directory, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            if !FileManager.default.fileExists(atPath: paths.knownHosts) {
+                try Data().write(to: URL(fileURLWithPath: paths.knownHosts), options: [.atomic])
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: 0o600], ofItemAtPath: paths.knownHosts)
+            }
+            if !FileManager.default.fileExists(atPath: paths.globalKnownHosts) {
+                try Data().write(
+                    to: URL(fileURLWithPath: paths.globalKnownHosts), options: [.atomic])
+            }
+            try FileManager.default.createDirectory(
+                atPath: paths.socketDirectory, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+        } catch {
+            SSHDebugLog.log("prepare-files failed: \(error)", tag: tag())
+            throw error
         }
-        if !FileManager.default.fileExists(atPath: paths.globalKnownHosts) {
-            try Data().write(to: URL(fileURLWithPath: paths.globalKnownHosts), options: [.atomic])
-        }
-        try FileManager.default.createDirectory(
-            atPath: paths.socketDirectory, withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        let server = AskPassServer(socketPath: paths.askpassSocket) { [weak self] _, text in
+        let server = AskPassServer(socketPath: paths.askpassSocket, tag: tag()) { [weak self] _, text in
             self?.decide(text: text)
         }
         try server.start()
@@ -208,6 +217,10 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    private func tag() -> String {
+        ((configuration.stateDirectory as NSString).lastPathComponent)
     }
 
     private func knownHostsFile() -> String {
@@ -395,10 +408,18 @@ private final class ConnectionAttempt: @unchecked Sendable {
         let configText = SSHConfigBuilder.config(
             hosts: blocks, knownHosts: paths.knownHosts,
             globalKnownHosts: paths.globalKnownHosts)
-        try configText.write(
-            toFile: paths.configFile, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600], ofItemAtPath: paths.configFile)
+        SSHDebugLog.log(
+            "master-config kh-exists=\(FileManager.default.fileExists(atPath: paths.knownHosts)) kh-bytes=\((try? Data(contentsOf: URL(fileURLWithPath: paths.knownHosts)))?.count ?? -1)",
+            tag: tag())
+        do {
+            try configText.write(
+                toFile: paths.configFile, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: paths.configFile)
+        } catch {
+            SSHDebugLog.log("config-write failed: \(error)", tag: tag())
+            throw error
+        }
         try Task.checkCancellation()
         var changedRetries = 0
         while true {
@@ -412,6 +433,7 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 pipeStderr: true,
                 pipeStdin: false)
             connection.master = proc
+            SSHDebugLog.log("master-spawned pid=\(proc.pid)", tag: tag())
             do {
                 if try await waitForMaster(proc: proc, connection: connection) {
                     if changedRetries >= jumpHosts.count + 1 {
@@ -425,7 +447,6 @@ private final class ConnectionAttempt: @unchecked Sendable {
                 if connection.master === proc {
                     connection.master = nil
                 }
-                connection.lastMasterStderr = proc.stderrText
                 throw error
             }
         }
@@ -442,8 +463,9 @@ private final class ConnectionAttempt: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(configuration.masterTimeout)
         while Date() < deadline {
             if Task.isCancelled {
+                SSHDebugLog.log("master-cancel kill pid=\(proc.pid)", tag: tag())
                 proc.kill()
-                _ = proc.wait()
+                _ = proc.waitForExit(timeout: 2)
                 throw SSHError.cancelled
             }
             if !proc.isRunning {
@@ -460,7 +482,8 @@ private final class ConnectionAttempt: @unchecked Sendable {
             try await Task.sleep(for: .milliseconds(200))
         }
         proc.kill()
-        _ = proc.wait()
+        SSHDebugLog.log("master-timeout kill pid=\(proc.pid)", tag: tag())
+        _ = proc.waitForExit(timeout: 2)
         throw SSHError.timedOut(endpoint: endpoint)
     }
 
@@ -471,6 +494,9 @@ private final class ConnectionAttempt: @unchecked Sendable {
             throw SSHError.cancelled
         }
         let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        sshLog.logger.info(
+            "master exited: \(trimmed.prefix(500), privacy: .public)")
+        SSHDebugLog.log("master-exit: \(trimmed)", tag: tag())
         if let pending = lock.withLock({ pendingHostKey }),
             trimmed.contains("Host key verification failed")
                 || trimmed.contains("host key is known for")
@@ -666,7 +692,11 @@ private final class ConnectionAttempt: @unchecked Sendable {
     }
 
     private func decide(text: String) -> String? {
-        switch SSHPromptClassifier.classify(text) {
+        let classified = SSHPromptClassifier.classify(text)
+        sshLog.logger.debug("askpass prompt: \(String(describing: classified), privacy: .public)")
+        SSHDebugLog.log("askpass-classified: \(String(describing: classified))", tag: tag())
+        SSHDebugLog.log("askpass-text: \(text)", tag: tag())
+        switch classified {
         case .hostKeyConfirm(let keyType, let fingerprint, let changed):
             let hop = resolveHostKeyEndpoint(text: text) ?? endpoint
             let old = lock.withLock {

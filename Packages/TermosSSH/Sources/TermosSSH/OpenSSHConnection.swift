@@ -16,7 +16,6 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     var agents: [AgentManager] = []
     var server: AskPassServer?
     var lastExchanges: [AskPassExchange] = []
-    var lastMasterStderr: String = ""
     var baseEnvironment: [String: String] = [:]
     var askpassEnvironment: [String: String] = [:]
 
@@ -81,6 +80,9 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             noteDeadMaster()
             throw SSHError.connectionLost
         }
+        SSHDebugLog.log(
+            "exec exit=\(result.exitCode) out=\(result.stdout.count)B err=\(result.stderr.count)B: \(command.prefix(80))",
+            tag: (configuration.stateDirectory as NSString).lastPathComponent)
         return ExecResult(
             stdout: result.stdout, stderr: result.stderr, exitStatus: result.exitCode)
     }
@@ -170,8 +172,18 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         monitor = nil
         let proc = lock.withLock { master }
         lock.withLock { master = nil }
+        let tag = (configuration.stateDirectory as NSString).lastPathComponent
+        if let proc, proc.isRunning {
+            SSHDebugLog.log("cleanup-terminate pid=\(proc.pid)", tag: tag)
+        }
         proc?.terminate()
+        if let proc, proc.isRunning {
+            SSHDebugLog.log("cleanup-kill pid=\(proc.pid)", tag: tag)
+        }
         proc?.kill()
+        if let proc {
+            _ = proc.waitForExit(timeout: 2)
+        }
         lock.withLock { server }?.stop()
         lock.withLock { server = nil }
         let running = lock.withLock { agents }

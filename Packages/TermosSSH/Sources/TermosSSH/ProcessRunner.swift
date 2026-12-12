@@ -24,7 +24,6 @@ private final class PipeDrain: @unchecked Sendable {
                     self.data.append(contentsOf: chunk[..<count])
                 }
             }
-            Darwin.close(pipeFD)
             self.lock.withLock { self.eof = true }
         }
         thread.name = "termos-pipe-drain"
@@ -49,6 +48,8 @@ final class SpawnedProcess: @unchecked Sendable {
     private var outDrain: PipeDrain?
     private var errDrain: PipeDrain?
     private var stdinPipe: Pipe?
+    private var outPipe: Pipe?
+    private var errPipe: Pipe?
 
     var pid: Int32 {
         process.processIdentifier
@@ -75,27 +76,24 @@ final class SpawnedProcess: @unchecked Sendable {
         if let environment {
             proc.environment = environment
         }
-        var outPipe: Pipe?
-        var errPipe: Pipe?
-        var inPipe: Pipe?
         if pipeStdout {
             let pipe = Pipe()
             proc.standardOutput = pipe
-            outPipe = pipe
+            self.outPipe = pipe
         } else {
             proc.standardOutput = FileHandle.nullDevice
         }
         if pipeStderr {
             let pipe = Pipe()
             proc.standardError = pipe
-            errPipe = pipe
+            self.errPipe = pipe
         } else {
             proc.standardError = FileHandle.nullDevice
         }
         if pipeStdin {
             let pipe = Pipe()
             proc.standardInput = pipe
-            inPipe = pipe
+            self.stdinPipe = pipe
         } else {
             proc.standardInput = FileHandle.nullDevice
         }
@@ -104,17 +102,16 @@ final class SpawnedProcess: @unchecked Sendable {
         } catch {
             throw SSHError.unknown(text: "spawn \(path) failed: \(error)")
         }
-        if let pipe = outPipe {
+        if let pipe = self.outPipe {
             outDrain = PipeDrain(fd: pipe.fileHandleForReading.fileDescriptor)
             try? pipe.fileHandleForWriting.close()
         }
-        if let pipe = errPipe {
+        if let pipe = self.errPipe {
             errDrain = PipeDrain(fd: pipe.fileHandleForReading.fileDescriptor)
             try? pipe.fileHandleForWriting.close()
         }
-        if let pipe = inPipe {
+        if let pipe = self.stdinPipe {
             try? pipe.fileHandleForReading.close()
-            stdinPipe = pipe
         }
         process = proc
     }
@@ -141,8 +138,12 @@ final class SpawnedProcess: @unchecked Sendable {
         try? pipe.fileHandleForWriting.close()
     }
 
-    func wait() -> Int32 {
-        process.waitUntilExit()
+    @discardableResult
+    func waitForExit(timeout: TimeInterval = 5) -> Int32 {
+        let deadline = Date().addingTimeInterval(timeout)
+        while isRunning, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
         return process.terminationStatus
     }
 
@@ -227,7 +228,7 @@ enum ProcessRunner {
                         box.store(proc)
                         if cancelled.isSet {
                             proc.kill()
-                            _ = proc.wait()
+                            _ = proc.waitForExit()
                             result = .failure(SSHError.cancelled)
                         } else {
                             if let stdin {
@@ -240,10 +241,10 @@ enum ProcessRunner {
                             }
                             if proc.isRunning {
                                 proc.kill()
-                                _ = proc.wait()
+                                _ = proc.waitForExit()
                                 result = .failure(SSHError.unknown(text: "\(path) timed out"))
                             } else {
-                                let code = proc.wait()
+                                let code = proc.waitForExit()
                                 result = .success(
                                     CompletedProcess(
                                         exitCode: code,

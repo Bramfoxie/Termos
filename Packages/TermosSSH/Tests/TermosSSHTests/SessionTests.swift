@@ -7,7 +7,7 @@ struct SessionTests {
     @Test("Exec splits stdout, stderr and exit status")
     func execSplit() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let connection = try await makeTransport(context).connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
@@ -24,7 +24,7 @@ struct SessionTests {
     @Test("Exec pipes stdin")
     func execStdin() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let connection = try await makeTransport(context).connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
@@ -40,7 +40,7 @@ struct SessionTests {
     @Test("Shell echoes and resizes")
     func shellEchoResize() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let connection = try await makeTransport(context).connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
@@ -55,6 +55,15 @@ struct SessionTests {
         }
         func text() -> String {
             String(data: output.all.reduce(Data(), +), encoding: .utf8) ?? ""
+        }
+        await shell.write(Data("stty size\n".utf8))
+        var sized = false
+        for _ in 0..<150 where !sized {
+            try await Task.sleep(for: .milliseconds(100))
+            sized = text().contains("24 80")
+        }
+        if !sized {
+            Issue.record("no initial size, captured: \(text().suffix(500))")
         }
         await shell.write(Data("echo shell-ok-1\n".utf8))
         var found = false
@@ -76,7 +85,10 @@ struct SessionTests {
             Issue.record("no resized size, captured: \(text().suffix(500))")
         }
         await shell.write(Data("exit\n".utf8))
-        #expect(await shell.waitForExit() == 0)
+        let code = await shell.waitForExit()
+        if code != 0 {
+            Issue.record("shell exited with \(code), captured: \(text().suffix(500))")
+        }
         await reader.value
         await connection.close()
     }
@@ -84,8 +96,7 @@ struct SessionTests {
     @Test("Exec through one jump host")
     func jumpHost() async throws {
         let askpass = try skipIfMissingAskpass()
-        let shared = SharedKeys()
-        let keys = try shared.get()
+        let keys = try SharedKeys.shared.get()
         let hop = try TestServer(authorizedKeys: [keys.ed25519Pub])
         try hop.start()
         defer { hop.stop() }
@@ -94,6 +105,7 @@ struct SessionTests {
         defer { target.stop() }
         let username = ProcessInfo.processInfo.userName
         let stateDirectory = try TestSupport.makeDirectory(named: "state")
+        defer { try? FileManager.default.removeItem(atPath: stateDirectory) }
         let transport = OpenSSHTransport(
             configuration: OpenSSHConfiguration(
                 stateDirectory: stateDirectory, askpassPath: askpass))
@@ -129,13 +141,13 @@ struct SessionTests {
     @Test("Cancellation leaves no socket, key file or agent")
     func cancellationCleanup() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let transport = makeTransport(context)
         let release = LockedBox<CheckedContinuation<SSHPromptResponse, Never>?>()
         let finished = LockedBox<Bool>(false)
         let task = Task {
             defer { finished.set(true) }
-            try await transport.connect(
+            _ = try await transport.connect(
                 to: context.endpoint,
                 credentials: [.none],
                 jumpHosts: [],
@@ -156,6 +168,9 @@ struct SessionTests {
             return
         }
         task.cancel()
+        if let continuation = release.get() {
+            continuation.resume(returning: .decline)
+        }
         do {
             _ = try await task.value
             Issue.record("cancelled connect must throw")
@@ -165,19 +180,17 @@ struct SessionTests {
         var gone = false
         for _ in 0..<50 where !gone {
             try await Task.sleep(for: .milliseconds(100))
-            gone = (try? await TestSupport.processesReferencing(context.stateDirectory))?.isEmpty ?? false
+            gone = (try? await TestSupport.processesReferencing(context.stateDirectory))?.isEmpty
+                ?? false
         }
         #expect(gone)
-        if let continuation = release.get() {
-            continuation.resume(returning: .decline)
-        }
         _ = await task.result
     }
 
     @Test("Killed master surfaces connection loss")
     func masterKilled() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let connection = try await makeTransport(context).connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
@@ -198,12 +211,12 @@ struct SessionTests {
     @Test("System agent authenticates")
     func systemAgent() async throws {
         let askpass = try skipIfMissingAskpass()
-        let shared = SharedKeys()
-        let keys = try shared.get()
+        let keys = try SharedKeys.shared.get()
         let server = try TestServer(authorizedKeys: [keys.ed25519Pub])
         try server.start()
         defer { server.stop() }
         let agentDirectory = try TestSupport.makeDirectory(named: "agent")
+        defer { try? FileManager.default.removeItem(atPath: agentDirectory) }
         let agent = AgentManager(
             socketPath: "\(agentDirectory)/agent.sock",
             agentPath: "/usr/bin/ssh-agent",
@@ -213,6 +226,7 @@ struct SessionTests {
         defer { agent.stop() }
         try await agent.addKey(pem: Data(keys.ed25519PEM.utf8), environment: base)
         let stateDirectory = try TestSupport.makeDirectory(named: "state")
+        defer { try? FileManager.default.removeItem(atPath: stateDirectory) }
         let transport = OpenSSHTransport(
             configuration: OpenSSHConfiguration(
                 stateDirectory: stateDirectory,
@@ -233,7 +247,7 @@ struct SessionTests {
     @Test("Missing system agent fails authentication")
     func systemAgentMissing() async throws {
         let context = try makeContext()
-        defer { context.server.stop() }
+        defer { context.cleanup() }
         let transport = OpenSSHTransport(
             configuration: OpenSSHConfiguration(
                 stateDirectory: context.stateDirectory,

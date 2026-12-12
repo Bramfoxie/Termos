@@ -107,6 +107,8 @@ enum TestError: Error {
 }
 
 final class SharedKeys: @unchecked Sendable {
+    static let shared = SharedKeys()
+
     private let lock = NSLock()
     private var directory: String?
 
@@ -247,17 +249,24 @@ final class TestServer: @unchecked Sendable {
     }
 
     private func killDaemon() {
-        if let pid {
-            Darwin.kill(pid, SIGTERM)
-            let deadline = Date().addingTimeInterval(3)
-            var status: Int32 = 0
-            while Date() < deadline, Darwin.waitpid(pid, &status, WNOHANG) != pid {
-                Thread.sleep(forTimeInterval: 0.1)
+        guard let pid else { return }
+        Darwin.kill(pid, SIGTERM)
+        var status: Int32 = 0
+        var reaped = false
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            let result = Darwin.waitpid(pid, &status, WNOHANG)
+            if result == pid || result < 0 {
+                reaped = true
+                break
             }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        if !reaped {
             Darwin.kill(pid, SIGKILL)
             _ = Darwin.waitpid(pid, &status, 0)
-            self.pid = nil
         }
+        self.pid = nil
     }
 
     func hostPublicKey() throws -> String {
