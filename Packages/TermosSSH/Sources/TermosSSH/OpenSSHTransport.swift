@@ -113,15 +113,15 @@ public struct OpenSSHTransport: SSHTransport {
                 let attempt = Hop(
                     configuration: configuration, paths: paths, lease: lease, base: base,
                     endpoint: hop.endpoint, socket: socket, previous: previous, handler: promptHandler)
-                let pin = try await attempt.discover(store: store)
-                if let pin { updates.append(pin) }
+                updates.append(try await attempt.discover(store: store))
                 let master = try await attempt.authenticate(hop.credentials)
                 connection.masters.append(master)
                 previous = socket
             }
             try Task.checkCancellation()
-            if !updates.isEmpty { try await KnownHostsStore.publish(updates, file: paths.knownHosts) }
-            connection.finishConnect()
+            try await KnownHostsStore.publish(updates, file: paths.knownHosts) {
+                connection.finishConnect()
+            }
             SSHDebugLog.record(.connected)
             emit(.connected)
             return connection
@@ -158,7 +158,7 @@ private struct Hop: Sendable {
             preferredAuthentications: method, proxyJump: nil,
             strictHostKeys: true)
         var text = SSHConfigBuilder.config(
-            hosts: [block], knownHosts: discovery ? "/dev/null" : snapshot, globalKnownHosts: "/dev/null"
+            hosts: [block], knownHosts: snapshot, globalKnownHosts: "/dev/null"
         )
         if let previous {
             let forward = [
@@ -179,9 +179,10 @@ private struct Hop: Sendable {
         try text.write(toFile: config, atomically: true, encoding: .utf8)
     }
 
-    func discover(store: [String]) async throws -> KnownHostsStore.Update? {
+    func discover(store: [String]) async throws -> KnownHostsStore.Update {
         let name = KnownHostsStore.canonicalHost(host: host, port: endpoint.port)
         let old = try store.filter { try KnownHostsStore.matches($0, host: name) }
+        try (old.joined(separator: "\n") + "\n").write(toFile: snapshot, atomically: true, encoding: .utf8)
         try render(method: "none", discovery: true)
         var environment = base
         let candidate = socket + ".candidate"
@@ -198,15 +199,16 @@ private struct Hop: Sendable {
                 exitCode: probe.exitCode, stderr: String(decoding: probe.stderr, as: UTF8.self),
                 endpoint: endpoint) ?? SSHError.hostKeyRejected(endpoint: endpoint)
         }
-        let matches = old.contains {
-            $0.split(whereSeparator: { $0.isWhitespace }).dropFirst().prefix(2).joined(separator: " ")
-                == key
+        let algorithm = KnownHostsStore.fields(key)[0]
+        let priorPins = old.filter { KnownHostsStore.fields($0)[1] == algorithm }
+        let matching = priorPins.first {
+            KnownHostsStore.fields($0).dropFirst().prefix(2).joined(separator: " ") == key
         }
-        if !matches {
+        if matching == nil {
             let (kind, fingerprint) = try await KnownHostsStore.fingerprint(
                 key, keygen: configuration.keygenPath, env: base)
             let prompt: SSHPrompt
-            if let first = old.first {
+            if let first = priorPins.first ?? old.first {
                 let (_, prior) = try await KnownHostsStore.fingerprint(
                     first, keygen: configuration.keygenPath, env: base)
                 prompt = .hostKeyChanged(
@@ -244,9 +246,9 @@ private struct Hop: Sendable {
             old.compactMap { $0.split(whereSeparator: { $0.isWhitespace }).first }.first {
                 $0.hasPrefix("|1|")
             }.map(String.init) ?? name
-        let line = field + " " + key
+        let line = matching ?? (field + " " + key)
         try (line + "\n").write(toFile: snapshot, atomically: true, encoding: .utf8)
-        return matches ? nil : KnownHostsStore.Update(host: name, previous: old, candidate: line)
+        return KnownHostsStore.Update(host: name, previous: priorPins, candidate: line)
     }
 
     func authenticate(_ credentials: [SSHCredential]) async throws -> SupervisedChild {

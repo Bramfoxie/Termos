@@ -1,8 +1,14 @@
 import CryptoKit
 import Foundation
 
+/// The app-owned trust store: one exact pin per endpoint and key algorithm,
+/// written only by this package. Each line is `host algorithm base64-key`,
+/// where host is the canonical `name` or `[name]:port`, or the OpenSSH hashed
+/// form `|1|salt|digest` of it. The file is not a general OpenSSH known_hosts
+/// file: comments, markers, patterns, host lists, duplicate pins and trailing
+/// fields make readStore throw SSHError.invalidTrustStore.
 enum KnownHostsStore {
-    static let failure = SSHError.unknown(text: "Invalid SSH trust store")
+    static let failure = SSHError.invalidTrustStore
 
     static func normalized(_ host: String) -> String {
         let bare =
@@ -52,28 +58,58 @@ enum KnownHostsStore {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-            info.st_uid == geteuid(), info.st_nlink == 1,
+            info.st_uid == geteuid(), info.st_nlink == 1, info.st_size <= 8 * 1024 * 1024,
             let data = try? (FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()),
             let text = String(data: data, encoding: .utf8), !text.utf8.contains(0)
         else { throw failure }
         let lines = text.split(separator: "\n").map(String.init)
-        for line in lines where !line.hasPrefix("#") {
-            let fields = line.split(whereSeparator: { $0.isWhitespace })
-            guard fields.count >= 3, !fields[0].contains(","), !fields[0].hasPrefix("@"),
-                Data(base64Encoded: String(fields[2])) != nil
+        var pins = Set<String>()
+        for line in lines {
+            let fields = fields(line)
+            guard fields.count == 3, validHostField(String(fields[0])),
+                let blob = Data(base64Encoded: String(fields[2])), blob.count >= 4,
+                blob.prefix(4).reduce(0, { ($0 << 8) | Int($1) }) == fields[1].utf8.count,
+                blob.dropFirst(4).starts(with: fields[1].utf8),
+                blob.count > 4 + fields[1].utf8.count,
+                pins.insert(fields[0] + " " + fields[1]).inserted
             else { throw failure }
         }
         return lines
     }
 
+    static func fields(_ line: String) -> [Substring] {
+        line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+    }
+
+    private static func validHostField(_ field: String) -> Bool {
+        if field.hasPrefix("|") { return hash(field) != nil }
+        var host = field
+        var port = 22
+        if field.hasPrefix("["), let bracket = field.lastIndex(of: "]"),
+            let addressPort = Int(field[field.index(after: bracket)...].dropFirst()),
+            field[field.index(after: bracket)...].hasPrefix(":"),
+            (1...65535).contains(addressPort)
+        {
+            port = addressPort
+            host = String(field[field.index(after: field.startIndex)..<bracket])
+        }
+        return (try? SSHInputValidation.validateHost(host)) != nil
+            && canonicalHost(host: host, port: port) == field
+    }
+
+    private static func hash(_ field: String) -> (Data, Data)? {
+        let parts = field.split(separator: "|", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0].isEmpty, parts[1] == "1",
+            let salt = Data(base64Encoded: String(parts[2])),
+            let digest = Data(base64Encoded: String(parts[3])), salt.count == 20, digest.count == 20
+        else { return nil }
+        return (salt, digest)
+    }
+
     static func matches(_ line: String, host: String) throws -> Bool {
-        guard !line.hasPrefix("#"), let name = line.split(whereSeparator: { $0.isWhitespace }).first
-        else { return false }
+        guard let name = fields(line).first else { return false }
         if !name.hasPrefix("|") { return name.lowercased() == host }
-        let parts = name.split(separator: "|")
-        guard parts.count == 3, parts[0] == "1", let salt = Data(base64Encoded: String(parts[1])),
-            let digest = Data(base64Encoded: String(parts[2])), salt.count == 20, digest.count == 20
-        else { throw failure }
+        guard let (salt, digest) = hash(String(name)) else { throw failure }
         return HMAC<Insecure.SHA1>.isValidAuthenticationCode(
             digest, authenticating: Data(host.utf8), using: SymmetricKey(data: salt))
     }
@@ -84,28 +120,45 @@ enum KnownHostsStore {
         let candidate: String
     }
 
-    static func publish(_ updates: [Update], file: String) async throws {
+    /// Revalidates every pin a route used and installs the changed ones under
+    /// the store lock. `accepted` runs under the same lock once all pins still
+    /// hold, so a concurrent replacement either precedes the check and fails
+    /// it with trustChangedDuringConnect, or follows the acceptance and leaves
+    /// the established connection running.
+    static func publish(_ updates: [Update], file: String, accepted: () -> Void = {}) async throws {
         try await withLock(file: file) {
             var lines = try readStore(file)
+            var changed = false
             for update in updates {
-                let current = try lines.filter { try matches($0, host: update.host) }
+                let algorithm = fields(update.candidate)[1]
+                let current = try lines.filter {
+                    try matches($0, host: update.host) && fields($0)[1] == algorithm
+                }
                 if current == [update.candidate] { continue }
-                guard current == update.previous else { throw failure }
+                guard current == update.previous, current.count <= 1 else {
+                    throw SSHError.trustChangedDuringConnect
+                }
                 lines.removeAll { current.contains($0) }
                 lines.append(update.candidate)
+                changed = true
             }
-            let tmp = file + "." + UUID().uuidString
-            let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-            guard fd >= 0 else { throw failure }
-            defer {
-                close(fd)
-                unlink(tmp)
-            }
-            let bytes = Data((lines.joined(separator: "\n") + "\n").utf8)
-            try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: bytes)
-            try Task.checkCancellation()
-            guard rename(tmp, file) == 0 else { throw failure }
+            if changed { try install(lines, file: file) }
+            accepted()
         }
+    }
+
+    private static func install(_ lines: [String], file: String) throws {
+        let tmp = file + "." + UUID().uuidString
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw failure }
+        defer {
+            close(fd)
+            unlink(tmp)
+        }
+        let bytes = Data((lines.joined(separator: "\n") + "\n").utf8)
+        try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: bytes)
+        try Task.checkCancellation()
+        guard rename(tmp, file) == 0 else { throw failure }
     }
 
     static func fingerprint(_ key: String, keygen: String, env: [String: String]) async throws -> (
@@ -118,7 +171,7 @@ enum KnownHostsStore {
             $0.isWhitespace
         })
         guard result.exitCode == 0, parts.count >= 4, parts[1].hasPrefix("SHA256:") else {
-            throw failure
+            throw SSHError.unknown(text: "Cannot read host key")
         }
         return (String(parts.last!.dropFirst().dropLast()), String(parts[1]))
     }

@@ -84,7 +84,7 @@ struct SecurityTests {
         let original = try Data(contentsOf: url)
         try ctx.server.rotateHostKey()
         let changed = LockedArray<Bool>()
-        await #expect(throws: SSHError.self) {
+        await #expect(throws: SSHError.hostKeyChanged(endpoint: ctx.endpoint)) {
             try await transport.connect(to: ctx.endpoint, credentials: credentials, jumpHosts: []) { prompt in
                 guard case .hostKeyChanged = prompt else { return .decline }
                 do {
@@ -190,12 +190,14 @@ struct SecurityTests {
         let root = try TestSupport.makeDirectory(named: "trust")
         defer { try? FileManager.default.removeItem(atPath: root) }
         let file = root + "/kh"
+        let key = try SharedKeys.shared.get().ed25519Pub
+            .split(whereSeparator: \.isWhitespace).prefix(2).joined(separator: " ")
         try await withThrowingTaskGroup(of: Void.self) { group in
             for i in 0..<16 {
                 group.addTask {
                     let name = "host\(i)"
                     try await KnownHostsStore.publish(
-                        [.init(host: name, previous: [], candidate: name + " ssh-ed25519 AAAA")],
+                        [.init(host: name, previous: [], candidate: name + " " + key)],
                         file: file)
                 }
             }
@@ -208,6 +210,36 @@ struct SecurityTests {
             try await KnownHostsStore.publish([], file: file)
         }
         #expect(try Data(contentsOf: URL(fileURLWithPath: file)) == invalid)
+    }
+
+    @Test func unchangedPinCannotCommitAfterRotation() async throws {
+        let root = try TestSupport.makeDirectory(named: "pin-race")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let file = root + "/kh"
+        let keys = try SharedKeys.shared.get()
+        let host = "localhost"
+        func pin(_ key: String) -> String {
+            host + " " + key.split(whereSeparator: \.isWhitespace).prefix(2).joined(separator: " ")
+        }
+        let original = pin(keys.ed25519Pub)
+        let replacement = pin(keys.protectedPub)
+        try await KnownHostsStore.publish([.init(host: host, previous: [], candidate: original)], file: file)
+        let used = KnownHostsStore.Update(host: host, previous: [original], candidate: original)
+        try await KnownHostsStore.publish(
+            [.init(host: host, previous: [original], candidate: replacement)], file: file)
+        await #expect(throws: SSHError.trustChangedDuringConnect) {
+            try await KnownHostsStore.publish([used], file: file)
+        }
+        #expect(try KnownHostsStore.readStore(file) == [replacement])
+    }
+
+    @Test func malformedHashFailsAtRead() throws {
+        let root = try TestSupport.makeDirectory(named: "malformed-pin")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let key = try SharedKeys.shared.get().ed25519Pub
+        let file = root + "/kh"
+        try ("|1|invalid|hash " + key).write(toFile: file, atomically: true, encoding: .utf8)
+        #expect(throws: SSHError.invalidTrustStore) { try KnownHostsStore.readStore(file) }
     }
 
     @Test func trustLockMustBePrivateRegularFile() async throws {

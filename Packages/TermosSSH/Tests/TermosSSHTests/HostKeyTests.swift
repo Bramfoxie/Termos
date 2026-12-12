@@ -416,6 +416,118 @@ struct HostKeyTests {
         }
         #expect(changes.count == 1)
     }
+    @Test("Rotation of the target behind a jump asks once for the target")
+    func targetRotationBehindJump() async throws {
+        let askpass = try skipIfMissingAskpass()
+        let keys = try SharedKeys.shared.get()
+        let hop = try TestServer(authorizedKeys: [keys.ed25519Pub])
+        try hop.start()
+        defer { hop.stop() }
+        let target = try TestServer(authorizedKeys: [keys.ed25519Pub])
+        try target.start()
+        defer { target.stop() }
+        let username = ProcessInfo.processInfo.userName
+        let stateDirectory = try TestSupport.makeDirectory(named: "state")
+        defer { try? FileManager.default.removeItem(atPath: stateDirectory) }
+        let hopEndpoint = SSHEndpoint(host: "127.0.0.1", port: hop.port, username: username)
+        let targetEndpoint = SSHEndpoint(host: "127.0.0.1", port: target.port, username: username)
+        let credential = SSHCredential.privateKey(pem: keys.ed25519PEM, passphrase: nil)
+        let transport = OpenSSHTransport(
+            configuration: OpenSSHConfiguration(stateDirectory: stateDirectory, askpassPath: askpass))
+        func connect(_ handler: @escaping SSHPromptHandler) async throws -> any SSHConnection {
+            try await transport.connect(
+                to: targetEndpoint, credentials: [credential],
+                jumpHosts: [SSHJumpHost(endpoint: hopEndpoint, credentials: [credential])],
+                promptHandler: handler)
+        }
+        let first = try await connect(acceptHostKeys())
+        await first.close()
+        let oldFP = try await hostFingerprint(hostKeyPath: "\(target.directory)/host_ed.pub")
+        try target.rotateHostKey()
+        let newFP = try await hostFingerprint(hostKeyPath: "\(target.directory)/host_ed.pub")
+        let seen = LockedArray<SSHPrompt>()
+        let second = try await connect(acceptHostKeys(seen: seen))
+        #expect(try await second.exec("echo two", stdin: nil).stdoutText == "two\n")
+        await second.close()
+        try #require(seen.all.count == 1)
+        guard case .hostKeyChanged(let endpoint, let keyType, let old, let new) = seen.all[0] else {
+            Issue.record("Expected one changed-key prompt for the target, got \(seen.all)")
+            return
+        }
+        #expect(endpoint == targetEndpoint)
+        #expect(keyType == newFP.keyType)
+        #expect(old == oldFP.fingerprint)
+        #expect(new == newFP.fingerprint)
+    }
+
+    @Test("A host that adds a key type keeps its pinned algorithm")
+    func addedHostKeyTypeKeepsPin() async throws {
+        let askpass = try skipIfMissingAskpass()
+        let keys = try SharedKeys.shared.get()
+        let server = try TestServer(authorizedKeys: [keys.ed25519Pub], hostKeys: ["ecdsa"])
+        try server.start()
+        defer { server.stop() }
+        let stateDirectory = try TestSupport.makeDirectory(named: "state")
+        defer { try? FileManager.default.removeItem(atPath: stateDirectory) }
+        let endpoint = SSHEndpoint(
+            host: "127.0.0.1", port: server.port, username: ProcessInfo.processInfo.userName)
+        let transport = OpenSSHTransport(
+            configuration: OpenSSHConfiguration(stateDirectory: stateDirectory, askpassPath: askpass))
+        let credential = SSHCredential.privateKey(pem: keys.ed25519PEM, passphrase: nil)
+        let first = try await transport.connect(
+            to: endpoint, credentials: [credential], jumpHosts: [], promptHandler: acceptHostKeys())
+        await first.close()
+        let pinned = try nonEmptyLines(stateDirectory)
+        try #require(pinned.count == 1)
+        #expect(pinned[0].split(separator: " ")[1].hasPrefix("ecdsa-sha2-"))
+        try server.setHostKeys(["ecdsa", "ed25519"])
+        let seen = LockedArray<SSHPrompt>()
+        let second = try await transport.connect(
+            to: endpoint, credentials: [credential], jumpHosts: [],
+            promptHandler: { prompt in
+                seen.append(prompt)
+                return .decline
+            })
+        #expect(try await second.exec("echo hi", stdin: nil).stdoutText == "hi\n")
+        await second.close()
+        #expect(seen.all.isEmpty)
+        #expect(try nonEmptyLines(stateDirectory) == pinned)
+    }
+
+    @Test("A pin replaced while connecting fails the attempt")
+    func pinReplacedDuringConnect() async throws {
+        let context = try makeContext(authorize: { [$0.protectedPub] })
+        defer { context.cleanup() }
+        let transport = makeTransport(context)
+        let first = try await transport.connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: context.keys.passphrase)],
+            jumpHosts: [], promptHandler: acceptHostKeys())
+        await first.close()
+        let store = context.stateDirectory + "/kh"
+        let original = try KnownHostsStore.readStore(store)
+        try #require(original.count == 1)
+        let host = String(original[0].split(separator: " ")[0])
+        let replacement = host + " " + context.keys.ed25519Pub.split(separator: " ").prefix(2).joined(separator: " ")
+        await #expect(throws: SSHError.trustChangedDuringConnect) {
+            _ = try await transport.connect(
+                to: context.endpoint,
+                credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: nil)],
+                jumpHosts: [],
+                promptHandler: { prompt in
+                    guard case .passphrase = prompt else { return .decline }
+                    do {
+                        try await KnownHostsStore.publish(
+                            [.init(host: host, previous: original, candidate: replacement)], file: store)
+                    } catch {
+                        Issue.record(error)
+                    }
+                    return .value(context.keys.passphrase)
+                })
+        }
+        #expect(try KnownHostsStore.readStore(store) == [replacement])
+        #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
+    }
 }
 
 private func nonEmptyLines(_ stateDirectory: String) throws -> [String] {
