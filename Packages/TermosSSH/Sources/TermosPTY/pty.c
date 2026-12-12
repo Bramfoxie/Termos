@@ -61,12 +61,13 @@ int termos_pty_spawn_env(
         int first = leaseFD >= 0 ? 4 : 3;
         int limit = getdtablesize();
         for (int fd = first; fd < limit; fd++) close(fd);
-        signal(SIGWINCH, SIG_DFL);
+        for (int sig = 1; sig < NSIG; sig++) {
+            if (sig != SIGKILL && sig != SIGSTOP) signal(sig, SIG_DFL);
+        }
         {
-            sigset_t unblock;
-            sigemptyset(&unblock);
-            sigaddset(&unblock, SIGWINCH);
-            pthread_sigmask(SIG_UNBLOCK, &unblock, NULL);
+            sigset_t none;
+            sigemptyset(&none);
+            pthread_sigmask(SIG_SETMASK, &none, NULL);
         }
         execve(argv[0], argv, envp);
         _exit(127);

@@ -7,15 +7,19 @@ struct CompletedProcess: Sendable {
     var stderr: Data
 }
 
+/// Owns the reaping of one child. Ending a child is bounded: SIGTERM, then
+/// after gracePeriod SIGKILL to the child and its process groups, then at
+/// most reapPeriod of waiting before a background reaper takes over.
 final class ChildStatus: @unchecked Sendable {
+    static let gracePeriod: Duration = .milliseconds(400)
+    static let reapPeriod: Duration = .seconds(1)
+
     let pid: pid_t
-    private let terminationSignal: Int32
     private let lock = NSLock()
     private var status: Int32?
 
-    init(_ pid: pid_t, terminationSignal: Int32 = SIGKILL) {
+    init(_ pid: pid_t) {
         self.pid = pid
-        self.terminationSignal = terminationSignal
     }
 
     func pollExit() -> Int32? {
@@ -29,24 +33,110 @@ final class ChildStatus: @unchecked Sendable {
         }
     }
 
+    /// Sends SIGTERM unless the child is already reaped.
     func stop() {
         lock.withLock {
-            if status == nil { Darwin.kill(pid, terminationSignal) }
+            if status == nil { Darwin.kill(pid, SIGTERM) }
         }
     }
 
+    /// Suspends until the child exits without occupying a thread.
     func join() async -> Int32 {
-        await withCheckedContinuation { continuation in
-            Thread.detachNewThread {
-                while true {
-                    if let code = self.pollExit() {
-                        continuation.resume(returning: code)
-                        return
-                    }
-                    usleep(10000)
-                }
-            }
+        if let code = pollExit() { return code }
+        return await withCheckedContinuation { continuation in
+            ExitWatch(child: self, continuation: continuation).start()
         }
+    }
+
+    /// Ends the child within gracePeriod plus reapPeriod and returns its
+    /// status, or nil when it could not be reaped in that time. The caller's
+    /// cancellation does not shorten the escalation.
+    func terminate(group: ProcessIdentity? = nil) async -> Int32? {
+        await Task.detached { [self] in
+            if let code = pollExit() { return code }
+            stop()
+            if let code = await reap(within: Self.gracePeriod) { return code }
+            kill(group: group)
+            if let code = await reap(within: Self.reapPeriod) { return code }
+            Task.detached { _ = await self.join() }
+            return nil
+        }.value
+    }
+
+    /// terminate for callers that own a dedicated thread.
+    func terminateBlocking(group: ProcessIdentity? = nil) -> Int32? {
+        if let code = pollExit() { return code }
+        stop()
+        if let code = reapBlocking(within: Self.gracePeriod) { return code }
+        kill(group: group)
+        if let code = reapBlocking(within: Self.reapPeriod) { return code }
+        Task.detached { _ = await self.join() }
+        return nil
+    }
+
+    /// The child's own group id cannot be reused while the child is unreaped.
+    /// A recorded group leader is signalled only while its start time matches.
+    private func kill(group: ProcessIdentity?) {
+        lock.withLock {
+            guard status == nil else { return }
+            if let group, ProcessIdentity.lookup(group.pid) == group {
+                Darwin.kill(-group.pid, SIGKILL)
+            }
+            if getpgid(pid) == pid { Darwin.kill(-pid, SIGKILL) }
+            Darwin.kill(pid, SIGKILL)
+        }
+    }
+
+    private func reap(within period: Duration) async -> Int32? {
+        let end = ContinuousClock.now + period
+        while true {
+            if let code = pollExit() { return code }
+            if ContinuousClock.now >= end { return nil }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    private func reapBlocking(within period: Duration) -> Int32? {
+        let end = ContinuousClock.now + period
+        while true {
+            if let code = pollExit() { return code }
+            if ContinuousClock.now >= end { return nil }
+            usleep(5000)
+        }
+    }
+}
+
+/// Resumes a join on the child's kqueue exit event. A slow timer covers an
+/// exit that happened before the event source was registered.
+private final class ExitWatch: @unchecked Sendable {
+    private let child: ChildStatus
+    private var continuation: CheckedContinuation<Int32, Never>?
+    private let queue = DispatchQueue(label: "termos.ssh.exit")
+    private let source: any DispatchSourceProcess
+    private let timer: any DispatchSourceTimer
+
+    init(child: ChildStatus, continuation: CheckedContinuation<Int32, Never>) {
+        self.child = child
+        self.continuation = continuation
+        source = DispatchSource.makeProcessSource(identifier: child.pid, eventMask: .exit, queue: queue)
+        timer = DispatchSource.makeTimerSource(queue: queue)
+    }
+
+    func start() {
+        source.setEventHandler { self.check() }
+        timer.setEventHandler { self.check() }
+        timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(250))
+        source.activate()
+        timer.activate()
+        queue.async { self.check() }
+    }
+
+    private func check() {
+        guard let continuation, let code = child.pollExit() else { return }
+        self.continuation = nil
+        source.cancel()
+        timer.cancel()
+        continuation.resume(returning: code)
     }
 }
 
@@ -71,8 +161,7 @@ final class SpawnedProcess: @unchecked Sendable {
     init(
         path: String, arguments: [String], environment: [String: String]?,
         pipeStdout: Bool, pipeStderr: Bool, pipeStdin: Bool,
-        outputLimit: Int? = 65536, buffered: Bool = false, lease: RuntimeLease? = nil,
-        terminationSignal: Int32 = SIGKILL
+        outputLimit: Int? = 65536, buffered: Bool = false, lease: RuntimeLease? = nil
     ) throws {
         let failure = SSHError.unknown(text: "Could not launch process")
         termos_spawn_lock()
@@ -100,7 +189,23 @@ final class SpawnedProcess: @unchecked Sendable {
         defer { posix_spawn_file_actions_destroy(&actions) }
         guard posix_spawnattr_init(&attrs) == 0 else { throw failure }
         defer { posix_spawnattr_destroy(&attrs) }
-        guard posix_spawnattr_setflags(&attrs, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0 else {
+        // Each child leads its own process group so shutdown can signal
+        // everything it started.
+        // Ignored or blocked signals would otherwise survive exec and defeat
+        // SIGTERM.
+        var mask = sigset_t()
+        var defaults = sigset_t()
+        sigemptyset(&mask)
+        sigfillset(&defaults)
+        sigdelset(&defaults, SIGKILL)
+        sigdelset(&defaults, SIGSTOP)
+        let flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK
+            | POSIX_SPAWN_SETSIGDEF
+        guard posix_spawnattr_setpgroup(&attrs, 0) == 0,
+            posix_spawnattr_setsigmask(&attrs, &mask) == 0,
+            posix_spawnattr_setsigdefault(&attrs, &defaults) == 0,
+            posix_spawnattr_setflags(&attrs, Int16(flags)) == 0
+        else {
             throw failure
         }
         for (i, pipe) in pipes.enumerated() {
@@ -129,7 +234,7 @@ final class SpawnedProcess: @unchecked Sendable {
         defer { for pointer in argv + envp { free(pointer) } }
         var pid: pid_t = 0
         guard posix_spawn(&pid, path, &actions, &attrs, &argv, &envp) == 0 else { throw failure }
-        child = ChildStatus(pid, terminationSignal: terminationSignal)
+        child = ChildStatus(pid)
         try? pipes[0]?.fileHandleForReading.close()
         try? pipes[1]?.fileHandleForWriting.close()
         try? pipes[2]?.fileHandleForWriting.close()
@@ -179,8 +284,9 @@ final class SpawnedProcess: @unchecked Sendable {
         throw SSHError.unknown(text: "SSH supervisor failed")
     }
 
-    func finish() async {
-        _ = await child.join()
+    /// Ends the process within ChildStatus bounds and drains its diagnostics.
+    func finish(group: ProcessIdentity? = nil) async {
+        _ = await child.terminate(group: group)
         lock.withLock { drainDeadline = ContinuousClock.now + .seconds(1) }
         await pump?.value
     }
@@ -200,13 +306,12 @@ final class SpawnedProcess: @unchecked Sendable {
     deinit {
         pump?.cancel()
         if isRunning {
-            child.stop()
-            Task.detached { [child] in _ = await child.join() }
+            Task.detached { [child] in _ = await child.terminate() }
         }
     }
 
     func communicate(
-        _ data: Data, deadline: ContinuousClock.Instant?, cancelled: @Sendable () -> Bool
+        _ data: Data, deadline: ContinuousClock.Instant, cancelled: @Sendable () -> Bool
     ) throws -> CompletedProcess {
         var offset = 0
         var streams = [output, errors]
@@ -216,7 +321,7 @@ final class SpawnedProcess: @unchecked Sendable {
         var overflow = false
         while true {
             if cancelled() { throw SSHError.cancelled }
-            if let deadline, ContinuousClock.now >= deadline {
+            if ContinuousClock.now >= deadline {
                 throw SSHError.unknown(text: "Process timed out")
             }
             if let handle = writing, offset == data.count || overflow {
@@ -286,19 +391,19 @@ private final class CancellationFlag: @unchecked Sendable {
 }
 
 enum ProcessRunner {
+    /// Runs a short-lived process to completion. On timeout, cancellation or
+    /// an I/O error the process is ended within ChildStatus bounds.
     static func run(
         path: String, arguments: [String], environment: [String: String]? = nil,
-        stdin: Data? = nil, timeout: TimeInterval? = 30, stdinTimeout: TimeInterval? = nil,
+        stdin: Data? = nil, timeout: TimeInterval = 30,
         outputLimit: Int? = 1_048_576, supervision: ChildSupervision? = nil,
         started: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> CompletedProcess {
-        guard timeout?.isFinite != false, stdinTimeout?.isFinite != false else {
+        guard timeout.isFinite, timeout > 0 else {
             throw SSHError.unknown(text: "Invalid timeout")
         }
         let flag = CancellationFlag()
-        let deadline = [timeout, stdinTimeout].compactMap { $0 }.min().map {
-            ContinuousClock.now + .seconds($0)
-        }
+        let deadline = ContinuousClock.now + .seconds(timeout)
         let result: CompletedProcess = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 Thread.detachNewThread {
@@ -311,16 +416,14 @@ enum ProcessRunner {
                                 arguments: supervision?.arguments(argv) ?? argv,
                                 environment: environment,
                                 pipeStdout: true, pipeStderr: true, pipeStdin: stdin != nil,
-                                outputLimit: outputLimit, buffered: true, lease: supervision?.lease,
-                                terminationSignal: supervision == nil ? SIGKILL : SIGTERM)
+                                outputLimit: outputLimit, buffered: true, lease: supervision?.lease)
                             started?(proc.pid)
                             do {
                                 return try proc.communicate(stdin ?? Data(), deadline: deadline) {
                                     flag.value
                                 }
                             } catch {
-                                proc.kill()
-                                while proc.child.pollExit() == nil { usleep(1000) }
+                                _ = proc.child.terminateBlocking()
                                 throw flag.value ? SSHError.cancelled : error
                             }
                         })
@@ -347,6 +450,7 @@ final class SupervisedChild: Sendable {
     private let supervisor: SpawnedProcess
     let pid: pid_t
     let identity: ProcessIdentity
+    var supervisorPID: pid_t { supervisor.pid }
     var isRunning: Bool { supervisor.isRunning && ProcessIdentity.lookup(pid) == identity }
     var stderrText: String { supervisor.stderrText }
     func discardDiagnostics() { supervisor.discardDiagnostics() }
@@ -377,13 +481,17 @@ final class SupervisedChild: Sendable {
         }
     }
 
+    /// Closes the supervisor's input, which asks it to end the child's
+    /// process group, and escalates within ChildStatus bounds.
     func stop() async {
         supervisor.closeInput()
-        await supervisor.finish()
+        await supervisor.finish(group: identity)
     }
 
     deinit {
         supervisor.closeInput()
-        if supervisor.isRunning { Task.detached { [supervisor] in await supervisor.finish() } }
+        if supervisor.isRunning {
+            Task.detached { [supervisor, identity] in await supervisor.finish(group: identity) }
+        }
     }
 }

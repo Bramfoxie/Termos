@@ -613,8 +613,11 @@ struct SessionTests {
         let keys = try await ProcessRunner.run(
             path: "/usr/bin/ssh-add", arguments: ["-l"],
             environment: ["SSH_AUTH_SOCK": directory + "/" + socket], timeout: 3)
-        let (_, expected) = try await KnownHostsStore.fingerprint(
-            context.keys.ed25519Pub, keygen: "/usr/bin/ssh-keygen", env: [:])
+        let listed = try await ProcessRunner.run(
+            path: "/usr/bin/ssh-keygen", arguments: ["-l", "-f", "-"],
+            stdin: Data(context.keys.ed25519Pub.utf8), timeout: 5)
+        let expected = try #require(
+            String(decoding: listed.stdout, as: UTF8.self).split(separator: " ").dropFirst().first)
         #expect(keys.exitCode == 0)
         #expect(String(decoding: keys.stdout, as: UTF8.self).contains(expected))
         task.cancel()

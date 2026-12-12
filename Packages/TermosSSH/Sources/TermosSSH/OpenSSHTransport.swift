@@ -148,6 +148,7 @@ private struct Hop: Sendable {
     let handler: SSHPromptHandler
 
     var host: String { KnownHostsStore.normalized(endpoint.host) }
+    var supervision: ChildSupervision { ChildSupervision(helper: configuration.askpassPath, lease: lease) }
     var snapshot: String { socket + ".pin" }
     var config: String { socket + ".cfg" }
 
@@ -190,8 +191,7 @@ private struct Hop: Sendable {
         let probe = try await ProcessRunner.run(
             path: configuration.sshPath,
             arguments: ["-F", config, "-n", "--", "target", "true"], environment: environment,
-            timeout: configuration.masterTimeout, outputLimit: 65536,
-            supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease))
+            timeout: configuration.masterTimeout, outputLimit: 65536, supervision: supervision)
         guard let key = try? String(contentsOfFile: candidate, encoding: .utf8),
             key.split(separator: " ").count == 2, !key.contains(where: { $0.isNewline })
         else {
@@ -206,11 +206,11 @@ private struct Hop: Sendable {
         }
         if matching == nil {
             let (kind, fingerprint) = try await KnownHostsStore.fingerprint(
-                key, keygen: configuration.keygenPath, env: base)
+                key, keygen: configuration.keygenPath, env: base, supervision: supervision)
             let prompt: SSHPrompt
             if let first = priorPins.first ?? old.first {
                 let (_, prior) = try await KnownHostsStore.fingerprint(
-                    first, keygen: configuration.keygenPath, env: base)
+                    first, keygen: configuration.keygenPath, env: base, supervision: supervision)
                 prompt = .hostKeyChanged(
                     endpoint: endpoint, keyType: kind, oldFingerprint: prior, newFingerprint: fingerprint
                 )
@@ -365,7 +365,7 @@ private struct Hop: Sendable {
             let result = try await ProcessRunner.run(
                 path: addPath, arguments: ["-q", "-t", "300", "-"],
                 environment: env, stdin: Data(pem.utf8), timeout: configuration.promptTimeout,
-                supervision: ChildSupervision(helper: helper, lease: lease),
+                supervision: supervision,
                 started: { peer.bindChild($0, helper: helper, supervisedExecutable: addPath) })
             guard result.exitCode == 0 else { throw SSHError.authenticationFailed(endpoint: endpoint) }
             await server.finish()
@@ -410,7 +410,7 @@ private struct Hop: Sendable {
                         arguments: SSHCommandBuilder.checkArguments(
                             sshPath: configuration.sshPath,
                             configFile: paths.slaveConfigFile, controlSocket: socket, alias: "target"),
-                        environment: base, timeout: min(5, remaining))
+                        environment: base, timeout: min(5, remaining), supervision: supervision)
                     if result.exitCode == 0,
                         SSHCommandBuilder.checkOutputMatchesPid(
                             String(decoding: result.stdout + result.stderr, as: UTF8.self), pid: proc.pid

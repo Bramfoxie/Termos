@@ -40,11 +40,76 @@ struct ProcessTests {
     #expect(start.duration(to: .now) < .seconds(1))
   }
 
+  @Test func timeoutEndsChildIgnoringTermination() async throws {
+    let root = try TestSupport.makeDirectory(named: "stubborn")
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let marker = root + "/pid"
+    let start = ContinuousClock.now
+    await #expect(throws: SSHError.unknown(text: "Process timed out")) {
+      try await ProcessRunner.run(
+        path: "/bin/sh",
+        arguments: ["-c", "trap '' TERM; /bin/sleep 30 & echo $! > \"$0\"; wait", marker],
+        timeout: 0.3)
+    }
+    #expect(start.duration(to: .now) < .seconds(3))
+    let pid = try #require(Int32(try String(contentsOfFile: marker, encoding: .utf8)
+      .trimmingCharacters(in: .whitespacesAndNewlines)))
+    #expect(await processEnds(pid, within: .seconds(2)))
+  }
+
+  @Test func stopEndsSupervisedGroupIgnoringTermination() async throws {
+    let root = try TestSupport.makeDirectory(named: "group")
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let lease = try RuntimeLease(directory: root + "/lease")
+    let marker = root + "/pid"
+    let child = try await SupervisedChild.launch(
+      helper: try TestSupport.askpassPath(),
+      argv: ["/bin/sh", "-c", "trap '' TERM; /bin/sleep 30 & echo $! > \"$0\"; wait", marker],
+      environment: [:], lease: lease)
+    let end = ContinuousClock.now + .seconds(5)
+    while (try? String(contentsOfFile: marker, encoding: .utf8))?.hasSuffix("\n") != true,
+      ContinuousClock.now < end
+    {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let grandchild = try #require(Int32(try String(contentsOfFile: marker, encoding: .utf8)
+      .trimmingCharacters(in: .whitespacesAndNewlines)))
+    let start = ContinuousClock.now
+    await child.stop()
+    #expect(start.duration(to: .now) < .seconds(3))
+    #expect(await processEnds(child.pid, within: .seconds(2)))
+    #expect(await processEnds(grandchild, within: .seconds(2)))
+  }
+
+  @Test func stopEndsChildOfStoppedSupervisor() async throws {
+    let root = try TestSupport.makeDirectory(named: "stopped")
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let lease = try RuntimeLease(directory: root + "/lease")
+    let child = try await SupervisedChild.launch(
+      helper: try TestSupport.askpassPath(), argv: ["/bin/sleep", "30"], environment: [:], lease: lease)
+    try #require(kill(child.supervisorPID, SIGSTOP) == 0)
+    let start = ContinuousClock.now
+    await child.stop()
+    #expect(start.duration(to: .now) < .seconds(3))
+    #expect(await processEnds(child.supervisorPID, within: .seconds(2)))
+    #expect(await processEnds(child.pid, within: .seconds(2)))
+  }
+
   @Test func finalOverflow() async throws {
     await #expect(throws: SSHError.unknown(text: "Process exceeded output limit")) {
       try await ProcessRunner.run(path: "/bin/echo", arguments: ["x"], outputLimit: 1)
     }
   }
+}
+
+/// True once pid no longer names a process, zombies included.
+func processEnds(_ pid: pid_t, within period: Duration) async -> Bool {
+  let end = ContinuousClock.now + period
+  while ContinuousClock.now < end {
+    if ProcessIdentity.lookup(pid) == nil { return true }
+    try? await Task.sleep(for: .milliseconds(20))
+  }
+  return ProcessIdentity.lookup(pid) == nil
 }
 
 struct PTYTests {

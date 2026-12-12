@@ -42,14 +42,14 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
             throw SSHError.unknown(text: "shell: forkpty failed")
         }
         self.fd = master
-        let status = ChildStatus(child, terminationSignal: supervision == nil ? SIGKILL : SIGTERM)
+        let status = ChildStatus(child)
         self.child = status
         exitTask = Task { await status.join() }
     }
 
     deinit {
         release()
-        child.stop()
+        Task.detached { [child] in _ = await child.terminate() }
     }
 
     private func release() {
@@ -143,8 +143,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
 
     public func close() async {
         lock.withLock { release() }
-        child.stop()
-        _ = await exitTask.value
+        _ = await child.terminate()
     }
 
     public func waitForExit() async -> Int32 { await exitTask.value }

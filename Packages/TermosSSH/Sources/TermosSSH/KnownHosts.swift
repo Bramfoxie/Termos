@@ -161,12 +161,12 @@ enum KnownHostsStore {
         guard rename(tmp, file) == 0 else { throw failure }
     }
 
-    static func fingerprint(_ key: String, keygen: String, env: [String: String]) async throws -> (
-        String, String
-    ) {
+    static func fingerprint(
+        _ key: String, keygen: String, env: [String: String], supervision: ChildSupervision
+    ) async throws -> (String, String) {
         let result = try await ProcessRunner.run(
             path: keygen, arguments: ["-l", "-f", "-"],
-            environment: env, stdin: Data((key + "\n").utf8))
+            environment: env, stdin: Data((key + "\n").utf8), timeout: 10, supervision: supervision)
         let parts = String(decoding: result.stdout, as: UTF8.self).split(whereSeparator: {
             $0.isWhitespace
         })
