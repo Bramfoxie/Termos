@@ -26,11 +26,14 @@ public actor ProcessSFTPChannel: SFTPChannel {
         process.standardError = FileHandle.nullDevice
         try process.run()
         self.process = process
-        self.input = BackgroundFileIO(
-            label: "com.termos.sftp.stdin", handle: stdinPipe.fileHandleForWriting
+        let inputHandle = stdinPipe.fileHandleForWriting
+        _ = fcntl(inputHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
+        self.input = try BackgroundFileIO(
+            label: "com.termos.sftp.stdin", fileDescriptor: inputHandle.fileDescriptor
         )
-        self.output = BackgroundFileIO(
-            label: "com.termos.sftp.stdout", handle: stdoutPipe.fileHandleForReading
+        self.output = try BackgroundFileIO(
+            label: "com.termos.sftp.stdout",
+            fileDescriptor: stdoutPipe.fileHandleForReading.fileDescriptor
         )
     }
 

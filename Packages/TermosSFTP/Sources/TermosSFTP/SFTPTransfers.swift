@@ -54,14 +54,17 @@ struct LocalMetadata: Sendable {
 
 final class LocalFile: @unchecked Sendable {
     private let io: LocalIO
-    private var handle: FileHandle?
+    private var fd: Int32 = -1
 
     init(io: LocalIO) {
         self.io = io
     }
 
     func openForReading(_ url: URL) async throws {
-        try await io.run { self.handle = try FileHandle(forReadingFrom: url) }
+        try await io.run {
+            self.closeIfOpen()
+            self.fd = try rawOpen(path: url.path, flags: O_RDONLY)
+        }
     }
 
     func createForWriting(_ url: URL) async throws {
@@ -74,57 +77,125 @@ final class LocalFile: @unchecked Sendable {
                 }
                 try FileManager.default.removeItem(at: url)
             }
-            _ = FileManager.default.createFile(atPath: url.path, contents: nil)
-            self.handle = try FileHandle(forUpdating: url)
+            self.closeIfOpen()
+            self.fd = try rawOpen(
+                path: url.path, flags: O_RDWR | O_CREAT | O_TRUNC, mode: 0o666
+            )
         }
     }
 
     func openForUpdating(_ url: URL) async throws {
         try await io.run {
-            if !FileManager.default.fileExists(atPath: url.path) {
-                _ = FileManager.default.createFile(atPath: url.path, contents: nil)
-            }
-            self.handle = try FileHandle(forUpdating: url)
+            self.closeIfOpen()
+            self.fd = try rawOpen(path: url.path, flags: O_RDWR | O_CREAT, mode: 0o666)
         }
     }
 
     func size() async throws -> UInt64 {
-        try await io.run { try self.openHandle().seekToEnd() }
+        try await io.run {
+            let fd = try self.openDescriptor()
+            var info = stat()
+            guard fstat(fd, &info) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil)
+            }
+            return UInt64(info.st_size)
+        }
     }
 
     func read(offset: UInt64, length: Int) async throws -> Data {
         try await io.run {
-            let handle = try self.openHandle()
-            try handle.seek(toOffset: offset)
-            return try handle.read(upToCount: length) ?? Data()
+            let fd = try self.openDescriptor()
+            var out = Data()
+            out.reserveCapacity(min(length, 256 * 1024))
+            var remaining = length
+            var position = offset
+            while remaining > 0 {
+                let chunk = min(remaining, 256 * 1024)
+                var buffer = [UInt8](repeating: 0, count: chunk)
+                let got = buffer.withUnsafeMutableBytes { pointer in
+                    pread(fd, pointer.baseAddress!, chunk, off_t(position))
+                }
+                if got < 0 {
+                    if errno == EINTR {
+                        continue
+                    }
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil)
+                }
+                if got == 0 {
+                    break
+                }
+                out.append(contentsOf: buffer.prefix(got))
+                remaining -= got
+                position += UInt64(got)
+            }
+            return out
         }
     }
 
     func write(offset: UInt64, data: Data) async throws {
         try await io.run {
-            let handle = try self.openHandle()
-            try handle.seek(toOffset: offset)
-            try handle.write(contentsOf: data)
+            let fd = try self.openDescriptor()
+            try data.withUnsafeBytes { pointer in
+                var written = 0
+                var position = offset
+                while written < data.count {
+                    let result = pwrite(
+                        fd, pointer.baseAddress!.advanced(by: written),
+                        data.count - written, off_t(position)
+                    )
+                    if result < 0 {
+                        if errno == EINTR {
+                            continue
+                        }
+                        throw NSError(
+                            domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil
+                        )
+                    }
+                    written += result
+                    position += UInt64(result)
+                }
+            }
         }
     }
 
     func synchronize() async throws {
-        try await io.run { try self.openHandle().synchronize() }
+        try await io.run {
+            let fd = try self.openDescriptor()
+            guard fsync(fd) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil)
+            }
+        }
     }
 
     func close() async {
         try? await io.run {
-            try? self.handle?.close()
-            self.handle = nil
+            self.closeIfOpen()
         }
     }
 
-    private func openHandle() throws -> FileHandle {
-        guard let handle else {
+    private func openDescriptor() throws -> Int32 {
+        guard fd >= 0 else {
             throw SFTPError.closed
         }
-        return handle
+        return fd
     }
+
+    private func closeIfOpen() {
+        if fd >= 0 {
+            _ = Darwin.close(fd)
+            fd = -1
+        }
+    }
+}
+
+private func rawOpen(path: String, flags: Int32, mode: mode_t = 0) throws -> Int32 {
+    let fd = path.withCString { pointer in
+        Darwin.open(pointer, flags, mode)
+    }
+    guard fd >= 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil)
+    }
+    return fd
 }
 
 /// Options for download and upload. Resume compares sizes only; content is
