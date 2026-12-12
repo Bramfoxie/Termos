@@ -1,0 +1,132 @@
+import Foundation
+import Testing
+
+@testable import TermosStore
+
+@Test func acceptsValidHostnames() throws {
+    for host in [
+        "example.com", "host", "localhost", "a.b.c", "example.com.",
+        "a-1.example.com", "xn--mnchen-3ya.de",
+        "192.168.1.1", "10.0.0.1", "255.255.255.255",
+        "::1", "2001:db8::1", "fe80::1%en0", "0:0:0:0:0:0:0:1",
+    ] {
+        #expect(try StoreValidation.hostname(host) == host, "expected \(host) to validate")
+    }
+}
+
+@Test func rejectsInvalidHostnames() {
+    for host in [
+        "", "   ", "exa mple.com", "999.999.999.999", "256.1.1.1", "1.2.3.4.5",
+        "1.2.3", "abc:def", ":::", "host_name", "-bad.com", "bad-.com",
+        "a..b", String(repeating: "a", count: 64) + ".com", "host\nname", "ok\u{07}",
+        "exa$mple.com",
+    ] {
+        #expect(throws: StoreError.self, "expected \(host) to fail") {
+            try StoreValidation.hostname(host)
+        }
+    }
+}
+
+@Test func validatesPorts() throws {
+    #expect(try StoreValidation.port(1) == 1)
+    #expect(try StoreValidation.port(22) == 22)
+    #expect(try StoreValidation.port(65535) == 65535)
+    for port in [0, -1, 65536] {
+        #expect(throws: StoreError.invalidPort) { try StoreValidation.port(port) }
+    }
+}
+
+@Test func validatesLabels() throws {
+    #expect(try StoreValidation.label("  name  ") == "name")
+    #expect(throws: StoreError.emptyLabel) { try StoreValidation.label("") }
+    #expect(throws: StoreError.emptyLabel) { try StoreValidation.label("   ") }
+    #expect(throws: StoreError.emptyLabel) { try StoreValidation.label("a\tb") }
+}
+
+@Test func validatesUsernames() throws {
+    #expect(try StoreValidation.username("") == "")
+    #expect(try StoreValidation.username("deploy") == "deploy")
+    #expect(throws: StoreError.invalidUsername) { try StoreValidation.username("a\nb") }
+}
+
+@Test func validatesBindAddresses() throws {
+    for address in ["127.0.0.1", "0.0.0.0", "::", "::1", "localhost"] {
+        #expect(try StoreValidation.bindAddress(address) == address)
+    }
+    for address in ["", "999.0.0.1", "abc:def"] {
+        #expect(throws: StoreError.self) { try StoreValidation.bindAddress(address) }
+    }
+}
+
+@Test func validatesTintPaletteAndFont() throws {
+    #expect(try StoreValidation.tint(nil) == nil)
+    #expect(try StoreValidation.tint(0) == 0)
+    #expect(try StoreValidation.tint(7) == 7)
+    #expect(throws: StoreError.invalidTint) { try StoreValidation.tint(-1) }
+    #expect(throws: StoreError.invalidTint) { try StoreValidation.tint(8) }
+    #expect(try StoreValidation.palette(nil) == nil)
+    #expect(try StoreValidation.palette(3) == 3)
+    #expect(throws: StoreError.invalidPalette) { try StoreValidation.palette(-1) }
+    #expect(try StoreValidation.fontSize(nil) == nil)
+    #expect(try StoreValidation.fontSize(13) == 13)
+    #expect(throws: StoreError.invalidFontSize) { try StoreValidation.fontSize(0) }
+    #expect(throws: StoreError.invalidFontSize) { try StoreValidation.fontSize(-2) }
+    #expect(throws: StoreError.invalidFontSize) { try StoreValidation.fontSize(.nan) }
+    #expect(throws: StoreError.invalidFontSize) { try StoreValidation.fontSize(.infinity) }
+    #expect(try StoreValidation.fontFamily(nil) == nil)
+    #expect(try StoreValidation.fontFamily("SF Mono") == "SF Mono")
+    #expect(throws: StoreError.invalidFontSize) { try StoreValidation.fontFamily("  ") }
+}
+
+@Test func validatesLocalAndRemoteRules() throws {
+    let complete = ForwardRule(bindAddress: "127.0.0.1", listenPort: 8080, destinationHost: "db", destinationPort: 5432)
+    #expect(try StoreValidation.rules([complete], kind: .local).count == 1)
+    #expect(try StoreValidation.rules([complete], kind: .remote).count == 1)
+    let missingPort = ForwardRule(bindAddress: "127.0.0.1", listenPort: 8080, destinationHost: "db")
+    #expect(throws: StoreError.incompleteRule) { try StoreValidation.rules([missingPort], kind: .local) }
+    let emptyHost = ForwardRule(
+        bindAddress: "127.0.0.1", listenPort: 8080, destinationHost: "  ", destinationPort: 5432)
+    #expect(throws: StoreError.incompleteRule) { try StoreValidation.rules([emptyHost], kind: .remote) }
+    let badPort = ForwardRule(bindAddress: "127.0.0.1", listenPort: 0, destinationHost: "db", destinationPort: 1)
+    #expect(throws: StoreError.invalidPort) { try StoreValidation.rules([badPort], kind: .local) }
+    let badBind = ForwardRule(bindAddress: "", listenPort: 8080, destinationHost: "db", destinationPort: 1)
+    #expect(throws: StoreError.invalidBindAddress) { try StoreValidation.rules([badBind], kind: .local) }
+    #expect(throws: StoreError.incompleteRule) { try StoreValidation.rules([], kind: .local) }
+}
+
+@Test func validatesDynamicRules() throws {
+    let dynamic = ForwardRule(bindAddress: "127.0.0.1", listenPort: 1080)
+    #expect(try StoreValidation.rules([dynamic], kind: .dynamic).count == 1)
+    let withHost = ForwardRule(bindAddress: "127.0.0.1", listenPort: 1080, destinationHost: "db")
+    #expect(throws: StoreError.incompleteRule) { try StoreValidation.rules([withHost], kind: .dynamic) }
+    let withPort = ForwardRule(bindAddress: "127.0.0.1", listenPort: 1080, destinationPort: 5432)
+    #expect(throws: StoreError.incompleteRule) { try StoreValidation.rules([withPort], kind: .dynamic) }
+}
+
+@Test func rejectsDuplicateListenPorts() {
+    let first = ForwardRule(bindAddress: "127.0.0.1", listenPort: 8080, destinationHost: "a", destinationPort: 80)
+    let second = ForwardRule(bindAddress: "0.0.0.0", listenPort: 8080, destinationHost: "b", destinationPort: 80)
+    #expect(throws: StoreError.duplicateListenPort) {
+        try StoreValidation.rules([first, second], kind: .local)
+    }
+}
+
+@Test func detectsJumpHostCycles() throws {
+    let alice = UUID()
+    let bob = UUID()
+    let carol = UUID()
+    #expect(try StoreValidation.jumpHost(hostID: alice, jumpHostID: nil, links: []) == nil)
+    #expect(throws: StoreError.jumpHostCycle) {
+        try StoreValidation.jumpHost(hostID: alice, jumpHostID: alice, links: [])
+    }
+    #expect(throws: StoreError.jumpHostCycle) {
+        try StoreValidation.jumpHost(
+            hostID: alice, jumpHostID: bob, links: [(alice, bob), (bob, alice)])
+    }
+    #expect(throws: StoreError.jumpHostCycle) {
+        try StoreValidation.jumpHost(
+            hostID: carol, jumpHostID: alice, links: [(alice, bob), (bob, carol), (carol, nil)])
+    }
+    #expect(try StoreValidation.jumpHost(
+        hostID: carol, jumpHostID: bob, links: [(alice, bob), (bob, nil)]) == bob)
+}
