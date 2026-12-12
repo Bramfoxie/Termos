@@ -33,6 +33,7 @@ import Testing
         let board = TestBoard()
         let view = session.terminalView
         view.clipboard = board
+        view.pasteText("unchecked\n")
         view.paste(view)
         #expect(board.reads == 1)
         #expect(io.sent == Data("safe".utf8))

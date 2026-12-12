@@ -41,6 +41,13 @@ final class TermosTerminalView: SwiftTerm.TerminalView {
         }
     }
 
+    // SwiftTerm 1.99.6 sends inherited pastes through TerminalDelegate on
+    // the main thread. Keyboard input uses TerminalInputSender separately.
+    nonisolated override func send(source: Terminal, data: ArraySlice<UInt8>) {
+        guard !Thread.isMainThread else { return }
+        super.send(source: source, data: data)
+    }
+
     override func paste(_ sender: Any) {
         guard let pasteGate, let text = clipboard.read() else { return }
         pasteGate(text)
