@@ -111,8 +111,8 @@ struct ParserLimitTests {
         let filter = GraphicsFilter()
         let input = Array("\u{1b}Pq~\u{1b}\\\u{1b}_Gi=1;AAAA\u{1b}\\АЯ".utf8)
         let output = input.flatMap { filter.filter(Data([$0])) }
-        #expect(output == Array("\u{1b}Xq~\u{1b}\\\u{1b}XGi=1;AAAA\u{1b}\\АЯ".utf8))
-        #expect(filter.filter(Data([144, 159])) == [152, 152])
+        #expect(output == Array("\u{1b}X\u{1b}\\\u{1b}X\u{1b}\\АЯ".utf8))
+        #expect(filter.filter(Data([0x90, 0x71, 0x9c, 0x9f, 0x47, 0x9c])) == [0x98, 0x9c, 0x98, 0x9c])
     }
 
     @MainActor @Test func historyAcrossTabs() {
@@ -159,5 +159,20 @@ struct ParserLimitTests {
         #expect(session.title.isEmpty)
         #expect(session.visibleRows.joined().contains("done"))
         #expect(io.sent == Data("\u{1b}[?65;1;2;6;21;22;17;28c".utf8))
+    }
+
+    @MainActor @Test func dcsQueries() async throws {
+        let oversized = "\u{1b}P$q" + String(repeating: "m", count: 65536) + "\u{1b}\\"
+        let chunks = [
+            Data(oversized.utf8.prefix(65536)),
+            Data(oversized.utf8.dropFirst(65536)),
+            Data("\u{1b}P$".utf8), Data("qm\u{1b}".utf8), Data("\\".utf8),
+            Data([0x90] + Array("+q436f".utf8) + [0x9c]),
+        ]
+        let io = ScriptIO(chunks)
+        let session = TerminalSession(io: io)
+        defer { session.dispose() }
+        try await until { await !session.isRunning }
+        #expect(io.sent == Data("\u{1b}P1$r0m\u{1b}\\\u{1b}P1+r436F=323536\u{1b}\\".utf8))
     }
 }
