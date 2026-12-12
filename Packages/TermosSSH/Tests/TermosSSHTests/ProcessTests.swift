@@ -4,6 +4,14 @@ import Testing
 @testable import TermosSSH
 
 struct ProcessTests {
+  @Test func simultaneousInputAndOverflow() async throws {
+    await #expect(throws: SSHError.unknown(text: "Process exceeded output limit")) {
+      try await ProcessRunner.run(
+        path: "/bin/sh", arguments: ["-c", "head -c 1000000 /dev/zero && cat"],
+        stdin: Data(repeating: 42, count: 1_048_576), timeout: 2, outputLimit: 1024)
+    }
+  }
+
   @Test func blockedInput() async throws {
     let start = ContinuousClock.now
     await #expect(throws: SSHError.unknown(text: "Process timed out")) {
