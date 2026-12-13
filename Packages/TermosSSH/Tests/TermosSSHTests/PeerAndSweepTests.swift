@@ -138,7 +138,8 @@ struct AskPassServerTests {
     private func bindSelf(_ server: AskPassServer) throws {
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         guard proc_pidpath(getpid(), &path, UInt32(path.count)) > 0 else { throw TestError.socket }
-        server.bindChild(getppid(), helper: String(cString: path))
+        let executable = String(decoding: path.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+        server.bindChild(getppid(), helper: executable)
     }
 
     @Test("Only the right token from an authorized peer gets an answer")
@@ -188,6 +189,11 @@ struct AskPassServerTests {
         // shows the stated length alone ended the request.
         #expect(try readUntilEOF(fd: fd, timeout: 1).isEmpty)
         #expect(calls.all.isEmpty)
+        let control = try unixConnect(path: "\(directory)/sock")
+        defer { Darwin.close(control) }
+        try writeAll(fd: control, AskPassFraming.formatRequest(token: "s3cret", kind: "", text: "prompt"))
+        #expect(try readUntilEOF(fd: control, timeout: 2) == AskPassFraming.formatAnswer("hunter2"))
+        #expect(calls.all == ["prompt"])
     }
 }
 
