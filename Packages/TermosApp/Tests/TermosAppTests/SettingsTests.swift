@@ -103,6 +103,8 @@ struct SettingsTests {
         #expect(LaunchOptions(arguments: ["Termos", "--termos-store-directory=/tmp/x"]).storeMode == .directory(URL(fileURLWithPath: "/tmp/x", isDirectory: true)))
         #expect(LaunchOptions(arguments: ["Termos"]).storeMode == .persistent)
         #expect(LaunchOptions(arguments: ["Termos", "--termos-screen=nonsense"]).screen == nil)
+        let ai = LaunchOptions(arguments: ["Termos", "--termos-ai-port=51900", "--termos-ai-token=abc"])
+        #expect(ai.aiPort == 51900 && ai.aiToken == "abc")
     }
 
     @Test func storeDirectoryKeepsPreferencesInside() throws {

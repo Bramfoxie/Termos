@@ -48,6 +48,8 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
 /// - `--termos-screen=<name>`: a `LaunchScreen` to open.
 /// - `--termos-language=en|ru`, `--termos-appearance=light|dark`.
 /// - `--termos-window-size=<width>x<height>`.
+/// - `--termos-ai-port=<port>` and `--termos-ai-token=<token>`: AI access on, with this port and
+///   token. Only in a sample or temporary run, whose token store is in memory.
 /// - `--termos-quick-connect=<text>`: text typed into quick connect.
 /// - `--termos-seed-file=<path>`: an in-memory store seeded from a JSON file, see `SeedFile`.
 /// - `--termos-open=<label>,<label>`: hosts to open in tabs of the first window.
@@ -75,6 +77,8 @@ public struct LaunchOptions: Sendable, Equatable {
     public var openHosts: [String] = []
     public var showsFiles = false
     public var transfers: [LaunchTransfer] = []
+    public var aiPort: Int?
+    public var aiToken: String?
 
     /// A transfer queued at launch.
     public struct LaunchTransfer: Sendable, Equatable {
@@ -117,6 +121,8 @@ public struct LaunchOptions: Sendable, Equatable {
                 if let transfer = LaunchTransfer(value, isUpload: true) { transfers.append(transfer) }
             case "--termos-download":
                 if let transfer = LaunchTransfer(value, isUpload: false) { transfers.append(transfer) }
+            case "--termos-ai-port": aiPort = value.flatMap(Int.init)
+            case "--termos-ai-token": aiToken = value
             case "--termos-window-size":
                 let size = value?.split(separator: "x").compactMap { Double($0) } ?? []
                 if size.count == 2 { windowSize = CGSize(width: size[0], height: size[1]) }

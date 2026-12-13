@@ -15,7 +15,8 @@ import TermosStore
 /// ```
 /// `kind` of an identity is `password` (a secret is required), `key` (`secret` holds the key
 /// text, `passphrase` is optional) or `agent`. `symbol` is an SF Symbol name as the store keeps
-/// it. A host without an identity takes its user name from `user`.
+/// it. A host without an identity takes its user name from `user`. `ai: true` makes a host
+/// visible to agents; `aiConfirmation` is `always`, `never` or `default`.
 struct SeedFile: Decodable {
     struct Folder: Decodable {
         var name: String
@@ -43,6 +44,8 @@ struct SeedFile: Decodable {
         var jump: String?
         var pinned: Bool?
         var startupCommand: String?
+        var ai: Bool?
+        var aiConfirmation: String?
     }
 
     struct Forward: Decodable {
@@ -115,6 +118,16 @@ struct SeedFile: Decodable {
                 startupCommand: host.startupCommand ?? ""))
             hostIDs[host.label] = created.id
             if host.pinned == true { _ = try await environment.hosts.setPinned(true, for: created.id) }
+            if host.ai != nil || host.aiConfirmation != nil {
+                var edit = HostEdit(created)
+                edit.aiVisible = host.ai ?? false
+                edit.aiConfirmation = switch host.aiConfirmation {
+                case "always": .alwaysConfirm
+                case "never": .neverConfirm
+                default: .followDefault
+                }
+                _ = try await environment.hosts.update(created.id, edit)
+            }
         }
         for host in hosts ?? [] {
             guard let jump = host.jump, let id = hostIDs[host.label], let jumpID = hostIDs[jump] else { continue }

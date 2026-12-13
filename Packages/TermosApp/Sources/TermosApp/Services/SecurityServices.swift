@@ -112,6 +112,10 @@ public struct AITokenStore: Sendable {
         return token
     }
 
+    func replace(with token: String) throws {
+        try store.save(token, ref: Self.tokenRef)
+    }
+
     /// 24 random bytes as URL safe base64 without padding.
     static func makeToken() -> String {
         var generator = SystemRandomNumberGenerator()

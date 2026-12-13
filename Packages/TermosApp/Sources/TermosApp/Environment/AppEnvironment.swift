@@ -265,6 +265,11 @@ public final class AppEnvironment {
         await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
         await library.reload()
         sessions.startForwards(restoreAtLaunch: settings.restoreForwardsAtLaunch)
+        if launch.isIsolated, let port = launch.aiPort {
+            if let token = launch.aiToken, !token.isEmpty { try? aiTokens.replace(with: token) }
+            settings.aiPort = port
+            settings.aiEnabled = true
+        }
         await aiAccess.start()
     }
 
