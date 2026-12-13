@@ -35,7 +35,7 @@ extension AIToolExecutor {
 
     func sshConnect(_ a: AIArguments) async -> AIToolResult {
         guard let hostID = a.uuid("host_id") else { return .failure("host_id is required") }
-        switch await dependencies.sessions.connect(hostID: hostID) {
+        switch await dependencies.sessions.connect(hostID: hostID, owner: sessionOwner) {
         case .hostNotFound:
             return Self.notFound("host")
         case .failed(let failure):

@@ -331,3 +331,15 @@ extension RawClient.Read {
         return false
     }
 }
+
+@Test func droppingTheServerClosesItsListenerAndConnections() async throws {
+    var server: TermosAIServer? = makeServer().server
+    let port = try await #require(server).start()
+    let client = try RawClient(port: port)
+    await eventually("connection accepted") { await server?.connectionCount == 1 }
+    weak var released = server
+    server = nil
+    #expect(released == nil)
+    #expect(await client.readUntilClosed() == .eof)
+    #expect(throws: (any Error).self) { _ = try RawClient(port: port) }
+}

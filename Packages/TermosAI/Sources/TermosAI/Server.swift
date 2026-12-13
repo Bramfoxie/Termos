@@ -73,15 +73,15 @@ public enum TermosAIServerError: Error, Sendable {
 /// `start()` returns once the listener is ready. `stop()` returns after the listener is closed,
 /// pending approvals are settled, work is cancelled and the AI sessions are disconnected. Call
 /// `stop()` to completion before calling `start()` again. Each start uses a fresh tool executor,
-/// so grants and pending approvals never survive a restart. Work that an adapter does not
-/// cancel may still finish after `stop()` returns.
+/// so grants and pending approvals never survive a restart. Adapters must settle cancelled
+/// work before the next generation can listen.
 public final class TermosAIServer: @unchecked Sendable {
     private final class Connection: @unchecked Sendable {
         enum Phase { case idle, reading, delayingAuth, working, writing, lingering, closed }
 
         let id = UUID()
         let socket: NWConnection
-        let run: Run
+        unowned let run: Run
         var buffer = Data()
         var phase = Phase.idle
         var plan: (length: Int, keepAlive: Bool)?
@@ -120,12 +120,22 @@ public final class TermosAIServer: @unchecked Sendable {
     private let dependencies: AIToolDependencies
     private let queue = DispatchQueue(label: "com.termos.app.ai-server")
     private var run: Run?
+    private var retirement: Task<Void, Never>?
     private var failures = 0
     private var lastFailure: Date?
 
     public init(configuration: TermosAIServerConfiguration, dependencies: AIToolDependencies) {
         self.configuration = configuration
         self.dependencies = dependencies
+    }
+
+    deinit {
+        guard let run else { return }
+        queue.async {
+            Self.teardown(run)
+            let tasks = Array(run.tasks.values)
+            Task { await Self.release(run.executor, tasks: tasks) }
+        }
     }
 
     var connectionCount: Int { get async { await onQueue { self.run?.connections.count ?? 0 } } }
@@ -152,19 +162,11 @@ public final class TermosAIServer: @unchecked Sendable {
 
     /// Stops admitting requests and tears the current run down. Safe to call when not running.
     public func stop() async {
-        let finished = await onQueue { () -> Run? in
-            guard let run = self.run else { return nil }
-            self.run = nil
-            self.teardown(run)
-            return run
+        let teardown = await onQueue {
+            if let run = self.run { self.retire(run) }
+            return self.retirement
         }
-        guard let finished else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            queue.async {
-                if finished.listenerCancelled { continuation.resume() } else { finished.cancelWaiters.append(continuation) }
-            }
-        }
-        await release(finished)
+        await teardown?.value
     }
 
     /// Settles the host's pending approvals and ends its session grants.
@@ -178,12 +180,37 @@ public final class TermosAIServer: @unchecked Sendable {
         await executor?.revoke(sessionID: id)
     }
 
-    private func release(_ run: Run) async {
-        await run.executor.shutdown()
-        await dependencies.sessions.disconnectAll()
+    private static func release(_ executor: AIToolExecutor, tasks: [Task<Void, Never>]) async {
+        await executor.shutdown()
+        for task in tasks { await task.value }
+        await executor.dependencies.sessions.disconnectOwned(by: executor.sessionOwner)
+    }
+
+    private func retire(_ run: Run, startError: TermosAIServerError = .stopped) {
+        self.run = nil
+        Self.teardown(run, startError: startError)
+        let tasks = Array(run.tasks.values)
+        let queue = self.queue
+        retirement = Task { [weak self] in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                queue.async {
+                    if run.listenerCancelled { continuation.resume() }
+                    else { run.cancelWaiters.append(continuation) }
+                }
+            }
+            await Self.release(run.executor, tasks: tasks)
+            await self?.onQueue { [weak self] in self?.retirement = nil }
+        }
     }
 
     private func begin(_ continuation: CheckedContinuation<UInt16, any Error>) {
+        if let retirement {
+            Task {
+                await retirement.value
+                queue.async { self.begin(continuation) }
+            }
+            return
+        }
         if let run {
             if let port = run.port { continuation.resume(returning: port) } else { run.startWaiters.append(continuation) }
             return
@@ -206,9 +233,20 @@ public final class TermosAIServer: @unchecked Sendable {
             listener: listener)
         self.run = run
         run.startWaiters.append(continuation)
-        listener.stateUpdateHandler = { [weak self] state in self?.listenerChanged(run, state) }
-        listener.newConnectionHandler = { [weak self] socket in
-            guard let self else { socket.cancel(); return }
+        listener.stateUpdateHandler = { [weak self, weak run] state in
+            guard let run else { return }
+            if case .cancelled = state {
+                run.listenerCancelled = true
+                run.listener.stateUpdateHandler = nil
+                let waiters = run.cancelWaiters
+                run.cancelWaiters = []
+                waiters.forEach { $0.resume() }
+            } else {
+                self?.listenerChanged(run, state)
+            }
+        }
+        listener.newConnectionHandler = { [weak self, weak run] socket in
+            guard let self, let run else { socket.cancel(); return }
             self.accept(run, socket)
         }
         listener.start(queue: queue)
@@ -228,12 +266,6 @@ public final class TermosAIServer: @unchecked Sendable {
             waiters.forEach { $0.resume(returning: port) }
         case .failed:
             failListener(run)
-        case .cancelled:
-            run.listenerCancelled = true
-            run.listener.stateUpdateHandler = nil
-            let waiters = run.cancelWaiters
-            run.cancelWaiters = []
-            waiters.forEach { $0.resume() }
         default:
             break
         }
@@ -241,12 +273,10 @@ public final class TermosAIServer: @unchecked Sendable {
 
     private func failListener(_ run: Run) {
         guard self.run === run else { return }
-        self.run = nil
-        teardown(run, startError: .cannotListen)
-        Task { await release(run) }
+        retire(run, startError: .cannotListen)
     }
 
-    private func teardown(_ run: Run, startError: TermosAIServerError = .stopped) {
+    private static func teardown(_ run: Run, startError: TermosAIServerError = .stopped) {
         run.stopped = true
         run.listener.newConnectionHandler = nil
         run.listener.cancel()
@@ -264,19 +294,19 @@ public final class TermosAIServer: @unchecked Sendable {
         }
         let connection = Connection(socket: socket, run: run)
         run.connections[connection.id] = connection
-        socket.stateUpdateHandler = { [weak self, weak connection] state in
-            guard let self, let connection else { return }
+        socket.stateUpdateHandler = { [weak run, weak connection] state in
+            guard let run, let connection, run.connections[connection.id] === connection else { return }
             switch state {
-            case .failed, .cancelled: self.close(connection)
+            case .failed, .cancelled: Self.close(connection)
             default: break
             }
         }
         socket.start(queue: queue)
-        arm(connection, configuration.readTimeout) { $0.close($1) }
+        arm(connection, configuration.readTimeout) { _, connection in Self.close(connection) }
         receive(connection, limit: AIHTTPParser.maxHeaderBytes + 4)
     }
 
-    private func close(_ connection: Connection) {
+    private static func close(_ connection: Connection) {
         guard connection.phase != .closed else { return }
         connection.phase = .closed
         connection.timer?.cancel()
@@ -309,12 +339,12 @@ public final class TermosAIServer: @unchecked Sendable {
 
     private func receive(_ connection: Connection, limit: Int) {
         guard connection.phase == .idle || connection.phase == .reading else { return }
-        guard !connection.remoteEOF, limit > 0 else { close(connection); return }
+        guard !connection.remoteEOF, limit > 0 else { Self.close(connection); return }
         connection.socket.receive(minimumIncompleteLength: 1, maximumLength: limit) {
             [weak self, weak connection] data, _, complete, error in
             guard let self, let connection,
                   connection.phase == .idle || connection.phase == .reading else { return }
-            guard error == nil else { self.close(connection); return }
+            guard error == nil else { Self.close(connection); return }
             if let data, !data.isEmpty {
                 if connection.phase == .idle {
                     connection.phase = .reading
@@ -328,7 +358,7 @@ public final class TermosAIServer: @unchecked Sendable {
     }
 
     private func requestTimedOut(_ connection: Connection) {
-        guard connection.phase == .reading else { close(connection); return }
+        guard connection.phase == .reading else { Self.close(connection); return }
         sendError(connection, status: 408, message: "Request timeout")
     }
 
@@ -426,10 +456,10 @@ public final class TermosAIServer: @unchecked Sendable {
         let connectionID = connection.id
         connection.request = request
         let dispatcher = run.dispatcher
-        run.tasks[request] = Task { [weak self] in
+        run.tasks[request] = Task { [weak self, weak run] in
             let (status, payload) = await dispatcher.handle(body: body)
             self?.queue.async { [weak self] in
-                guard let self else { return }
+                guard let self, let run else { return }
                 run.tasks.removeValue(forKey: request)
                 guard !run.stopped, let connection = run.connections[connectionID],
                       connection.phase == .working, connection.request == request else { return }
@@ -462,17 +492,17 @@ public final class TermosAIServer: @unchecked Sendable {
         let data = AIHTTPParser.response(status: status, reason: reasons[status] ?? "Error",
                                          headers: headers, body: body, version: "HTTP/1.1", keepAlive: keepAlive)
         connection.phase = .writing
-        arm(connection, configuration.writeTimeout) { $0.close($1) }
+        arm(connection, configuration.writeTimeout) { _, connection in Self.close(connection) }
         connection.socket.send(
             content: data, contentContext: keepAlive ? .defaultMessage : .finalMessage, isComplete: true,
             completion: .contentProcessed { [weak self, weak connection] error in
             guard let self, let connection, connection.phase == .writing else { return }
-            guard error == nil else { self.close(connection); return }
+            guard error == nil else { Self.close(connection); return }
             guard keepAlive else { self.linger(connection); return }
             connection.request = nil
             if connection.buffer.isEmpty {
                 connection.phase = .idle
-                self.arm(connection, self.configuration.idleTimeout) { $0.close($1) }
+                self.arm(connection, self.configuration.idleTimeout) { _, connection in Self.close(connection) }
             } else {
                 connection.phase = .reading
                 self.arm(connection, self.configuration.readTimeout) { $0.requestTimedOut($1) }
@@ -487,7 +517,7 @@ public final class TermosAIServer: @unchecked Sendable {
     private func linger(_ connection: Connection) {
         connection.phase = .lingering
         connection.lingerBudget = AIHTTPParser.maxBodyBytes + AIHTTPParser.maxHeaderBytes + 4
-        arm(connection, min(configuration.readTimeout, 5)) { $0.close($1) }
+        arm(connection, min(configuration.readTimeout, 5)) { _, connection in Self.close(connection) }
         drain(connection)
     }
 
@@ -496,7 +526,7 @@ public final class TermosAIServer: @unchecked Sendable {
             [weak self, weak connection] data, _, complete, error in
             guard let self, let connection, connection.phase == .lingering else { return }
             connection.lingerBudget -= data?.count ?? 0
-            guard error == nil, !complete, connection.lingerBudget > 0 else { self.close(connection); return }
+            guard error == nil, !complete, connection.lingerBudget > 0 else { Self.close(connection); return }
             self.drain(connection)
         }
     }

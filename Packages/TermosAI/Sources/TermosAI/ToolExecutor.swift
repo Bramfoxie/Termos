@@ -53,6 +53,7 @@ public final class AIToolExecutor: Sendable {
     let dependencies: AIToolDependencies
     let configuration: Configuration
     let broker: AIApprovalBroker
+    let sessionOwner = UUID()
 
     public init(
         dependencies: AIToolDependencies,
@@ -88,6 +89,7 @@ public final class AIToolExecutor: Sendable {
     }
 
     private func run(_ name: String, _ a: AIArguments) async -> AIToolResult {
+        guard !Task.isCancelled else { return .failure("The request was cancelled.") }
         switch name {
         case "list_hosts": return await listHosts()
         case "get_host": return await getHost(a)

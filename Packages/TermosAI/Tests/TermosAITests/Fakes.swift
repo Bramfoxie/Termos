@@ -186,6 +186,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     struct Session {
         var hostID: UUID
         var commands: [String] = []
+        var owner: UUID?
     }
 
     private(set) var hostEntries: [UUID: HostEntry] = [:]
@@ -419,12 +420,12 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
 
     // MARK: Sessions
 
-    func connect(hostID: UUID) async -> AIConnectOutcome {
+    func connect(hostID: UUID, owner: UUID) async -> AIConnectOutcome {
         log.append("connect")
         guard let entry = visible(hostID) else { return .hostNotFound }
         if let connectFailure { return .failed(connectFailure) }
         let info = AISessionInfo(hostID: hostID, hostLabel: entry.host.label)
-        sessions[info.id] = Session(hostID: hostID)
+        sessions[info.id] = Session(hostID: hostID, owner: owner)
         return .connected(info)
     }
 
@@ -463,9 +464,9 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         }
     }
 
-    func disconnectAll() async {
+    func disconnectOwned(by owner: UUID) async {
         disconnectAllCount += 1
-        sessions.removeAll()
+        sessions = sessions.filter { $0.value.owner != owner }
     }
 
     // MARK: Transfers

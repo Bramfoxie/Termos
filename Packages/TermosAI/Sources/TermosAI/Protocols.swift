@@ -64,7 +64,7 @@ public protocol AISessionService: Sendable {
     /// Opens a session after checking the host is visible to AI. The user answers host key
     /// prompts in the app. The service must not offer a stored credential that is bound to a
     /// different hostname, port or username than the host has now.
-    func connect(hostID: UUID) async -> AIConnectOutcome
+    func connect(hostID: UUID, owner: UUID) async -> AIConnectOutcome
 
     /// Nil when the session is closed, missing, or belongs to a host hidden from AI.
     func authority(for sessionID: UUID) async -> AISessionAuthority?
@@ -82,8 +82,9 @@ public protocol AISessionService: Sendable {
     /// AI sessions of AI-visible hosts.
     func listSessions() async -> [AISessionInfo]
 
-    /// Closes every AI session. Called when the server stops.
-    func disconnectAll() async
+    /// Closes sessions opened by this owner. Pending operations must settle after cancellation
+    /// even when no session was established.
+    func disconnectOwned(by owner: UUID) async
 }
 
 public protocol AITransferService: Sendable {

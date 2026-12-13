@@ -232,11 +232,13 @@ actor AIApprovalBroker {
         grants[sessionID] = nil
     }
 
-    func shutdown() {
+    func shutdown() async {
         closed = true
         publicationGate.invalidate(generation: generation, closed: true)
+        let presentations = entries.values.compactMap(\.gateTask)
         for id in Array(entries.keys) { discard(id, wake: .revoked) }
         grants.removeAll()
+        for task in presentations { await task.value }
     }
 
     private func present(_ operation: AIOperation, revision: UInt64, hostLabel: String) -> AIApprovalOutcome {
