@@ -151,7 +151,8 @@ extension SFTPClient {
         let file: LocalFileHandle
         if let key {
             let opened = try await openResumablePartial(
-                key: key, directory: directory, partialName: partialName, display: display, io: io
+                key: key, directory: directory, partialName: partialName, display: display,
+                fullDurability: options.fullDurability, io: io
             )
             file = opened
             do {
@@ -195,7 +196,7 @@ extension SFTPClient {
         let attributeError: SFTPError?
         do {
             // The partial stays open, and locked, until it has its final name.
-            try await io.run { try file.synchronize() }
+            try await io.run { try file.synchronize(fullDurability: options.fullDurability) }
             if atomic {
                 try await io.run {
                     if let created, let current = try directory.stat(name), created.contains(current.id) {
@@ -214,7 +215,9 @@ extension SFTPClient {
             if key != nil {
                 try? await io.run { try directory.unlink(ResumeKey.recordName(for: partialName)) }
             }
-            try? await io.run { try directory.synchronize() }
+            if options.fullDurability {
+                try? await io.run { try directory.synchronize() }
+            }
         } catch {
             try? file.close()
             if !keepsPartial, atomic || createdNew {
@@ -233,6 +236,7 @@ extension SFTPClient {
         directory: LocalDirectory,
         partialName: Data,
         display: String,
+        fullDurability: Bool,
         io: LocalIO
     ) async throws -> LocalFileHandle {
         try await io.run {
@@ -253,7 +257,9 @@ extension SFTPClient {
                 let record = try directory.createPrivateFile(recordName)
                 defer { try? record.close() }
                 try record.write(offset: 0, data: bytes)
-                try record.synchronize()
+                if fullDurability {
+                    try record.synchronize(fullDurability: true)
+                }
             }
             if let partial {
                 guard partial.isRegularFile else { throw SFTPError.conflict(path: display) }

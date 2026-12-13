@@ -40,6 +40,17 @@ func localFailure(_ path: String, _ code: Int32 = errno) -> SFTPError {
     .localFailure(path: path, code: code)
 }
 
+func synchronizeLocalFile(
+    _ descriptor: Int32,
+    path: String,
+    fullDurability: Bool,
+    fullSync: (Int32) -> Int32 = { fcntl($0, F_FULLFSYNC) },
+    sync: (Int32) -> Int32 = fsync
+) throws {
+    if fullDurability, fullSync(descriptor) == 0 { return }
+    guard sync(descriptor) == 0 else { throw localFailure(path) }
+}
+
 /// Seconds since the epoch limited to what the protocol can carry.
 func clampedProtocolTime(_ seconds: Int) -> UInt32 {
     UInt32(clamping: max(0, seconds))
@@ -188,13 +199,8 @@ final class LocalFileHandle: @unchecked Sendable {
         }
     }
 
-    /// Flushes to the drive. fsync alone leaves data in the drive cache on
-    /// macOS.
-    func synchronize() throws {
-        let descriptor = try fd()
-        if fcntl(descriptor, F_FULLFSYNC) != 0, fsync(descriptor) != 0 {
-            throw localFailure(path)
-        }
+    func synchronize(fullDurability: Bool = false) throws {
+        try synchronizeLocalFile(try fd(), path: path, fullDurability: fullDurability)
     }
 
     /// Takes an exclusive advisory lock without waiting. False when another
@@ -433,9 +439,7 @@ final class LocalDirectory: @unchecked Sendable {
 
     /// Makes created, renamed and removed names durable.
     func synchronize() throws {
-        if fcntl(descriptor, F_FULLFSYNC) != 0, fsync(descriptor) != 0 {
-            throw localFailure(path)
-        }
+        try synchronizeLocalFile(descriptor, path: path, fullDurability: true)
     }
 }
 

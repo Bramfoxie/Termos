@@ -16,6 +16,23 @@ import Testing
         #expect(clampedProtocolTime(Int.max) == UInt32.max)
     }
 
+    @Test(arguments: [false, true])
+    func downloadSyncUsesTheSelectedDurability(fullDurability: Bool) throws {
+        #expect(!SFTPTransferOptions().fullDurability)
+        let options = SFTPTransferOptions(fullDurability: fullDurability)
+        var calls: [String] = []
+        try synchronizeLocalFile(42, path: "file", fullDurability: options.fullDurability, fullSync: { fd in
+            #expect(fd == 42)
+            calls.append("full sync")
+            return -1
+        }, sync: { fd in
+            #expect(fd == 42)
+            calls.append("sync")
+            return 0
+        })
+        #expect(calls == (fullDurability ? ["full sync", "sync"] : ["sync"]))
+    }
+
     @Test func fileRoundTripAndClosedDescriptor() async throws {
         try await withTemporaryDirectory("local-file") { url in
             let directory = try LocalDirectory.open(path: url.path)
