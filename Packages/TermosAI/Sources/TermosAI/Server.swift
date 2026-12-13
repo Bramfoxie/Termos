@@ -87,6 +87,7 @@ public final class TermosAIServer: @unchecked Sendable {
         var phase = Phase.idle
         var plan: (length: Int, keepAlive: Bool, token: SHA256.Digest)?
         var remoteEOF = false
+        var receiving = false
         var request: UUID?
         var lingerBudget = 0
         var timer: Task<Void, Never>?
@@ -145,6 +146,14 @@ public final class TermosAIServer: @unchecked Sendable {
     var currentExecutor: AIToolExecutor? { get async { await onQueue { self.run?.executor } } }
     var bufferedByteCounts: [Int] {
         get async { await onQueue { self.run?.connections.values.map(\.buffer.count) ?? [] } }
+    }
+
+    var writingConnectionCount: Int {
+        get async { await onQueue { self.run?.connections.values.filter { $0.phase == .writing }.count ?? 0 } }
+    }
+
+    var receivingConnectionCount: Int {
+        get async { await onQueue { self.run?.connections.values.filter(\.receiving).count ?? 0 } }
     }
 
     private func onQueue<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
@@ -342,10 +351,12 @@ public final class TermosAIServer: @unchecked Sendable {
     private func receive(_ connection: Connection, limit: Int) {
         guard connection.phase == .idle || connection.phase == .reading else { return }
         guard !connection.remoteEOF, limit > 0 else { Self.close(connection); return }
+        connection.receiving = true
         connection.socket.receive(minimumIncompleteLength: 1, maximumLength: limit) {
             [weak self, weak connection] data, _, complete, error in
             guard let self, let connection,
                   connection.phase == .idle || connection.phase == .reading else { return }
+            connection.receiving = false
             guard error == nil else { Self.close(connection); return }
             if let data, !data.isEmpty {
                 if connection.phase == .idle {
@@ -469,7 +480,7 @@ public final class TermosAIServer: @unchecked Sendable {
         let dispatcher = run.dispatcher
         run.tasks[request] = Task { [weak self, weak run] in
             let (status, payload) = await dispatcher.handle(body: body)
-            self?.queue.async { [weak self] in
+            self?.queue.async { [weak self, weak run] in
                 guard let self, let run else { return }
                 run.tasks.removeValue(forKey: request)
                 guard !run.stopped, let connection = run.connections[connectionID],

@@ -3,14 +3,6 @@ import Testing
 
 @testable import TermosAI
 
-func eventually(_ predicate: () async -> Bool) async {
-    for _ in 0..<200_000 {
-        if await predicate() { return }
-        await Task.yield()
-    }
-    Issue.record("condition was not reached")
-}
-
 private func runArguments(_ session: UUID, _ command: String, approval: UUID? = nil) -> [String: Any] {
     var arguments: [String: Any] = ["session_id": session.uuidString, "command": command]
     if let approval { arguments["approval_id"] = approval.uuidString }

@@ -256,6 +256,7 @@ private func occupyPort() throws -> (fd: Int32, port: UInt16) {
         third.send(requestText(port: running.port, body: runBody(session: session, command: "sleep")))
         guard case .response(let busy) = await third.readResponse() else {
             Issue.record("no response")
+            await latch.release()
             return
         }
         #expect(busy.status == 503)
@@ -320,8 +321,11 @@ private func occupyPort() throws -> (fd: Int32, port: UInt16) {
             "name": "ssh_download", "arguments": ["session_id": session.uuidString, "remote_path": "/file"],
         ])
         client.send(requestText(port: running.port, body: String(decoding: body, as: UTF8.self)))
-        await eventually("write timer armed") { running.clock.remaining == [.seconds(30)] }
+        await eventually("write timer armed") {
+            await running.server.writingConnectionCount == 1 && running.clock.remaining == [.seconds(30)]
+        }
         running.clock.advance(by: .seconds(30))
+        await eventually("write timed out with the peer still blocked") { await running.server.connectionCount == 0 }
         let ended = await client.readToEnd()
         #expect(ended == .eof || ended == .reset)
         await eventually("connection gone") { await running.server.connectionCount == 0 }
@@ -340,7 +344,7 @@ extension RawClient.Read {
     let port = try await #require(server).start()
     let client = try RawClient(port: port)
     await eventually("connection accepted") { await server?.connectionCount == 1 }
-    weak var released = server
+    weak let released = server
     server = nil
     #expect(released == nil)
     #expect(await client.readUntilClosed() == .eof)

@@ -68,12 +68,14 @@ func withServer(
 /// queue; it never stands in for the passage of the clock under test.
 func eventually(
     _ description: String = "", sourceLocation: SourceLocation = #_sourceLocation,
+    isolation: isolated (any Actor)? = #isolation,
     _ condition: () async -> Bool
 ) async {
-    for _ in 0..<5000 {
+    let deadline = ContinuousClock.now + .seconds(5)
+    repeat {
         if await condition() { return }
-        try? await Task.sleep(nanoseconds: 1_000_000)
-    }
+        try? await Task.sleep(for: .milliseconds(1))
+    } while ContinuousClock.now < deadline
     Issue.record("Condition never held: \(description)", sourceLocation: sourceLocation)
 }
 

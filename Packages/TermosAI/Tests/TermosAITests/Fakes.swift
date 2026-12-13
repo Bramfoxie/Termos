@@ -15,7 +15,6 @@ final class ManualClock: AIClock, Sendable {
     private struct State {
         var elapsed: Duration = .zero
         var sleepers: [Sleeper] = []
-        var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     }
 
     private let state = Mutex(State())
@@ -29,33 +28,32 @@ final class ManualClock: AIClock, Sendable {
 
     func sleep(until deadline: Duration) async throws {
         let id = UUID()
+        let watchdog = Task {
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            self.cancelSleeper(id)
+        }
+        defer { watchdog.cancel() }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let ready = state.withLock { state -> [CheckedContinuation<Void, Never>]? in
-                    guard deadline > state.elapsed else { return nil }
-                    state.sleepers.append(Sleeper(
-                        id: id, deadline: deadline, continuation: continuation))
-                    let ready = state.waiters.filter { state.sleepers.count >= $0.count }
-                    state.waiters.removeAll { state.sleepers.count >= $0.count }
-                    return ready.map(\.continuation)
+                let pending = state.withLock { state -> Bool in
+                    guard deadline > state.elapsed else { return false }
+                    state.sleepers.append(Sleeper(id: id, deadline: deadline, continuation: continuation))
+                    return true
                 }
-                guard let ready else { continuation.resume(); return }
-                ready.forEach { $0.resume() }
-                if Task.isCancelled {
-                    let stale = state.withLock { state -> Sleeper? in
-                        guard let index = state.sleepers.firstIndex(where: { $0.id == id }) else { return nil }
-                        return state.sleepers.remove(at: index)
-                    }
-                    stale?.continuation.resume(throwing: CancellationError())
-                }
+                if !pending { continuation.resume() }
+                else if Task.isCancelled { cancelSleeper(id) }
             }
         } onCancel: {
-            let cancelled = state.withLock { state -> Sleeper? in
-                guard let index = state.sleepers.firstIndex(where: { $0.id == id }) else { return nil }
-                return state.sleepers.remove(at: index)
-            }
-            cancelled?.continuation.resume(throwing: CancellationError())
+            self.cancelSleeper(id)
         }
+    }
+
+    private func cancelSleeper(_ id: UUID) {
+        let sleeper = state.withLock { state -> Sleeper? in
+            guard let index = state.sleepers.firstIndex(where: { $0.id == id }) else { return nil }
+            return state.sleepers.remove(at: index)
+        }
+        sleeper?.continuation.resume(throwing: CancellationError())
     }
 
     /// Moves time forward and wakes every sleeper whose deadline has passed.
@@ -78,14 +76,7 @@ final class ManualClock: AIClock, Sendable {
 
     /// Returns once at least `count` tasks are waiting on the clock.
     func waitForSleepers(_ count: Int = 1) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let ready = state.withLock { state -> Bool in
-                if state.sleepers.count >= count { return true }
-                state.waiters.append((count, continuation))
-                return false
-            }
-            if ready { continuation.resume() }
-        }
+        await eventually("clock sleepers") { self.sleeperCount >= count }
     }
 }
 
@@ -94,17 +85,18 @@ final actor FakeGate: AIApprovalGate {
     private(set) var received: [AIApprovalRequest] = []
     private(set) var cancelled: Set<UUID> = []
     private var waiting: [UUID: CheckedContinuation<AIApprovalDecision, Never>] = [:]
-    private var arrivals: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     var automatic: AIApprovalDecision?
 
     func setAutomatic(_ decision: AIApprovalDecision?) { automatic = decision }
 
     func present(_ request: AIApprovalRequest) async -> AIApprovalDecision {
         received.append(request)
-        let ready = arrivals.filter { received.count >= $0.count }
-        arrivals.removeAll { received.count >= $0.count }
-        ready.forEach { $0.continuation.resume() }
         if let automatic { return automatic }
+        let watchdog = Task {
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            markCancelled(request.id)
+        }
+        defer { watchdog.cancel() }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { waiting[request.id] = $0 }
         } onCancel: {
@@ -122,44 +114,41 @@ final actor FakeGate: AIApprovalGate {
     }
 
     func waitForRequests(_ count: Int) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            if received.count >= count {
-                continuation.resume()
-            } else {
-                arrivals.append((count, continuation))
-            }
-        }
+        await eventually("approval cards") { self.received.count >= count }
     }
 
     func waitForCancellations(_ count: Int) async {
-        while cancelled.count < count { await Task.yield() }
+        await eventually("cancelled approval cards") { self.cancelled.count >= count }
     }
 }
 
 /// Holds a call until the test releases it.
 final actor Latch {
     private var open = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var arrivalWaiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var arrived = 0
 
     func pass() async {
         arrived += 1
-        arrivalWaiters.forEach { $0.resume() }
-        arrivalWaiters.removeAll()
         if open { return }
-        await withCheckedContinuation { waiters.append($0) }
+        let id = UUID()
+        let watchdog = Task {
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            guard let waiter = waiters.removeValue(forKey: id) else { return }
+            Issue.record("Latch was not released")
+            waiter.resume()
+        }
+        defer { watchdog.cancel() }
+        await withCheckedContinuation { waiters[id] = $0 }
     }
 
     func waitForArrival(_ count: Int = 1) async {
-        while arrived < count {
-            await withCheckedContinuation { arrivalWaiters.append($0) }
-        }
+        await eventually("latch arrivals") { self.arrived >= count }
     }
 
     func release() {
         open = true
-        waiters.forEach { $0.resume() }
+        waiters.values.forEach { $0.resume() }
         waiters.removeAll()
     }
 }

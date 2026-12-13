@@ -311,11 +311,12 @@ private func expectStatus(
 @Test func theBodyDeadlineCoversTheWholeBody() async throws {
     try await withServer { running in
         let client = try running.client()
-        let text = requestText(port: running.port, contentLength: 100)
+        let text = requestText(port: running.port, body: "", contentLength: 100)
         client.send(text + String(repeating: " ", count: 10))
         await eventually("partial body") { await running.server.bufferedByteCounts.first.map { $0 >= 10 } ?? false }
         running.clock.advance(by: .seconds(29))
         client.send("x")
+        await eventually("second body fragment") { await running.server.bufferedByteCounts == [11] }
         running.clock.advance(by: .seconds(1))
         #expect(status(await client.readResponse()) == 408)
     }
@@ -408,7 +409,7 @@ private func expectStatus(
         #expect(await head.readUntilClosed() == .eof)
 
         let body = try running.client()
-        body.send(requestText(port: running.port, contentLength: 100))
+        body.send(requestText(port: running.port, body: "", contentLength: 100))
         body.shutdownWrite()
         #expect(await body.readUntilClosed() == .eof)
 
@@ -446,8 +447,8 @@ private func expectStatus(
         client.send(requestText(port: running.port, body: runBody(session: session, command: "sleep")))
         await latch.waitForArrival()
         let junk = Data(repeating: 0x41, count: 4 * 1024 * 1024)
-        let accepted = client.sendWhatFits(junk)
-        #expect(accepted < junk.count)
+        _ = client.sendWhatFits(junk)
+        #expect(await running.server.receivingConnectionCount == 0)
         let buffered = await running.server.bufferedByteCounts
         #expect(buffered.allSatisfy { $0 < 64 * 1024 })
         await latch.release()
