@@ -411,9 +411,15 @@ import Testing
             for index in 0..<600 {
                 try writeLocalFile(at: source.appendingPathComponent("f\(index)"), bytes: Data("x".utf8))
             }
-            let summary = try await client.uploadDirectory(localURL: source, to: "/r")
-            #expect(summary.transferredFiles == 600)
-            #expect(summary.isComplete)
+            await expectError(.directoryTooLarge(path: source.path)) {
+                try await client.uploadDirectory(
+                    localURL: source, to: "/r", options: SFTPTransferOptions(maximumEntriesPerDirectory: 300)
+                )
+            }
+            let uploaded = server.nodes.keys.filter { $0.parent == "/r" && $0 != "/r" }
+            try #require(!uploaded.isEmpty)
+            #expect(uploaded.count <= 300)
+            #expect(uploaded.allSatisfy { server.fileData($0.string) == Data("x".utf8) })
         }
     }
 
