@@ -304,7 +304,10 @@ public final class TransferEngine {
         shuttingDown = true
         let running = Array(runners.values)
         runners.removeAll()
-        for runner in running { runner.item.state = .cancelled }
+        for runner in running {
+            runner.beginStopping()
+            runner.item.state = .cancelled
+        }
         for item in items where item.state.isActive || item.state == .paused { item.state = .cancelled }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let race = FirstOf(continuation)
@@ -368,6 +371,12 @@ final class TransferRunner {
     }
 
     /// Ends the run and waits for it. With `cleaningUp`, partial files are removed.
+    /// Stops state changes at once; the shell of the run ends in `stop(cleaningUp:)`.
+    func beginStopping() {
+        stopping = true
+        task?.cancel()
+    }
+
     func stop(cleaningUp: Bool) async {
         stopping = true
         cleansUpOnStop = cleaningUp
@@ -439,6 +448,7 @@ final class TransferRunner {
                 return
             }
             let delay = context.transferPolicy.delay(forAttempt: attempt, random: context.clock.random())
+            if stopping { return }
             item.state = .reconnecting(attempt: attempt, nextRetry: context.clock.now.addingTimeInterval(delay.seconds))
             await retrySignal.pause(delay, clock: context.clock)
             if stopping || Task.isCancelled { return }
@@ -481,6 +491,7 @@ final class TransferRunner {
             throw TransferFailure.sftp(.connectionLost)
         }
         try Task.checkCancellation()
+        guard !stopping else { throw CancellationError() }
         item.state = item.isDirectory ? .preparing : .running
         let item = self.item
         let engine = self.engine
