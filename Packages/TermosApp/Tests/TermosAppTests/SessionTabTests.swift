@@ -124,6 +124,27 @@ struct SessionTabTests {
         await environment.sessions.shutdown(deadline: .seconds(1))
     }
 
+    @Test(arguments: [TerminalStyle.night, TerminalStyle.day])
+    func findMatchesReadInThePrismPalettes(palette: TermosTerminal.TerminalPalette) {
+        func luminance(_ color: UInt32) -> Double {
+            func linear(_ shift: UInt32) -> Double {
+                let value = Double((color >> shift) & 0xFF) / 255
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+        }
+        func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+            let (x, y) = (luminance(a), luminance(b))
+            return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+        }
+        #expect(contrast(palette.currentMatchText, palette.currentMatch) >= 6)
+        #expect(contrast(palette.searchMatchText, palette.searchMatch) >= 4.5)
+        #expect(contrast(palette.selectionText, palette.selection) >= 4.5)
+        #expect(contrast(palette.currentMatch, palette.searchMatch) >= 1.8)
+        #expect(contrast(palette.currentMatch, palette.background) >= 1.8)
+        #expect(palette.searchMatch != palette.background)
+    }
+
     @Test func settingsAndHostOverridesStyleTerminals() async throws {
         let environment = try await makeEnvironment(transport: HangingTransport())
         let host = try await addHost(environment, label: "a")
