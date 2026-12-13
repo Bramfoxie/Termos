@@ -1,0 +1,348 @@
+import Foundation
+import Testing
+
+@testable import TermosSFTP
+
+@Suite(.timeLimit(.minutes(1))) struct SFTPResumeTests {
+    private let size = 200_000
+    private let modified: UInt32 = 1_500_000_000
+
+    private func server(_ bytes: Data) -> MemoryServer {
+        let server = MemoryServer()
+        server.configure {
+            $0.setFile("/a", bytes)
+            $0.nodes["/a"]?.mtime = modified
+        }
+        return server
+    }
+
+    private func options(
+        identity: String? = "alice@host:22", depth: Int = 4, preserve: Bool = false, atomic: Bool = true
+    ) -> SFTPTransferOptions {
+        SFTPTransferOptions(
+            pipelineDepth: depth, chunkSize: 1024, conflict: .resume, atomic: atomic,
+            preserveAttributes: preserve, resumeIdentity: identity
+        )
+    }
+
+    private func key(_ identity: String = "alice@host:22", local: String? = nil) -> ResumeKey {
+        ResumeKey(identity: identity, path: Data("/a".utf8), size: UInt64(size), modified: modified, local: local)
+    }
+
+    private func failReads(_ server: MemoryServer, after count: Int) {
+        let reads = Counter()
+        server.configure {
+            $0.intercept = { request, server in
+                guard request.type == SFTPPacketType.read.rawValue, reads.increment() > count else {
+                    return .handle
+                }
+                return .reply([server.statusPacket(request.id, .failure)])
+            }
+        }
+    }
+
+    private func partialFiles(_ dir: URL) throws -> [String] {
+        try localNames(dir).filter { $0.hasSuffix(".sftp-resume") }
+    }
+
+    private func moved(_ outcome: SFTPTransferOutcome) -> UInt64? {
+        if case .transferred(let bytes, _) = outcome {
+            return bytes
+        }
+        return nil
+    }
+
+    @Test func resumeNeedsAnIdentityEverywhere() async throws {
+        let bytes = patternData(count: 5000)
+        try await withTransfer(server(bytes)) { client, _, dir in
+            let target = dir.appendingPathComponent("target")
+            let local = dir.appendingPathComponent("local")
+            try bytes.write(to: local)
+            for identity in [nil, ""] as [String?] {
+                await expectError(.resumeIdentityRequired) {
+                    try await client.download(remotePath: "/a", to: target, options: options(identity: identity))
+                }
+                await expectError(.resumeIdentityRequired) {
+                    try await client.upload(localURL: local, to: "/b", options: options(identity: identity))
+                }
+                await expectError(.resumeIdentityRequired) {
+                    try await client.downloadDirectory(remotePath: "/", to: target, options: options(identity: identity))
+                }
+                await expectError(.resumeIdentityRequired) {
+                    try await client.uploadDirectory(localURL: dir, to: "/b", options: options(identity: identity))
+                }
+            }
+            #expect(try localNames(dir) == ["local"])
+        }
+    }
+
+    @Test func aDownloadContinuesItsOwnPartialBehindTheRewoundTail() async throws {
+        let bytes = patternData(count: size)
+        let server = server(bytes)
+        failReads(server, after: 40)
+        try await withTransfer(server) { client, server, dir in
+            let target = dir.appendingPathComponent("target")
+            await expectServerStatus(.failure) {
+                try await client.download(remotePath: "/a", to: target, options: options(depth: 1))
+            }
+            #expect(try partialFiles(dir).count == 1)
+            server.configure { $0.intercept = nil }
+            let outcome = try await client.download(remotePath: "/a", to: target, options: options())
+            #expect(try Data(contentsOf: target) == bytes)
+            #expect(try localNames(dir) == ["target"])
+            #expect(moved(outcome) == UInt64(size) - (40 * 1024 - 4 * 1024))
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func aPartialWhoseTailDiffersFromTheSourceStartsAgain() async throws {
+        let bytes = patternData(count: size)
+        let server = server(bytes)
+        failReads(server, after: 40)
+        try await withTransfer(server) { client, server, dir in
+            let target = dir.appendingPathComponent("target")
+            await expectServerStatus(.failure) {
+                try await client.download(remotePath: "/a", to: target, options: options(depth: 1))
+            }
+            let partial = dir.appendingPathComponent(try #require(try partialFiles(dir).first))
+            let handle = try FileHandle(forUpdating: partial)
+            try handle.seek(toOffset: 40 * 1024 - 10)
+            try handle.write(contentsOf: Data([0xFF]))
+            try handle.close()
+            server.configure { $0.intercept = nil }
+            let outcome = try await client.download(remotePath: "/a", to: target, options: options())
+            #expect(try Data(contentsOf: target) == bytes)
+            #expect(moved(outcome) == UInt64(size))
+        }
+    }
+
+    @Test func aPartialOfAnotherIdentityIsNeitherUsedNorTouched() async throws {
+        let bytes = patternData(count: size)
+        let server = server(bytes)
+        failReads(server, after: 40)
+        try await withTransfer(server) { client, server, dir in
+            let target = dir.appendingPathComponent("target")
+            await expectServerStatus(.failure) {
+                try await client.download(remotePath: "/a", to: target, options: options(depth: 1))
+            }
+            let before = try partialFiles(dir)
+            server.configure { $0.intercept = nil }
+            let outcome = try await client.download(
+                remotePath: "/a", to: target, options: options(identity: "bob@other:22")
+            )
+            #expect(moved(outcome) == UInt64(size))
+            #expect(try partialFiles(dir) == before)
+            #expect(try Data(contentsOf: target) == bytes)
+        }
+    }
+
+    @Test func aFileAtTheStagingNameWithoutOurRecordIsLeftAlone() async throws {
+        let bytes = patternData(count: size)
+        try await withTransfer(server(bytes)) { client, _, dir in
+            let name = String(decoding: key().stagingName(for: Data("target".utf8)), as: UTF8.self)
+            let foreign = dir.appendingPathComponent(name)
+            try Data("not ours".utf8).write(to: foreign)
+            await expectError(.conflict(path: "target")) {
+                try await client.download(
+                    remotePath: "/a", to: dir.appendingPathComponent("target"), options: options()
+                )
+            }
+            #expect(try Data(contentsOf: foreign) == Data("not ours".utf8))
+            #expect(try localNames(dir) == [name])
+        }
+    }
+
+    @Test func aPartialHeldByAnotherTransferIsRefused() async throws {
+        let bytes = patternData(count: size)
+        let server = server(bytes)
+        failReads(server, after: 40)
+        try await withTransfer(server) { client, server, dir in
+            let target = dir.appendingPathComponent("target")
+            await expectServerStatus(.failure) {
+                try await client.download(remotePath: "/a", to: target, options: options(depth: 1))
+            }
+            server.configure { $0.intercept = nil }
+            let directory = try LocalDirectory.open(path: dir.path)
+            let name = Data(try #require(try partialFiles(dir).first).utf8)
+            let holder = try directory.openFile(name, flags: O_RDWR)
+            #expect(try holder.lockExclusively())
+            await expectError(.partialInUse(path: "target")) {
+                try await client.download(remotePath: "/a", to: target, options: options())
+            }
+            try holder.close()
+            _ = try await client.download(remotePath: "/a", to: target, options: options())
+            #expect(try Data(contentsOf: target) == bytes)
+        }
+    }
+
+    @Test func aFinishedTargetIsAConflictWhateverItsSize() async throws {
+        let bytes = patternData(count: size)
+        try await withTransfer(server(bytes)) { client, _, dir in
+            let target = dir.appendingPathComponent("target")
+            for content in [bytes, Data(count: 10)] {
+                try content.write(to: target)
+                await expectError(.conflict(path: "target")) {
+                    try await client.download(remotePath: "/a", to: target, options: options())
+                }
+                #expect(try Data(contentsOf: target) == content)
+            }
+            #expect(try localNames(dir) == ["target"])
+        }
+    }
+
+    @Test func aCompletePartialIsPublishedWithItsAttributes() async throws {
+        let bytes = patternData(count: size)
+        let server = server(bytes)
+        server.configure { $0.nodes["/a"]?.mode = 0o640 }
+        try await withTransfer(server) { client, _, dir in
+            let name = key().stagingName(for: Data("target".utf8))
+            try bytes.write(to: dir.appendingPathComponent(String(decoding: name, as: UTF8.self)))
+            try key().record().write(
+                to: dir.appendingPathComponent(String(decoding: ResumeKey.recordName(for: name), as: UTF8.self))
+            )
+            let target = dir.appendingPathComponent("target")
+            _ = try await client.download(remotePath: "/a", to: target, options: options(preserve: true))
+            #expect(try Data(contentsOf: target) == bytes)
+            #expect(try localMode(target) == 0o640 & ~(try localCreationMask(dir)))
+            let values = try FileManager.default.attributesOfItem(atPath: target.path)
+            #expect((values[.modificationDate] as? Date)?.timeIntervalSince1970 == Double(modified))
+            #expect(try localNames(dir) == ["target"])
+        }
+    }
+
+    private func writeLocal(_ dir: URL, _ bytes: Data) throws -> (URL, ResumeKey) {
+        let url = dir.appendingPathComponent("source")
+        try bytes.write(to: url)
+        let directory = try LocalDirectory.open(path: dir.path)
+        let info = try #require(try directory.stat(Data("source".utf8)))
+        let key = ResumeKey(
+            identity: "alice@host:22", path: Data("/up".utf8), size: UInt64(bytes.count),
+            modified: clampedProtocolTime(info.modifiedAt), local: "\(info.id.device):\(info.id.inode)"
+        )
+        return (url, key)
+    }
+
+    private func failWrites(_ server: MemoryServer, after count: Int) {
+        let writes = Counter()
+        server.configure {
+            $0.intercept = { request, server in
+                guard request.type == SFTPPacketType.write.rawValue, writes.increment() > count else {
+                    return .handle
+                }
+                return .reply([server.statusPacket(request.id, .failure)])
+            }
+        }
+    }
+
+    private func remotePartials(_ server: MemoryServer) -> [String] {
+        server.nodes.keys.map(\.string).filter { $0.hasSuffix(".sftp-resume") }.sorted()
+    }
+
+    @Test func anUploadContinuesItsOwnPartialBehindTheRewoundTail() async throws {
+        let bytes = patternData(count: size)
+        let server = MemoryServer()
+        failWrites(server, after: 61)
+        try await withTransfer(server) { client, server, dir in
+            let (local, _) = try writeLocal(dir, bytes)
+            await expectServerStatus(.failure) {
+                try await client.upload(localURL: local, to: "/up", options: options(depth: 1))
+            }
+            let partial = try #require(remotePartials(server).first)
+            #expect(server.fileData(partial)?.count == 60 * 1024)
+            server.configure { $0.intercept = nil }
+            let outcome = try await client.upload(localURL: local, to: "/up", options: options())
+            #expect(server.fileData("/up") == bytes)
+            #expect(moved(outcome) == UInt64(size) - (60 * 1024 - 4 * 1024))
+            #expect(remotePartials(server).isEmpty)
+            #expect(server.nodes.keys.map(\.string).filter { $0.hasSuffix(".meta") }.isEmpty)
+        }
+    }
+
+    @Test func anUploadPartialWhoseTailDiffersStartsAgain() async throws {
+        let bytes = patternData(count: size)
+        let server = MemoryServer()
+        failWrites(server, after: 61)
+        try await withTransfer(server) { client, server, dir in
+            let (local, _) = try writeLocal(dir, bytes)
+            await expectServerStatus(.failure) {
+                try await client.upload(localURL: local, to: "/up", options: options(depth: 1))
+            }
+            let partial = try #require(remotePartials(server).first)
+            var damaged = try #require(server.fileData(partial))
+            damaged[damaged.count - 10] ^= 0xFF
+            server.configure { $0.setFile(partial, damaged) }
+            server.configure { $0.intercept = nil }
+            let outcome = try await client.upload(localURL: local, to: "/up", options: options())
+            #expect(server.fileData("/up") == bytes)
+            #expect(moved(outcome) == UInt64(size))
+        }
+    }
+
+    @Test func aRemoteFileAtTheStagingNameWithoutOurRecordIsLeftAlone() async throws {
+        let bytes = patternData(count: 5000)
+        let server = MemoryServer()
+        try await withTransfer(server) { client, server, dir in
+            let (local, key) = try writeLocal(dir, bytes)
+            let name = "/" + String(decoding: key.stagingName(for: Data("up".utf8)), as: UTF8.self)
+            server.configure { $0.setFile(name, Data("not ours".utf8)) }
+            await expectError(.conflict(path: "/up")) {
+                try await client.upload(localURL: local, to: "/up", options: options())
+            }
+            #expect(server.fileData(name) == Data("not ours".utf8))
+            #expect(server.entry("/up") == nil)
+        }
+    }
+
+    @Test func anUploadPartialOfAnotherIdentityIsNeitherUsedNorTouched() async throws {
+        let bytes = patternData(count: size)
+        let server = MemoryServer()
+        failWrites(server, after: 61)
+        try await withTransfer(server) { client, server, dir in
+            let (local, _) = try writeLocal(dir, bytes)
+            await expectServerStatus(.failure) {
+                try await client.upload(localURL: local, to: "/up", options: options(depth: 1))
+            }
+            let before = remotePartials(server)
+            let partial = try #require(before.first)
+            let kept = server.fileData(partial)
+            server.configure { $0.intercept = nil }
+            let outcome = try await client.upload(localURL: local, to: "/up", options: options(identity: "bob@other:22"))
+            #expect(moved(outcome) == UInt64(size))
+            #expect(server.fileData(partial) == kept)
+            #expect(server.fileData("/up") == bytes)
+        }
+    }
+
+    @Test func anExistingRemoteTargetIsAConflictWhateverItsSize() async throws {
+        let bytes = patternData(count: 5000)
+        let server = MemoryServer()
+        try await withTransfer(server) { client, server, dir in
+            let (local, _) = try writeLocal(dir, bytes)
+            for content in [bytes, Data(count: 10)] {
+                server.configure { $0.setFile("/up", content) }
+                await expectError(.conflict(path: "/up")) {
+                    try await client.upload(localURL: local, to: "/up", options: options())
+                }
+                #expect(server.fileData("/up") == content)
+            }
+        }
+    }
+
+    @Test func twoUploadsOfOnePartialInOneClientAreRefused() async throws {
+        let bytes = patternData(count: size)
+        let server = MemoryServer()
+        server.configure {
+            $0.intercept = { request, _ in request.type == SFTPPacketType.write.rawValue ? .hold : .handle }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let (local, _) = try writeLocal(dir, bytes)
+            let first = Task { try await client.upload(localURL: local, to: "/up", options: options()) }
+            await server.waitUntil { $0.heldCount > 0 }
+            await expectError(.partialInUse(path: "/up")) {
+                try await client.upload(localURL: local, to: "/up", options: options())
+            }
+            first.cancel()
+            await expectCancellation { _ = try await first.value }
+        }
+    }
+}
