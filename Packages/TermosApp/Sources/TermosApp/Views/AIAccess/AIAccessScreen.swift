@@ -175,7 +175,7 @@ struct AITokenRow: View {
                     Text(verbatim: l(.aiToken))
                         .font(PrismTextStyle.body.font)
                         .foregroundStyle(PrismColorToken.inkPrimary)
-                    Text(verbatim: model.revealedToken ?? l((environment?.secretStatus ?? .keychain) == .keychain ? .aiTokenConcealed : .agentTokenInMemory))
+                    Text(verbatim: model.revealedToken ?? concealedText)
                         .font(model.revealedToken == nil ? PrismTextStyle.caption.font : PrismTextStyle.monoCaption.font)
                         .foregroundStyle(model.revealedToken == nil ? PrismColorToken.inkTertiary : PrismColorToken.inkPrimary)
                         .textSelection(.enabled)
@@ -213,6 +213,14 @@ struct AITokenRow: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .accessibilityElement(children: .contain)
+    }
+
+    private var concealedText: String {
+        switch environment?.secretStatus ?? .keychain {
+        case .keychain: l(.aiTokenConcealed)
+        case .loginKeychain: l(.aiTokenConcealedLogin)
+        case .temporary: l(.agentTokenInMemory)
+        }
     }
 
     private var note: (text: String, isError: Bool)? {

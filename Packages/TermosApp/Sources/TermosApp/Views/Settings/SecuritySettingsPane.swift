@@ -62,17 +62,42 @@ struct SecuritySettingsPane: View {
 
     private var hero: some View {
         let secrets = model.passwordCount + model.keyCount + model.passphraseCount
-        let isKeychain = model.secretStatus == .keychain
+        let status = model.secretStatus
+        let isPersistent = status.isPersistent
         return SettingsHero(
-            systemImage: isKeychain ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
-            colors: isKeychain ? [.green, .teal] : [.amber, .orange],
-            title: isKeychain ? l(.securityHeroKeychainTitle) : l(.securityHeroTemporaryTitle),
-            message: isKeychain ? l(.securityHeroKeychainMessage) : l(.securityHeroTemporaryMessage),
+            systemImage: isPersistent ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
+            colors: isPersistent ? [.green, .teal] : [.amber, .orange],
+            title: heroTitle(status),
+            message: heroMessage(status),
             figures: [
                 l(.securitySecretsFigure, secrets),
                 l(.securityIdentitiesFigure, model.identities.count),
             ]
         )
+    }
+
+    private func heroTitle(_ status: SecretStorageStatus) -> String {
+        switch status {
+        case .keychain: l(.securityHeroKeychainTitle)
+        case .loginKeychain: l(.securityHeroLoginKeychainTitle)
+        case .temporary: l(.securityHeroTemporaryTitle)
+        }
+    }
+
+    private func heroMessage(_ status: SecretStorageStatus) -> String {
+        switch status {
+        case .keychain: l(.securityHeroKeychainMessage)
+        case .loginKeychain: l(.securityHeroLoginKeychainMessage)
+        case .temporary: l(.securityHeroTemporaryMessage)
+        }
+    }
+
+    private var storedWhere: String {
+        switch model.secretStatus {
+        case .keychain: l(.securityStoredKeychain)
+        case .loginKeychain: l(.securityStoredLoginKeychain)
+        case .temporary: l(.securityStoredMemory)
+        }
     }
 
     private var identitiesSection: some View {
@@ -88,7 +113,7 @@ struct SecuritySettingsPane: View {
             .padding(.bottom, 8)
             PrismGroup {
                 SummaryRow(
-                    model.secretStatus == .keychain ? l(.securityStoredKeychain) : l(.securityStoredMemory),
+                    storedWhere,
                     detail: l(.securitySecretCounts, model.passwordCount, model.keyCount, model.passphraseCount),
                     systemImage: "lock.fill",
                     color: .slate

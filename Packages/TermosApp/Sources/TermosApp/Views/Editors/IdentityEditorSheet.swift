@@ -44,6 +44,13 @@ struct IdentityEditorSheet: View {
                         }
                     }
                     .padding(.top, 14)
+                    if editor.kind != .agent, !(editor.kind == .password && editor.asksEveryTime) {
+                        Text(verbatim: storageNote)
+                            .font(PrismTextStyle.caption.font)
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 8)
+                    }
                     if let original = editor.original, let reveal, original.kind == editor.kind, original.hasSecret || original.hasPassphrase {
                         GroupLabel(l(.identityEditorSaved)).padding(.top, 20).padding(.bottom, 8)
                         PrismGroup { SecretRows(identity: original, reveal: reveal) }
@@ -76,6 +83,14 @@ struct IdentityEditorSheet: View {
             }
         }
         .onDisappear { reveal?.hideAll() }
+    }
+
+    private var storageNote: String {
+        switch environment?.secretStatus ?? .keychain {
+        case .keychain: l(.identityEditorStorageKeychain)
+        case .loginKeychain: l(.identityEditorStorageLoginKeychain)
+        case .temporary: l(.identityEditorStorageMemory)
+        }
     }
 
     private var header: some View {

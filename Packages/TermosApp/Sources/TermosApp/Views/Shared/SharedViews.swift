@@ -153,7 +153,7 @@ struct StorageWarningBanner: View {
             return (l(.storageRecordsFailedTitle), l(.storageRecordsFailedMessage))
         }
         switch environment.secretStatus {
-        case .keychain, .temporary(.isolatedRun):
+        case .keychain, .loginKeychain, .temporary(.isolatedRun):
             return nil
         case .temporary(.keychainUnavailable):
             return (l(.storageSecretsTemporaryTitle), l(.storageSecretsUnavailableMessage))

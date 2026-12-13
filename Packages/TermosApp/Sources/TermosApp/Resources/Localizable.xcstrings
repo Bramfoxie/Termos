@@ -3156,6 +3156,23 @@
         }
       }
     },
+    "ai.tokenConcealedLogin" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stored in the login Keychain"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хранится в связке ключей «Вход»"
+          }
+        }
+      }
+    },
     "ai.tokenUnavailable" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9195,6 +9212,57 @@
         }
       }
     },
+    "identityEditor.storageKeychain" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved in the Keychain of this Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохраняется в связке ключей этого Mac."
+          }
+        }
+      }
+    },
+    "identityEditor.storageLoginKeychain" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved in the login Keychain of this Mac. After a new build of Termos, macOS asks once per secret to allow access."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохраняется в связке ключей «Вход» этого Mac. После новой сборки Termos macOS один раз для каждого секрета просит разрешить доступ."
+          }
+        }
+      }
+    },
+    "identityEditor.storageMemory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kept in memory and lost when Termos quits."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хранится в памяти и пропадает при выходе из Termos."
+          }
+        }
+      }
+    },
     "identityEditor.subtitle" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10797,6 +10865,40 @@
         }
       }
     },
+    "security.heroLoginKeychainMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passwords and keys are kept in the login Keychain of this Mac, outside the Termos files. After a new build of Termos, macOS asks you to allow access to each saved secret. Agents never receive them."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароли и ключи хранятся в связке ключей «Вход» на этом Mac, вне файлов Termos. После новой сборки Termos macOS просит разрешить доступ к каждому сохранённому секрету. Агенты их не получают."
+          }
+        }
+      }
+    },
+    "security.heroLoginKeychainTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secrets stay in the login Keychain"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Секреты хранятся в связке ключей «Вход»"
+          }
+        }
+      }
+    },
     "security.heroTemporaryMessage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11360,6 +11462,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Хранятся в связке ключей macOS"
+          }
+        }
+      }
+    },
+    "security.storedLoginKeychain" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stored in the login Keychain of macOS"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хранятся в связке ключей «Вход» macOS"
           }
         }
       }
@@ -14621,13 +14740,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This build of Termos has no access to the Keychain. Passwords and keys stay in memory until you quit."
+            "value" : "No Keychain is available to this build of Termos. Passwords and keys stay in memory until you quit."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "У этой сборки Termos нет доступа к связке ключей. Пароли и ключи хранятся в памяти до выхода из программы."
+            "value" : "Этой сборке Termos недоступна ни одна связка ключей. Пароли и ключи хранятся в памяти до выхода из программы."
           }
         }
       }

@@ -11,12 +11,22 @@ import TermosStore
 public enum SecretStorageStatus: Sendable, Equatable {
     /// The data protection Keychain of this Mac.
     case keychain
+    /// The login Keychain, which builds without an application identifier use.
+    case loginKeychain
     /// Secrets are held in memory and lost when the app quits.
     case temporary(TemporarySecretsReason)
+
+    /// True when secrets survive a restart.
+    public var isPersistent: Bool {
+        switch self {
+        case .keychain, .loginKeychain: true
+        case .temporary: false
+        }
+    }
 }
 
 public enum TemporarySecretsReason: Sendable, Equatable {
-    /// The build has no Keychain entitlement, as ad hoc signed builds.
+    /// Neither Keychain can be used by this build.
     case keychainUnavailable
     /// The Keychain answered with an error.
     case keychainFailed
@@ -31,6 +41,15 @@ public enum RecordStorageStatus: Sendable, Equatable {
     case temporary
     /// The store file could not be opened; records are held in memory.
     case openFailed
+}
+
+/// The stores a run uses for secrets and for the AI token.
+struct SecretStorageChoice {
+    let secrets: any SecretStore
+    let tokens: any SecretStore
+    let status: SecretStorageStatus
+    /// Moves from the login Keychain into the stores above, set only when those are the data protection Keychain.
+    var migrations: [SecretMigration] = []
 }
 
 /// Every long-lived dependency of the app, created once in the app target and passed down.
@@ -60,12 +79,14 @@ public final class AppEnvironment {
     public let sshStateDirectory: URL?
 
     private let defaults: UserDefaults
+    private let secretMigrations: [SecretMigration]
 
     public init(
         container: ModelContainer,
         secretStore: any SecretStore,
         tokenStore: any SecretStore,
         secretStatus: SecretStorageStatus,
+        secretMigrations: [SecretMigration] = [],
         recordStatus: RecordStorageStatus,
         defaults: UserDefaults,
         transport: any SSHTransport = UnavailableTransport(),
@@ -81,6 +102,7 @@ public final class AppEnvironment {
         identities = LiveIdentityRepository(container: container, secretStore: secretStore)
         forwards = LiveForwardRepository(container: container, secretStore: secretStore)
         self.secretStatus = secretStatus
+        self.secretMigrations = secretMigrations
         self.recordStatus = recordStatus
         settings = AppSettings(defaults: defaults)
         self.defaults = defaults
@@ -135,6 +157,7 @@ public final class AppEnvironment {
     public static func inMemory(
         defaults: UserDefaults,
         secretStore: any SecretStore = InMemorySecretStore(),
+        secretMigrations: [SecretMigration] = [],
         authenticator: any OwnerAuthenticator = DeviceOwnerAuthenticator(),
         pasteboard: any Pasteboard = SystemPasteboard(),
         sleeper: any Sleeper = TaskSleeper(),
@@ -146,6 +169,7 @@ public final class AppEnvironment {
             secretStore: secretStore,
             tokenStore: InMemorySecretStore(),
             secretStatus: .temporary(.isolatedRun),
+            secretMigrations: secretMigrations,
             recordStatus: .temporary,
             defaults: defaults,
             transport: transport,
@@ -174,25 +198,14 @@ public final class AppEnvironment {
             serviceSuffix = ":" + directory.standardizedFileURL.path
         }
 
-        let secretStore: any SecretStore
-        let tokenStore: any SecretStore
-        let secretStatus: SecretStorageStatus
+        let storage: SecretStorageChoice
         if launch.isIsolated {
-            secretStore = InMemorySecretStore()
-            tokenStore = InMemorySecretStore()
-            secretStatus = .temporary(.isolatedRun)
+            storage = SecretStorageChoice(
+                secrets: InMemorySecretStore(), tokens: InMemorySecretStore(), status: .temporary(.isolatedRun))
         } else {
-            let keychain = KeychainSecretStore(service: "com.termos.app.secrets" + serviceSuffix)
-            switch probe(keychain) {
-            case .keychain:
-                secretStore = keychain
-                tokenStore = KeychainSecretStore(service: "com.termos.app.ai" + serviceSuffix)
-                secretStatus = .keychain
-            case .temporary(let reason):
-                log.error("Keychain unavailable, secrets are kept in memory for this run")
-                secretStore = InMemorySecretStore()
-                tokenStore = InMemorySecretStore()
-                secretStatus = .temporary(reason)
+            storage = chooseSecretStorage(serviceSuffix: serviceSuffix)
+            if case .temporary = storage.status {
+                log.error("No Keychain is usable, secrets are kept in memory for this run")
             }
         }
 
@@ -221,9 +234,10 @@ public final class AppEnvironment {
         let ssh = SSHSetup.live(launch: launch)
         let environment = AppEnvironment(
             container: container,
-            secretStore: secretStore,
-            tokenStore: tokenStore,
-            secretStatus: secretStatus,
+            secretStore: storage.secrets,
+            tokenStore: storage.tokens,
+            secretStatus: storage.status,
+            secretMigrations: storage.migrations,
             recordStatus: recordStatus,
             defaults: defaults,
             transport: ssh.transport,
@@ -259,8 +273,9 @@ public final class AppEnvironment {
         if let seedFile = launch.seedFile {
             await SeedFile.seed(from: seedFile, into: self)
         }
+        await moveLoginKeychainSecrets()
         if recordStatus != .openFailed {
-            if secretStatus == .keychain, case .persistent = recordStatus {
+            if secretStatus.isPersistent, case .persistent = recordStatus {
                 _ = try? await identities.reconcileOrphanSecrets()
             }
             await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
@@ -275,15 +290,47 @@ public final class AppEnvironment {
         await aiAccess.start()
     }
 
-    static func probe(_ store: any SecretStore) -> SecretStorageStatus {
-        do {
-            _ = try store.listReferences()
-            return .keychain
-        } catch StoreError.secretStoreUnavailable {
-            return .temporary(.keychainUnavailable)
-        } catch {
-            return .temporary(.keychainFailed)
+    /// Moves secrets of earlier runs from the login Keychain to the data protection Keychain.
+    /// Each item is read once, so the system may ask the user for access. It runs off the main
+    /// thread and finishes before records load, so no secret is missing while it moves.
+    private func moveLoginKeychainSecrets() async {
+        let migrations = secretMigrations
+        guard !migrations.isEmpty else { return }
+        let reports = await Task.detached(priority: .utility) { migrations.map { $0.run() } }.value
+        let log = AppLog(category: .app).logger
+        for report in reports where report.moved + report.denied + report.failed > 0 {
+            log.info("Login Keychain move: \(report.moved) moved, \(report.denied) denied, \(report.failed) failed")
         }
+    }
+
+    /// The first Keychain that works, in order: data protection, login, memory.
+    /// Probing lists attributes only, so it leaves no item behind and never asks for access.
+    static func chooseSecretStorage(
+        serviceSuffix: String,
+        dataProtection: (String) -> any SecretStore = { KeychainSecretStore(service: $0) },
+        login: (String) -> any SecretStore = { LoginKeychainSecretStore(service: $0) }
+    ) -> SecretStorageChoice {
+        let protectedSecrets = dataProtection("com.termos.app.secrets" + serviceSuffix)
+        let protectedTokens = dataProtection("com.termos.app.ai" + serviceSuffix)
+        let loginSecrets = login("com.termos.app.login.secrets" + serviceSuffix)
+        let loginTokens = login("com.termos.app.login.ai" + serviceSuffix)
+        let protectedState = SecretStoreProbe.run(protectedSecrets)
+        if protectedState == .available {
+            return SecretStorageChoice(
+                secrets: protectedSecrets, tokens: protectedTokens, status: .keychain,
+                migrations: [
+                    SecretMigration(from: loginSecrets, to: protectedSecrets),
+                    SecretMigration(from: loginTokens, to: protectedTokens),
+                ])
+        }
+        let loginState = SecretStoreProbe.run(loginSecrets)
+        if loginState == .available {
+            return SecretStorageChoice(secrets: loginSecrets, tokens: loginTokens, status: .loginKeychain)
+        }
+        let reason: TemporarySecretsReason = protectedState == .failed || loginState == .failed
+            ? .keychainFailed : .keychainUnavailable
+        return SecretStorageChoice(
+            secrets: InMemorySecretStore(), tokens: InMemorySecretStore(), status: .temporary(reason))
     }
 
     /// A suite named by an absolute path is stored at that path plus `.plist`.
