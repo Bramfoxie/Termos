@@ -151,6 +151,23 @@ struct SessionTests {
         #expect(clock.sleeps.get() == [ReconnectPolicy.sessions.delay(forAttempt: 1, random: 0)])
     }
 
+    @Test("A shell that dies with its connection counts as one loss")
+    func deadShellCountsOnce() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let io = session.io
+        let connection = try #require(transport.last)
+        connection.alive.set(false)
+        try #require(connection.shells.get().first).exit(255)
+        let lost = String(decoding: try #require(try await io.read()), as: UTF8.self)
+        #expect(await eventually { session.state == .connected && self.transport.connectCount.get() == 2 })
+        let back = String(decoding: try #require(try await io.read()), as: UTF8.self)
+        #expect(lost.contains("Connection lost"))
+        #expect(back.contains("Reconnected"))
+        #expect(clock.sleeps.get() == [ReconnectPolicy.sessions.delay(forAttempt: 1, random: 0)])
+    }
+
     @Test("Declining a password prompt ends that session's attempt only")
     func declinedPassword() async throws {
         transport.enqueue(.prompt(.password(endpoint: Fixture.hop.endpoint), expected: "right"))

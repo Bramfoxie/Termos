@@ -301,6 +301,9 @@ public final class Session: Identifiable {
     private func lost(_ error: SSHError) {
         lastLoss = error
         backoff.noteLoss(connectedSince: connectedAt, now: context.clock.now)
+        // Leaves .connected at once: a dead shell invalidates the pool entry, which reports
+        // the loss here as well, and both paths check for .connected.
+        state = .reconnecting(attempt: backoff.attempt, nextRetry: nil)
         shellGeneration = nil
         shell = nil
         connectedAt = nil
