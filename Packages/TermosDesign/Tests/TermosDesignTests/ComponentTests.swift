@@ -107,6 +107,7 @@ private func components(selected: Bool) -> [(String, AnyView)] {
     }
     add("LiveSessionCard", LiveSessionCard(host: host, subtitle: "htop", status: .connected, statusText: "Live") {}.frame(width: 300))
     add("PinnedHostCard", PinnedHostCard(host: host, status: .idle, lastSeen: "2 h", pinLabel: "Pinned") {}.frame(width: 220))
+    add("PinnedHostCard unpinned", PinnedHostCard(host: host, status: .idle, lastSeen: "2 h", pinLabel: nil) {}.frame(width: 220))
     add("HostListRow", HostListRow(host: host, status: .failed, statusText: "Failed", lastSeen: "Yesterday") {}.frame(width: 800))
     add("HostAppearancePreview", HostAppearancePreview(host: host, lines: [AttributedString("$ ls")]).frame(width: 300))
     return items

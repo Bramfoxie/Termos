@@ -181,11 +181,14 @@ public struct PinnedHostCard: View {
     var status: ConnectionStatus
     var statusText: String?
     var lastSeen: String?
-    var pinLabel: String
+    var pinLabel: String?
     var action: () -> Void
 
-    /// - Parameter statusText: shown instead of the OS line when set, for a failed host.
-    public init(host: HostSummary, status: ConnectionStatus, statusText: String? = nil, lastSeen: String? = nil, pinLabel: String, action: @escaping () -> Void) {
+    /// - Parameters:
+    ///   - statusText: shown instead of the OS line when set, for a failed host.
+    ///   - pinLabel: the VoiceOver name of the pin mark; nil hides the mark, for a card of a
+    ///     host that is not pinned.
+    public init(host: HostSummary, status: ConnectionStatus, statusText: String? = nil, lastSeen: String? = nil, pinLabel: String?, action: @escaping () -> Void) {
         self.host = host
         self.status = status
         self.statusText = statusText
@@ -202,10 +205,12 @@ public struct PinnedHostCard: View {
                     HostTile(symbol: host.symbol, color: host.color, size: 44)
                         .statusRing(status, tileSize: 44)
                     Spacer()
-                    Image(systemName: "pin")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(PrismColorToken.inkTertiary)
-                        .accessibilityLabel(Text(verbatim: pinLabel))
+                    if let pinLabel {
+                        Image(systemName: "pin")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                            .accessibilityLabel(Text(verbatim: pinLabel))
+                    }
                 }
                 Spacer(minLength: 8)
                 Text(verbatim: host.name)
