@@ -89,11 +89,33 @@ struct ExecStreamTests {
         // The loop ends with the server session, so nothing outlives the test.
         let stream = try await connection.execStream(
             "parent=$PPID; while kill -0 $parent 2>/dev/null; do sleep 0.2; done")
+        let native = try #require(stream as? OpenSSHExecStream)
         let writer = Task { try await stream.write(Data(count: 16 * 1024 * 1024)) }
-        try await Task.sleep(for: .milliseconds(500))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !native.hasPendingWrite, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(native.hasPendingWrite)
         await stream.closeInput()
         await #expect(throws: SSHError.unknown(text: "Exec input closed")) { try await writer.value }
         await stream.cancel()
+        await connection.close()
+    }
+
+    @Test("A drained stream releases all pipe descriptors")
+    func drainedDescriptors() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let connection = try await connect(context)
+        let stream = try #require(try await connection.execStream("printf done") as? OpenSSHExecStream)
+        #expect(try await stream.exitStatus() == 0)
+        #expect(try await stream.readStdout() == Data("done".utf8))
+        #expect(try await stream.readStdout() == nil)
+        #expect(try await stream.readStderr() == nil)
+        let stdout = try #require(stream.process.output)
+        let stderr = try #require(stream.process.errors)
+        #expect(throws: (any Error).self) { try stdout.read(upToCount: 1) }
+        #expect(throws: (any Error).self) { try stderr.read(upToCount: 1) }
         await connection.close()
     }
 
@@ -122,6 +144,11 @@ struct ExecStreamTests {
         #expect(ContinuousClock.now - start < .seconds(3))
         let native = try #require(stream as? OpenSSHExecStream)
         #expect(!native.process.isRunning)
+        let stdout = try #require(native.process.output)
+        let stderr = try #require(native.process.errors)
+        #expect(throws: (any Error).self) { try stdout.read(upToCount: 1) }
+        #expect(throws: (any Error).self) { try stderr.read(upToCount: 1) }
+        await #expect(throws: SSHError.cancelled) { try await stream.write(Data()) }
         let next = try await connection.exec("echo next", stdin: nil, timeout: 10)
         #expect(next.stdoutText == "next\n")
         await connection.close()

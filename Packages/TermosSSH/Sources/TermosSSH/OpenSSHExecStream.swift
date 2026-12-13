@@ -14,16 +14,18 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     private var outcome: Result<Int32, SSHError>?
     private var exitWaiters: [UUID: CheckedContinuation<Result<Int32, SSHError>, Never>] = [:]
 
-    /// classify runs once after the process exits, unless the stream was
-    /// stopped first, and turns the raw status into the reported outcome.
+    var hasPendingWrite: Bool { lock.withLock { waiters.values.contains { $0.kind == .write } } }
+
     init(process: SpawnedProcess, classify: @escaping @Sendable (Int32) -> Result<Int32, SSHError>) {
         self.process = process
         inputOpen = process.input != nil
         Task.detached { [weak self, process] in
             let code = await process.child.join()
             let classified = classify(code)
-            guard let self else { return }
-            resolve(stopped.map { .failure($0) } ?? classified)
+            self?.lock.withLock {
+                self?.closeInputLocked(reason: .unknown(text: "Exec input closed"))
+                self?.resolveLocked(classified)
+            }
         }
     }
 
@@ -33,15 +35,11 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
         }
     }
 
-    private var stopped: SSHError? { lock.withLock { stopReason } }
-
-    private func resolve(_ result: Result<Int32, SSHError>) {
-        let waiting = lock.withLock {
-            if outcome == nil { outcome = result }
-            defer { exitWaiters.removeAll() }
-            return (Array(exitWaiters.values), outcome!)
-        }
-        for continuation in waiting.0 { continuation.resume(returning: waiting.1) }
+    private func resolveLocked(_ result: Result<Int32, SSHError>) {
+        guard outcome == nil else { return }
+        outcome = result
+        for continuation in exitWaiters.values { continuation.resume(returning: result) }
+        exitWaiters.removeAll()
     }
 
     func readStdout() async throws -> Data? { try await read(0) }
@@ -50,7 +48,7 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
 
     private func read(_ index: Int) async throws -> Data? {
         let handle = index == 0 ? process.output : process.errors
-        guard let fd = handle?.fileDescriptor else { return nil }
+        guard let handle else { return nil }
         try lock.withLock {
             guard !reading[index] else { throw SSHError.unknown(text: "Exec: concurrent read") }
             reading[index] = true
@@ -62,16 +60,20 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
             let count = try lock.withLock {
                 if let stopReason { throw stopReason }
                 if ended[index] { return 0 }
-                let n = Darwin.read(fd, &buffer, buffer.count)
-                if n == 0 { ended[index] = true }
-                if n < 0 && errno != EAGAIN && errno != EINTR {
+                let n = Darwin.read(handle.fileDescriptor, &buffer, buffer.count)
+                if n == 0 {
+                    ended[index] = true
+                    try? handle.close()
+                } else if n < 0 && errno != EAGAIN && errno != EINTR {
+                    ended[index] = true
+                    try? handle.close()
                     throw SSHError.unknown(text: "Exec read failed")
                 }
                 return n
             }
             if count == 0 { return nil }
             if count > 0 { return Data(buffer.prefix(count)) }
-            try await wait(.read) { fd }
+            try await wait(.read) { handle.fileDescriptor }
         }
     }
 
@@ -84,6 +86,11 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     }
 
     private func writeAll(_ data: Data) async throws {
+        if Task.isCancelled { throw SSHError.cancelled }
+        try lock.withLock {
+            if let stopReason { throw stopReason }
+            guard inputOpen else { throw SSHError.unknown(text: "Exec input closed") }
+        }
         var offset = 0
         while offset < data.count {
             if Task.isCancelled { throw SSHError.cancelled }
@@ -138,15 +145,17 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     }
 
     func closeInput() async {
-        lock.withLock {
-            guard inputOpen else { return }
-            inputOpen = false
-            // A waiter's copy of the descriptor would keep stdin open.
-            for waiter in waiters.values where waiter.kind == .write {
-                waiter.finish(.failure(SSHError.unknown(text: "Exec input closed")))
-            }
-            process.closeInput()
+        lock.withLock { closeInputLocked(reason: .unknown(text: "Exec input closed")) }
+    }
+
+    private func closeInputLocked(reason: SSHError) {
+        guard inputOpen else { return }
+        inputOpen = false
+        // A waiter's descriptor copy would keep stdin open.
+        for waiter in waiters.values where waiter.kind == .write {
+            waiter.finish(.failure(reason))
         }
+        process.closeInput()
     }
 
     func exitStatus() async throws -> Int32 {
@@ -172,13 +181,17 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
 
     func cancel() async { await stop(.cancelled) }
 
-    /// Ends the command for reason unless it already ended.
     func stop(_ reason: SSHError) async {
-        let pending = lock.withLock { () -> [DescriptorWaiter] in
-            if stopReason == nil && outcome == nil { stopReason = reason }
-            return Array(waiters.values)
+        lock.withLock {
+            guard stopReason == nil else { return }
+            stopReason = reason
+            resolveLocked(.failure(reason))
+            closeInputLocked(reason: reason)
+            for waiter in waiters.values { waiter.finish(.failure(reason)) }
+            if !ended[0] { try? process.output?.close() }
+            if !ended[1] { try? process.errors?.close() }
+            ended = [true, true]
         }
-        for waiter in pending { waiter.finish(.failure(reason)) }
         _ = await process.child.terminate()
     }
 }
