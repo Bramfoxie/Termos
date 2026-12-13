@@ -118,4 +118,23 @@ import Testing
         await withCheckedContinuation { reply in DispatchQueue.main.async { reply.resume() } }
         #expect(requests == afterBind + 2)
     }
+
+    @Test func outputIsParsedWhileTheWindowIsOccluded() async throws {
+        let io = ScriptIO([Data("while hidden".utf8)])
+        let session = TerminalSession(io: io)
+        defer { session.dispose() }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: true)
+        let box = PaddedContainer(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let wrapper = TerminalView(session: session, wantsFocus: false)
+        let coordinator = wrapper.makeCoordinator()
+        defer { coordinator.detach() }
+        window.contentView = box
+        wrapper.bind(box, coordinator: coordinator)
+        #expect(!window.occlusionState.contains(.visible))
+
+        try await until { await session.visibleRows.joined().contains("while hidden") }
+        #expect(session.terminalView.window === window)
+    }
 }
