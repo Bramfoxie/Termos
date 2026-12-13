@@ -86,18 +86,23 @@ final class DefaultsSuites: @unchecked Sendable {
     @TaskLocal static var current: DefaultsSuites?
 
     private let lock = NSLock()
-    private var names: [String] = []
+    private var directories: [URL] = []
 
-    func add(_ name: String) {
-        lock.withLock { names.append(name) }
+    /// A suite named by an absolute path is stored at that path plus `.plist`, so test defaults
+    /// stay in the workspace instead of `~/Library/Preferences`.
+    func makeSuite() -> UserDefaults {
+        guard let directory = try? workspaceTempDirectory() else { preconditionFailure("No temporary directory for defaults") }
+        lock.withLock { directories.append(directory) }
+        let path = directory.appendingPathComponent("defaults").path
+        guard let defaults = UserDefaults(suiteName: path) else { preconditionFailure("Cannot open defaults at \(path)") }
+        return defaults
     }
 
     func removeAll() {
-        let preferences = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")
-        for name in lock.withLock({ names }) {
-            UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
-            // cfprefsd can leave an empty property list after the domain is removed.
-            try? FileManager.default.removeItem(at: preferences.appendingPathComponent("\(name).plist"))
+        for directory in lock.withLock({ directories }) {
+            let path = directory.appendingPathComponent("defaults").path
+            UserDefaults(suiteName: path)?.removePersistentDomain(forName: path)
+            try? FileManager.default.removeItem(at: directory)
         }
     }
 }
@@ -123,11 +128,8 @@ extension Trait where Self == RemovesDefaultsSuites {
 }
 
 func makeDefaults() -> UserDefaults {
-    let name = "termos.tests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: name)!
-    precondition(DefaultsSuites.current != nil, "Tests that make defaults need the .removesDefaultsSuites trait")
-    DefaultsSuites.current?.add(name)
-    return defaults
+    guard let suites = DefaultsSuites.current else { preconditionFailure("Tests that make defaults need the .removesDefaultsSuites trait") }
+    return suites.makeSuite()
 }
 
 @MainActor
