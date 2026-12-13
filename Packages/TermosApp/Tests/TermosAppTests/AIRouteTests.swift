@@ -306,6 +306,56 @@ struct AIHostDeletionTests {
 }
 
 @MainActor
+@Suite("AI watch terminals", .removesDefaultsSuites, .serialized)
+struct AIWatchRetentionTests {
+    static func drop(_ rig: AIRig, _ hostname: String) {
+        for connection in rig.transport.connections.get() where connection.endpoint.host == hostname { connection.drop() }
+    }
+
+    @Test func endedSessionIsReleasedWhenTheUserClosesItsTab() async throws {
+        let rig = try await AIRig.make()
+        let ending = try await rig.host("ending", hostname: "10.0.0.1")
+        let live = try await rig.host("live", hostname: "10.0.0.2")
+        let ended = try await rig.connect(ending)
+        let running = try await rig.connect(live)
+        let window = UUID()
+        rig.center.sessions.showTab(ended, in: window)
+        rig.center.sessions.showTab(running, in: window)
+
+        Self.drop(rig, "10.0.0.1")
+        #expect(await eventually { rig.center.sessions.session(ended)?.hasEnded == true })
+        #expect(rig.center.sessions.session(ended) != nil)
+
+        rig.center.sessions.hideTab(running)
+        rig.center.sessions.hideTab(ended)
+
+        #expect(rig.center.sessions.session(ended) == nil)
+        #expect(rig.center.sessions.session(running)?.windowID == nil)
+        #expect(rig.center.sessions.session(running)?.hasEnded == false)
+        await rig.stop()
+    }
+
+    @Test func endedSessionsKeepAtMostTheLimit() async throws {
+        let rig = try await AIRig.make()
+        rig.center.sessions.endedLimit = 2
+        var ids: [UUID] = []
+        for index in 1...3 {
+            let host = try await rig.host("host\(index)", hostname: "10.0.0.\(index)")
+            ids.append(try await rig.connect(host))
+        }
+        let live = try await rig.connect(try await rig.host("live", hostname: "10.0.0.9"))
+
+        for index in 1...3 {
+            Self.drop(rig, "10.0.0.\(index)")
+            #expect(await eventually { rig.center.sessions.session(ids[index - 1])?.hasEnded != false })
+        }
+
+        #expect(rig.center.sessions.sessions.map(\.id) == [ids[1], ids[2], live])
+        await rig.stop()
+    }
+}
+
+@MainActor
 @Suite("AI quit", .removesDefaultsSuites, .serialized)
 struct AIQuitTests {
     @Test func agentOnlyWorkAsksBeforeQuit() async throws {

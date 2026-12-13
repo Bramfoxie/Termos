@@ -144,6 +144,14 @@ final class FakeAIConnection: SSHConnection, @unchecked Sendable {
         continuation.yield(.disconnected(.closed))
         continuation.finish()
     }
+
+    /// The network drops the connection.
+    func drop() {
+        guard alive.get() else { return }
+        alive.set(false)
+        continuation.yield(.disconnected(.lost(.connectionLost)))
+        continuation.finish()
+    }
 }
 
 /// A remote command with scripted output. `hold` keeps it running until `release()`.

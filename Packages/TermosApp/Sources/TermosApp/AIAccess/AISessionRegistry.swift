@@ -57,6 +57,8 @@ public final class AIWatchSession: Identifiable {
     @ObservationIgnored var authorityRevision: UInt64 = 0
     /// The route the agent was admitted to. Set before the connection starts.
     @ObservationIgnored var pin: AIRoutePin?
+    /// Order in which sessions lost their connection, for dropping the oldest ended ones.
+    @ObservationIgnored var endedSequence: UInt64?
 
     init(id: UUID, hostID: UUID, hostLabel: String, owner: UUID, command: CommandSession, terminal: TerminalSession,
          feed: AIWatchFeed, startedAt: Date) {
@@ -72,6 +74,9 @@ public final class AIWatchSession: Identifiable {
 
     public var state: CommandSessionState { command.state }
     public var isRunning: Bool { runningCount > 0 }
+    /// The connection ended. The session stays listed with its terminal and transcript until
+    /// the user closes its tab or stops it.
+    public var hasEnded: Bool { endedSequence != nil || !command.state.isOpen }
 
     func begin(_ kind: AITranscriptEntry.Kind, text: String, at date: Date) -> UUID {
         let entry = AITranscriptEntry(id: UUID(), kind: kind, text: text, startedAt: date, duration: nil, outcome: .running)
@@ -176,6 +181,9 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     @ObservationIgnored let recorder: AIActivityRecorder
     @ObservationIgnored let ledger = AIHostLedger()
     @ObservationIgnored private var sequence: UInt64 = 0
+    /// Ended sessions kept with their terminals. Past it the oldest ended session is released.
+    @ObservationIgnored var endedLimit = 20
+    @ObservationIgnored private var endedCount: UInt64 = 0
     @ObservationIgnored let makeTerminal: (HostSnapshot, AIWatchFeed) -> TerminalSession
     @ObservationIgnored let now: () -> Date
     /// Ends the approvals and session grants of a host.
@@ -552,9 +560,15 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         session(id)?.isTakenOver = false
     }
 
-    /// Hides the watch tab and keeps the session.
+    /// Hides the watch tab and keeps the session. A session whose connection ended is released
+    /// with its terminal instead.
     public func hideTab(_ id: UUID) {
-        session(id)?.windowID = nil
+        guard let watch = session(id) else { return }
+        if watch.hasEnded {
+            end(watch, notify: false)
+        } else {
+            watch.windowID = nil
+        }
     }
 
     public func showTab(_ id: UUID, in window: UUID) {
@@ -709,8 +723,12 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     private func connectionLost(_ id: UUID) {
         guard let watch = session(id) else { return }
         watch.cancelOperations()
+        endedCount += 1
+        watch.endedSequence = endedCount
         Task { await watch.feed.push(Self.noticeLine(Self.failureText)) }
         onSessionEnded?(id)
+        let ended = sessions.filter(\.hasEnded).sorted { ($0.endedSequence ?? 0) < ($1.endedSequence ?? 0) }
+        for watch in ended.prefix(max(0, ended.count - endedLimit)) { end(watch, notify: false) }
     }
 
     private func followPrompts(_ watch: AIWatchSession) {
