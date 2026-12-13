@@ -2,22 +2,22 @@ import Foundation
 import Network
 
 public struct TermosAIServerConfiguration: Sendable {
-    public var port: UInt16
+    public let port: UInt16
     /// Sockets accepted at once, 1 to 8.
-    public var maxConnections: Int
+    public let maxConnections: Int
     /// Requests being served at once, 1 to 8. Work whose socket is gone counts until it ends.
-    public var maxInFlight: Int
+    public let maxInFlight: Int
     /// Time from the first byte of a request to its last, and for a client to read a response.
-    public var readTimeout: TimeInterval
+    public let readTimeout: TimeInterval
     /// Time a keep-alive socket may stay silent between requests.
-    public var idleTimeout: TimeInterval
+    public let idleTimeout: TimeInterval
     /// Time to flush one response to the peer.
-    public var writeTimeout: TimeInterval
+    public let writeTimeout: TimeInterval
     /// Time one tool call may run before the request is abandoned.
-    public var maxRequestDuration: TimeInterval
-    public var tokenProvider: AITokenProvider
-    public var executorConfiguration: AIToolExecutor.Configuration
-    public var clock: any AIClock
+    public let maxRequestDuration: TimeInterval
+    public let tokenProvider: AITokenProvider
+    public let executorConfiguration: AIToolExecutor.Configuration
+    public let clock: any AIClock
 
     public static let defaultPort: UInt16 = 51837
 
