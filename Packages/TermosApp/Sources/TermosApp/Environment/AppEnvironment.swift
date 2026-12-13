@@ -157,6 +157,7 @@ public final class AppEnvironment {
     public static func inMemory(
         defaults: UserDefaults,
         secretStore: any SecretStore = InMemorySecretStore(),
+        tokenStore: any SecretStore = InMemorySecretStore(),
         secretMigrations: [SecretMigration] = [],
         authenticator: any OwnerAuthenticator = DeviceOwnerAuthenticator(),
         pasteboard: any Pasteboard = SystemPasteboard(),
@@ -167,7 +168,7 @@ public final class AppEnvironment {
         AppEnvironment(
             container: try makeStoreContainer(inMemory: true),
             secretStore: secretStore,
-            tokenStore: InMemorySecretStore(),
+            tokenStore: tokenStore,
             secretStatus: .temporary(.isolatedRun),
             secretMigrations: secretMigrations,
             recordStatus: .temporary,

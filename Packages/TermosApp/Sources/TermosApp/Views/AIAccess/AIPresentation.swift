@@ -244,6 +244,7 @@ enum AIPresentation {
         case .failed(.portInUse(let port)): l(.agentServerPortInUse, String(port))
         case .failed(.cannotListen(let port)): l(.agentServerCannotListen, String(port))
         case .failed(.tokenUnavailable): l(.aiTokenUnavailable)
+        case .failed(.tokenAccessDenied): l(.aiTokenAccessDenied)
         }
     }
 

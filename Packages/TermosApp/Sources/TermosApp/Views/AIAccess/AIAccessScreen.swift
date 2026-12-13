@@ -111,6 +111,11 @@ struct AIServerSection: View {
                     .foregroundStyle(PrismColorToken.inkPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
+                if state == .failed(.tokenAccessDenied) {
+                    Button { Task { await model.retryServer() } } label: { Text(verbatim: l(.commonTryAgain)) }
+                        .buttonStyle(.prism(.secondary, size: .small))
+                        .fixedSize()
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -202,6 +207,10 @@ struct AITokenRow: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(note.isError ? PrismColorToken.statusBadText : PrismColorToken.inkTertiary)
                 }
+                if model.token == .failed(.accessDenied) {
+                    Button { Task { await model.toggleToken(reason: l(.agentTokenRevealReason)) } } label: { Text(verbatim: l(.commonTryAgain)) }
+                        .buttonStyle(.prismLink)
+                }
                 Spacer()
                 Button(action: onRotate) {
                     Label { Text(verbatim: l(.aiRegenerate)) } icon: { Image(systemName: "arrow.triangle.2.circlepath") }
@@ -228,6 +237,7 @@ struct AITokenRow: View {
         case .failed(.authenticationUnavailable): return (l(.secretFailureNoAuth), true)
         case .failed(.authenticationFailed): return (l(.secretFailureAuth), true)
         case .failed(.storeUnavailable): return (l(.aiTokenUnavailable), true)
+        case .failed(.accessDenied): return (l(.aiTokenAccessDenied), true)
         case .revealed: return (l(.secretRevealedNote), false)
         case .hidden, .authenticating:
             if model.lastCopied == .token, environment?.clipboard.pendingClear == true { return (l(.secretCopiedNote), false) }

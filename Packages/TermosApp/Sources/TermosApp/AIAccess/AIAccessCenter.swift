@@ -13,6 +13,8 @@ public enum AIServerFailure: Sendable, Equatable {
     case cannotListen(Int)
     /// The token could not be read from or saved to the Keychain.
     case tokenUnavailable
+    /// The system did not allow the read. The token is still saved.
+    case tokenAccessDenied
 }
 
 public enum AIServerState: Sendable, Equatable {
@@ -140,11 +142,20 @@ public final class AIAccessCenter {
         return value
     }
 
+    /// Reads the token off the main thread, because the system may ask the user for access.
+    public func loadToken() async throws -> String {
+        let tokens = tokens
+        let value = try await Task.detached { try tokens.token() }.value
+        token.withLock { $0 = value }
+        return value
+    }
+
     /// Makes a new token. The server restarts, so every agent must use the new one and no
     /// grant of the old token survives.
     @discardableResult
     public func rotateToken() async throws -> String {
-        let value = try tokens.regenerate()
+        let tokens = tokens
+        let value = try await Task.detached { try tokens.regenerate() }.value
         token.withLock { $0 = value }
         if server != nil { await apply(enabled: true, port: port) }
         return value
@@ -182,8 +193,10 @@ public final class AIAccessCenter {
     private func startServer(port: Int) async {
         serverState = .starting
         do {
-            let value = try tokens.token()
-            token.withLock { $0 = value }
+            _ = try await loadToken()
+        } catch StoreError.secretAccessDenied {
+            serverState = .failed(.tokenAccessDenied)
+            return
         } catch {
             serverState = .failed(.tokenUnavailable)
             return

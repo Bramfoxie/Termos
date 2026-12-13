@@ -546,7 +546,18 @@ struct SecretRows: View {
         identity.keyType.map { l(.secretKeyTitle, $0) } ?? l(.secretPrivateKey)
     }
 
+    @ViewBuilder
     private func row(_ secret: SecretRevealModel.Secret, title: String, systemImage: String, concealed: String?) -> some View {
+        field(secret, title: title, systemImage: systemImage, concealed: concealed)
+        if reveal.state(secret) == .failed(.accessDenied) {
+            Button { Task { await reveal.reveal(secret, reason: l(.secretRevealReason, identity.name)) } } label: { Text(verbatim: l(.commonTryAgain)) }
+                .buttonStyle(.prismLink)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+        }
+    }
+
+    private func field(_ secret: SecretRevealModel.Secret, title: String, systemImage: String, concealed: String?) -> some View {
         SecretField(
             title,
             systemImage: systemImage,
@@ -572,6 +583,7 @@ struct SecretRows: View {
             case .authenticationUnavailable: return l(.secretFailureNoAuth)
             case .authenticationFailed: return l(.secretFailureAuth)
             case .missing: return l(.storeErrorSecretMissing)
+            case .accessDenied: return l(.storeErrorSecretAccessDenied)
             case .storeUnavailable: return l(.storeErrorSecretStoreUnavailable)
             case .readFailed: return l(.storeErrorSecretReadFailed)
             }

@@ -52,6 +52,8 @@ public final class SecretRevealModel {
         case authenticationUnavailable
         case authenticationFailed
         case missing
+        /// The system did not allow the read, or the prompt was cancelled. The secret is still saved.
+        case accessDenied
         case storeUnavailable
         case readFailed
     }
@@ -163,6 +165,8 @@ public final class SecretRevealModel {
             return loaded
         } catch StoreError.secretMissing {
             states[secret] = .failed(.missing)
+        } catch StoreError.secretAccessDenied {
+            states[secret] = .failed(.accessDenied)
         } catch StoreError.secretStoreUnavailable {
             states[secret] = .failed(.storeUnavailable)
         } catch {

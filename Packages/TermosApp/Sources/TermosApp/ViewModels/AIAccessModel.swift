@@ -100,6 +100,8 @@ public final class AIAccessModel {
     public enum Failure: Equatable, Sendable {
         case authenticationUnavailable
         case authenticationFailed
+        /// The system did not allow the read. The token is still saved.
+        case accessDenied
         case storeUnavailable
     }
 
@@ -175,9 +177,16 @@ public final class AIAccessModel {
         hideToken()
         do {
             try await center.rotateToken()
+        } catch StoreError.secretAccessDenied {
+            token = .failed(.accessDenied)
         } catch {
             token = .failed(.storeUnavailable)
         }
+    }
+
+    /// Starts the server again after it stopped because the token could not be read.
+    public func retryServer() async {
+        await center.configurationChanged(enabled: settings.aiEnabled, port: settings.aiPort)
     }
 
     public func setEnabled(_ enabled: Bool) async {
@@ -236,7 +245,10 @@ public final class AIAccessModel {
             return nil
         }
         do {
-            return try center.currentToken()
+            return try await center.loadToken()
+        } catch StoreError.secretAccessDenied {
+            token = .failed(.accessDenied)
+            return nil
         } catch {
             token = .failed(.storeUnavailable)
             return nil

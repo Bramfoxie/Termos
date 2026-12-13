@@ -3139,6 +3139,23 @@
         }
       }
     },
+    "ai.tokenAccessDenied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS did not allow access to the token. Choose Allow in the Keychain prompt and try again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS не разрешила доступ к токену. Выберите «Разрешить» в запросе связки ключей и повторите."
+          }
+        }
+      }
+    },
     "ai.tokenConcealed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3698,6 +3715,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Настроить"
+          }
+        }
+      }
+    },
+    "common.tryAgain" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try again"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повторить"
           }
         }
       }
