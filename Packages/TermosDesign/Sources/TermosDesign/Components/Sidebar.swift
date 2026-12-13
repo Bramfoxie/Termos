@@ -17,6 +17,8 @@ public struct SidebarRow: View {
         case count(String)
         /// A green live dot with a count, for running sessions.
         case live(String)
+        /// A filled warning badge with a count, for requests that wait for the user.
+        case attention(String)
     }
 
     var title: String
@@ -82,13 +84,20 @@ public struct SidebarRow: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(PrismColorToken.statusOkText)
             }
+        case .attention(let text):
+            Text(verbatim: text)
+                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .frame(minWidth: 18, minHeight: 18)
+                .background(Capsule().fill(PrismColorToken.statusWarnRing))
         }
     }
 
     private var accessibilityValue: Text {
         switch trailing {
         case .none: Text(verbatim: "")
-        case .count(let text), .live(let text): Text(verbatim: text)
+        case .count(let text), .live(let text), .attention(let text): Text(verbatim: text)
         }
     }
 }
