@@ -819,6 +819,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case storeErrorReorderMismatch = "store.error.reorderMismatch"
     case storeErrorRulesCorrupt = "store.error.rulesCorrupt"
     case storeErrorSaveFailed = "store.error.saveFailed"
+    case storeErrorSecretAccessDenied = "store.error.secretAccessDenied"
     case storeErrorSecretChangeRequired = "store.error.secretChangeRequired"
     case storeErrorSecretDeleteFailed = "store.error.secretDeleteFailed"
     case storeErrorSecretListFailed = "store.error.secretListFailed"

@@ -15023,6 +15023,23 @@
         }
       }
     },
+    "store.error.secretAccessDenied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS did not allow access to the saved secret. Try again and choose Allow in the Keychain prompt."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS не разрешила доступ к сохранённому секрету. Повторите и выберите «Разрешить» в запросе связки ключей."
+          }
+        }
+      }
+    },
     "store.error.secretChangeRequired" : {
       "extractionState" : "manual",
       "localizations" : {
