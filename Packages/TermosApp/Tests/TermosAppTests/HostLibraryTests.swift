@@ -1,0 +1,284 @@
+import Foundation
+import TermosDesign
+import TermosStore
+import Testing
+
+@testable import TermosApp
+
+@MainActor
+@Suite("Hosts", .removesDefaultsSuites)
+struct HostLibraryTests {
+    @Test func createsAHostWithEveryField() async throws {
+        let environment = try await makeEnvironment()
+        let folder = try await addFolder(environment, name: "Production")
+        let identity = try await addPasswordIdentity(environment, name: "deploy", username: "deploy")
+        let jump = try await addHost(environment, label: "edge-proxy", hostname: "edge.example.com")
+        let editor = HostEditorModel(newIn: folder.id, environment: environment)
+        editor.label = "api-eu-1"
+        editor.hostname = "10.0.4.12"
+        editor.portText = "2222"
+        editor.color = .teal
+        editor.symbol = .bolt
+        editor.jumpHostID = jump.id
+        editor.identityID = identity.id
+        editor.usernameOverride = "root"
+        editor.palette = .night
+        editor.fontFamily = "Menlo"
+        editor.fontSizeText = "14 pt"
+        editor.startupCommand = "tmux attach"
+        editor.aiVisible = true
+        editor.aiPolicy = .autoRun
+
+        let saved = try #require(await editor.save())
+        #expect(saved.label == "api-eu-1")
+        #expect(saved.port == 2222)
+        #expect(saved.folderID == folder.id)
+        #expect(saved.jumpHostID == jump.id)
+        #expect(saved.identityID == identity.id)
+        #expect(saved.usernameOverride == "root")
+        #expect(saved.palette == TerminalPaletteChoice.night.rawValue)
+        #expect(saved.fontFamily == "Menlo")
+        #expect(saved.fontSize == 14)
+        #expect(saved.startupCommand == "tmux attach")
+        #expect(saved.aiVisible)
+        #expect(Presentation.color(tint: saved.tint, id: saved.id) == .teal)
+        #expect(environment.decorations.symbol(forHost: saved.id) == .bolt)
+        #expect(environment.decorations.aiPolicy(forHost: saved.id) == .autoRun)
+        #expect(environment.library.host(saved.id) != nil)
+    }
+
+    @Test func editKeepsAndChangesFields() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "grafana", hostname: "metrics.example.com")
+        let editor = HostEditorModel(editing: host, environment: environment)
+        #expect(editor.label == "grafana")
+        #expect(editor.fontSizeText.isEmpty)
+        editor.label = "grafana-2"
+        editor.fontSizeText = ""
+        let saved = try #require(await editor.save())
+        #expect(saved.label == "grafana-2")
+        #expect(saved.hostname == "metrics.example.com")
+        #expect(saved.fontSize == nil)
+        #expect(environment.library.hosts.count == 1)
+    }
+
+    @Test func validationReportsEachField() async throws {
+        let environment = try await makeEnvironment()
+        let editor = HostEditorModel(newIn: nil, environment: environment)
+        editor.label = "  "
+        editor.hostname = "bad host name"
+        editor.portText = "99999"
+        editor.usernameOverride = "a\u{7}b"
+        editor.fontSizeText = "200"
+        #expect(await editor.save() == nil)
+        #expect(editor.error(.name) == .emptyLabel)
+        #expect(editor.error(.address) == .invalidHostname)
+        #expect(editor.error(.port) == .invalidPort)
+        #expect(editor.error(.username) == .invalidUsername)
+        #expect(editor.error(.fontSize) == .invalidFontSize)
+        #expect(environment.library.hosts.isEmpty)
+
+        editor.label = "ok"
+        editor.hostname = "ok.example.com"
+        editor.portText = "22"
+        editor.usernameOverride = ""
+        editor.fontSizeText = "12,5"
+        #expect(editor.validate())
+        #expect(editor.parsedFontSize == .some(12.5))
+    }
+
+    @Test func jumpHostCyclesAreRejected() async throws {
+        let environment = try await makeEnvironment()
+        let a = try await addHost(environment, label: "a")
+        let b = try await addHost(environment, label: "b", jumpHost: a.id)
+        let c = try await addHost(environment, label: "c", jumpHost: b.id)
+        let editor = HostEditorModel(editing: a, environment: environment)
+        #expect(!editor.jumpHostCandidates.contains { $0.id == a.id })
+        #expect(!editor.jumpHostCandidates.contains { $0.id == b.id })
+        #expect(!editor.jumpHostCandidates.contains { $0.id == c.id })
+        editor.jumpHostID = c.id
+        #expect(await editor.save() == nil)
+        #expect(editor.error(.jumpHost) == .jumpHostCycle)
+
+        let fresh = HostEditorModel(newIn: nil, environment: environment)
+        #expect(Set(fresh.jumpHostCandidates.map(\.id)) == [a.id, b.id, c.id])
+    }
+
+    @Test func duplicateCopiesHostAndDecorations() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "nas", hostname: "192.168.1.40")
+        environment.decorations.setSymbol(.drive, forHost: host.id)
+        environment.decorations.setAIPolicy(.confirmEach, forHost: host.id)
+        let actions = LibraryActions(environment: environment)
+        let copy = try #require(await actions.duplicateHost(host, label: "nas copy"))
+        #expect(copy.id != host.id)
+        #expect(copy.label == "nas copy")
+        #expect(copy.hostname == host.hostname)
+        #expect(environment.decorations.symbol(forHost: copy.id) == .drive)
+        #expect(environment.decorations.aiPolicy(forHost: copy.id) == .confirmEach)
+        #expect(environment.library.hosts.count == 2)
+    }
+
+    @Test func deleteRemovesHostAndDecorations() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "old")
+        environment.decorations.setPinned(true, host: host.id)
+        let actions = LibraryActions(environment: environment)
+        #expect(await actions.deleteHost(host.id))
+        #expect(environment.library.hosts.isEmpty)
+        #expect(!environment.decorations.isPinned(host.id))
+    }
+
+    @Test func deleteThroughWindowConfirmation() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "old")
+        let window = WindowModel(environment: environment)
+        window.editHost(host.id)
+        window.pendingDeletion = .host(host)
+        await window.confirmDeletion()
+        #expect(window.pendingDeletion == nil)
+        #expect(window.sheet == nil)
+        #expect(environment.library.hosts.isEmpty)
+    }
+
+    @Test func movesBetweenFoldersAndReorders() async throws {
+        let environment = try await makeEnvironment()
+        let folder = try await addFolder(environment, name: "Staging")
+        let a = try await addHost(environment, label: "a")
+        let b = try await addHost(environment, label: "b")
+        let c = try await addHost(environment, label: "c")
+        let actions = LibraryActions(environment: environment)
+
+        await actions.moveHost(b.id, toFolder: folder.id)
+        #expect(environment.library.host(b.id)?.folderID == folder.id)
+        #expect(environment.library.hosts(in: folder.id).map(\.id) == [b.id])
+
+        let all = environment.library.hosts.map(\.id)
+        await actions.moveHost(c.id, before: a.id, visible: all)
+        #expect(environment.library.hosts.map(\.id) == [c.id, a.id, b.id])
+
+        await actions.stepHost(c.id, by: 1, visible: environment.library.hosts.map(\.id))
+        #expect(environment.library.hosts.map(\.id) == [a.id, c.id, b.id])
+        #expect(actions.failure == nil)
+    }
+
+    @Test func pinsAndOrdersPinnedHosts() async throws {
+        let environment = try await makeEnvironment()
+        let a = try await addHost(environment, label: "a")
+        let b = try await addHost(environment, label: "b")
+        let actions = LibraryActions(environment: environment)
+        actions.setPinned(true, host: a.id)
+        actions.setPinned(true, host: b.id)
+        let home = HomeViewModel(environment: environment)
+        #expect(home.pinnedHosts.map(\.id) == [a.id, b.id])
+        environment.decorations.movePinned(b.id, before: a.id)
+        #expect(home.pinnedHosts.map(\.id) == [b.id, a.id])
+        actions.setPinned(false, host: b.id)
+        #expect(home.pinnedHosts.map(\.id) == [a.id])
+    }
+
+    @Test func searchAndSortInHostsScreen() async throws {
+        let environment = try await makeEnvironment()
+        let folder = try await addFolder(environment, name: "Homelab")
+        let nas = try await addHost(environment, label: "nas", hostname: "192.168.1.40", folder: folder.id)
+        let alpha = try await addHost(environment, label: "alpha", hostname: "10.0.0.9", folder: folder.id)
+        _ = try await addHost(environment, label: "elsewhere")
+        let model = HostsViewModel(folder: folder.id, environment: environment)
+        #expect(model.members.count == 2)
+        #expect(model.visibleHosts.map(\.id) == [nas.id, alpha.id])
+        #expect(model.canReorder)
+        model.sortOrder = .name
+        #expect(model.visibleHosts.map(\.id) == [alpha.id, nas.id])
+        #expect(!model.canReorder)
+        model.sortOrder = .address
+        #expect(model.visibleHosts.map(\.id) == [alpha.id, nas.id])
+        model.sortOrder = .manual
+        model.searchText = "192.168"
+        #expect(model.visibleHosts.map(\.id) == [nas.id])
+        #expect(!model.canReorder)
+    }
+
+    @Test func firstLaunchAndRecentHosts() async throws {
+        let environment = try await makeEnvironment()
+        let home = HomeViewModel(environment: environment)
+        #expect(home.isFirstLaunch)
+        let host = try await addHost(environment, label: "a")
+        #expect(!home.isFirstLaunch)
+        #expect(!home.hasConnectionHistory)
+        #expect(home.recentHosts.map(\.id) == [host.id])
+    }
+
+    @Test func connectReportsUnavailableSessions() async throws {
+        let sessions = PlaceholderSessionLauncher()
+        let environment = try await makeEnvironment(sessions: sessions)
+        let host = try await addHost(environment, label: "a")
+        let actions = LibraryActions(environment: environment)
+        await actions.connect(.host(host.id))
+        #expect(sessions.requested == [.host(host.id)])
+        #expect(actions.failure?.error as? SessionServiceError == .unavailable)
+    }
+}
+
+@MainActor
+@Suite("Folders", .removesDefaultsSuites)
+struct FolderTests {
+    @Test func createsAndEditsAFolder() async throws {
+        let environment = try await makeEnvironment()
+        let editor = FolderEditorModel(newOf: .hosts, environment: environment)
+        editor.name = ""
+        #expect(await editor.save() == nil)
+        #expect(editor.error == .emptyLabel)
+        editor.name = "Clients"
+        editor.symbol = "briefcase"
+        editor.color = .amber
+        let folder = try #require(await editor.save())
+        #expect(folder.symbol == "briefcase")
+        #expect(environment.decorations.color(forFolder: folder.id) == .amber)
+
+        let edit = FolderEditorModel(editing: folder, environment: environment)
+        #expect(edit.color == .amber)
+        edit.name = "Customers"
+        let renamed = try #require(await edit.save())
+        #expect(renamed.name == "Customers")
+        #expect(environment.library.hostFolders.map(\.name) == ["Customers"])
+    }
+
+    @Test func deletingAFolderKeepsItsHosts() async throws {
+        let environment = try await makeEnvironment()
+        let folder = try await addFolder(environment, name: "Old")
+        let host = try await addHost(environment, label: "keeper", folder: folder.id)
+        let window = WindowModel(environment: environment)
+        window.selection = .folder(folder.id)
+        #expect(FolderEditorModel(editing: folder, environment: environment).memberCount == 1)
+        window.pendingDeletion = .folder(folder)
+        await window.confirmDeletion()
+        #expect(environment.library.hostFolders.isEmpty)
+        #expect(environment.library.host(host.id)?.folderID == nil)
+        #expect(window.selection == .allHosts)
+    }
+
+    @Test func reordersFolders() async throws {
+        let environment = try await makeEnvironment()
+        let a = try await addFolder(environment, name: "A")
+        let b = try await addFolder(environment, name: "B")
+        let c = try await addFolder(environment, name: "C")
+        let actions = LibraryActions(environment: environment)
+        await actions.moveFolder(c.id, before: a.id, kind: .hosts)
+        #expect(environment.library.hostFolders.map(\.id) == [c.id, a.id, b.id])
+        await actions.stepFolder(c.id, by: 1, kind: .hosts)
+        #expect(environment.library.hostFolders.map(\.id) == [a.id, c.id, b.id])
+    }
+
+    @Test func newHostGoesIntoTheSelectedFolder() async throws {
+        let environment = try await makeEnvironment()
+        let folder = try await addFolder(environment, name: "F")
+        let window = WindowModel(environment: environment)
+        window.selection = .folder(folder.id)
+        window.newHost()
+        guard case .host(let editor) = window.sheet else {
+            Issue.record("No host sheet")
+            return
+        }
+        #expect(editor.folderID == folder.id)
+    }
+}

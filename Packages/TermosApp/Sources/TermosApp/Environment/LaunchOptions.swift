@@ -1,0 +1,101 @@
+import Foundation
+
+/// A screen that `--termos-screen` opens at launch, so screenshots are reproducible.
+public enum LaunchScreen: String, Sendable, CaseIterable {
+    case home
+    case allHosts = "hosts"
+    case folder
+    case sessions
+    case forwards
+    case transfers
+    case aiAccess = "ai"
+    case hostEditor = "host-editor"
+    case newHost = "new-host"
+    case folderEditor = "folder-editor"
+    case identityEditor = "identity-editor"
+    case forwardEditor = "forward-editor"
+    case quickConnect = "quick-connect"
+    case deleteHost = "delete-host"
+    case settingsGeneral = "settings-general"
+    case settingsTerminal = "settings-terminal"
+    case settingsForwarding = "settings-forwarding"
+    case settingsAI = "settings-ai"
+    case settingsSecurity = "settings-security"
+    case settingsAbout = "settings-about"
+
+    var settingsPane: SettingsPane? {
+        switch self {
+        case .settingsGeneral: .general
+        case .settingsTerminal: .terminal
+        case .settingsForwarding: .forwarding
+        case .settingsAI: .aiAccess
+        case .settingsSecurity: .security
+        case .settingsAbout: .about
+        default: nil
+        }
+    }
+}
+
+/// Hidden launch arguments for development, tests and screenshots. None is shown in the UI.
+///
+/// - `--termos-sample-data`: an in-memory store seeded with sample hosts.
+/// - `--termos-temporary-store`: an empty in-memory store.
+/// - `--termos-store-directory <path>`: a persistent store in `path` instead of Application Support.
+/// - `--termos-screen <name>`: a `LaunchScreen` to open.
+/// - `--termos-language en|ru`, `--termos-appearance light|dark`.
+/// - `--termos-window-size <width>x<height>`.
+/// - `--termos-quick-connect <text>`: text typed into quick connect.
+public struct LaunchOptions: Sendable, Equatable {
+    public enum StoreMode: Sendable, Equatable {
+        case persistent
+        case directory(URL)
+        case temporary
+        case sample
+    }
+
+    public enum Appearance: String, Sendable { case light, dark }
+
+    public var storeMode: StoreMode = .persistent
+    public var screen: LaunchScreen?
+    public var language: AppLanguage?
+    public var appearance: Appearance?
+    public var windowSize: CGSize?
+    public var quickConnectText: String?
+
+    public init() {}
+
+    public init(arguments: [String]) {
+        var index = arguments.startIndex
+        func value() -> String? {
+            let next = arguments.index(after: index)
+            guard next < arguments.endIndex else { return nil }
+            index = next
+            return arguments[next]
+        }
+        while index < arguments.endIndex {
+            switch arguments[index] {
+            case "--termos-sample-data": storeMode = .sample
+            case "--termos-temporary-store": storeMode = .temporary
+            case "--termos-store-directory":
+                if let path = value() { storeMode = .directory(URL(fileURLWithPath: path, isDirectory: true)) }
+            case "--termos-screen": screen = value().flatMap(LaunchScreen.init(rawValue:))
+            case "--termos-language": language = value().flatMap(AppLanguage.init(rawValue:))
+            case "--termos-appearance": appearance = value().flatMap(Appearance.init(rawValue:))
+            case "--termos-quick-connect": quickConnectText = value()
+            case "--termos-window-size":
+                let parts = value()?.split(separator: "x").compactMap { Double($0) } ?? []
+                if parts.count == 2 { windowSize = CGSize(width: parts[0], height: parts[1]) }
+            default: break
+            }
+            index = arguments.index(after: index)
+        }
+    }
+
+    /// True when the run must not touch the user's store, Keychain or preferences.
+    public var isIsolated: Bool {
+        switch storeMode {
+        case .temporary, .sample: true
+        case .persistent, .directory: false
+        }
+    }
+}

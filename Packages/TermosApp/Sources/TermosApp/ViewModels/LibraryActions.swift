@@ -1,0 +1,169 @@
+import Foundation
+import Observation
+import TermosStore
+
+/// Changes to hosts, folders and forwards that several screens offer: delete, duplicate,
+/// move, reorder, pin. Each change reloads the library; a failure is kept in `failure`
+/// for the window to show.
+@MainActor
+@Observable
+public final class LibraryActions {
+    public var failure: ActionFailure?
+
+    @ObservationIgnored let environment: AppEnvironment
+
+    public init(environment: AppEnvironment) {
+        self.environment = environment
+    }
+
+    private var library: Library { environment.library }
+
+    @discardableResult
+    public func deleteHost(_ id: UUID) async -> Bool {
+        await perform {
+            try await environment.hosts.delete(id)
+            environment.decorations.setPinned(false, host: id)
+            environment.decorations.setSymbol(nil, forHost: id)
+            environment.decorations.setAIPolicy(.followDefault, forHost: id)
+        }
+    }
+
+    /// Saves a copy of the host named `label` and returns it.
+    @discardableResult
+    public func duplicateHost(_ host: HostSnapshot, label: String) async -> HostSnapshot? {
+        var created: HostSnapshot?
+        await perform {
+            let copy = try await environment.hosts.create(NewHost(copying: host, label: label))
+            environment.decorations.copyHostAttributes(from: host.id, to: copy.id)
+            created = copy
+        }
+        return created
+    }
+
+    public func moveHost(_ id: UUID, toFolder folder: UUID?) async {
+        guard let host = library.host(id), host.folderID != folder else { return }
+        await perform {
+            var edit = HostEdit(host)
+            edit.folderID = folder
+            _ = try await environment.hosts.update(id, edit)
+        }
+    }
+
+    /// Moves `id` to the slot of `target` among `visible` hosts, or to the end with no target.
+    public func moveHost(_ id: UUID, before target: UUID?, visible: [UUID]) async {
+        guard let order = Ordering.move(id, before: target, visible: visible, all: library.hosts.map(\.id)) else { return }
+        await perform { _ = try await environment.hosts.reorder(order) }
+    }
+
+    public func stepHost(_ id: UUID, by offset: Int, visible: [UUID]) async {
+        guard let order = Ordering.step(id, by: offset, visible: visible, all: library.hosts.map(\.id)) else { return }
+        await perform { _ = try await environment.hosts.reorder(order) }
+    }
+
+    public func setPinned(_ pinned: Bool, host id: UUID) {
+        environment.decorations.setPinned(pinned, host: id)
+    }
+
+    /// Deletes the folder. Its hosts or forwards stay and lose the folder.
+    public func deleteFolder(_ id: UUID) async {
+        await perform {
+            try await environment.folders.delete(id)
+            environment.decorations.setColor(nil, forFolder: id)
+        }
+    }
+
+    public func moveFolder(_ id: UUID, before target: UUID?, kind: FolderKind) async {
+        let visible = (kind == .hosts ? library.hostFolders : library.forwardFolders).map(\.id)
+        let all = (library.hostFolders + library.forwardFolders).sorted { $0.sortIndex < $1.sortIndex }.map(\.id)
+        guard let order = Ordering.move(id, before: target, visible: visible, all: all) else { return }
+        await perform { _ = try await environment.folders.reorder(order) }
+    }
+
+    public func stepFolder(_ id: UUID, by offset: Int, kind: FolderKind) async {
+        let visible = (kind == .hosts ? library.hostFolders : library.forwardFolders).map(\.id)
+        let all = (library.hostFolders + library.forwardFolders).sorted { $0.sortIndex < $1.sortIndex }.map(\.id)
+        guard let order = Ordering.step(id, by: offset, visible: visible, all: all) else { return }
+        await perform { _ = try await environment.folders.reorder(order) }
+    }
+
+    @discardableResult
+    public func deleteForward(_ id: UUID) async -> Bool {
+        await perform { try await environment.forwards.delete(id) }
+    }
+
+    @discardableResult
+    public func duplicateForward(_ forward: ForwardSnapshot, name: String) async -> ForwardSnapshot? {
+        var created: ForwardSnapshot?
+        await perform {
+            created = try await environment.forwards.create(NewForward(
+                name: name,
+                hostID: forward.hostID,
+                folderID: forward.folderID,
+                kind: forward.kind,
+                rules: forward.rules.map { ForwardRule(bindAddress: $0.bindAddress, listenPort: $0.listenPort, destinationHost: $0.destinationHost, destinationPort: $0.destinationPort) },
+                enabled: false,
+                autoStart: forward.autoStart,
+                tint: forward.tint
+            ))
+        }
+        return created
+    }
+
+    public func moveForward(_ id: UUID, toFolder folder: UUID?) async {
+        guard let forward = library.forwards.first(where: { $0.id == id }), forward.folderID != folder else { return }
+        await perform {
+            var edit = ForwardEdit(forward)
+            edit.folderID = folder
+            _ = try await environment.forwards.update(id, edit)
+        }
+    }
+
+    public func moveForward(_ id: UUID, before target: UUID?, visible: [UUID]) async {
+        guard let order = Ordering.move(id, before: target, visible: visible, all: library.forwards.map(\.id)) else { return }
+        await perform { _ = try await environment.forwards.reorder(order) }
+    }
+
+    /// Stores the intent only; the forward controller decides what runs.
+    public func setForwardEnabled(_ enabled: Bool, forward id: UUID) async {
+        await perform {
+            let updated = try await environment.forwards.setEnabled(enabled, for: id)
+            await environment.forwardController.intentChanged(updated)
+        }
+    }
+
+    @discardableResult
+    public func deleteIdentity(_ id: UUID) async -> Bool {
+        await perform { try await environment.identities.delete(id) }
+    }
+
+    public func connect(_ target: SessionTarget) async {
+        do {
+            try await environment.sessions.open(target)
+            if case .host(let id) = target {
+                _ = try? await environment.hosts.markConnected(id)
+                await library.reload()
+            }
+        } catch {
+            failure = ActionFailure(error: error)
+        }
+    }
+
+    @discardableResult
+    private func perform(_ work: () async throws -> Void) async -> Bool {
+        do {
+            try await work()
+            await library.reload()
+            return true
+        } catch {
+            failure = ActionFailure(error: error)
+            await library.reload()
+            return false
+        }
+    }
+}
+
+/// A failed action, shown as an alert by the window that started it.
+public struct ActionFailure: Identifiable, Sendable {
+    public let id = UUID()
+    public let error: any Error
+}

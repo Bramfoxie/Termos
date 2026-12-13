@@ -1,0 +1,194 @@
+import Foundation
+import Observation
+import TermosDesign
+import TermosStore
+
+/// The draft behind the host editor sheet, for a new host or an existing one.
+@MainActor
+@Observable
+public final class HostEditorModel: Identifiable {
+    public enum Field: Hashable, Sendable {
+        case name, address, port, folder, jumpHost, identity, username, fontSize, general
+    }
+
+    public let id = UUID()
+    /// The id the host has or will have; jump host candidates exclude it.
+    public let hostID: UUID
+    public let isNew: Bool
+
+    public var label = ""
+    public var hostname = ""
+    public var portText = "22"
+    public var folderID: UUID?
+    public var color: HostColor
+    public var symbol: HostSymbol = Presentation.defaultHostSymbol
+    public var jumpHostID: UUID?
+    public var identityID: UUID?
+    public var usernameOverride = ""
+    /// nil follows the default palette from settings.
+    public var palette: TerminalPaletteChoice?
+    /// nil follows the default font from settings.
+    public var fontFamily: String?
+    /// Empty follows the default size from settings.
+    public var fontSizeText = ""
+    public var startupCommand = ""
+    public var aiVisible = false
+    public var aiPolicy: HostAIPolicy = .followDefault
+
+    public private(set) var errors: [Field: StoreError] = [:]
+    public private(set) var isSaving = false
+
+    @ObservationIgnored private let environment: AppEnvironment
+
+    /// A draft for a new host, optionally in `folder` and filled from a quick connect address.
+    public init(newIn folder: UUID?, address: QuickConnectAddress? = nil, environment: AppEnvironment) {
+        self.environment = environment
+        hostID = UUID()
+        isNew = true
+        folderID = folder
+        color = Presentation.defaultColor(for: hostID)
+        if let address {
+            hostname = address.host
+            label = address.host
+            portText = String(address.port ?? StoreValidation.defaultSSHPort)
+            if let user = address.user {
+                if let identity = environment.library.identities.first(where: { $0.username == user }) {
+                    identityID = identity.id
+                } else {
+                    usernameOverride = user
+                }
+            }
+        }
+    }
+
+    public init(editing host: HostSnapshot, environment: AppEnvironment) {
+        self.environment = environment
+        hostID = host.id
+        isNew = false
+        label = host.label
+        hostname = host.hostname
+        portText = String(host.port)
+        folderID = host.folderID
+        color = Presentation.color(tint: host.tint, id: host.id)
+        symbol = environment.decorations.symbol(forHost: host.id) ?? Presentation.defaultHostSymbol
+        jumpHostID = host.jumpHostID
+        identityID = host.identityID
+        usernameOverride = host.usernameOverride
+        palette = host.palette.flatMap(TerminalPaletteChoice.init(rawValue:))
+        fontFamily = host.fontFamily
+        fontSizeText = host.fontSize.map { Self.format(size: $0) } ?? ""
+        startupCommand = host.startupCommand
+        aiVisible = host.aiVisible
+        aiPolicy = environment.decorations.aiPolicy(forHost: host.id)
+    }
+
+    public var library: Library { environment.library }
+
+    /// Hosts that can be the jump host without forming a cycle.
+    public var jumpHostCandidates: [HostSnapshot] {
+        let links = library.hosts.map { (id: $0.id, jumpHostID: $0.jumpHostID) }
+        return library.hosts.filter { candidate in
+            candidate.id != hostID
+                && (try? StoreValidation.jumpHost(hostID: hostID, jumpHostID: candidate.id, links: links)) != nil
+        }
+    }
+
+    /// The user name shown under the host name: the override, else the identity's.
+    public var effectiveUsername: String {
+        let trimmed = usernameOverride.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty { return trimmed }
+        return library.identity(identityID)?.username ?? ""
+    }
+
+    public func error(_ field: Field) -> StoreError? { errors[field] }
+
+    /// Checks every field without saving. Returns true when the draft can be saved.
+    @discardableResult
+    public func validate() -> Bool {
+        var found: [Field: StoreError] = [:]
+        do { try StoreValidation.label(label) } catch { found[.name] = StoreError.emptyLabel }
+        do { try StoreValidation.hostname(hostname) } catch { found[.address] = StoreError.invalidHostname }
+        if Int(portText.trimmingCharacters(in: .whitespaces)).flatMap({ try? StoreValidation.port($0) }) == nil {
+            found[.port] = StoreError.invalidPort
+        }
+        do { try StoreValidation.username(usernameOverride) } catch { found[.username] = StoreError.invalidUsername }
+        if parsedFontSize == nil { found[.fontSize] = StoreError.invalidFontSize }
+        let links = library.hosts.filter { $0.id != hostID }.map { (id: $0.id, jumpHostID: $0.jumpHostID) }
+            + [(id: hostID, jumpHostID: jumpHostID)]
+        do {
+            _ = try StoreValidation.jumpHost(hostID: hostID, jumpHostID: jumpHostID, links: links)
+        } catch {
+            found[.jumpHost] = StoreError.jumpHostCycle
+        }
+        errors = found
+        return found.isEmpty
+    }
+
+    /// Saves the draft and returns the saved host, or nil with `errors` filled.
+    @discardableResult
+    public func save() async -> HostSnapshot? {
+        guard validate(), let port = Int(portText.trimmingCharacters(in: .whitespaces)), let fontSize = parsedFontSize else {
+            return nil
+        }
+        isSaving = true
+        defer { isSaving = false }
+        let tint = Presentation.tint(for: color)
+        do {
+            let saved: HostSnapshot
+            if isNew {
+                saved = try await environment.hosts.create(NewHost(
+                    id: hostID, label: label, hostname: hostname, port: port, folderID: folderID,
+                    identityID: identityID, usernameOverride: usernameOverride, jumpHostID: jumpHostID,
+                    tint: tint, palette: palette?.rawValue, fontFamily: fontFamily, fontSize: fontSize,
+                    startupCommand: startupCommand, aiVisible: aiVisible
+                ))
+            } else {
+                saved = try await environment.hosts.update(hostID, HostEdit(
+                    label: label, hostname: hostname, port: port, folderID: folderID,
+                    identityID: identityID, usernameOverride: usernameOverride, jumpHostID: jumpHostID,
+                    tint: tint, palette: palette?.rawValue, fontFamily: fontFamily, fontSize: fontSize,
+                    startupCommand: startupCommand, aiVisible: aiVisible
+                ))
+            }
+            environment.decorations.setSymbol(symbol == Presentation.defaultHostSymbol ? nil : symbol, forHost: saved.id)
+            environment.decorations.setAIPolicy(aiPolicy, forHost: saved.id)
+            await library.reload()
+            return saved
+        } catch let error as StoreError {
+            errors = [Self.field(for: error): error]
+            return nil
+        } catch {
+            errors = [.general: StoreError.saveFailed]
+            return nil
+        }
+    }
+
+    /// The font size, `.some(nil)` to follow settings, or nil when the text is not a size.
+    var parsedFontSize: Double?? {
+        let text = fontSizeText.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "pt", with: "")
+            .replacingOccurrences(of: ",", with: ".")
+            .trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return .some(nil) }
+        guard let value = Double(text), AppSettings.fontSizeRange.contains(value) else { return nil }
+        return .some(value)
+    }
+
+    static func format(size: Double) -> String {
+        size.rounded() == size ? String(Int(size)) : String(size)
+    }
+
+    static func field(for error: StoreError) -> Field {
+        switch error {
+        case .emptyLabel: .name
+        case .invalidHostname: .address
+        case .invalidPort: .port
+        case .invalidUsername: .username
+        case .jumpHostCycle, .unknownHost: .jumpHost
+        case .unknownFolder, .folderKindMismatch: .folder
+        case .unknownIdentity: .identity
+        case .invalidFontSize: .fontSize
+        default: .general
+        }
+    }
+}
