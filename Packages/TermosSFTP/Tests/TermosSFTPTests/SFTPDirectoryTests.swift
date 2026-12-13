@@ -14,6 +14,25 @@ import Testing
         return server
     }
 
+    @Test func closeDuringOpenDiscardsTheLateDirectoryHandle() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.intercept = { request, _ in
+                request.type == SFTPPacketType.opendir.rawValue ? .hold : .handle
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            let iterator = client.directoryEntries(at: "/").makeAsyncIterator()
+            let read = Task { try await iterator.next() }
+            await server.waitUntil { $0.heldCount == 1 }
+            await iterator.close()
+            #expect(server.releaseHeld() == 1)
+            let entry = try await read.value
+            #expect(entry == nil)
+            #expect(server.openDirectoryHandleCount == 0)
+        }
+    }
+
     @Test func breakingOutOfTheLoopClosesTheHandle() async throws {
         try await withMemoryClient(populated(10, batch: 2)) { client, server in
             for try await entry in client.directoryEntries(at: "/d") {

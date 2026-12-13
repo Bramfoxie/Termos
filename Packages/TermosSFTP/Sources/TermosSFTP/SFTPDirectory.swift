@@ -3,12 +3,13 @@ import Foundation
 /// Reads a remote directory one server batch at a time, so memory stays at
 /// one batch however large the directory is. The handle closes when the
 /// listing ends, fails, is cancelled, is closed, or the reader is released.
-public final class SFTPDirectoryReader: @unchecked Sendable {
+public actor SFTPDirectoryReader {
     private let client: SFTPClient
     private let path: SFTPPath
     private var handle: SFTPHandle?
     private let validatesNames: Bool
     private var finished = false
+    private var reading = false
 
     init(client: SFTPClient, path: SFTPPath, validatesNames: Bool = true) {
         self.client = client
@@ -28,12 +29,25 @@ public final class SFTPDirectoryReader: @unchecked Sendable {
     /// The next batch of entries without "." and "..", or nil at the end.
     /// Throws pathEscapesBase for a name with a slash or NUL, or an empty one.
     public func nextBatch() async throws -> [SFTPEntry]? {
+        guard !reading else { throw SFTPError.unexpectedResponse }
+        reading = true
+        defer { reading = false }
         while !finished {
             do {
-                if handle == nil {
-                    handle = try await client.openDirectory(path)
+                let current: SFTPHandle
+                if let handle {
+                    current = handle
+                } else {
+                    current = try await client.openDirectory(path)
+                    guard !finished else {
+                        await client.closeQuietly(current)
+                        return nil
+                    }
+                    handle = current
                 }
-                guard let entries = try await client.readDirectory(handle!) else {
+                let reply = try await client.readDirectory(current)
+                guard !finished else { return nil }
+                guard let entries = reply else {
                     await close()
                     return nil
                 }
@@ -52,6 +66,7 @@ public final class SFTPDirectoryReader: @unchecked Sendable {
                     return kept
                 }
             } catch {
+                if finished { return nil }
                 await close()
                 throw error
             }
@@ -81,20 +96,24 @@ public struct SFTPDirectoryListing: AsyncSequence, Sendable {
         Iterator(reader: SFTPDirectoryReader(client: client, path: path))
     }
 
-    public final class Iterator: AsyncIteratorProtocol, @unchecked Sendable {
+    public actor Iterator: AsyncIteratorProtocol {
         private let reader: SFTPDirectoryReader
         private var batch: [SFTPEntry] = []
         private var index = 0
+        private var closed = false
 
         init(reader: SFTPDirectoryReader) {
             self.reader = reader
         }
 
         public func next() async throws -> SFTPEntry? {
+            try Task.checkCancellation()
+            guard !closed else { return nil }
             while index >= batch.count {
                 guard let next = try await reader.nextBatch() else {
                     return nil
                 }
+                guard !closed else { return nil }
                 batch = next
                 index = 0
             }
@@ -104,6 +123,7 @@ public struct SFTPDirectoryListing: AsyncSequence, Sendable {
 
         /// Closes the remote handle before the loop ends.
         public func close() async {
+            closed = true
             batch = []
             index = 0
             await reader.close()
@@ -122,7 +142,7 @@ public struct SFTPDirectoryBatches: AsyncSequence, Sendable {
         Iterator(reader: SFTPDirectoryReader(client: client, path: path))
     }
 
-    public final class Iterator: AsyncIteratorProtocol, @unchecked Sendable {
+    public final class Iterator: AsyncIteratorProtocol, Sendable {
         private let reader: SFTPDirectoryReader
 
         init(reader: SFTPDirectoryReader) {
