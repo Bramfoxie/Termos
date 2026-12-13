@@ -1,5 +1,6 @@
 import SwiftUI
 import TermosDesign
+import TermosSession
 import TermosStore
 
 struct ForwardEditorView: View {
@@ -235,6 +236,9 @@ private struct RuleEditor: View {
                     .frame(width: 76)
                     .accessibilityLabel(Text(verbatim: l(.forwardEditorListenPort)))
             }
+            if editor.kind == .remote, !ForwardEngine.isLoopback(rule.bindAddress) {
+                ruleNote(l(.forwardEditorGatewayPorts), systemImage: "exclamationmark.triangle.fill", warning: true)
+            }
             if editor.usesDestination {
                 FormRow(l(.forwardEditorDestination), labelWidth: 84) {
                     PrismTextField(nil, text: $rule.destinationHost, prompt: "localhost", error: message(.destinationHost), monospaced: true, labelWidth: nil)
@@ -245,6 +249,15 @@ private struct RuleEditor: View {
                 }
             }
         }
+    }
+
+    private func ruleNote(_ text: String, systemImage: String, warning: Bool) -> some View {
+        Label { Text(verbatim: text) } icon: { Image(systemName: systemImage) }
+            .font(.system(size: 11.5))
+            .foregroundStyle(warning ? PrismColorToken.statusWarnText : PrismColorToken.inkTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
     }
 
     private var listenLabel: String {

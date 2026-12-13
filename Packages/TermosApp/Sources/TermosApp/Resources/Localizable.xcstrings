@@ -3941,6 +3941,23 @@
         }
       }
     },
+    "forwardEditor.gatewayPorts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listening on an address other than loopback needs GatewayPorts yes or clientspecified in the server's sshd_config. Otherwise the server listens on loopback only."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы слушать не только loopback-адрес, на сервере в sshd_config нужен GatewayPorts yes или clientspecified. Иначе сервер будет слушать только loopback."
+          }
+        }
+      }
+    },
     "forwardEditor.general" : {
       "extractionState" : "manual",
       "localizations" : {

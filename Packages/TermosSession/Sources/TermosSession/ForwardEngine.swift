@@ -163,7 +163,8 @@ public final class ForwardEngine {
         forward.rules.contains { !isLoopback($0.bindAddress) }
     }
 
-    static func isLoopback(_ address: String) -> Bool {
+    /// True for an empty address, localhost and the loopback addresses.
+    public static func isLoopback(_ address: String) -> Bool {
         let text = address.trimmingCharacters(in: .whitespaces).lowercased()
         return text.isEmpty || text == "localhost" || text == "::1" || text == "[::1]" || text.hasPrefix("127.")
     }

@@ -201,6 +201,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case forwardEditorEnabled = "forwardEditor.enabled"
     case forwardEditorEnabledNote = "forwardEditor.enabledNote"
     case forwardEditorFolder = "forwardEditor.folder"
+    case forwardEditorGatewayPorts = "forwardEditor.gatewayPorts"
     case forwardEditorGeneral = "forwardEditor.general"
     case forwardEditorKind = "forwardEditor.kind"
     case forwardEditorListenOn = "forwardEditor.listenOn"
