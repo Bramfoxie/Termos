@@ -143,11 +143,11 @@ public final class SessionCenter {
     /// Windows that show tabs, in the order they opened.
     @ObservationIgnored private var windows: [UUID] = []
 
-    /// A window opened. It takes the tabs no open window shows, such as after the last
-    /// window closed while sessions kept running.
     /// The open main windows, oldest first.
     public var windowIDs: [UUID] { windows }
 
+    /// A window opened. It takes the tabs no open window shows, such as after the last
+    /// window closed while sessions kept running.
     public func registerWindow(_ id: UUID) {
         guard !windows.contains(id) else { return }
         windows.append(id)
