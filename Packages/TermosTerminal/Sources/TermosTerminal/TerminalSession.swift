@@ -363,7 +363,9 @@ public final class TerminalSession {
         if delta == 0 {
             next.fontSize = configuredFontSize
         } else {
-            next.fontSize = min(max(next.fontSize + delta, 9), 22)
+            next.fontSize = min(
+                max(next.fontSize + delta, TerminalAppearance.fontSizeRange.lowerBound),
+                TerminalAppearance.fontSizeRange.upperBound)
         }
         zooming = true
         defer { zooming = false }

@@ -14,6 +14,8 @@ public struct TerminalAppearance: Sendable, Equatable, Hashable {
     public var cursor: TerminalCursorStyle
     /// Points of padding between the view edge and the grid.
     public var padding: CGFloat
+    /// The font sizes the terminal can show, in points.
+    public static let fontSizeRange: ClosedRange<CGFloat> = 8...32
 
     public init(
         fontName: String = "",
@@ -30,7 +32,7 @@ public struct TerminalAppearance: Sendable, Equatable, Hashable {
     }
 
     public var fontPointSize: CGFloat {
-        min(max(fontSize, 9), 22)
+        min(max(fontSize, Self.fontSizeRange.lowerBound), Self.fontSizeRange.upperBound)
     }
 }
 

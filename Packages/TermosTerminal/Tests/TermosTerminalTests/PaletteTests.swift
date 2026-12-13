@@ -47,10 +47,11 @@ struct AppearanceTests {
         #expect(appearance.padding == 0)
     }
 
-    @Test("Font size stays in the editor range")
+    @Test("Font size stays in 8 to 32")
     func fontRange() {
-        #expect(TerminalAppearance(fontSize: 4).fontPointSize == 9)
-        #expect(TerminalAppearance(fontSize: 40).fontPointSize == 22)
+        #expect(TerminalAppearance(fontSize: 4).fontPointSize == 8)
+        #expect(TerminalAppearance(fontSize: 40).fontPointSize == 32)
+        #expect(TerminalAppearance(fontSize: 24).fontPointSize == 24)
         #expect(TerminalAppearance(fontSize: 14).fontPointSize == 14)
     }
 
