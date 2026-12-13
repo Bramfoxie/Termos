@@ -8,6 +8,10 @@ struct SidebarView: View {
     @Environment(\.localizer) private var l
     @Environment(\.openSettings) private var openSettings
     @FocusState private var listFocused: Bool
+    /// The list takes focus at launch without any key press. The ring shows only
+    /// once the keyboard is in use: after an arrow key, or when focus comes back.
+    @State private var ringArmed = false
+    @State private var focusLeftOnce = false
     @State private var dropTarget: UUID?
 
     private var environment: AppEnvironment { model.environment }
@@ -45,6 +49,9 @@ struct SidebarView: View {
                     .focusEffectDisabled()
                     .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
                     .onKeyPress(.downArrow) { moveSelection(1); return .handled }
+                    .onChange(of: listFocused) { _, focused in
+                        if !focused { focusLeftOnce = true } else if focusLeftOnce { ringArmed = true }
+                    }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Text(verbatim: l(.sidebarAccessibilityLabel)))
@@ -57,6 +64,7 @@ struct SidebarView: View {
     }
 
     private func moveSelection(_ offset: Int) {
+        ringArmed = true
         let items = order
         guard let index = items.firstIndex(of: model.selection) else {
             model.selection = .home
@@ -71,7 +79,7 @@ struct SidebarView: View {
             model.selection = item
         }
         .focusable(false)
-        .prismFocusRing(listFocused && model.selection == item, in: RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous))
+        .prismFocusRing(ringArmed && listFocused && model.selection == item, in: RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous))
     }
 
     private func folderRow(_ folder: FolderSnapshot) -> some View {
