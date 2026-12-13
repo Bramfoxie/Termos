@@ -317,7 +317,7 @@ struct RemoteFilesPanel: View {
             let panel = Self.savePanel(name: entry.name, prompt: l(.filesDownload))
             panel.begin { response in
                 guard response == .OK, let url = panel.url else { return }
-                Task { @MainActor in _ = model.download(entry, toFile: url, keepingExisting: false) }
+                Task { @MainActor in model.download(entry, toFile: url) }
             }
             return
         }

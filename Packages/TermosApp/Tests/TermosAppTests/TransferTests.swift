@@ -75,6 +75,87 @@ struct TransferTests {
         #expect(environment.transfers.activeCount == 0)
     }
 
+    /// An environment whose fake server holds `/srv/report.pdf`, and a host on it.
+    static func promiseRig() async throws -> (AppEnvironment, FakeAITransport, SessionTarget, URL) {
+        let transport = FakeAITransport()
+        let environment = try await makeEnvironment(transport: transport)
+        let identity = try await addPasswordIdentity(environment, name: "login", username: "deploy", password: "pw")
+        let host = try await addHost(environment, label: "files", hostname: "10.0.0.7", identity: identity.id)
+        transport.trust("10.0.0.7")
+        transport.sftp.setDirectory("/srv")
+        transport.sftp.setFile("/srv/report.pdf", Data("remote".utf8))
+        return (environment, transport, .host(host.id), try workspaceTempDirectory())
+    }
+
+    static let report = RemoteSource(path: "/srv/report.pdf", isDirectory: false, size: 6)
+
+    @Test func promiseReplacesExactlyThePromisedPath() async throws {
+        let (environment, _, target, directory) = try await Self.promiseRig()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("report 3.pdf")
+        try Data("placeholder".utf8).write(to: url)
+
+        let error = await environment.transfers.fulfillPromise(Self.report, from: target, to: url)
+
+        #expect(error == nil)
+        #expect(try Data(contentsOf: url) == Data("remote".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["report 3.pdf"])
+    }
+
+    @Test func promiseFailsWhenTheDownloadFailsOrIsCancelled() async throws {
+        let (environment, transport, target, directory) = try await Self.promiseRig()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let missing = RemoteSource(path: "/srv/none.pdf", isDirectory: false)
+        #expect(await environment.transfers.fulfillPromise(missing, from: target, to: directory.appendingPathComponent("none.pdf")) != nil)
+
+        transport.sftp.setFile("/srv/big.bin", Data(count: 2_000_000))
+        transport.sftp.dataDelay = .milliseconds(20)
+        let big = RemoteSource(path: "/srv/big.bin", isDirectory: false, size: 2_000_000)
+        let url = directory.appendingPathComponent("big.bin")
+        let fulfilling = Task { await environment.transfers.fulfillPromise(big, from: target, to: url) }
+        #expect(await eventually { environment.transfers.items.last?.state == .running })
+        environment.transfers.engine.cancel(try #require(environment.transfers.items.last).id)
+        #expect(await fulfilling.value != nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func promiseFailsWhenTheDownloadStaysPaused() async throws {
+        let (environment, transport, target, directory) = try await Self.promiseRig()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        transport.sftp.setFile("/srv/big.bin", Data(count: 2_000_000))
+        transport.sftp.dataDelay = .milliseconds(20)
+        let big = RemoteSource(path: "/srv/big.bin", isDirectory: false, size: 2_000_000)
+        let fulfilling = Task {
+            await environment.transfers.fulfillPromise(
+                big, from: target, to: directory.appendingPathComponent("big.bin"), pauseGrace: .milliseconds(300))
+        }
+        #expect(await eventually { environment.transfers.items.last?.state == .running })
+        let item = try #require(environment.transfers.items.last)
+        environment.transfers.engine.pause(item.id)
+
+        #expect(await fulfilling.value != nil)
+        #expect(item.state == .paused)
+        environment.transfers.engine.cancel(item.id)
+    }
+
+    @Test func promiseNeverReportsSuccessForAnotherPath() async throws {
+        let (environment, _, target, directory) = try await Self.promiseRig()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let written = directory.appendingPathComponent("report.pdf")
+        let item = environment.transfers.download(Self.report, from: target, toFile: written)
+
+        let error = await TransferCenter.promiseOutcome(
+            item, promised: directory.appendingPathComponent("report 2.pdf"), pauseGrace: .seconds(10))
+
+        #expect(TransferTests.isFinished(item.state))
+        #expect(error != nil)
+    }
+
+    static func isFinished(_ state: TransferState) -> Bool {
+        if case .finished = state { return true }
+        return false
+    }
+
     @Test func failureTextExistsInBothLanguages() {
         let errors: [SFTPError] = [
             .serverStatus(code: .noSuchFile, message: ""), .serverStatus(code: .permissionDenied, message: ""),

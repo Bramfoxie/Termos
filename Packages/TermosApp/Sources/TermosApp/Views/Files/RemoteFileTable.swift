@@ -299,15 +299,7 @@ struct RemoteFileTable: NSViewRepresentable {
                     completionHandler(CocoaError(.fileNoSuchFile))
                     return
                 }
-                let item = model.download(entry, toFile: url, keepingExisting: true)
-                while !item.state.isSettled {
-                    try? await Task.sleep(for: .milliseconds(200))
-                }
-                if case .finished = item.state {
-                    completionHandler(nil)
-                } else {
-                    completionHandler(CocoaError(.fileWriteUnknown))
-                }
+                completionHandler(await model.fulfillPromise(entry, to: url))
             }
         }
 

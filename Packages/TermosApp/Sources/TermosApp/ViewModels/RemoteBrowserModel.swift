@@ -185,8 +185,14 @@ public final class RemoteBrowserModel {
         center.download(entries.map(Self.source), from: target, to: directory)
     }
 
-    public func download(_ entry: RemoteEntry, toFile url: URL, keepingExisting: Bool = false) -> TransferItem {
-        center.download(Self.source(entry), from: target, toFile: url, keepingExisting: keepingExisting)
+    @discardableResult
+    public func download(_ entry: RemoteEntry, toFile url: URL) -> TransferItem {
+        center.download(Self.source(entry), from: target, toFile: url)
+    }
+
+    /// See `TransferCenter.fulfillPromise`.
+    func fulfillPromise(_ entry: RemoteEntry, to url: URL) async -> (any Error)? {
+        await center.fulfillPromise(Self.source(entry), from: target, to: url)
     }
 
     public func close() {

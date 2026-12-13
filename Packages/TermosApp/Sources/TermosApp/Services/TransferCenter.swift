@@ -107,12 +107,52 @@ public final class TransferCenter {
         return engine.download(sources, from: target.connectTarget, to: directory)
     }
 
-    /// A download to a path the user or Finder named. Finder picks the name of a promised
-    /// file itself, so an existing file there is kept and the new one gets a numbered name.
+    /// A download to a path the user named in a save panel.
     @discardableResult
-    func download(_ source: RemoteSource, from target: SessionTarget, toFile url: URL, keepingExisting: Bool = false) -> TransferItem {
+    func download(_ source: RemoteSource, from target: SessionTarget, toFile url: URL) -> TransferItem {
         notifier.prepare()
-        return engine.download(source, from: target.connectTarget, toFile: url, policy: keepingExisting ? .keepBoth : .ask)
+        return engine.download(source, from: target.connectTarget, toFile: url, policy: .ask)
+    }
+
+    /// Writes a Finder file promise to exactly `url`. Finder made the name unique, so the
+    /// download replaces whatever is at that one path. Returns nil once the file is there, or
+    /// an error when the download fails, is cancelled, stays paused past `pauseGrace`, or
+    /// ended at another path.
+    func fulfillPromise(
+        _ source: RemoteSource, from target: SessionTarget, to url: URL, pauseGrace: Duration = .seconds(10)
+    ) async -> (any Error)? {
+        notifier.prepare()
+        let item = engine.download(source, from: target.connectTarget, toFile: url, policy: .overwrite)
+        return await Self.promiseOutcome(item, promised: url, pauseGrace: pauseGrace)
+    }
+
+    static func promiseOutcome(
+        _ item: TransferItem, promised url: URL, pauseGrace: Duration, poll: Duration = .milliseconds(100)
+    ) async -> (any Error)? {
+        let clock = ContinuousClock()
+        var pausedSince: ContinuousClock.Instant?
+        while !item.state.isSettled {
+            if item.state == .paused {
+                let since = pausedSince ?? clock.now
+                pausedSince = since
+                if clock.now - since >= pauseGrace { return CocoaError(.userCancelled) }
+            } else {
+                pausedSince = nil
+            }
+            do {
+                try await Task.sleep(for: poll)
+            } catch {
+                return CocoaError(.userCancelled)
+            }
+        }
+        switch item.state {
+        case .finished where item.revealURL.standardizedFileURL.path == url.standardizedFileURL.path:
+            return nil
+        case .cancelled:
+            return CocoaError(.userCancelled)
+        default:
+            return CocoaError(.fileWriteUnknown)
+        }
     }
 
     func showInFinder(_ item: TransferItem) {
