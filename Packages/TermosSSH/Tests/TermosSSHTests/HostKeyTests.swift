@@ -289,7 +289,7 @@ struct HostKeyTests {
         let endpoint = SSHEndpoint(host: "127.0.0.1", port: hop.port, username: context.endpoint.username)
         let credential = SSHCredential.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)
         let seen = LockedArray<SSHPrompt>()
-        await #expect(throws: SSHError.unknown(text: "SSH process failed")) {
+        await #expect(throws: SSHError.proxyFailed(jump: endpoint, target: context.endpoint)) {
             try await makeTransport(context).connect(
                 to: context.endpoint, credentials: [credential],
                 jumpHosts: [.init(endpoint: endpoint, credentials: [credential])],

@@ -270,6 +270,28 @@ struct DockerTests {
         }
     }
 
+    @Test("Retrying a wrong password past the server's limit is reported as such")
+    func tooManyPasswordAttempts() async throws {
+        try await withState { transport, _ in
+            let target = try endpoint("password")
+            let attempts = LockedArray<Int>()
+            await #expect(throws: SSHError.tooManyAuthenticationFailures(endpoint: target)) {
+                try await transport.connect(
+                    to: target, credentials: [.password("wrong-pass")], jumpHosts: []
+                ) { prompt in
+                    switch prompt {
+                    case .hostKeyUnknown: return .accept
+                    case .passwordAttempt(_, _, let attempt):
+                        attempts.append(attempt)
+                        return .value("wrong-pass")
+                    default: return .decline
+                    }
+                }
+            }
+            #expect(attempts.all.count >= 2)
+        }
+    }
+
     @Test("Keyboard-interactive answers two challenges of one attempt")
     func keyboardInteractive() async throws {
         try await withState { transport, _ in
@@ -300,7 +322,7 @@ struct DockerTests {
             #expect(challenges[0].3.contains("Password"))
             #expect(challenges[1].3.contains("Verification code"))
 
-            await #expect(throws: SSHError.authenticationFailed(endpoint: target)) {
+            await #expect(throws: SSHError.tooManyAuthenticationFailures(endpoint: target)) {
                 try await transport.connect(
                     to: target, credentials: [.keyboardInteractive], jumpHosts: [],
                     promptHandler: { prompt in
@@ -348,7 +370,7 @@ struct DockerTests {
             await prompted.close()
             #expect(asked.all == [target])
 
-            await #expect(throws: SSHError.authenticationFailed(endpoint: target)) {
+            await #expect(throws: SSHError.authenticationMethodsUnsupported(endpoint: target, offered: ["publickey"])) {
                 try await transport.connect(
                     to: target, credentials: [.password("second-pass")], jumpHosts: [],
                     promptHandler: acceptHostKeys())

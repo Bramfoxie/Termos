@@ -123,6 +123,94 @@ func hostFingerprint(hostKeyPath: String) async throws -> (keyType: String, fing
     return (keyType, parts.count >= 2 ? parts[1] : "")
 }
 
+@Suite("Connect failures", .serialized)
+struct ConnectFailureTests {
+    @Test("A server that closes before or after its banner", arguments: [false, true])
+    func closedBeforeAuthentication(banner: Bool) async throws {
+        let askpass = try skipIfMissingAskpass()
+        let listener = try ClosingListener(banner: banner)
+        defer { listener.stop() }
+        let state = try TestSupport.makeDirectory(named: "closed")
+        defer { try? FileManager.default.removeItem(atPath: state) }
+        let endpoint = SSHEndpoint(host: "127.0.0.1", port: listener.port, username: "tester")
+        let transport = OpenSSHTransport(
+            configuration: OpenSSHConfiguration(stateDirectory: state, askpassPath: askpass))
+        await #expect(throws: SSHError.connectionClosed(endpoint: endpoint)) {
+            try await transport.connect(
+                to: endpoint, credentials: [.password("unused")], jumpHosts: [], promptHandler: acceptHostKeys())
+        }
+    }
+
+    @Test("A server that offers none of the credential's methods says which it offers")
+    func methodsUnsupported() async throws {
+        let context = try makeContext(authenticationMethods: "publickey")
+        defer { context.cleanup() }
+        await #expect(
+            throws: SSHError.authenticationMethodsUnsupported(endpoint: context.endpoint, offered: ["publickey"])
+        ) {
+            try await makeTransport(context).connect(
+                to: context.endpoint, credentials: [.password("unused"), .keyboardInteractive], jumpHosts: [],
+                promptHandler: acceptHostKeys())
+        }
+        await #expect(throws: SSHError.authenticationFailed(endpoint: context.endpoint)) {
+            try await makeTransport(context).connect(
+                to: context.endpoint,
+                credentials: [
+                    .password("unused"),
+                    .privateKey(pem: context.keys.protectedPEM, passphrase: context.keys.passphrase),
+                ],
+                jumpHosts: [], promptHandler: acceptHostKeys())
+        }
+    }
+}
+
+/// Accepts TCP connections on loopback and closes each one, after an SSH
+/// banner when `banner` is set.
+final class ClosingListener: @unchecked Sendable {
+    let port: Int
+    private let fd: Int32
+    private let lock = NSLock()
+    private var running = true
+
+    init(banner: Bool) throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw TestError.socket }
+        self.fd = fd
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, length) == 0 && listen(fd, 8) == 0 && getsockname(fd, $0, &length) == 0
+            }
+        }
+        guard bound else {
+            Darwin.close(fd)
+            throw TestError.socket
+        }
+        port = Int(UInt16(bigEndian: address.sin_port))
+        Thread.detachNewThread { [self] in
+            while lock.withLock({ running }) {
+                var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                guard poll(&pfd, 1, 50) > 0 else { continue }
+                let client = accept(fd, nil, nil)
+                guard client >= 0 else { continue }
+                if banner {
+                    let line = Array("SSH-2.0-Closing\r\n".utf8)
+                    _ = write(client, line, line.count)
+                    usleep(100_000)
+                }
+                Darwin.close(client)
+            }
+            Darwin.close(fd)
+        }
+    }
+
+    func stop() { lock.withLock { running = false } }
+}
+
 @Suite("Key authentication", .serialized)
 struct KeyAuthTests {
     @Test("Connect with ed25519 key")

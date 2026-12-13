@@ -150,6 +150,7 @@ public struct OpenSSHTransport: SSHTransport {
                 var attempt = Hop(
                     configuration: configuration, paths: paths, lease: lease, base: base,
                     endpoint: hop.endpoint, index: index, socket: socket, previous: previous,
+                    jump: index > 0 ? route[index - 1].endpoint : nil,
                     handler: promptHandler)
                 let pin = try await attempt.discover(store: store)
                 attempt.pin = pin
@@ -187,6 +188,8 @@ private struct Hop: Sendable {
     /// Names relative to the connection directory.
     let socket: String
     let previous: String?
+    /// The endpoint behind `previous`.
+    let jump: SSHEndpoint?
     let handler: SSHPromptHandler
     var pin: KnownHostsStore.Update?
 
@@ -239,7 +242,7 @@ private struct Hop: Sendable {
         else {
             throw SSHFailureClassifier.classify(
                 exitCode: probe.exitCode, stderr: String(decoding: probe.stderr, as: UTF8.self),
-                endpoint: endpoint) ?? SSHError.hostKeyRejected(endpoint: endpoint)
+                endpoint: endpoint, jump: jump) ?? SSHError.hostKeyRejected(endpoint: endpoint)
         }
         let algorithm = KnownHostsStore.fields(key)[0]
         let priorPins = old.filter { KnownHostsStore.fields($0)[1] == algorithm }
@@ -299,6 +302,7 @@ private struct Hop: Sendable {
 
     func authenticate(_ credentials: [SSHCredential]) async throws -> SupervisedChild {
         let choices = credentials.isEmpty ? [SSHCredential.none] : credentials
+        var refusals: [SSHError] = []
         for (index, credential) in choices.enumerated() {
             try Task.checkCancellation()
             let last = index == choices.count - 1
@@ -311,7 +315,7 @@ private struct Hop: Sendable {
                 case .none:
                     do {
                         return try await master(method: "keyboard-interactive")
-                    } catch SSHError.authenticationFailed {
+                    } catch let error as SSHError where error.isCredentialRefusal {
                         return try await master(method: "password")
                     }
                 case .password(let secret):
@@ -324,10 +328,13 @@ private struct Hop: Sendable {
                     return try await privateKey(
                         pem, passphrase: passphrase, additional: authentication, credential: index, last: last)
                 }
-            } catch SSHError.authenticationFailed {
+            } catch let error as SSHError where error.isCredentialRefusal {
                 try Task.checkCancellation()
+                refusals.append(error)
             }
         }
+        // A specific reason stands only when it explains every refusal.
+        if let first = refusals.first, refusals.allSatisfy({ $0.code == first.code }) { throw first }
         throw SSHError.authenticationFailed(endpoint: endpoint)
     }
 
@@ -515,12 +522,23 @@ private struct Hop: Sendable {
             if let failure = server.authorizationFailure { throw failure }
             if server.promptTimedOut { throw SSHError.timedOut(endpoint: endpoint) }
             throw SSHFailureClassifier.classify(
-                exitCode: 255, stderr: proc.stderrText, endpoint: endpoint) ?? SSHError.connectionLost
+                exitCode: 255, stderr: proc.stderrText, endpoint: endpoint, jump: jump,
+                methods: method.split(separator: ",").map(String.init)) ?? SSHError.connectionLost
         } catch {
             await server.finish()
             await running?.stop()
             try Task.checkCancellation()
             throw error
+        }
+    }
+}
+
+extension SSHError {
+    /// The server refused a credential, so the next credential may succeed.
+    var isCredentialRefusal: Bool {
+        switch self {
+        case .authenticationFailed, .tooManyAuthenticationFailures, .authenticationMethodsUnsupported: true
+        default: false
         }
     }
 }

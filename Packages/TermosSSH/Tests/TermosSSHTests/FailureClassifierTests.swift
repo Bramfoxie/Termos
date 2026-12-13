@@ -49,12 +49,60 @@ struct FailureClassifierTests {
                 == .authenticationFailed(endpoint: endpoint))
     }
 
-    @Test("Too many failures is authentication failure")
+    @Test("Too many failures has its own failure")
     func tooManyFailures() {
-        let stderr = "Received disconnect from 127.0.0.1 port 22249:2: Too many authentication failures"
+        let stderr = """
+            Received disconnect from 127.0.0.1 port 22249:2: Too many authentication failures
+            Disconnected from 127.0.0.1 port 22249
+            """
         #expect(
             SSHFailureClassifier.classify(exitCode: 255, stderr: stderr, endpoint: endpoint)
+                == .tooManyAuthenticationFailures(endpoint: endpoint))
+    }
+
+    @Test("Denial of every method tried names the server's methods")
+    func methodsUnsupported() {
+        let stderr = "tester@127.0.0.1: Permission denied (publickey,gssapi-with-mic)."
+        #expect(
+            SSHFailureClassifier.classify(
+                exitCode: 255, stderr: stderr, endpoint: endpoint, methods: ["password"])
+                == .authenticationMethodsUnsupported(endpoint: endpoint, offered: ["publickey", "gssapi-with-mic"]))
+        #expect(
+            SSHFailureClassifier.classify(
+                exitCode: 255, stderr: stderr, endpoint: endpoint, methods: ["publickey", "password"])
                 == .authenticationFailed(endpoint: endpoint))
+    }
+
+    @Test("Unreachable networks and hosts")
+    func unreachable() {
+        for reason in ["Network is unreachable", "No route to host", "Host is down"] {
+            let stderr = "ssh: connect to host 127.0.0.1 port 22249: " + reason
+            #expect(
+                SSHFailureClassifier.classify(exitCode: 255, stderr: stderr, endpoint: endpoint)
+                    == .networkUnreachable(endpoint: endpoint))
+        }
+        let timeout = "ssh: connect to host 127.0.0.1 port 22249: Operation timed out"
+        #expect(
+            SSHFailureClassifier.classify(exitCode: 255, stderr: timeout, endpoint: endpoint)
+                == .timedOut(endpoint: endpoint))
+    }
+
+    @Test("A jump host that cannot reach the next hop")
+    func proxyFailure() {
+        let jump = SSHEndpoint(host: "jump.example", port: 22, username: "tester")
+        for stderr in [
+            "Stdio forwarding request failed: Session open refused by peer",
+            "channel 0: open failed: connect failed: Connection refused\nstdio forwarding failed",
+        ] {
+            #expect(
+                SSHFailureClassifier.classify(exitCode: 255, stderr: stderr, endpoint: endpoint, jump: jump)
+                    == .proxyFailed(jump: jump, target: endpoint))
+        }
+        #expect(
+            SSHFailureClassifier.classify(
+                exitCode: 255, stderr: "Stdio forwarding request failed: Session open refused by peer",
+                endpoint: endpoint)
+                == .unknown(text: "SSH process failed"))
     }
 
     @Test func unrelatedDenialDoesNotAdvanceCredentials() {
@@ -97,13 +145,18 @@ struct FailureClassifierTests {
                 == .connectionLost)
     }
 
-    @Test("Closed connection is connection loss")
+    @Test("A connection the server closes before authentication")
     func closedConnection() {
-        #expect(
-            SSHFailureClassifier.classify(
-                exitCode: 255, stderr: "Connection closed by 127.0.0.1 port 22249",
-                endpoint: endpoint)
-                == .connectionLost)
+        for stderr in [
+            "Connection closed by 127.0.0.1 port 22249",
+            "Connection reset by 127.0.0.1 port 22249",
+            "kex_exchange_identification: Connection closed by remote host",
+            "kex_exchange_identification: read: Connection reset by peer\nConnection reset by 127.0.0.1 port 22249",
+        ] {
+            #expect(
+                SSHFailureClassifier.classify(exitCode: 255, stderr: stderr, endpoint: endpoint)
+                    == .connectionClosed(endpoint: endpoint))
+        }
     }
 
     @Test("Unknown text is redacted")

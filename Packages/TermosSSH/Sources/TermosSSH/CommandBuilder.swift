@@ -59,7 +59,9 @@ enum SSHConfigBuilder {
             // The server's MaxAuthTries ends retries first; a declined
             // prompt stops the process.
             lines.append("  NumberOfPasswordPrompts \(host.slave ? 1 : 32)")
-            lines.append("  LogLevel ERROR")
+            // Slaves stay at ERROR: exec treats any line in its -E log as a
+            // failed session. INFO is the level of "Connection closed by".
+            lines.append("  LogLevel \(host.slave ? "ERROR" : "INFO")")
             lines.append("  ConnectTimeout 10")
             lines.append("  ServerAliveInterval 15")
         }
