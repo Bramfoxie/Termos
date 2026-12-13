@@ -69,6 +69,7 @@ private func components(selected: Bool) -> [(String, AnyView)] {
     add("SectionHeader", SectionHeader("Recent", actionTitle: "Show all") {})
     add("PrismSearchField", PrismSearchField(text: .constant("prod"), prompt: "Search", clearLabel: "Clear").frame(width: 240))
     add("QuickConnectField", QuickConnectField(text: .constant(""), prompt: Text(verbatim: "Connect"), accessibilityLabel: "Quick connect", onSubmit: {}).frame(width: 400))
+    add("Fields with caller focus", CallerFocusedFields())
     for kind in PrismButtonStyle.Kind.allCases {
         add("Button \(kind)", Button {} label: { Text(verbatim: "Action") }.buttonStyle(.prism(kind)))
     }
@@ -109,6 +110,21 @@ private func components(selected: Bool) -> [(String, AnyView)] {
     add("HostListRow", HostListRow(host: host, status: .failed, statusText: "Failed", lastSeen: "Yesterday") {}.frame(width: 800))
     add("HostAppearancePreview", HostAppearancePreview(host: host, lines: [AttributedString("$ ls")]).frame(width: 300))
     return items
+}
+
+/// Search and quick connect fields whose focus is owned by the caller.
+private struct CallerFocusedFields: View {
+    @FocusState private var searchFocused: Bool
+    @FocusState private var quickConnectFocused: Bool
+
+    var body: some View {
+        VStack {
+            PrismSearchField(text: .constant(""), prompt: "Search", clearLabel: "Clear", focus: $searchFocused)
+                .frame(width: 240)
+            QuickConnectField(text: .constant(""), prompt: Text(verbatim: "Connect"), accessibilityLabel: "Quick connect", focus: $quickConnectFocused, onSubmit: {})
+                .frame(width: 400)
+        }
+    }
 }
 
 @MainActor

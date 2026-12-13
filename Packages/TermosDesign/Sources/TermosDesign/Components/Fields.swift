@@ -178,15 +178,21 @@ public struct PrismSearchField: View {
     @Binding var text: String
     var prompt: String
     var clearLabel: String
+    var focus: FocusState<Bool>.Binding?
 
-    @FocusState private var isFocused: Bool
+    @FocusState private var ownFocus: Bool
     @Environment(\.prismForcedInteraction) private var forced
 
-    public init(text: Binding<String>, prompt: String, clearLabel: String) {
+    /// - Parameter focus: lets the caller move keyboard focus into the field, as for a Find
+    ///   command; without it the field keeps its own focus state.
+    public init(text: Binding<String>, prompt: String, clearLabel: String, focus: FocusState<Bool>.Binding? = nil) {
         self._text = text
         self.prompt = prompt
         self.clearLabel = clearLabel
+        self.focus = focus
     }
+
+    private var focusBinding: FocusState<Bool>.Binding { focus ?? $ownFocus }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -201,7 +207,7 @@ public struct PrismSearchField: View {
             .textFieldStyle(.plain)
             .font(PrismTextStyle.body.font)
             .foregroundStyle(PrismColorToken.inkPrimary)
-            .focused($isFocused)
+            .focused(focusBinding)
             if !text.isEmpty {
                 Button {
                     text = ""
@@ -216,7 +222,7 @@ public struct PrismSearchField: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .fieldChrome(shape, focused: isFocused || forced == .focused, hovered: forced == .hover)
+        .fieldChrome(shape, focused: focusBinding.wrappedValue || forced == .focused, hovered: forced == .hover)
         .focusEffectDisabled()
         .prismDisabledAppearance()
     }
@@ -228,29 +234,37 @@ public struct QuickConnectField: View {
     var prompt: Text
     var accessibilityLabel: String
     var shortcutKeys: [String]
+    var focus: FocusState<Bool>.Binding?
     var onSubmit: () -> Void
 
-    @FocusState private var isFocused: Bool
+    @FocusState private var ownFocus: Bool
     @State private var isHovering = false
     @Environment(\.prismForcedInteraction) private var forced
 
-    /// - Parameter prompt: may mix styles, for example a monospaced `user@address`.
+    /// - Parameters:
+    ///   - prompt: may mix styles, for example a monospaced `user@address`.
+    ///   - focus: lets the caller move keyboard focus into the field, as for its shortcut;
+    ///     without it the field keeps its own focus state.
     public init(
         text: Binding<String>,
         prompt: Text,
         accessibilityLabel: String,
         shortcutKeys: [String] = ["\u{2318}", "K"],
+        focus: FocusState<Bool>.Binding? = nil,
         onSubmit: @escaping () -> Void
     ) {
         self._text = text
         self.prompt = prompt
         self.accessibilityLabel = accessibilityLabel
         self.shortcutKeys = shortcutKeys
+        self.focus = focus
         self.onSubmit = onSubmit
     }
 
+    private var focusBinding: FocusState<Bool>.Binding { focus ?? $ownFocus }
+
     public var body: some View {
-        let focused = isFocused || forced == .focused
+        let focused = focusBinding.wrappedValue || forced == .focused
         HStack(spacing: 12) {
             PromptGlyph()
                 .stroke(PrismColorToken.accent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
@@ -268,7 +282,7 @@ public struct QuickConnectField: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 15))
                     .foregroundStyle(PrismColorToken.inkPrimary)
-                    .focused($isFocused)
+                    .focused(focusBinding)
                     .onSubmit(onSubmit)
             }
             HStack(spacing: 4) {
