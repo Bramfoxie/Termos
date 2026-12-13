@@ -172,6 +172,7 @@ extension OpenSSHConnection {
                 noteDeadMaster()
                 throw SSHError.connectionLost
             }
+            await beforeShellLaunch?()
             return try lock.withLock {
                 try Task.checkCancellation()
                 guard alive && !finished && !closing, let lease else { throw SSHError.connectionLost }

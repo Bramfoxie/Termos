@@ -246,9 +246,19 @@ struct SecurityTests {
         // The socket disappears after the loss check, so the slave starts
         // without a master and must fail closed instead of dialing directly.
         let socket = connection.paths.controlSocket
+        let proxyMarker = state + "/proxy-started"
+        let config = connection.paths.slaveConfigFile
+        let slave = try String(contentsOfFile: config, encoding: .utf8)
+        let failingProxy = "ProxyCommand /usr/bin/false"
+        try #require(slave.contains(failingProxy))
+        let instrumentedProxy =
+            "ProxyCommand /usr/bin/touch " + SSHRemoteCommand.quote(proxyMarker)
+        try slave.replacingOccurrences(of: failingProxy, with: instrumentedProxy)
+            .write(toFile: config, atomically: true, encoding: .utf8)
         connection.beforeSlaveLaunch = { unlink(socket) }
         let start = ContinuousClock.now
         await #expect(throws: SSHError.connectionLost) { try await connection.exec("true", stdin: nil) }
+        #expect(FileManager.default.fileExists(atPath: proxyMarker))
         #expect(start.duration(to: .now) < .seconds(5))
         #expect(await waitForDisconnected(connection) == .disconnected(.lost(.connectionLost)))
         await connection.close()
@@ -425,6 +435,32 @@ struct SecurityTests {
         #expect(!FileManager.default.fileExists(atPath: native.paths.directory))
         #expect(try await TestSupport.processesReferencing(native.paths.directory).isEmpty)
         #expect(await waitForDisconnected(connection) == .disconnected(.closed))
+    }
+
+    @Test func closeDuringShellAdmission() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let connection = try await makeTransport(ctx).connect(
+            to: ctx.endpoint,
+            credentials: [.privateKey(pem: ctx.keys.ed25519PEM, passphrase: nil)], jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let native = try #require(connection as? OpenSSHConnection)
+        let control = try await native.openShell(term: "xterm", cols: 80, rows: 24)
+        await control.close()
+        let barrier = AsyncGate(capacity: 1)
+        try await barrier.acquire()
+        defer { barrier.release() }
+        native.beforeShellLaunch = { try? await barrier.acquire() }
+        let pending = Task { try await native.openShell(term: "xterm", cols: 80, rows: 24) }
+        defer { pending.cancel() }
+        let end = ContinuousClock.now + .seconds(5)
+        while barrier.waitingCount == 0, ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(barrier.waitingCount == 1)
+        try #require(await SessionTests.within(5) { await native.close() } != nil)
+        await #expect(throws: SSHError.cancelled) { try await pending.value }
+        #expect(try await TestSupport.processesReferencing(native.paths.directory).isEmpty)
     }
 
     @Test func longStateRootWithSpecialCharactersWorksEndToEnd() async throws {

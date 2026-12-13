@@ -135,14 +135,14 @@ struct ExecStreamTests {
         try #require(FileManager.default.fileExists(atPath: marker))
         let reader = Task { try await stream.readStdout() }
         let status = Task { try await stream.exitStatus() }
-        try await Task.sleep(for: .milliseconds(200))
+        let native = try #require(stream as? OpenSSHExecStream)
+        try await waitForPendingReadAndStatus(native)
         let start = ContinuousClock.now
         await stream.cancel()
         await #expect(throws: SSHError.cancelled) { try await reader.value }
         await #expect(throws: SSHError.cancelled) { try await status.value }
         await #expect(throws: SSHError.cancelled) { try await stream.readStderr() }
         #expect(ContinuousClock.now - start < .seconds(3))
-        let native = try #require(stream as? OpenSSHExecStream)
         #expect(!native.process.isRunning)
         let stdout = try #require(native.process.output)
         let stderr = try #require(native.process.errors)
@@ -162,7 +162,8 @@ struct ExecStreamTests {
         let stream = try await connection.execStream("read line; echo got $line")
         let status = Task { try await stream.exitStatus() }
         let reader = Task { try await stream.readStdout() }
-        try await Task.sleep(for: .milliseconds(200))
+        let native = try #require(stream as? OpenSSHExecStream)
+        try await waitForPendingReadAndStatus(native)
         status.cancel()
         reader.cancel()
         await #expect(throws: SSHError.cancelled) { try await status.value }
@@ -180,8 +181,9 @@ struct ExecStreamTests {
         defer { context.cleanup() }
         let connection = try await connect(context)
         let stream = try await connection.execStream(
-            "parent=$PPID; while kill -0 $parent 2>/dev/null; do sleep 0.2; done")
-        try await Task.sleep(for: .milliseconds(300))
+            "printf ready; parent=$PPID; while kill -0 $parent 2>/dev/null; do sleep 0.2; done")
+        let ready = try #require(await SessionTests.within(5) { try await stream.readStdout() })
+        try #require(try ready.get() == Data("ready".utf8))
         let start = ContinuousClock.now
         await connection.close()
         #expect(ContinuousClock.now - start < .seconds(5))
@@ -206,11 +208,20 @@ struct ExecStreamTests {
         while !FileManager.default.fileExists(atPath: marker), ContinuousClock.now < end {
             try await Task.sleep(for: .milliseconds(10))
         }
+        try #require(FileManager.default.fileExists(atPath: marker))
         let native = try #require(connection as? OpenSSHConnection)
         let pid = try #require(native.master?.pid)
         Darwin.kill(pid, SIGKILL)
         await #expect(throws: SSHError.connectionLost) { try await stream.exitStatus() }
         await connection.close()
+    }
+
+    private func waitForPendingReadAndStatus(_ stream: OpenSSHExecStream) async throws {
+        let end = ContinuousClock.now + .seconds(5)
+        while !stream.hasPendingReadAndStatus, ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(stream.hasPendingReadAndStatus)
     }
 
     @Test("NUL in a streamed command is rejected")

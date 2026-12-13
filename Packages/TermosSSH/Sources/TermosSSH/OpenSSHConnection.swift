@@ -28,6 +28,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     let execGate: AsyncGate
     /// Runs after an exec passed its loss check and before the slave starts.
     var beforeSlaveLaunch: (@Sendable () -> Void)?
+    var beforeShellLaunch: (@Sendable () async -> Void)?
 
     public var state: AsyncStream<SSHConnectionState> {
         stateStream

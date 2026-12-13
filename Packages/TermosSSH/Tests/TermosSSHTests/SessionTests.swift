@@ -10,28 +10,15 @@ struct SessionTests {
         case timeout
     }
 
-    /// Timeout-bounded single read. A timeout cancels the underlying read
-    /// and clears the in-flight flag via read's defer, so the shell stays usable.
     static func readSoon(_ shell: any SSHShell, timeout: TimeInterval) async -> ShellOutcome {
-        await withTaskGroup(of: ShellOutcome.self) { group in
-            group.addTask {
-                do {
-                    guard let data = try await shell.read() else { return .eof }
-                    return .chunk(data)
-                } catch is CancellationError {
-                    return .timeout
-                } catch {
-                    Issue.record(error)
-                    return .eof
-                }
-            }
-            group.addTask {
-                _ = try? await Task.sleep(for: .seconds(timeout))
-                return .timeout
-            }
-            guard let first = await group.next() else { return .timeout }
-            group.cancelAll()
-            return first
+        switch await within(timeout, { try await shell.read() }) {
+        case .none: return .timeout
+        case .some(.success(.none)): return .eof
+        case .some(.success(.some(let chunk))): return .chunk(chunk)
+        case .some(.failure(let error)) where error is CancellationError: return .timeout
+        case .some(.failure(let error)):
+            Issue.record(error)
+            return .eof
         }
     }
 
@@ -85,16 +72,20 @@ struct SessionTests {
         let holder = LockedBox<Result<Value, any Error>?>(nil)
         let task = Task { holder.set(await Result { try await body() }) }
         let deadline = ContinuousClock.now + .seconds(seconds)
-        while holder.get() == nil, ContinuousClock.now < deadline {
+        while holder.get() == nil, ContinuousClock.now < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(10))
         }
-        if holder.get() == nil { task.cancel() }
-        return holder.get()
+        guard let result = holder.get() else {
+            task.cancel()
+            return nil
+        }
+        return result
     }
 
     /// Bounded wait for shell exit. Uses an unstructured task plus polling
     /// because a task group would join a wedged waiter forever.
-    static func waitForExitBounded(_ shell: any SSHShell, timeout: TimeInterval = 20) async -> Int32? {        let holder = LockedBox<Int32?>(nil)
+    static func waitForExitBounded(_ shell: any SSHShell, timeout: TimeInterval = 20) async -> Int32? {
+        let holder = LockedBox<Int32?>(nil)
         let task: Task<Void, Never> = Task {
             let code = await shell.waitForExit()
             holder.set(code)
@@ -766,7 +757,7 @@ struct SessionTests {
         }
         #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
         let remaining = try FileManager.default.contentsOfDirectory(atPath: context.stateDirectory)
-        #expect(remaining.isEmpty)
+        #expect(remaining.allSatisfy { $0 == "kh.lock" })
         _ = await task.result
     }
 

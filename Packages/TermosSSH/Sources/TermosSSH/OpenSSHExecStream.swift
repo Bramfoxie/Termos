@@ -15,6 +15,9 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     private var exitWaiters: [UUID: CheckedContinuation<Result<Int32, SSHError>, Never>] = [:]
 
     var hasPendingWrite: Bool { lock.withLock { waiters.values.contains { $0.kind == .write } } }
+    var hasPendingReadAndStatus: Bool {
+        lock.withLock { !exitWaiters.isEmpty && waiters.values.contains { $0.kind == .read } }
+    }
 
     init(process: SpawnedProcess, classify: @escaping @Sendable (Int32) -> Result<Int32, SSHError>) {
         self.process = process
