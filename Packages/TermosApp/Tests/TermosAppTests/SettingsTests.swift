@@ -112,8 +112,9 @@ struct SettingsTests {
 
     @Test func launchOptionsParse() {
         let options = LaunchOptions(arguments: [
-            "Termos", "--termos-sample-data", "--termos-screen", "host-editor",
-            "--termos-language", "ru", "--termos-appearance", "dark", "--termos-window-size", "1400x900",
+            "Termos", "--termos-sample-data", "--termos-screen=host-editor",
+            "--termos-language=ru", "--termos-appearance=dark", "--termos-window-size=1400x900",
+            "--termos-quick-connect=deploy@10.0.4",
         ])
         #expect(options.storeMode == .sample)
         #expect(options.isIsolated)
@@ -121,7 +122,9 @@ struct SettingsTests {
         #expect(options.language == .russian)
         #expect(options.appearance == .dark)
         #expect(options.windowSize == CGSize(width: 1400, height: 900))
+        #expect(options.quickConnectText == "deploy@10.0.4")
+        #expect(LaunchOptions(arguments: ["Termos", "--termos-store-directory=/tmp/x"]).storeMode == .directory(URL(fileURLWithPath: "/tmp/x", isDirectory: true)))
         #expect(LaunchOptions(arguments: ["Termos"]).storeMode == .persistent)
-        #expect(LaunchOptions(arguments: ["Termos", "--termos-screen", "nonsense"]).screen == nil)
+        #expect(LaunchOptions(arguments: ["Termos", "--termos-screen=nonsense"]).screen == nil)
     }
 }

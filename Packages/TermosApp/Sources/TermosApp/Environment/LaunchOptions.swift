@@ -38,13 +38,16 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
 
 /// Hidden launch arguments for development, tests and screenshots. None is shown in the UI.
 ///
+/// Values use the `--name=value` form. AppKit treats a separate argument that does not start
+/// with a dash as a document to open, and then shows no window at launch.
+///
 /// - `--termos-sample-data`: an in-memory store seeded with sample hosts.
 /// - `--termos-temporary-store`: an empty in-memory store.
-/// - `--termos-store-directory <path>`: a persistent store in `path` instead of Application Support.
-/// - `--termos-screen <name>`: a `LaunchScreen` to open.
-/// - `--termos-language en|ru`, `--termos-appearance light|dark`.
-/// - `--termos-window-size <width>x<height>`.
-/// - `--termos-quick-connect <text>`: text typed into quick connect.
+/// - `--termos-store-directory=<path>`: a persistent store in `path` instead of Application Support.
+/// - `--termos-screen=<name>`: a `LaunchScreen` to open.
+/// - `--termos-language=en|ru`, `--termos-appearance=light|dark`.
+/// - `--termos-window-size=<width>x<height>`.
+/// - `--termos-quick-connect=<text>`: text typed into quick connect.
 public struct LaunchOptions: Sendable, Equatable {
     public enum StoreMode: Sendable, Equatable {
         case persistent
@@ -65,29 +68,23 @@ public struct LaunchOptions: Sendable, Equatable {
     public init() {}
 
     public init(arguments: [String]) {
-        var index = arguments.startIndex
-        func value() -> String? {
-            let next = arguments.index(after: index)
-            guard next < arguments.endIndex else { return nil }
-            index = next
-            return arguments[next]
-        }
-        while index < arguments.endIndex {
-            switch arguments[index] {
+        for argument in arguments {
+            let parts = argument.split(separator: "=", maxSplits: 1).map(String.init)
+            let value = parts.count == 2 ? parts[1] : nil
+            switch parts.first {
             case "--termos-sample-data": storeMode = .sample
             case "--termos-temporary-store": storeMode = .temporary
             case "--termos-store-directory":
-                if let path = value() { storeMode = .directory(URL(fileURLWithPath: path, isDirectory: true)) }
-            case "--termos-screen": screen = value().flatMap(LaunchScreen.init(rawValue:))
-            case "--termos-language": language = value().flatMap(AppLanguage.init(rawValue:))
-            case "--termos-appearance": appearance = value().flatMap(Appearance.init(rawValue:))
-            case "--termos-quick-connect": quickConnectText = value()
+                if let value, !value.isEmpty { storeMode = .directory(URL(fileURLWithPath: value, isDirectory: true)) }
+            case "--termos-screen": screen = value.flatMap(LaunchScreen.init(rawValue:))
+            case "--termos-language": language = value.flatMap(AppLanguage.init(rawValue:))
+            case "--termos-appearance": appearance = value.flatMap(Appearance.init(rawValue:))
+            case "--termos-quick-connect": quickConnectText = value
             case "--termos-window-size":
-                let parts = value()?.split(separator: "x").compactMap { Double($0) } ?? []
-                if parts.count == 2 { windowSize = CGSize(width: parts[0], height: parts[1]) }
+                let size = value?.split(separator: "x").compactMap { Double($0) } ?? []
+                if size.count == 2 { windowSize = CGSize(width: size[0], height: size[1]) }
             default: break
             }
-            index = arguments.index(after: index)
         }
     }
 
