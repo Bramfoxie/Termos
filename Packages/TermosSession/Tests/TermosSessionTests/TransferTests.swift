@@ -476,6 +476,10 @@ struct TransferTests {
     }
 
     @Test func survivesALostConnectionDuringADirectory() async throws {
+        try await withDeadline(.seconds(30), "The directory transfer") { try await survivesALostConnection() }
+    }
+
+    private func survivesALostConnection() async throws {
         try await withRig { rig in
             for index in 0..<30 { _ = try rig.scratch.file("tree/f\(index).bin", pattern(60_000, seed: UInt8(index))) }
             rig.server.drop(afterDataBytes: 700_000)

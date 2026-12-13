@@ -1,6 +1,7 @@
 import Foundation
 import TermosSSH
 import TermosStore
+import Testing
 @testable import TermosSession
 
 final class Locked<Value>: @unchecked Sendable {
@@ -471,4 +472,31 @@ func eventually(_ condition: () -> Bool) async -> Bool {
         try? await Task.sleep(for: .milliseconds(5))
     }
     return condition()
+}
+
+/// Runs `body` and records an issue when it has not finished after `limit`. The test then
+/// returns and leaves `body` running, so a stall fails the test instead of hanging the run:
+/// a time limit trait cannot end a test that waits on something that ignores cancellation.
+@MainActor
+func withDeadline(
+    _ limit: Duration, _ what: String, sourceLocation: SourceLocation = #_sourceLocation,
+    _ body: @escaping @MainActor @Sendable () async throws -> Void
+) async throws {
+    let work = Task { @MainActor in try await body() }
+    let finished = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        let settled = Locked(false)
+        let settle: @Sendable (Bool) -> Void = { finished in
+            if settled.update({ done in defer { done = true }; return !done }) {
+                continuation.resume(returning: finished)
+            }
+        }
+        Task { _ = await work.result; settle(true) }
+        Task { try? await Task.sleep(for: limit); settle(false) }
+    }
+    guard finished else {
+        work.cancel()
+        Issue.record("\(what) did not finish within \(limit)", sourceLocation: sourceLocation)
+        return
+    }
+    try await work.value
 }

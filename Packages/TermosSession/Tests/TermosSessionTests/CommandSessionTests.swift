@@ -188,6 +188,10 @@ struct CommandSessionTests {
     @Test(arguments: ["/bin/tcsh", "/bin/csh", "/bin/zsh", "/bin/bash", "/bin/sh"])
     func passwordNeverReachesTheCommandUnderAnyLoginShell(_ shell: String) async throws {
         try #require(FileManager.default.isExecutableFile(atPath: shell))
+        try await withDeadline(.seconds(30), "Commands under \(shell)") { try await runUnderLoginShell(shell) }
+    }
+
+    private func runUnderLoginShell(_ shell: String) async throws {
         let engine = engine()
         let session = engine.commandSession(for: .host(Fixture.hostID))
         try await session.connect()
