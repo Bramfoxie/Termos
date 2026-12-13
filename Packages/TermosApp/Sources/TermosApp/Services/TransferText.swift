@@ -27,6 +27,32 @@ extension Localizer {
         return message(for: error as any DomainError)
     }
 
+    /// A few words for a row; the full message goes in its help text.
+    func shortMessage(for failure: TransferFailure, at bytes: UInt64) -> String {
+        let error: SFTPError?
+        switch failure {
+        case .connection: return self(.transferShortConnect)
+        case .sftpUnavailable: return self(.transferShortNoSftp)
+        case .entries(let failed, _, _): return self(.transferShortEntries, failed)
+        case .reconnectGaveUp(let underlying): error = underlying
+        case .sftp(let underlying): error = underlying
+        }
+        switch error {
+        case .connectionLost?, .closed?, .timedOut?, .notStarted?:
+            return bytes > 0 ? self(.transferShortLostAt, self.bytes(bytes)) : self(.transferShortLost)
+        case .serverStatus(.permissionDenied, _)?: return self(.transferShortDenied)
+        case .serverStatus(.noSuchFile, _)?: return self(.transferShortMissing)
+        case .localFailure(_, let code)?:
+            switch code {
+            case EACCES, EPERM, EROFS: return self(.transferShortLocalDenied)
+            case ENOSPC, EDQUOT: return self(.transferShortDiskFull)
+            default: return self(.transferShortFailed)
+            }
+        case .nameCollision?: return self(.transferShortNameCollision)
+        default: return self(.transferShortFailed)
+        }
+    }
+
     func bytes(_ count: UInt64) -> String {
         Int64(clamping: count).formatted(.byteCount(style: .file).locale(locale))
     }
@@ -77,8 +103,8 @@ struct TransferRowText {
             }
             if let finished = item.finishedAt, let ago = Presentation.lastSeen(finished, now: now, localizer: l) { parts.append(ago) }
         case .failed(let failure):
-            state = .failed(l.message(for: failure))
-            trailingNote = progress.completedBytes > 0 ? amount : hostName
+            state = .failed(l.shortMessage(for: failure, at: progress.completedBytes))
+            trailingNote = hostName
         case .cancelled:
             state = .failed(l(.transferStateCancelled))
             trailingNote = hostName

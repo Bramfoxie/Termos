@@ -235,7 +235,7 @@ struct HomeView: View {
                                 TransferRow(
                                     fileName: item.destinationName, direction: item.direction == .upload ? .upload : .download,
                                     color: summary.color, progress: item.progress.fraction, state: text.state, detail: text.detail,
-                                    trailingNote: item.progress.fraction.map { $0.formatted(.percent.precision(.fractionLength(0)).locale(l.locale)) },
+                                    trailingNote: item.state.isSettled ? nil : item.progress.fraction.map { $0.formatted(.percent.precision(.fractionLength(0)).locale(l.locale)) },
                                     style: .compact, fileSystemImage: item.isDirectory ? "folder" : "doc")
                                     .padding(.vertical, 6)
                             }

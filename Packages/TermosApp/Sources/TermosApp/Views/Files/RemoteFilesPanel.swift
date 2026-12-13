@@ -159,6 +159,10 @@ struct RemoteFilesPanel: View {
 
     @ViewBuilder private var stateOverlay: some View {
         switch model.files.state {
+        case .waitingForUser where handle.session.prompt != nil:
+            PanelEmptyState(systemImage: "terminal", title: l(.filesWaitingTitle), message: l(.filesWaitingMessage))
+                .padding(16)
+                .frame(maxHeight: .infinity, alignment: .top)
         case .waitingForUser(let prompt):
             ScrollView {
                 SessionPromptCard(prompt: prompt, host: summary, secretRejected: false) { model.files.answer($0) }

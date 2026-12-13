@@ -86,6 +86,7 @@ struct TransferItemRow: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let text = TransferRowText(item, hostName: hostName, localizer: l, now: context.date)
+            VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 TransferRow(
                     fileName: item.destinationName,
@@ -103,9 +104,25 @@ struct TransferItemRow: View {
                         .padding(.trailing, 10)
                 }
             }
+            if showsSecondary, case .failed(let failure) = item.state {
+                Text(verbatim: l.message(for: failure))
+                    .font(PrismTextStyle.caption.font)
+                    .foregroundStyle(PrismColorToken.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 56)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 10)
+                    .padding(.top, -4)
+            }
+            }
         }
-        .help(Text(verbatim: item.destinationDescription))
+        .help(Text(verbatim: helpText))
         .contextMenu { menu }
+    }
+
+    private var helpText: String {
+        if case .failed(let failure) = item.state { return l.message(for: failure) + "\n" + item.destinationDescription }
+        return item.destinationDescription
     }
 
     private var primaryAction: TransferRow.Action? {
@@ -204,10 +221,16 @@ struct TransfersPopover: View {
 /// A conflict or a connection question of a transfer, over the window that was key last.
 struct TransferAttentionOverlay: View {
     let center: TransferCenter
+    /// A connection question the window already shows in a terminal tab; transfers on the
+    /// same connection wait for that answer instead of asking again.
+    var shownTarget: ConnectTarget?
     @Environment(\.localizer) private var l
 
     var body: some View {
-        if let item = center.attention.first {
+        if let item = center.attention.first(where: { item in
+            if case .waitingForUser = item.state { return item.target != shownTarget }
+            return true
+        }) {
             ZStack {
                 Rectangle().fill(.black.opacity(0.18)).ignoresSafeArea()
                 switch item.state {

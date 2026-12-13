@@ -71,7 +71,7 @@ struct TransferTests {
         let text = TransferRowText(item, hostName: "api", localizer: Localizer(language: .russian), now: .now)
         #expect(text.detail.hasPrefix("Подключение"))
         await environment.sessions.shutdown(deadline: .seconds(2))
-        #expect(item.state == .cancelled)
+        #expect(item.state == .cancelled, "\(item.state)")
         #expect(environment.transfers.activeCount == 0)
     }
 

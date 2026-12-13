@@ -28,7 +28,7 @@ struct MainWindow: View {
         }
         .overlay {
             if showsTransferQuestions {
-                TransferAttentionOverlay(center: environment.transfers)
+                TransferAttentionOverlay(center: environment.transfers, shownTarget: promptingTab)
             }
         }
         .overlay {
@@ -50,6 +50,12 @@ struct MainWindow: View {
         .onDisappear { environment.sessions.unregisterWindow(model.id) }
         .onChange(of: environment.sessions.handles.map(\.id)) { _, _ in model.validateTabs() }
         .task { await applyLaunchScreen() }
+    }
+
+    /// The connection of the shown tab while it asks the user something.
+    private var promptingTab: ConnectTarget? {
+        guard model.showsTerminal, let handle = model.activeHandle, handle.session.prompt != nil else { return nil }
+        return handle.target.connectTarget
     }
 
     /// Transfer questions belong to no window; the one that was key last asks them.

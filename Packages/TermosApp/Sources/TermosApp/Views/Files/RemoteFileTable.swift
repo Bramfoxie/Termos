@@ -118,17 +118,17 @@ struct RemoteFileTable: NSViewRepresentable {
 
         var width: CGFloat {
             switch self {
-            case .name: 200
-            case .size: 70
-            case .modified: 120
-            case .permissions: 82
+            case .name: 160
+            case .size: 62
+            case .modified: 108
+            case .permissions: 74
             }
         }
 
         var minWidth: CGFloat {
             switch self {
-            case .name: 120
-            default: 48
+            case .name: 100
+            default: 44
             }
         }
 
