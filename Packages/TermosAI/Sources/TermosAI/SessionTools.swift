@@ -283,14 +283,14 @@ extension AIToolExecutor {
         return Self.ok(["ok": true, "message": "Session closed."])
     }
 
-    func listSSHSessions() async -> AIToolResult {
+    func listSSHSessions(_ a: AIArguments) async -> AIToolResult {
         let sessions = await dependencies.sessions.listSessions()
             .sorted { $0.id.uuidString < $1.id.uuidString }
-        return Self.ok(.array(sessions.map { session in
+        return Self.listing(sessions, arguments: a) { session in
             [
                 "session_id": .string(session.id.uuidString), "host": .string(session.hostLabel),
                 "state": .string(session.state),
             ]
-        }))
+        }
     }
 }

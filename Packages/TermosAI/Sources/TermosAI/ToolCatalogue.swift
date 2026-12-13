@@ -22,11 +22,16 @@ enum AIToolCatalogue {
     private static let approvalID = uuid(
         "approval_id", "Approval id from a prior 'awaiting_user_approval' result", required: false)
 
+    private static let page = [
+        AIProperty(name: "offset", description: "Start at this zero-based item index", kind: .integer(0...Int64.max)),
+        AIProperty(name: "limit", description: "Maximum items (default 100)", kind: .integer(1...100)),
+    ]
+
     static let schemas: [AIToolSchema] = [
         AIToolSchema(
             name: "list_hosts",
-            description: "List saved hosts exposed to AI. Hidden hosts never appear.",
-            properties: []),
+            description: "List saved hosts exposed to AI. Hidden hosts never appear. Paginated results use items, truncated and next_offset.",
+            properties: page),
         AIToolSchema(
             name: "get_host",
             description: "Get one host by id. Hidden hosts report as not found.",
@@ -66,8 +71,8 @@ enum AIToolCatalogue {
             ]),
         AIToolSchema(
             name: "list_groups",
-            description: "List host groups that contain at least one AI-visible host or were created through this API.",
-            properties: []),
+            description: "List host groups that contain at least one AI-visible host or were created through this API. Paginated results use items, truncated and next_offset.",
+            properties: page),
         AIToolSchema(
             name: "create_group",
             description: "Create a host group.",
@@ -81,8 +86,8 @@ enum AIToolCatalogue {
             properties: [uuid("group_id", "Group UUID")]),
         AIToolSchema(
             name: "list_port_forwards",
-            description: "List port forwards tied to AI-visible hosts, with live status.",
-            properties: []),
+            description: "List port forwards tied to AI-visible hosts, with live status. Paginated results use items, truncated and next_offset.",
+            properties: page),
         AIToolSchema(
             name: "create_port_forward",
             description: "Create a port forward through a host.",
@@ -162,8 +167,8 @@ enum AIToolCatalogue {
             properties: [uuid("session_id", "Session id")]),
         AIToolSchema(
             name: "list_ssh_sessions",
-            description: "List open AI SSH sessions.",
-            properties: []),
+            description: "List open AI SSH sessions. Paginated results use items, truncated and next_offset.",
+            properties: page),
     ]
 
     static func schema(named name: String) -> AIToolSchema? {

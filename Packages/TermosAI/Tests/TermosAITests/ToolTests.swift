@@ -242,3 +242,16 @@ import Testing
         #expect(outcome == .invalidParams("unknown argument 'bogus'"))
     }
 }
+
+@Test func listingsReturnABoundedPageWithAContinuationOffset() async throws {
+    let harness = Harness.make()
+    for index in 0..<105 { await harness.app.addHost(label: String(format: "%03d", index)) }
+    let first = try object(try await call(harness, "list_hosts"))
+    #expect((first["items"] as? [[String: Any]])?.count == 100)
+    #expect(first["truncated"] as? Bool == true)
+    #expect(first["next_offset"] as? Int == 100)
+    let last = try object(try await call(harness, "list_hosts", ["offset": 100, "limit": 10]))
+    #expect((last["items"] as? [[String: Any]])?.count == 5)
+    #expect(last["truncated"] as? Bool == false)
+    #expect(last["next_offset"] is NSNull)
+}

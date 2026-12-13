@@ -258,40 +258,50 @@ extension AIJSONValue {
     /// Compact UTF-8 encoding with sorted object keys.
     func encoded() -> Data {
         var out = Data()
-        write(to: &out)
+        try! write(to: &out, limit: .max)
         return out
     }
 
+    func encoded(maxBytes: Int) -> Data? {
+        var out = Data()
+        do { try write(to: &out, limit: maxBytes) }
+        catch { return nil }
+        return out
+    }
+
+    private enum EncodingFailure: Error { case limit }
+
     var encodedString: String { String(decoding: encoded(), as: UTF8.self) }
 
-    private func write(to out: inout Data) {
+    private func write(to out: inout Data, limit: Int) throws {
         switch self {
         case .null: out.append(contentsOf: Array("null".utf8))
         case .bool(let value): out.append(contentsOf: Array((value ? "true" : "false").utf8))
         case .integer(let value): out.append(contentsOf: Array(String(value).utf8))
         case .decimal(let value):
             out.append(contentsOf: Array((value.isFinite ? "\(value)" : "null").utf8))
-        case .string(let value): Self.writeString(value, to: &out)
+        case .string(let value): try Self.writeString(value, to: &out, limit: limit)
         case .array(let items):
             out.append(UInt8(ascii: "["))
             for (offset, item) in items.enumerated() {
                 if offset > 0 { out.append(UInt8(ascii: ",")) }
-                item.write(to: &out)
+                try item.write(to: &out, limit: limit)
             }
             out.append(UInt8(ascii: "]"))
         case .object(let members):
             out.append(UInt8(ascii: "{"))
             for (offset, key) in members.keys.sorted().enumerated() {
                 if offset > 0 { out.append(UInt8(ascii: ",")) }
-                Self.writeString(key, to: &out)
+                try Self.writeString(key, to: &out, limit: limit)
                 out.append(UInt8(ascii: ":"))
-                members[key]?.write(to: &out)
+                try members[key]?.write(to: &out, limit: limit)
             }
             out.append(UInt8(ascii: "}"))
         }
+        guard out.count <= limit else { throw EncodingFailure.limit }
     }
 
-    private static func writeString(_ text: String, to out: inout Data) {
+    private static func writeString(_ text: String, to out: inout Data, limit: Int) throws {
         out.append(UInt8(ascii: "\""))
         for byte in text.utf8 {
             switch byte {
@@ -306,6 +316,7 @@ extension AIJSONValue {
                 out.append(contentsOf: Array(String(format: "\\u%04x", byte).utf8))
             default: out.append(byte)
             }
+            guard out.count < limit else { throw EncodingFailure.limit }
         }
         out.append(UInt8(ascii: "\""))
     }

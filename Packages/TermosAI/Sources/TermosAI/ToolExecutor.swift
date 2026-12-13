@@ -95,16 +95,16 @@ public final class AIToolExecutor: Sendable {
     private func run(_ name: String, _ a: AIArguments) async -> AIToolResult {
         guard !Task.isCancelled else { return .failure("The request was cancelled.") }
         switch name {
-        case "list_hosts": return await listHosts()
+        case "list_hosts": return await listHosts(a)
         case "get_host": return await getHost(a)
         case "create_host": return await createHost(a)
         case "update_host": return await updateHost(a)
         case "delete_host": return await deleteHost(a)
         case "move_host": return await moveHost(a)
-        case "list_groups": return await listGroups()
+        case "list_groups": return await listGroups(a)
         case "create_group": return await createGroup(a)
         case "delete_group": return await deleteGroup(a)
-        case "list_port_forwards": return await listPortForwards()
+        case "list_port_forwards": return await listPortForwards(a)
         case "create_port_forward": return await createPortForward(a)
         case "delete_port_forward": return await deletePortForward(a)
         case "set_port_forward_enabled": return await setPortForwardEnabled(a)
@@ -113,12 +113,47 @@ public final class AIToolExecutor: Sendable {
         case "ssh_upload": return await sshUpload(a)
         case "ssh_download": return await sshDownload(a)
         case "ssh_disconnect": return await sshDisconnect(a)
-        case "list_ssh_sessions": return await listSSHSessions()
+        case "list_ssh_sessions": return await listSSHSessions(a)
         default: return .failure("Unknown tool: \(name.prefix(64))")
         }
     }
 
-    static func ok(_ value: AIJSONValue) -> AIToolResult { AIToolResult(value.encodedString) }
+    static func ok(_ value: AIJSONValue) -> AIToolResult {
+        guard let encoded = value.encoded(maxBytes: maxResultWireBytes / 2) else {
+            return .failure("Result exceeds the response byte limit.")
+        }
+        return AIToolResult(String(decoding: encoded, as: UTF8.self))
+    }
+
+    static func listing<Item>(_ items: [Item], arguments: AIArguments, encode: (Item) -> AIJSONValue) -> AIToolResult {
+        let first = min(arguments.integer("offset") ?? 0, items.count)
+        let limit = arguments.integer("limit") ?? 100
+        var remaining = 256 * 1024
+        var result: [AIJSONValue] = []
+        var next = first
+        while next < items.count, result.count < limit {
+            var value = encode(items[next])
+            guard let data = value.encoded(maxBytes: 256 * 1024 - 8) else {
+                value = ["truncated": true, "message": "Item exceeds the listing byte limit."]
+                let bytes = value.encoded().count + 1
+                guard bytes < remaining else { break }
+                remaining -= bytes
+                result.append(value)
+                next += 1
+                continue
+            }
+            guard data.count < remaining else { break }
+            remaining -= data.count + 1
+            result.append(value)
+            next += 1
+        }
+        let more = next < items.count
+        guard more || arguments.has("offset") || arguments.has("limit") else { return ok(.array(result)) }
+        return ok([
+            "items": .array(result), "truncated": .bool(more),
+            "next_offset": more ? .integer(Int64(next)) : .null,
+        ])
+    }
 
     static func failure(_ failure: AIServiceFailure) -> AIToolResult { .failure(failure.message) }
 
@@ -140,11 +175,11 @@ public final class AIToolExecutor: Sendable {
         ]
     }
 
-    private func listHosts() async -> AIToolResult {
+    private func listHosts(_ a: AIArguments) async -> AIToolResult {
         do throws(AIServiceFailure) {
             let hosts = try await dependencies.hosts.listHosts()
                 .sorted { ($0.label, $0.id.uuidString) < ($1.label, $1.id.uuidString) }
-            return Self.ok(.array(hosts.map(Self.encode)))
+            return Self.listing(hosts, arguments: a, encode: Self.encode)
         } catch {
             return Self.failure(error)
         }
@@ -227,16 +262,16 @@ public final class AIToolExecutor: Sendable {
         }
     }
 
-    private func listGroups() async -> AIToolResult {
+    private func listGroups(_ a: AIArguments) async -> AIToolResult {
         do throws(AIServiceFailure) {
             let groups = try await dependencies.groups.listGroups()
                 .sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
-            return Self.ok(.array(groups.map { group in
+            return Self.listing(groups, arguments: a) { group in
                 [
                     "id": .string(group.id.uuidString), "name": .string(group.name),
                     "symbol": .string(group.symbol), "host_count": .integer(Int64(group.visibleHostCount)),
                 ]
-            }))
+            }
         } catch {
             return Self.failure(error)
         }
@@ -285,11 +320,11 @@ public final class AIToolExecutor: Sendable {
         ]
     }
 
-    private func listPortForwards() async -> AIToolResult {
+    private func listPortForwards(_ a: AIArguments) async -> AIToolResult {
         do throws(AIServiceFailure) {
             let forwards = try await dependencies.forwards.listForwards()
                 .sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
-            return Self.ok(.array(forwards.map(Self.encode)))
+            return Self.listing(forwards, arguments: a, encode: Self.encode)
         } catch {
             return Self.failure(error)
         }
