@@ -74,8 +74,10 @@ struct TransferRowText {
 
     init(_ item: TransferItem, hostName: String?, localizer l: Localizer, now: Date) {
         let progress = item.progress
-        let amount: String = {
+        // A folder of empty files has no bytes to count; its file count says enough.
+        let amount: String? = {
             guard let total = progress.totalBytes else { return l.bytes(progress.completedBytes) }
+            if item.isDirectory, total == 0 { return nil }
             return l(.transferBytesOf, l.bytes(progress.completedBytes), l.bytes(total))
         }()
         var parts: [String] = []
@@ -83,14 +85,14 @@ struct TransferRowText {
         switch item.state {
         case .running:
             state = .running
-            parts.append(amount)
+            if let amount { parts.append(amount) }
             if item.isDirectory, let files = progress.totalFiles { parts.append(l(.transferFilesOf, progress.completedFiles, files)) }
             if let hostName, !hostName.isEmpty { parts.append(hostName) }
             if let speed = item.bytesPerSecond, speed > 0 { parts.append(l(.transferSpeed, l.bytes(UInt64(speed)))) }
             if let left = item.remainingSeconds { parts.append(l(.transferTimeLeft, l.duration(left))) }
         case .paused:
             state = .paused
-            parts.append(amount)
+            if let amount { parts.append(amount) }
             if let hostName, !hostName.isEmpty { parts.append(hostName) }
             trailingNote = l(.transferStatePaused)
         case .finished(let outcome):
@@ -98,7 +100,7 @@ struct TransferRowText {
             if !item.isDirectory, outcome.transferredBytes == 0, outcome.skippedFiles > 0 {
                 parts.append(l(.transferSkippedExisting))
             } else {
-                parts.append(l.bytes(outcome.transferredBytes))
+                if !item.isDirectory || outcome.transferredBytes > 0 { parts.append(l.bytes(outcome.transferredBytes)) }
                 if item.isDirectory { parts.append(l(.transferFilesCount, outcome.transferredFiles)) }
                 if outcome.skippedFiles > 0 { parts.append(l(.transferSkippedCount, outcome.skippedFiles)) }
             }
@@ -115,7 +117,7 @@ struct TransferRowText {
         default:
             state = .running
             parts.append(Self.waitingText(item.state, localizer: l, now: now))
-            if progress.completedBytes > 0 { parts.append(amount) }
+            if progress.completedBytes > 0, let amount { parts.append(amount) }
             if let hostName, !hostName.isEmpty { parts.append(hostName) }
         }
         detail = parts.joined(separator: " \u{00B7} ")
