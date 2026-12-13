@@ -188,18 +188,22 @@ private struct TerminalTabContent: View {
             }
         }
         .animation(.smooth(duration: 0.2), value: handle.showsFiles)
-        .onAppear {
-            handle.drop.onDrop = { urls in upload(urls) }
+        // A tab switch keeps this view and swaps the handle, so onAppear would wire only
+        // the tab shown first.
+        .onChange(of: handle.id, initial: true) {
             handle.terminal.dropDelegate = handle.drop
+            handle.drop.onDrop = { urls in upload(urls) }
         }
     }
 
-    /// Finder items dropped on the terminal go to the shell's working directory, or with
-    /// Option held to the folder open in the file browser.
-    private func destination(usesBrowserFolder: Bool) -> (path: SFTPPath, isBrowserFolder: Bool) {
-        if usesBrowserFolder, let browserPath = handle.files?.path { return (browserPath, true) }
-        if let current = handle.terminal.currentDirectory { return (SFTPPath(current), false) }
-        return (handle.files?.files.home ?? ".", false)
+    private var browserFolder: SFTPPath? {
+        handle.showsFiles ? handle.files?.path : nil
+    }
+
+    private func destination(usesBrowserFolder: Bool) -> TerminalDropTarget.Destination {
+        TerminalDropTarget.destination(
+            usesBrowserFolder: usesBrowserFolder, browserFolder: browserFolder,
+            shellDirectory: handle.terminal.currentDirectory, home: handle.files?.files.home)
     }
 
     private static func display(_ path: SFTPPath) -> String {
@@ -258,7 +262,8 @@ private struct TerminalTabContent: View {
                 let target = destination(usesBrowserFolder: hover.usesBrowserFolder)
                 TerminalDropOverlay(
                     hover: hover, summary: summary, directory: Self.display(target.path),
-                    isBrowserFolder: target.isBrowserFolder, canUseBrowserFolder: handle.files?.path != nil)
+                    isBrowserFolder: target.isBrowserFolder,
+                    canUseBrowserFolder: browserFolder != nil && handle.terminal.currentDirectory != nil)
                     .transition(.opacity)
             }
             if let dropNotice {

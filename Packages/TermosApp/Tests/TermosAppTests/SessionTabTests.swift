@@ -1,6 +1,7 @@
 import Foundation
 import TermosDesign
 import TermosSession
+import TermosSFTP
 import TermosSSH
 import TermosStore
 import TermosTerminal
@@ -172,6 +173,17 @@ struct SessionTabTests {
         await environment.sessions.shutdown(deadline: .seconds(1))
     }
 
+    @Test func everyTabFollowsDragsFromTheStart() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "api-eu-1")
+        let window = WindowModel(environment: environment)
+        let handles = (0..<3).map { _ in window.openSession(.host(host.id)) }
+        for handle in handles {
+            #expect(handle.terminal.dropDelegate === handle.drop)
+        }
+        await environment.sessions.shutdown(deadline: .seconds(1))
+    }
+
     @Test func failedInputNoticeReturnsAfterDismissal() {
         let broker = TerminalSecurityBroker()
         #expect(!broker.inputFailureDismissed)
@@ -266,6 +278,20 @@ struct TerminalDropTests {
         #expect(target.hover?.usesBrowserFolder == true)
         target.terminalDragExited()
         #expect(target.hover == nil)
+    }
+
+    @Test func dropsGoToTheShellFolderThenFilesThenHome() {
+        let files: SFTPPath = "/srv/www"
+        let home: SFTPPath = "/home/tester"
+        typealias Destination = TerminalDropTarget.Destination
+        let destination = TerminalDropTarget.destination
+        #expect(destination(false, nil, nil, nil) == Destination(path: ".", isBrowserFolder: false))
+        #expect(destination(false, nil, nil, home) == Destination(path: home, isBrowserFolder: false))
+        #expect(destination(false, files, nil, home) == Destination(path: files, isBrowserFolder: true))
+        #expect(destination(true, files, nil, home) == Destination(path: files, isBrowserFolder: true))
+        #expect(destination(false, files, "/var/log", home) == Destination(path: "/var/log", isBrowserFolder: false))
+        #expect(destination(true, files, "/var/log", home) == Destination(path: files, isBrowserFolder: true))
+        #expect(destination(true, nil, "/var/log", home) == Destination(path: "/var/log", isBrowserFolder: false))
     }
 
     @Test func dropHandsTheItemsOverOnce() {

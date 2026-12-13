@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 import TermosDesign
+import TermosSFTP
 import TermosTerminal
 
 /// Follows Finder items dragged over a terminal, so the tab can show where they would go.
@@ -12,6 +13,13 @@ final class TerminalDropTarget: TerminalDropDelegate {
         var count: Int
         /// True while Option is held, which sends the items to the folder open in Files.
         var usesBrowserFolder: Bool
+    }
+
+    /// The remote folder dropped items go to.
+    struct Destination: Equatable {
+        var path: SFTPPath
+        /// True when it is the folder shown in the Files panel.
+        var isBrowserFolder: Bool
     }
 
     private(set) var hover: Hover?
@@ -36,6 +44,18 @@ final class TerminalDropTarget: TerminalDropDelegate {
         guard accepts(), !urls.isEmpty else { return false }
         onDrop(urls)
         return true
+    }
+
+    /// With Option held the folder shown in Files wins. Otherwise the shell's directory,
+    /// which is known only when the shell reports it (OSC 7), then the Files folder, then
+    /// the home folder ("." is home to SFTP).
+    static func destination(
+        usesBrowserFolder: Bool, browserFolder: SFTPPath?, shellDirectory: String?, home: SFTPPath?
+    ) -> Destination {
+        if usesBrowserFolder, let browserFolder { return Destination(path: browserFolder, isBrowserFolder: true) }
+        if let shellDirectory { return Destination(path: SFTPPath(shellDirectory), isBrowserFolder: false) }
+        if let browserFolder { return Destination(path: browserFolder, isBrowserFolder: true) }
+        return Destination(path: home ?? ".", isBrowserFolder: false)
     }
 
     private func track(_ urls: [URL]) -> NSDragOperation {

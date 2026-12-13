@@ -120,6 +120,7 @@ public final class SessionCenter {
             securityDelegate: security,
             scrollbackLimit: settings.scrollbackLines)
         let handle = SessionHandle(session: session, target: target, terminal: terminal, security: security, windowID: window)
+        terminal.dropDelegate = handle.drop
         let id = handle.id
         terminal.onZoomRequest = { [weak self] action in
             switch action {
