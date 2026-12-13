@@ -77,7 +77,7 @@ private func approve(
     let spelled = scratch.path("sub/../link")
     try FileManager.default.createDirectory(atPath: scratch.path("sub"), withIntermediateDirectories: true)
     let first = try await call(harness, "ssh_upload", upload(session, local: spelled))
-    #expect(try object(first)["local_path"] as? String == target)
+    #expect(Set(try object(first).keys) == ["status", "approval_id"])
     await harness.gate.waitForRequests(1)
     let card = try #require(await harness.gate.received.first)
     guard case .upload(_, .localFile(let file)) = card.operation.kind else {

@@ -11,8 +11,7 @@ extension AIToolExecutor {
 
     /// Nil when the operation may proceed, otherwise the result to return to the client.
     private func requireApproval(
-        _ operation: AIOperation, _ authority: AISessionAuthority, approvalID: UUID?,
-        details: [String: AIJSONValue]
+        _ operation: AIOperation, _ authority: AISessionAuthority, approvalID: UUID?
     ) async -> AIToolResult? {
         let outcome = await broker.authorize(
             operation, policy: authority.policy, revision: authority.revision,
@@ -21,12 +20,9 @@ extension AIToolExecutor {
         case .approved:
             return Task.isCancelled ? .failure("The request was cancelled.") : nil
         case .awaiting(let request):
-            var payload = details
-            payload["status"] = "awaiting_user_approval"
-            payload["message"] = "Waiting for the user to approve the request in the app."
-            payload["approval_id"] = .string(request.id.uuidString)
-            payload["expires_at"] = .string(ISO8601DateFormatter().string(from: request.expiresAt))
-            return Self.ok(.object(payload))
+            return Self.ok([
+                "status": "awaiting_user_approval", "approval_id": .string(request.id.uuidString),
+            ])
         case .rejected: return .failure("The user rejected the request.")
         case .expired: return .failure("The approval expired with no answer from the user. Call again to ask again.")
         case .revoked: return .failure("The approval is no longer valid. Call again to ask again.")
@@ -62,7 +58,7 @@ extension AIToolExecutor {
         let hostID = authority.session.hostID
         let operation = AIOperation(hostID: hostID, sessionID: sessionID, kind: .command(command))
         if let response = await requireApproval(
-            operation, authority, approvalID: a.uuid("approval_id"), details: ["command": .string(command)]) {
+            operation, authority, approvalID: a.uuid("approval_id")) {
             return response
         }
         let collector = AIOutputCollector(
@@ -121,20 +117,16 @@ extension AIToolExecutor {
         guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
         let source: UploadSource
         let operationSource: AIOperation.Source
-        var details: [String: AIJSONValue] = ["operation": "upload", "remote_path": .string(remotePath)]
         if let localPath = a.string("local_path") {
             let file = (try? await AIFileIO.run { AILocalPaths.resolveSource(localPath) })
                 ?? AILocalFile(path: localPath)
             source = .local(file)
             operationSource = .localFile(file)
-            details["local_path"] = .string(file.path)
-            if let size = file.byteCount { details["bytes"] = .integer(size) }
         } else {
             do throws(AIToolFailure) {
                 let data = try inlineUploadBytes(a)
                 source = .inline(data)
                 operationSource = .inline(byteCount: data.count, sha256: AIOperation.digest(data))
-                details["bytes"] = .integer(Int64(data.count))
             } catch {
                 return error.result
             }
@@ -143,7 +135,7 @@ extension AIToolExecutor {
             hostID: authority.session.hostID, sessionID: sessionID,
             kind: .upload(remotePath: remotePath, source: operationSource))
         if let response = await requireApproval(
-            operation, authority, approvalID: a.uuid("approval_id"), details: details) {
+            operation, authority, approvalID: a.uuid("approval_id")) {
             return response
         }
         let reader: any AIByteSource
@@ -196,13 +188,10 @@ extension AIToolExecutor {
         }
         guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
         let destination: AIOperation.Destination
-        var details: [String: AIJSONValue] = ["operation": "download", "remote_path": .string(remotePath)]
         if let localPath = a.string("local_path") {
             let file = (try? await AIFileIO.run { AILocalPaths.resolveDestination(localPath) })
                 ?? AILocalFile(path: localPath)
             destination = .localFile(file)
-            details["local_path"] = .string(file.path)
-            details["replaces_existing"] = .bool(file.replacesExisting)
         } else {
             destination = .inline
         }
@@ -210,7 +199,7 @@ extension AIToolExecutor {
             hostID: authority.session.hostID, sessionID: sessionID,
             kind: .download(remotePath: remotePath, destination: destination))
         if let response = await requireApproval(
-            operation, authority, approvalID: a.uuid("approval_id"), details: details) {
+            operation, authority, approvalID: a.uuid("approval_id")) {
             return response
         }
         let request = AIDownloadRequest(
