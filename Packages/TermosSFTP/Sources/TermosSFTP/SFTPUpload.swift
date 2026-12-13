@@ -34,7 +34,8 @@ extension SFTPClient {
         to remote: SFTPPath,
         display: String,
         options: SFTPTransferOptions,
-        tracker: TransferTracker
+        tracker: TransferTracker,
+        refusesRemoteLinks: Bool = false
     ) async throws -> SFTPTransferOutcome {
         let io = LocalIO()
         let source = try await io.run { () -> (LocalFileHandle, LocalStat) in
@@ -59,7 +60,7 @@ extension SFTPClient {
 
         let existing = try await lstatIfPresent(remote)
         if let existing {
-            if existing.isDirectory {
+            if existing.isDirectory || (refusesRemoteLinks && existing.isSymbolicLink) {
                 throw SFTPError.typeMismatch(path: remote.string)
             }
             switch options.conflict {
@@ -80,10 +81,14 @@ extension SFTPClient {
         let chunk = effectiveChunk(options, limits: limits, writing: true)
         let depth = options.pipelineDepth
         let resuming = options.conflict == .resume
+        // An existing name is never opened for writing: the data is staged
+        // under another name and renamed over it, so a link or a file that
+        // others hold open is replaced instead of written through.
+        let atomic = options.atomic || (existing != nil && !resuming)
         let directoryPath = remote.parent
         let remoteName = remote.lastComponent.bytes
         let partialName: Data
-        if !options.atomic {
+        if !atomic {
             partialName = remoteName
         } else if resuming {
             partialName = PartialName.deterministic(
@@ -92,7 +97,7 @@ extension SFTPClient {
         } else {
             partialName = PartialName.random(for: remoteName)
         }
-        let target = options.atomic ? directoryPath.appending(SFTPPath(bytes: partialName)) : remote
+        let target = atomic ? directoryPath.appending(SFTPPath(bytes: partialName)) : remote
 
         var startOffset: UInt64 = 0
         var flags: SFTPOpenFlags = [.write, .create, .exclusive]
@@ -105,13 +110,13 @@ extension SFTPClient {
                 tracker.advance(bytes: local.size)
                 return .skipped(.alreadyComplete)
             }
-            guard !options.atomic, size < local.size else {
+            guard !atomic, size < local.size else {
                 throw SFTPError.conflict(path: remote.string)
             }
             startOffset = Self.resumePoint(size: size, depth: depth, chunk: chunk)
             flags = [.write]
             createdNew = false
-        } else if resuming, options.atomic {
+        } else if resuming, atomic {
             if let partial = try await lstatIfPresent(target) {
                 if partial.isRegularFile, let size = partial.size, size <= local.size {
                     startOffset = Self.resumePoint(size: size, depth: depth, chunk: chunk)
@@ -120,9 +125,6 @@ extension SFTPClient {
                     try await remove(target)
                 }
             }
-        } else if !options.atomic, existing != nil {
-            flags = [.write, .truncate]
-            createdNew = false
         }
 
         var openAttributes = SFTPAttributes()
@@ -157,12 +159,12 @@ extension SFTPClient {
             try await closeHandle(handle)
         } catch {
             await closeQuietly(handle)
-            if !keepsPartial, createdNew || options.atomic {
+            if !keepsPartial, createdNew || atomic {
                 await removeQuietly(target)
             }
             throw error
         }
-        if options.atomic {
+        if atomic {
             do {
                 try await publishRemoteFile(from: target, to: remote, replacing: options.conflict == .overwrite)
             } catch {

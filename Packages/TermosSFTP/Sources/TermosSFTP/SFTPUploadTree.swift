@@ -32,7 +32,7 @@ extension SFTPClient {
             throw SFTPError.typeMismatch(path: path)
         }
         let info = try await context.io.run { try directory.stat() }
-        if try await ensureRemoteDirectory(root, mode: info.mode) {
+        if try await ensureRemoteDirectory(root, mode: info.mode, followLink: true) {
             tracker.directoryCreated()
         }
         try await uploadTree(
@@ -46,17 +46,30 @@ extension SFTPClient {
     }
 
     /// True when the directory was created. An existing directory is kept and
-    /// anything else at the path is a type mismatch.
-    private func ensureRemoteDirectory(_ path: SFTPPath, mode: UInt32) async throws -> Bool {
+    /// anything else at the path is a type mismatch, including a link unless
+    /// followLink is set, because a link could lead out of the target tree.
+    private func ensureRemoteDirectory(_ path: SFTPPath, mode: UInt32, followLink: Bool) async throws -> Bool {
         do {
             try await makeDirectory(path, permissions: (mode & 0o777) | 0o700)
             return true
         } catch let failure as SFTPError where !isFatalTransferError(failure) {
             let existing: SFTPAttributes
             do {
-                existing = try await stat(path)
+                existing = try await lstat(path)
             } catch {
                 throw failure
+            }
+            if existing.isSymbolicLink, followLink {
+                let target: SFTPAttributes
+                do {
+                    target = try await stat(path)
+                } catch {
+                    throw failure
+                }
+                guard target.isDirectory else {
+                    throw SFTPError.typeMismatch(path: path.string)
+                }
+                return false
             }
             guard existing.isDirectory else {
                 throw SFTPError.typeMismatch(path: path.string)
@@ -188,7 +201,8 @@ extension SFTPClient {
         }
         let outcome = try await uploadFile(
             from: directory, name: name, followLinks: followLinks, to: child, display: display,
-            options: context.options, tracker: context.tracker
+            options: context.options, tracker: context.tracker,
+            refusesRemoteLinks: context.options.symlinks != .follow
         )
         switch outcome {
         case .transferred(let bytes, _):
@@ -213,7 +227,7 @@ extension SFTPClient {
             throw SFTPError.directoryTooDeep(path: display)
         }
         let local = try await context.io.run { try directory.openDirectory(name, followLinks: followLink) }
-        if try await ensureRemoteDirectory(child, mode: info.mode) {
+        if try await ensureRemoteDirectory(child, mode: info.mode, followLink: context.options.symlinks == .follow) {
             context.tracker.directoryCreated()
         }
         try await uploadTree(

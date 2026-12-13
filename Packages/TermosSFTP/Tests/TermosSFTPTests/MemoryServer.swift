@@ -674,9 +674,10 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
             }
             send(writer.data)
         case SFTPPacketType.mkdir.rawValue:
-            guard let path = try? reader.readPath() else {
+            guard let given = try? reader.readPath() else {
                 return status(id, .badMessage)
             }
+            let path = resolve(given, followLast: false)
             if nodes[path] != nil {
                 return status(id, .failure, "exists")
             }
@@ -804,7 +805,9 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
         }
     }
 
-    private func rename(_ id: UInt32, _ from: SFTPPath, _ to: SFTPPath, replace: Bool) {
+    private func rename(_ id: UInt32, _ givenFrom: SFTPPath, _ givenTo: SFTPPath, replace: Bool) {
+        let from = resolve(givenFrom, followLast: false)
+        let to = resolve(givenTo, followLast: false)
         guard nodes[from] != nil else {
             return status(id, .noSuchFile)
         }

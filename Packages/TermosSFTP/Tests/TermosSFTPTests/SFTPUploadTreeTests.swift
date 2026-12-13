@@ -116,6 +116,60 @@ import Testing
         }
     }
 
+    @Test func aRemoteLinkWhereADirectoryIsExpectedIsNotFollowed() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/r")
+            $0.setDirectory("/elsewhere")
+            $0.setSymlink("/r/sub", target: "/elsewhere")
+        }
+        try await withTransfer(server) { client, server, dir in
+            let source = try makeTree(dir)
+            let summary = try await client.uploadDirectory(localURL: source, to: "/r")
+            #expect(summary.failed.map(\.path) == ["sub"])
+            #expect(summary.failed.first?.result == .failed(.typeMismatch(path: "/r/sub")))
+            #expect(server.entry("/elsewhere/b.txt") == nil)
+            #expect(server.entry("/elsewhere/deep") == nil)
+            #expect(server.fileData("/r/a.txt") == Data("alpha".utf8))
+        }
+    }
+
+    @Test func aRemoteLinkWhereAFileIsExpectedIsNotWrittenThrough() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/r")
+            $0.setFile("/elsewhere", Data("keep".utf8))
+            $0.setSymlink("/r/a.txt", target: "/elsewhere")
+        }
+        try await withTransfer(server) { client, server, dir in
+            let source = try makeTree(dir)
+            let summary = try await client.uploadDirectory(
+                localURL: source, to: "/r", options: SFTPTransferOptions(conflict: .overwrite)
+            )
+            #expect(summary.failed.map(\.path) == ["a.txt"])
+            #expect(server.fileData("/elsewhere") == Data("keep".utf8))
+            let opened = server.requestLog.filter { $0.type == SFTPPacketType.open.rawValue }.compactMap(\.firstPath)
+            #expect(!opened.contains("/r/a.txt") && !opened.contains("/elsewhere"))
+        }
+    }
+
+    @Test func aRemoteLinkIsFollowedOnlyWhenTheCallerChoseToFollowLinks() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/r")
+            $0.setDirectory("/elsewhere")
+            $0.setSymlink("/r/sub", target: "/elsewhere")
+        }
+        try await withTransfer(server) { client, server, dir in
+            let source = try makeTree(dir)
+            let summary = try await client.uploadDirectory(
+                localURL: source, to: "/r", options: SFTPTransferOptions(symlinks: .follow)
+            )
+            #expect(summary.isComplete, "\(summary.failed)")
+            #expect(server.fileData("/elsewhere/b.txt") == Data("bravo".utf8))
+        }
+    }
+
     @Test func aDanglingRemoteLinkIsReplacedOnlyWhenAsked() async throws {
         let server = MemoryServer()
         server.configure {

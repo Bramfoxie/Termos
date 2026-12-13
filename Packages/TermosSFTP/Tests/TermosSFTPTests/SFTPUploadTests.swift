@@ -119,15 +119,27 @@ import Testing
         }
     }
 
-    @Test func aNonAtomicOverwriteTruncatesInPlace() async throws {
+    @Test(arguments: [true, false])
+    func anOverwriteNeverOpensTheExistingNameForWriting(_ atomic: Bool) async throws {
         let server = MemoryServer()
-        server.configure { $0.setFile("/a", Data("old content".utf8)) }
+        server.configure {
+            $0.setFile("/a", Data("old content".utf8))
+            $0.setSymlink("/link", target: "/a")
+        }
         try await withTransfer(server) { client, server, dir in
             let local = try writeLocal(dir, "source", Data("new".utf8))
-            try await client.upload(
-                localURL: local, to: "/a", options: SFTPTransferOptions(conflict: .overwrite, atomic: false)
-            )
+            for path in ["/a", "/link"] {
+                try await client.upload(
+                    localURL: local, to: path, options: SFTPTransferOptions(conflict: .overwrite, atomic: atomic)
+                )
+            }
+            let opened = server.requestLog.filter { $0.type == SFTPPacketType.open.rawValue }.compactMap(\.firstPath)
+            #expect(!opened.contains("/a") && !opened.contains("/link"))
             #expect(server.fileData("/a") == Data("new".utf8))
+            #expect(server.fileData("/link") == Data("new".utf8))
+            if case .file? = server.entry("/link")?.kind {} else {
+                Issue.record("the link should have been replaced by the new file")
+            }
         }
     }
 
