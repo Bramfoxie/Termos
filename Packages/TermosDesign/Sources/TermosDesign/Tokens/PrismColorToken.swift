@@ -117,7 +117,7 @@ enum PrismColorTable {
         case .glassStrong:
             PrismColorEntry(light: c(0xFFFFFF, 0.74), dark: c(0x2E2B3E, 0.62), lightContrast: c(0xFFFFFF, 0.9), darkContrast: c(0x2E2B3E, 0.9))
         case .glassBright:
-            PrismColorEntry(light: c(0xFFFFFF, 0.9), dark: c(0x3A364C, 0.82), lightContrast: c(0xFFFFFF, 0.96), darkContrast: c(0x3A364C, 0.95))
+            PrismColorEntry(light: c(0xFFFFFF, 0.9), dark: c(0x34304A, 0.68), lightContrast: c(0xFFFFFF, 0.96), darkContrast: c(0x34304A, 0.9))
         case .sheetFill:
             PrismColorEntry(light: c(0xFAF9FD, 0.93), dark: c(0x1C1A28, 0.93), lightContrast: c(0xFAF9FD, 0.98), darkContrast: c(0x1C1A28, 0.98))
         case .field:
