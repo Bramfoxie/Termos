@@ -74,6 +74,69 @@ struct SecurityTests {
         }
     }
 
+    @Test func liveAuthenticationChildrenKeepSecretsOutOfEnvironment() async throws {
+        let ctx = try makeContext(authorize: { [$0.protectedPub] })
+        defer { ctx.cleanup() }
+        let passphraseRead = LockedArray<Bool>()
+        let connection = try await makeTransport(ctx).connect(
+            to: ctx.endpoint,
+            credentials: [.privateKey(pem: ctx.keys.protectedPEM, passphrase: nil)], jumpHosts: []
+        ) { prompt in
+            if case .passphrase = prompt {
+                do {
+                    try await verifyEnvironment(
+                        root: ctx.stateDirectory, executable: "/usr/bin/ssh-add ",
+                        excluded: [ctx.keys.passphrase, "BEGIN OPENSSH PRIVATE KEY"])
+                    passphraseRead.append(true)
+                } catch { Issue.record(error) }
+                return .value(ctx.keys.passphrase)
+            }
+            return await acceptHostKeys()(prompt)
+        }
+        await connection.close()
+        #expect(passphraseRead.all == [true])
+
+        let checked = LockedArray<SSHEndpoint>()
+        let invalidPassword = UUID().uuidString
+        await #expect(throws: SSHError.authenticationFailed(endpoint: ctx.endpoint)) {
+            try await makeTransport(ctx).connect(
+                to: ctx.endpoint, credentials: [.none], jumpHosts: []
+            ) { prompt in
+                guard case let .password(endpoint) = prompt else { return .decline }
+                do {
+                    try await verifyEnvironment(
+                        root: ctx.stateDirectory, executable: "/usr/bin/ssh -F ",
+                        excluded: [invalidPassword])
+                    checked.append(endpoint)
+                } catch { Issue.record(error) }
+                return .value(invalidPassword)
+            }
+        }
+        #expect(checked.all == [ctx.endpoint])
+    }
+
+    private func verifyEnvironment(root: String, executable: String, excluded: [String]) async throws {
+        let processes = try await TestSupport.processesReferencing(root)
+        let owned = processes.compactMap { line -> String? in
+            let columns = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+            guard columns.count == 2, columns[1].contains("termos-askpass --supervise"),
+                columns[1].contains(" " + executable)
+            else { return nil }
+            return String(columns[0])
+        }
+        let pid = try #require(owned.first)
+        let result = try await ProcessRunner.run(
+            path: "/bin/ps", arguments: ["-Eww", "-p", pid, "-o", "command="], timeout: 5)
+        try #require(result.exitCode == 0)
+        let listing = String(decoding: result.stdout, as: UTF8.self)
+        let includesEnvironment = listing.contains("TERMOS_ASKPASS_TOKEN=")
+        try #require(includesEnvironment)
+        for secret in excluded {
+            let includesSecret = listing.contains(secret)
+            #expect(!includesSecret)
+        }
+    }
+
     @Test func strictRetryRejectsAnotherKey() async throws {
         let ctx = try makeContext()
         defer { ctx.cleanup() }
