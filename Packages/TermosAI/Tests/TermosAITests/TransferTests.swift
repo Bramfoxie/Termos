@@ -334,3 +334,20 @@ private func approve(
     #expect(!(try await send(["content": String(repeating: "a", count: 16)])).isError)
     #expect(await harness.app.uploads.count == 1)
 }
+
+@Test func cancelBeforeDownloadPublicationDiscardsTheStagedFile() async throws {
+    let harness = Harness.make()
+    let scratch = try Scratch()
+    let path = scratch.path("out")
+    let (_, session) = await harness.session()
+    let id = try await approve(harness, try await call(harness, "ssh_download", download(session, local: path)))
+    let latch = Latch()
+    await harness.app.configure { $0.transferLatch = latch }
+    let transfer = Task { try await call(harness, "ssh_download", download(session, local: path, approval: id)) }
+    await latch.waitForArrival()
+    transfer.cancel()
+    await latch.release()
+    #expect(try await transfer.value.isError)
+    #expect(scratch.contents("out") == nil)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.root).isEmpty)
+}
