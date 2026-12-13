@@ -139,7 +139,7 @@ extension SFTPClient {
             }
             let written = try await fstat(handle).size
             if let written, written != local.size {
-                throw SFTPError.unexpectedEndOfFile
+                throw SFTPError.sizeMismatch(path: remote.string, expected: local.size, actual: written)
             }
             if options.preserveAttributes {
                 var attributes = SFTPAttributes()

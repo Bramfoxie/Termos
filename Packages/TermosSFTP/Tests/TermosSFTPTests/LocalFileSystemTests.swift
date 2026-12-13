@@ -28,7 +28,7 @@ import Testing
             try file.synchronize()
             try file.close()
             try file.close()
-            #expect(throws: SFTPError.closed) { try file.read(offset: 0, length: 1) }
+            #expect(throws: SFTPError.localFailure(path: file.path, code: EBADF)) { try file.read(offset: 0, length: 1) }
         }
     }
 

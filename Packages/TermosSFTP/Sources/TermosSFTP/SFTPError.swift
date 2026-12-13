@@ -74,6 +74,9 @@ public enum SFTPError: Error, Sendable, Equatable {
     /// A listing returned more entries than the limit, or kept returning
     /// batches without entries, so the server may never end it.
     case directoryTooLarge(path: String)
+    /// The file ended with another size than the one announced. For an
+    /// upload the path is the remote file.
+    case sizeMismatch(path: String, expected: UInt64, actual: UInt64)
     /// Resume needs options.resumeIdentity, a string naming the server and
     /// account the source belongs to.
     case resumeIdentityRequired
@@ -117,6 +120,7 @@ extension SFTPError: DomainError {
         case .malformedEntry: return "sftp.malformedEntry"
         case .cancelledAfterSend: return "sftp.cancelledAfterSend"
         case .directoryTooLarge: return "sftp.directoryTooLarge"
+        case .sizeMismatch: return "sftp.sizeMismatch"
         case .resumeIdentityRequired: return "sftp.resumeIdentityRequired"
         case .partialInUse: return "sftp.partialInUse"
         }
@@ -149,6 +153,7 @@ extension SFTPError: DomainError {
         case .malformedEntry: return "sftp.error.malformedEntry"
         case .cancelledAfterSend: return "sftp.error.cancelledAfterSend"
         case .directoryTooLarge: return "sftp.error.directoryTooLarge"
+        case .sizeMismatch: return "sftp.error.sizeMismatch"
         case .resumeIdentityRequired: return "sftp.error.resumeIdentityRequired"
         case .partialInUse: return "sftp.error.partialInUse"
         }

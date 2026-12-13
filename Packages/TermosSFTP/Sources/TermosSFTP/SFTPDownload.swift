@@ -177,7 +177,7 @@ extension SFTPClient {
                 depth: depth, chunk: chunk, tracker: tracker
             )
             if let remoteSize, written != remoteSize {
-                throw SFTPError.unexpectedEndOfFile
+                throw SFTPError.sizeMismatch(path: display, expected: remoteSize, actual: written)
             }
             try await io.run { try file.truncate(to: written) }
         } catch {

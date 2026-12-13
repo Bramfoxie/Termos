@@ -104,11 +104,12 @@ extension SFTPClient {
         )
     }
 
-    /// False only when the server reports that the path does not exist. Other
+    /// False only when the server reports that the path does not exist. A
+    /// link counts as existing even when its target is missing. Other
     /// failures, such as a denied directory, are thrown.
     public func exists(_ path: some SFTPPathConvertible) async throws -> Bool {
         do {
-            _ = try await stat(path)
+            _ = try await lstat(path)
             return true
         } catch SFTPError.serverStatus(let code, _) where code == .noSuchFile {
             return false

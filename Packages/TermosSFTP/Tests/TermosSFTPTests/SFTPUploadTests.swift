@@ -233,6 +233,24 @@ import Testing
         }
     }
 
+    @Test func anUploadSendsTheAccessTimeAndTheModificationTimeSeparately() async throws {
+        let server = MemoryServer()
+        try await withTransfer(server) { client, server, dir in
+            let local = try writeLocal(dir, "source", Data("data".utf8))
+            var times = [timeval(tv_sec: 1_400_000_000, tv_usec: 0), timeval(tv_sec: 1_500_000_000, tv_usec: 0)]
+            #expect(utimes(local.path, &times) == 0)
+            try await client.upload(
+                localURL: local, to: "/a", options: SFTPTransferOptions(preserveAttributes: true)
+            )
+            let body = try #require(server.lastBody(ofType: SFTPPacketType.fsetstat.rawValue))
+            var reader = SFTPReader(body)
+            _ = try reader.readStringBytes()
+            let attributes = try reader.readAttributes()
+            #expect(attributes.accessedAt == 1_400_000_000)
+            #expect(attributes.modifiedAt == 1_500_000_000)
+        }
+    }
+
     @Test func timesOutsideTheProtocolRangeAreClamped() async throws {
         let server = MemoryServer()
         try await withTransfer(server) { client, server, dir in
@@ -289,7 +307,9 @@ import Testing
         }
         try await withTransfer(server) { client, server, dir in
             let local = try writeLocal(dir, "source", Data("data".utf8))
-            await expectError(.unexpectedEndOfFile) { try await client.upload(localURL: local, to: "/a") }
+            await expectError(.sizeMismatch(path: "/a", expected: 4, actual: 1)) {
+                try await client.upload(localURL: local, to: "/a")
+            }
             #expect(server.entry("/a") == nil)
             #expect(remoteTemporaryNames(server).isEmpty)
             #expect(server.openHandleCount == 0)

@@ -79,15 +79,20 @@ import Testing
 
     @Test func existsDistinguishesMissingFromFailing() async throws {
         let server = MemoryServer()
-        server.configure { $0.setFile("/a", Data()) }
+        server.configure {
+            $0.setFile("/a", Data())
+            $0.setSymlink("/dangling", target: "/nowhere")
+        }
         try await withMemoryClient(server) { client, server in
             let present = try await client.exists("/a")
             let missing = try await client.exists("/b")
+            let dangling = try await client.exists("/dangling")
             #expect(present)
             #expect(!missing)
+            #expect(dangling)
             server.configure {
                 $0.intercept = { request, server in
-                    guard request.type == SFTPPacketType.stat.rawValue else {
+                    guard request.type == SFTPPacketType.lstat.rawValue else {
                         return .handle
                     }
                     return .reply([server.statusPacket(request.id, .permissionDenied)])

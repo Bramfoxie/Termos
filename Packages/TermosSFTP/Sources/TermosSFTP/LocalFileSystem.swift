@@ -135,7 +135,7 @@ final class LocalFileHandle: @unchecked Sendable {
     private func fd() throws -> Int32 {
         let value = lock.withLock { descriptor }
         guard value >= 0 else {
-            throw SFTPError.closed
+            throw localFailure(path, EBADF)
         }
         return value
     }

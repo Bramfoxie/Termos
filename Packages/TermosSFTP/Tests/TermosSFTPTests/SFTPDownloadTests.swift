@@ -407,7 +407,7 @@ import Testing
             }
         }
         try await withTransfer(server) { client, server, dir in
-            await expectError(.unexpectedEndOfFile) {
+            await expectError(.sizeMismatch(path: "t", expected: 9000, actual: 5000)) {
                 try await client.download(remotePath: "/a", to: dir.appendingPathComponent("t"))
             }
             let remaining = try localNames(dir)
