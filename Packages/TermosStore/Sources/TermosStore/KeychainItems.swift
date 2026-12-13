@@ -116,11 +116,14 @@ struct KeychainItems: Sendable {
 
     /// A denied or cancelled prompt and a keychain that cannot ask are reported as `secretAccessDenied`,
     /// never as a missing item. The caller keeps the stored item untouched.
+    /// errSecInvalidOwnerEdit is what a delete returns when another build with a different
+    /// signature created the item.
     static func error(for status: OSStatus, otherwise: StoreError) -> StoreError {
         switch status {
         case errSecMissingEntitlement, errSecNotAvailable, errSecNoSuchKeychain, errSecNoDefaultKeychain:
             return .secretStoreUnavailable
-        case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed, errSecInteractionRequired:
+        case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed, errSecInteractionRequired,
+            errSecInvalidOwnerEdit:
             return .secretAccessDenied
         default:
             return otherwise

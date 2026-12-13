@@ -91,7 +91,7 @@ private func makeStore(_ client: FakeKeychainClient, service: String = service) 
     #expect(try store.listReferences().isEmpty)
 }
 
-@Test(arguments: [errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed, errSecInteractionRequired])
+@Test(arguments: [errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed, errSecInteractionRequired, errSecInvalidOwnerEdit])
 func deniedReadIsNotAMissingSecret(status: OSStatus) throws {
     let client = FakeKeychainClient()
     let store = makeStore(client)
@@ -122,12 +122,13 @@ func deniedReadIsNotAMissingSecret(status: OSStatus) throws {
     #expect(client.itemCount == 1)
 }
 
-@Test func deniedDeleteKeepsTheStoredItem() throws {
+@Test(arguments: [errSecAuthFailed, errSecInvalidOwnerEdit])
+func deniedDeleteKeepsTheStoredItem(status: OSStatus) throws {
     let client = FakeKeychainClient()
     let store = makeStore(client)
     let ref = UUID()
     try store.save("original", ref: ref)
-    client.answer(.delete, with: errSecAuthFailed)
+    client.answer(.delete, with: status)
     #expect(throws: StoreError.secretAccessDenied) { try store.delete(ref) }
     client.answer(.delete, with: nil)
     #expect(try store.load(ref) == "original")
