@@ -11585,6 +11585,23 @@
         }
       }
     },
+    "session.failed.hop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed at hop %1$@ of %2$@: %3$@ %4$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ошибка на шаге %1$@ из %2$@: %3$@ %4$@"
+          }
+        }
+      }
+    },
     "session.failed.title" : {
       "extractionState" : "manual",
       "localizations" : {

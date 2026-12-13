@@ -315,6 +315,7 @@ private struct TerminalTabContent: View {
                 summary: summary,
                 status: .failed,
                 title: l(.sessionFailedTitle, summary.name),
+                hop: SessionPresentation.failedHop(handle.session.failedAt, localizer: l),
                 message: l.message(for: failure),
                 primary: (l(.sessionRetry), { handle.session.retry() }),
                 editHost: handle.hostID.map { id in { window.editHost(id) } },
@@ -506,15 +507,20 @@ struct ConnectingCard: View {
                 Text(verbatim: hop.name)
                     .font(PrismTextStyle.bodyEmphasis.font)
                     .foregroundStyle(PrismColorToken.inkPrimary)
-                Text(verbatim: role + " \u{00B7} " + hop.address)
+                    .lineLimit(1)
+                // The address wraps rather than being cut: it is what tells two jump hosts apart.
+                Text(verbatim: role + "\u{00A0}\u{00B7} " + hop.address)
                     .font(PrismTextStyle.monoCaption.font)
                     .foregroundStyle(PrismColorToken.inkTertiary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .lineLimit(1)
             Spacer(minLength: 8)
             StatusLabel(text, status: status, size: .small)
+                .fixedSize()
         }
-        .frame(height: 44)
+        .padding(.vertical, 6)
+        .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
     }
 }
@@ -524,6 +530,7 @@ private struct EndedCard: View {
     let summary: HostSummary
     let status: ConnectionStatus
     let title: String
+    var hop: String? = nil
     let message: String
     let primary: (String, () -> Void)
     let editHost: (() -> Void)?
@@ -541,6 +548,14 @@ private struct EndedCard: View {
                 .multilineTextAlignment(.center)
                 .padding(.top, 18)
                 .accessibilityAddTraits(.isHeader)
+            if let hop {
+                Text(verbatim: hop)
+                    .font(PrismTextStyle.callout.font)
+                    .foregroundStyle(PrismColorToken.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
             Text(verbatim: message)
                 .font(PrismTextStyle.callout.font)
                 .foregroundStyle(status == .failed ? PrismColorToken.statusBadText : PrismColorToken.inkSecondary)

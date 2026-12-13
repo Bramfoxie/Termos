@@ -621,6 +621,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case sessionErrorSecretsUnavailable = "session.error.secretsUnavailable"
     case sessionExitedMessage = "session.exited.message"
     case sessionExitedTitle = "session.exited.title"
+    case sessionFailedHop = "session.failed.hop"
     case sessionFailedTitle = "session.failed.title"
     case sessionMarkerDisconnected = "session.marker.disconnected"
     case sessionMarkerLost = "session.marker.lost"

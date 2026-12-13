@@ -124,6 +124,34 @@ struct SessionTabTests {
         await environment.sessions.shutdown(deadline: .seconds(1))
     }
 
+    @Test func aFailedCardNamesTheHopOfAJumpRoute() {
+        let jump = RouteHop(name: "jump-box", endpoint: SSHEndpoint(host: "127.0.0.1", port: 56645, username: "tester"))
+        let inner = RouteHop(name: "inner-app", endpoint: SSHEndpoint(host: "inner", username: "tester"))
+        let en = Localizer(language: .english)
+        let ru = Localizer(language: .russian)
+        let atInner = ConnectProgress(hops: [jump, inner], activeHop: 1)
+        let atJump = ConnectProgress(hops: [jump, inner], activeHop: 0)
+        #expect(SessionPresentation.failedHop(atInner, localizer: en) == "Failed at hop 2 of 2: server inner-app")
+        #expect(SessionPresentation.failedHop(atJump, localizer: en) == "Failed at hop 1 of 2: jump host jump-box")
+        #expect(SessionPresentation.failedHop(atJump, localizer: ru) == "Ошибка на шаге 1 из 2: промежуточный хост jump-box")
+        #expect(SessionPresentation.failedHop(ConnectProgress(hops: [inner], activeHop: 0), localizer: en) == nil)
+        #expect(SessionPresentation.failedHop(nil, localizer: en) == nil)
+    }
+
+    @Test func aHopAddressWrapsInsteadOfBeingCut() {
+        func height(jumpAddress host: String) -> CGFloat {
+            let jump = RouteHop(name: "jump-box", endpoint: SSHEndpoint(host: host, port: 56645, username: "tester"))
+            let inner = RouteHop(name: "inner-app", endpoint: SSHEndpoint(host: "inner", username: "tester"))
+            let summary = HostSummary(id: "a", name: "inner-app", address: "tester@inner", symbol: .terminal, color: .green)
+            let card = ConnectingCard(
+                summary: summary, progress: ConnectProgress(hops: [jump, inner], phase: .authenticating, activeHop: 1),
+                title: "Connecting", onCancel: {}
+            ).environment(\.localizer, Localizer(language: .russian))
+            return NSHostingView(rootView: card).fittingSize.height
+        }
+        #expect(height(jumpAddress: "bastion-eu-west-1.internal.example.com") > height(jumpAddress: "b") + 8)
+    }
+
     @Test(arguments: [TerminalStyle.night, TerminalStyle.day])
     func findMatchesReadInThePrismPalettes(palette: TermosTerminal.TerminalPalette) {
         func luminance(_ color: UInt32) -> Double {

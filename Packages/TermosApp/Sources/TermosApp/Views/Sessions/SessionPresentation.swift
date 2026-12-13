@@ -6,6 +6,15 @@ import TermosStore
 /// How an open session looks in tabs, cards and lists.
 @MainActor
 enum SessionPresentation {
+    /// Which hop of a route with jump hosts failed, or nil for a direct connection.
+    static func failedHop(_ progress: ConnectProgress?, localizer l: Localizer) -> String? {
+        guard let progress, progress.hops.count > 1 else { return nil }
+        let index = min(progress.activeHop ?? 0, progress.hops.count - 1)
+        let isTarget = index == progress.hops.count - 1
+        let role = l(isTarget ? .sessionConnectingHopTarget : .sessionConnectingHopJump).lowercased(with: l.locale)
+        return l(.sessionFailedHop, String(index + 1), String(progress.hops.count), role, progress.hops[index].name)
+    }
+
     static func summary(_ handle: SessionHandle, library: Library) -> HostSummary {
         if let id = handle.hostID, let host = library.host(id) {
             var summary = Presentation.summary(for: host, library: library)
