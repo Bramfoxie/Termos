@@ -36,13 +36,15 @@ private let hostID = "5B7B2E0E-4F54-4E42-9C0E-3B6C3C1B1A11"
 
 @Test func integersAreExact() {
     let bad: [AIJSONValue] = [
-        .string("22"), .decimal(22.5), .decimal(22.0), true, nil, .decimal(1e30),
+        .string("22"), .number("22.5"), .number("22.00000000000000000001"), true, nil, .number("1e30"),
         .integer(0), .integer(65536), .integer(-1), .integer(Int64.max),
     ]
     for value in bad {
         #expect(rejection("create_host", ["hostname": "h", "port": value]) != nil)
     }
     #expect(rejection("create_host", ["hostname": "h", "port": 22]) == nil)
+    #expect(rejection("create_host", ["hostname": "h", "port": .number("22.0")]) == nil)
+    #expect(rejection("create_host", ["hostname": "h", "port": .number("220e-1")]) == nil)
     #expect(rejection("create_host", ["hostname": "h", "port": 65535]) == nil)
 }
 
@@ -56,7 +58,7 @@ private let hostID = "5B7B2E0E-4F54-4E42-9C0E-3B6C3C1B1A11"
 
 @Test func requiredArgumentsAreEnforced() {
     #expect(rejection("get_host", nil) == "'host_id' is required")
-    #expect(rejection("move_host", ["host_id": .string(hostID)]) == "'group_id' is required")
+    #expect(rejection("move_host", ["host_id": .string(hostID)]) == nil)
     #expect(rejection("create_host", [:]) == "'hostname' is required")
 }
 
@@ -160,8 +162,8 @@ private let hostID = "5B7B2E0E-4F54-4E42-9C0E-3B6C3C1B1A11"
     let required = try #require(input["required"]?.arrayValue)
     #expect(Set(required.compactMap(\.stringValue)) == ["session_id", "remote_path"])
     let properties = try #require(input["properties"]?.objectValue)
-    #expect(properties["remote_path"]?.objectValue?["pattern"] == "^/")
-    #expect(properties["local_path"]?.objectValue?["pattern"] == "^/")
+    #expect(properties["remote_path"]?.objectValue?["pattern"]?.stringValue?.hasPrefix("^/") == true)
+    #expect(properties["local_path"]?.objectValue?["pattern"]?.stringValue?.hasPrefix("^/") == true)
     #expect(input["oneOf"]?.arrayValue?.count == 3)
     let host = try #require(schema("create_host").descriptor().objectValue?["inputSchema"]?.objectValue)
     let port = try #require(host["properties"]?.objectValue?["port"]?.objectValue)

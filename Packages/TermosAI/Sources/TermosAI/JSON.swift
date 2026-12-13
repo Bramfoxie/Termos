@@ -5,7 +5,7 @@ enum AIJSONValue: Sendable, Equatable {
     case null
     case bool(Bool)
     case integer(Int64)
-    case decimal(Double)
+    case number(String)
     case string(String)
     case array([AIJSONValue])
     case object([String: AIJSONValue])
@@ -23,6 +23,30 @@ enum AIJSONValue: Sendable, Equatable {
     var integerValue: Int64? {
         if case .integer(let value) = self { return value }
         return nil
+    }
+
+    var exactIntegralValue: Int64? {
+        if let integerValue { return integerValue }
+        guard case .number(let spelling) = self else { return nil }
+        let parts = spelling.split(omittingEmptySubsequences: false) { $0 == "e" || $0 == "E" }
+        let mantissa = parts[0]
+        let unsigned = mantissa.first == "-" ? mantissa.dropFirst() : mantissa
+        let decimals = unsigned.split(separator: ".", omittingEmptySubsequences: false)
+        let digits = decimals.joined().drop(while: { $0 == "0" })
+        guard !digits.isEmpty else { return 0 }
+        let fractional = decimals.count == 2 ? decimals[1].count : 0
+        guard let exponent = parts.count == 2 ? Int(parts[1]) : 0 else { return nil }
+        let (scale, overflow) = exponent.subtractingReportingOverflow(fractional)
+        guard !overflow, scale >= -digits.count, scale <= 19 else { return nil }
+        let magnitude: String
+        if scale < 0 {
+            guard digits.suffix(-scale).allSatisfy({ $0 == "0" }) else { return nil }
+            magnitude = String(digits.dropLast(-scale))
+        } else {
+            guard digits.count <= 19 - scale else { return nil }
+            magnitude = String(digits) + String(repeating: "0", count: scale)
+        }
+        return Int64((mantissa.first == "-" ? "-" : "") + magnitude)
     }
 
     var boolValue: Bool? {
@@ -246,8 +270,7 @@ enum AIJSONParser {
             }
             let text = String(decoding: bytes[start..<index], as: UTF8.self)
             if isInteger, let exact = Int64(text) { return .integer(exact) }
-            guard let approximate = Double(text), approximate.isFinite else { throw .syntax }
-            return .decimal(approximate)
+            return .number(text)
         }
 
         func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
@@ -278,8 +301,9 @@ extension AIJSONValue {
         case .null: out.append(contentsOf: Array("null".utf8))
         case .bool(let value): out.append(contentsOf: Array((value ? "true" : "false").utf8))
         case .integer(let value): out.append(contentsOf: Array(String(value).utf8))
-        case .decimal(let value):
-            out.append(contentsOf: Array((value.isFinite ? "\(value)" : "null").utf8))
+        case .number(let value):
+            guard value.utf8.count <= limit - out.count else { throw EncodingFailure.limit }
+            out.append(contentsOf: value.utf8)
         case .string(let value): try Self.writeString(value, to: &out, limit: limit)
         case .array(let items):
             out.append(UInt8(ascii: "["))

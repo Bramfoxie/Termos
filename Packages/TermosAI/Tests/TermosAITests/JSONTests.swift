@@ -28,13 +28,13 @@ private func parse(_ text: String) throws(AIJSONError) -> AIJSONValue {
     #expect(try parse("9007199254740993") == .integer(9_007_199_254_740_993))
     #expect(try parse("-5") == .integer(-5))
     #expect(try parse("-0") == .integer(0))
-    #expect(try parse("1.0") == .decimal(1.0))
-    #expect(try parse("1e2") == .decimal(100))
-    #expect(try parse("9223372036854775808") == .decimal(9_223_372_036_854_775_808))
+    #expect(try parse("1.0") == .number("1.0"))
+    #expect(try parse("1e2") == .number("1e2"))
+    #expect(try parse("9223372036854775808") == .number("9223372036854775808"))
 }
 
 @Test func parserRejectsInvalidNumbers() {
-    for text in ["01", "+1", ".5", "1.", "1e", "-", "0x10", "NaN", "Infinity", "1e999"] {
+    for text in ["01", "+1", ".5", "1.", "1e", "-", "0x10", "NaN", "Infinity"] {
         #expect(throws: AIJSONError.self) { try parse(text) }
     }
 }
@@ -81,6 +81,6 @@ private func parse(_ text: String) throws(AIJSONError) -> AIJSONValue {
 }
 
 @Test func encoderOutputParsesBack() throws {
-    let value: AIJSONValue = ["k": ["x": .decimal(1.5), "y": "\u{1F600}/\\"], "n": .integer(-3)]
+    let value: AIJSONValue = ["k": ["x": .number("1.5"), "y": "\u{1F600}/\\"], "n": .integer(-3)]
     #expect(try AIJSONParser.parse(value.encoded()) == value)
 }

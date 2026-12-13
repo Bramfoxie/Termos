@@ -73,21 +73,34 @@ struct AIToolSchema: Sendable, Equatable {
         case .string(let kind):
             members["type"] = "string"
             switch kind {
-            case .text(let max), .name(let max), .content(let max): members["maxLength"] = .integer(Int64(max))
-            case .hostname, .optionalHostname, .username: members["maxLength"] = 255
-            case .command: members["minLength"] = 1; members["maxLength"] = .integer(Int64(AIArgumentRules.maxCommandBytes))
-            case .remotePath, .localPath:
+            case .text(let max):
+                stringLimits(max, pattern: #"^[^\u0000-\u001f\u007f-\u009f]*$"#, in: &members)
+            case .name(let max):
+                stringLimits(max, pattern: #"^(?=.*\S)[^\u0000-\u001f\u007f-\u009f]+$"#, in: &members)
+            case .content(let max):
+                stringLimits(max, in: &members)
+            case .hostname, .optionalHostname:
+                if kind == .hostname { members["minLength"] = 1 }
+                stringLimits(255, pattern: #"^(?!-)[^\s\u0000-\u001f\u007f-\u009f]*$"#, in: &members)
+            case .username:
+                stringLimits(255, pattern: #"^(?!-)[^\u0000-\u001f\u007f-\u009f]*$"#, in: &members)
+            case .command:
                 members["minLength"] = 1
-                members["maxLength"] = .integer(Int64(AIArgumentRules.maxPathBytes))
-                members["pattern"] = "^/"
+                stringLimits(AIArgumentRules.maxCommandBytes, pattern: #"^[^\u0000]+$"#, in: &members)
+            case .remotePath, .localPath:
+                stringLimits(AIArgumentRules.maxPathBytes, pattern: #"^/[^\u0000-\u001f\u007f-\u009f]*$"#, in: &members)
             }
         case .integer(let range):
             members["type"] = "integer"
             members["minimum"] = .integer(range.lowerBound)
             members["maximum"] = .integer(range.upperBound)
         case .boolean: members["type"] = "boolean"
-        case .uuid: members["type"] = "string"; members["format"] = "uuid"
-        case .optionalUUID: members["type"] = "string"; members["pattern"] = "^([0-9A-Fa-f-]{36})?$"
+        case .uuid:
+            members["type"] = "string"
+            members["pattern"] = .string("^" + uuidPattern + "$")
+        case .optionalUUID:
+            members["type"] = "string"
+            members["pattern"] = .string("^(" + uuidPattern + ")?$")
         case .choice(let values): members["type"] = "string"; members["enum"] = .array(values.map { .string($0) })
         case .objects(let items, let count):
             members["type"] = "array"
@@ -96,6 +109,14 @@ struct AIToolSchema: Sendable, Equatable {
             members["items"] = .object(objectSchema(items))
         }
         return .object(members)
+    }
+
+    private static let uuidPattern = "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+
+    private static func stringLimits(_ bytes: Int, pattern: String? = nil, in members: inout [String: AIJSONValue]) {
+        members["maxLength"] = .integer(Int64(bytes))
+        members["x-maxUtf8Bytes"] = .integer(Int64(bytes))
+        if let pattern { members["pattern"] = .string(pattern) }
     }
 
     /// Checks `arguments` against the schema. This is the only place tool input is validated.
@@ -143,7 +164,7 @@ struct AIToolSchema: Sendable, Equatable {
             guard case .string(let text) = value else { throw fail("a string") }
             if let problem = AIArgumentRules.problem(with: text, kind: kind) { throw fail(problem) }
         case .integer(let range):
-            guard case .integer(let number) = value, range.contains(number) else {
+            guard let number = value.exactIntegralValue, range.contains(number) else {
                 throw fail("an integer between \(range.lowerBound) and \(range.upperBound)")
             }
         case .boolean:
@@ -182,7 +203,7 @@ struct AIArguments: Sendable {
 
     func string(_ name: String) -> String? { members[name]?.stringValue }
 
-    func integer(_ name: String) -> Int? { members[name]?.integerValue.map { Int($0) } }
+    func integer(_ name: String) -> Int? { members[name]?.exactIntegralValue.map { Int($0) } }
 
     func bool(_ name: String) -> Bool? { members[name]?.boolValue }
 
