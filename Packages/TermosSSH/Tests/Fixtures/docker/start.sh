@@ -1,9 +1,10 @@
 #!/bin/sh
 # Configures sshd for one role and runs it in the foreground.
 # Environment: ROLE (password, kbdint, keypass), PASSWORD, CODE for
-# kbdint, AUTHORIZED_KEY for keypass, and OTHER_PASSWORD to unlock the
-# second account. Host keys are generated on first start, so a recreated
-# container presents new keys.
+# kbdint, AUTHORIZED_KEY for keypass, OTHER_PASSWORD to unlock the
+# second account, and FORWARDING=no to refuse TCP forwarding. Host keys
+# are generated on first start, so a recreated container presents new
+# keys. A line echo service listens on 127.0.0.1:7000 for forward tests.
 set -eu
 : "${ROLE:?}" "${PASSWORD:?}"
 ssh-keygen -A >/dev/null
@@ -56,7 +57,8 @@ PermitRootLogin no
 PerSourcePenalties no
 MaxAuthTries 10
 MaxSessions 32
-AllowTcpForwarding yes
+AllowTcpForwarding ${FORWARDING:-yes}
+GatewayPorts clientspecified
 PubkeyAuthentication $pubkey
 PasswordAuthentication $password
 KbdInteractiveAuthentication $interactive
@@ -66,4 +68,5 @@ CONF
 if [ "$sshd" = /usr/sbin/sshd.pam ]; then
     echo "UsePAM yes" >> "$config"
 fi
+nc -lk -s 127.0.0.1 -p 7000 -e /bin/cat &
 exec "$sshd" -D -e -f "$config"

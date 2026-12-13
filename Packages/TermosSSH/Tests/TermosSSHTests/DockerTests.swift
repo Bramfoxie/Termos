@@ -73,6 +73,91 @@ struct DockerTests {
         }
     }
 
+    /// The password container, or the inner container behind the jump.
+    /// Both run a line echo service on their 127.0.0.1:7000.
+    private func forwardSite(_ transport: OpenSSHTransport, container: String = "password", jump: Bool = false)
+        throws -> ForwardSite
+    {
+        let target = jump ? SSHEndpoint(host: "inner", port: 22, username: Self.user) : try endpoint(container)
+        let hops = jump ? [SSHJumpHost(endpoint: try endpoint("jump"), credentials: [.password("jump-pass")])] : []
+        let password = jump ? "inner-pass" : "fixture-pass"
+        return ForwardSite(
+            connect: {
+                try await transport.connect(
+                    to: target, credentials: [.password(password)], jumpHosts: hops,
+                    promptHandler: acceptHostKeys())
+            },
+            serviceHost: "127.0.0.1", servicePort: 7000,
+            remoteClient: { host, port in "printf 'ping\\n' | nc -w 5 \(host) \(port)" },
+            remotePort: { Int.random(in: 20000..<30000) })
+    }
+
+    @Test("Forwards carry data on a Docker server")
+    func forwardRoundTrips() async throws {
+        try await withState { transport, _ in
+            let site = try forwardSite(transport)
+            try await ForwardScenarios.roundTrips(site)
+            try await ForwardScenarios.cancellation(site)
+        }
+    }
+
+    @Test("Forwards through a Docker jump host")
+    func forwardsThroughJump() async throws {
+        try await withState { transport, _ in
+            try await ForwardScenarios.roundTrips(try forwardSite(transport, jump: true))
+        }
+    }
+
+    @Test("50 concurrent forwards and master death on a Docker server")
+    func forwardConcurrencyAndDeath() async throws {
+        try await withState { transport, _ in
+            let site = try forwardSite(transport)
+            try await ForwardScenarios.concurrency(site)
+            try await ForwardScenarios.deathWithMaster(site)
+        }
+    }
+
+    @Test("Docker servers refuse remote forwards that cannot listen")
+    func refusedRemoteForwards() async throws {
+        try await withState { transport, _ in
+            let refusing = try await forwardSite(transport, container: "noforward").connect()
+            try await ForwardScenarios.with(refusing) {
+                await #expect(throws: SSHError.forwardFailed(.refusedByServer)) {
+                    _ = try await refusing.addForward(.remote(port: 0, host: "127.0.0.1", hostPort: 22))
+                }
+            }
+            let connection = try await forwardSite(transport).connect()
+            try await ForwardScenarios.with(connection) {
+                await #expect(throws: SSHError.forwardFailed(.refusedByServer)) {
+                    _ = try await connection.addForward(.remote(port: 7000, host: "127.0.0.1", hostPort: 22))
+                }
+                #expect(await connection.activeForwards().isEmpty)
+            }
+        }
+    }
+
+    @Test("A remote forward binds a non-loopback address when the server allows it")
+    func remoteNonLoopbackBind() async throws {
+        try await withState { transport, _ in
+            let site = try forwardSite(transport)
+            let echo = try EchoServer()
+            defer { echo.stop() }
+            let connection = try await site.connect()
+            try await ForwardScenarios.with(connection) {
+                let address = try await connection.exec("hostname -i", stdin: nil).stdoutText
+                    .split(separator: " ").first.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                let external = try #require(address)
+                #expect(external != "127.0.0.1")
+                let wildcard = try await connection.addForward(
+                    .remote(bind: .address("0.0.0.0"), port: 0, host: "127.0.0.1", hostPort: echo.port))
+                #expect(try await ForwardScenarios.remoteExchange(connection, site, host: external, port: wildcard.port) == "ping")
+                let loopback = try await connection.addForward(.remote(port: 0, host: "127.0.0.1", hostPort: echo.port))
+                #expect(try await ForwardScenarios.remoteExchange(connection, site, host: external, port: loopback.port) != "ping")
+                #expect(try await ForwardScenarios.remoteExchange(connection, site, port: loopback.port) == "ping")
+            }
+        }
+    }
+
     @Test("The master deadline excludes time waiting for a password")
     func passwordPromptPausesMasterDeadline() async throws {
         try await withState(masterTimeout: 2) { transport, _ in
