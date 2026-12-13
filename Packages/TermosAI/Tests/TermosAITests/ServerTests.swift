@@ -309,7 +309,8 @@ private func occupyPort() throws -> (fd: Int32, port: UInt16) {
     }
 }
 
-@Test func aPeerThatDoesNotReadIsDroppedAtTheWriteDeadline() async throws {
+@Test(arguments: [false, true])
+func aBlockedWriteClosesOnPeerResetOrDeadline(resetPeer: Bool) async throws {
     try await withServer { running in
         let host = await running.harness.app.addHost(policy: .autoRun)
         let session = await running.harness.app.openSession(host: host.id)
@@ -317,18 +318,21 @@ private func occupyPort() throws -> (fd: Int32, port: UInt16) {
             $0.downloadContent = Data(repeating: 0, count: 8 * 1024 * 1024)
             $0.downloadChunkSize = 64 * 1024
         }
-        let client = try running.client(), body = try rpcBody("tools/call", params: [
+        let client = try RawClient(port: running.port, receiveBuffer: 4096)
+        let body = try rpcBody("tools/call", params: [
             "name": "ssh_download", "arguments": ["session_id": session.uuidString, "remote_path": "/file"],
         ])
         client.send(requestText(port: running.port, body: String(decoding: body, as: UTF8.self)))
         await eventually("write timer armed") {
             await running.server.writingConnectionCount == 1 && running.clock.remaining == [.seconds(30)]
         }
-        running.clock.advance(by: .seconds(30))
-        await eventually("write timed out with the peer still blocked") { await running.server.connectionCount == 0 }
-        let ended = await client.readToEnd()
-        #expect(ended == .eof || ended == .reset)
-        await eventually("connection gone") { await running.server.connectionCount == 0 }
+        if resetPeer { client.abort() }
+        else { running.clock.advance(by: .seconds(30)) }
+        await eventually("blocked write released the connection") { await running.server.connectionCount == 0 }
+        if !resetPeer {
+            let ended = await client.readToEnd()
+            #expect(ended == .eof || ended == .reset)
+        }
     }
 }
 
