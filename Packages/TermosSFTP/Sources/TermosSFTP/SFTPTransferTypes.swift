@@ -152,10 +152,22 @@ public struct SFTPTransferEntry: Sendable, Equatable {
     }
 }
 
+/// A transfer that finished but could not set the attributes it was asked to
+/// set, such as permissions or times, on the path.
+public struct SFTPTransferWarning: Sendable, Equatable {
+    public var path: String
+    public var error: SFTPError
+
+    public init(path: String, error: SFTPError) {
+        self.path = path
+        self.error = error
+    }
+}
+
 /// Result of a recursive transfer. Entries that finished normally are
 /// counted, those that were skipped or failed are listed. A list keeps the
 /// first retainedEntryLimit entries, so a huge tree cannot make the summary
-/// huge, and skippedCount and failedCount have the totals.
+/// huge, and skippedCount, failedCount and warningCount have the totals.
 public struct SFTPTransferSummary: Sendable, Equatable {
     public static let retainedEntryLimit = 1000
 
@@ -166,6 +178,10 @@ public struct SFTPTransferSummary: Sendable, Equatable {
     public var failed: [SFTPTransferEntry] = []
     public var skippedCount = 0
     public var failedCount = 0
+    /// Attributes that could not be set on a file or directory that was
+    /// otherwise transferred. They do not make the summary incomplete.
+    public var warnings: [SFTPTransferWarning] = []
+    public var warningCount = 0
 
     public init() {}
 
@@ -218,10 +234,13 @@ final class TransferTracker: @unchecked Sendable {
         self.isTreeTransfer = isTreeTransfer
     }
 
+    /// The totals never fall below what is done, so a file that grew after it
+    /// was listed or a link resolved late cannot make progress run past 100%.
     private func snapshot() -> SFTPTransferProgress {
         SFTPTransferProgress(
-            completedBytes: completedBytes, totalBytes: totalBytes, completedFiles: completedFiles,
-            totalFiles: totalFiles, isTotalFinal: isFinal, currentPath: current
+            completedBytes: completedBytes, totalBytes: max(totalBytes, completedBytes),
+            completedFiles: completedFiles, totalFiles: max(totalFiles, completedFiles),
+            isTotalFinal: isFinal, currentPath: current
         )
     }
 
@@ -281,6 +300,15 @@ final class TransferTracker: @unchecked Sendable {
             return snapshot()
         }
         publish(value)
+    }
+
+    func warn(_ path: String, _ error: SFTPError) {
+        lock.withLock {
+            summary.warningCount += 1
+            if summary.warnings.count < SFTPTransferSummary.retainedEntryLimit {
+                summary.warnings.append(SFTPTransferWarning(path: path, error: error))
+            }
+        }
     }
 
     func directoryCreated() {

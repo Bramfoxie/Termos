@@ -51,7 +51,7 @@ extension SFTPClient {
         }
         if !created.isEmpty || options.preserveAttributes {
             await applyDirectoryAttributes(
-                attributes, to: directory, context: context, preserve: options.preserveAttributes
+                attributes, to: directory, display: ".", context: context, preserve: options.preserveAttributes
             )
         }
         await finishCreatedDirectories(parents, mask: mask)
@@ -157,6 +157,7 @@ extension SFTPClient {
                         depth: depth, ancestors: ancestors + [real], created: created, context: context
                     )
                 } else if resolved.isRegularFile {
+                    context.tracker.discover(bytes: resolved.size ?? 0, files: 1)
                     try await downloadOne(
                         child, size: resolved.size ?? 0, in: directory, entry: entry, display: display,
                         created: created, context: context
@@ -200,7 +201,10 @@ extension SFTPClient {
             options: context.options, tracker: context.tracker, mask: context.mask, created: created
         )
         switch outcome {
-        case .transferred(let bytes, _):
+        case .transferred(let bytes, let attributeError):
+            if let attributeError {
+                context.tracker.warn(display, attributeError)
+            }
             context.tracker.record(SFTPTransferEntry(path: display, result: .done(bytes: bytes)))
         case .skipped(let reason):
             context.tracker.record(SFTPTransferEntry(path: display, result: .skipped(reason)))
@@ -251,7 +255,8 @@ extension SFTPClient {
         )
         if created || context.options.preserveAttributes {
             await applyDirectoryAttributes(
-                attributes, to: child, context: context, preserve: context.options.preserveAttributes
+                attributes, to: child, display: display, context: context,
+                preserve: context.options.preserveAttributes
             )
         }
     }
@@ -259,17 +264,22 @@ extension SFTPClient {
     /// Final mode of a directory this transfer made: the remote mode without
     /// the mask. The directory is 0700 until its content is complete.
     private func applyDirectoryAttributes(
-        _ attributes: SFTPAttributes, to directory: LocalDirectory, context: TreeContext, preserve: Bool
+        _ attributes: SFTPAttributes, to directory: LocalDirectory, display: String, context: TreeContext,
+        preserve: Bool
     ) async {
         let permissions = (attributes.permissions ?? 0o700) & 0o777 & ~context.mask
         let modified = preserve ? attributes.modifiedAt : nil
         let accessed = attributes.accessedAt ?? modified
-        _ = try? await context.io.run {
-            try directory.setPermissions(permissions)
-            if let modified, let accessed {
-                try directory.setTimes(accessed: Int(accessed), modified: Int(modified))
+        do {
+            try await context.io.run {
+                try directory.setPermissions(permissions)
+                if let modified, let accessed {
+                    try directory.setTimes(accessed: Int(accessed), modified: Int(modified))
+                }
             }
-        }
+        } catch let error as SFTPError {
+            context.tracker.warn(display, error)
+        } catch {}
     }
 
     private func recreateLink(
@@ -315,6 +325,8 @@ extension SFTPClient {
             }
             return .done(bytes: 0)
         }
+        context.tracker.discover(bytes: 0, files: 1)
         context.tracker.record(SFTPTransferEntry(path: display, result: outcome))
+        context.tracker.fileFinished()
     }
 }

@@ -40,7 +40,7 @@ extension SFTPClient {
             from: directory, to: root, relative: "", depth: 0, ancestors: [info.id], context: context
         )
         if options.preserveAttributes {
-            await applyRemoteDirectoryAttributes(info, to: root)
+            try await applyRemoteDirectoryAttributes(info, to: root, display: ".", tracker: tracker)
         }
         tracker.finishDiscovery()
         return tracker.result()
@@ -58,14 +58,14 @@ extension SFTPClient {
             do {
                 existing = try await lstat(path)
             } catch {
-                throw failure
+                throw isFatalTransferError(error) ? error : failure
             }
             if existing.isSymbolicLink, followLink {
                 let target: SFTPAttributes
                 do {
                     target = try await stat(path)
                 } catch {
-                    throw failure
+                    throw isFatalTransferError(error) ? error : failure
                 }
                 guard target.isDirectory else {
                     throw SFTPError.typeMismatch(path: path.string)
@@ -79,12 +79,18 @@ extension SFTPClient {
         }
     }
 
-    private func applyRemoteDirectoryAttributes(_ info: LocalStat, to path: SFTPPath) async {
+    private func applyRemoteDirectoryAttributes(
+        _ info: LocalStat, to path: SFTPPath, display: String, tracker: TransferTracker
+    ) async throws {
         var attributes = SFTPAttributes()
         attributes.permissions = info.mode & 0o777
         attributes.accessedAt = clampedProtocolTime(info.accessedAt)
         attributes.modifiedAt = clampedProtocolTime(info.modifiedAt)
-        _ = try? await setStat(path, attributes: attributes)
+        do {
+            try await setStat(path, attributes: attributes)
+        } catch let error as SFTPError where !isFatalTransferError(error) {
+            tracker.warn(display, error)
+        }
     }
 
     private func uploadTree(
@@ -176,6 +182,7 @@ extension SFTPClient {
                         ancestors: ancestors, followLink: true, context: context
                     )
                 } else if resolved.isRegularFile {
+                    context.tracker.discover(bytes: resolved.size, files: 1)
                     try await uploadOne(name, size: resolved.size, followLinks: true, from: directory, to: child, display: display, context: context)
                 } else {
                     throw SFTPError.unsupportedFileType(path: display)
@@ -206,7 +213,10 @@ extension SFTPClient {
             refusesRemoteLinks: context.options.symlinks != .follow
         )
         switch outcome {
-        case .transferred(let bytes, _):
+        case .transferred(let bytes, let attributeError):
+            if let attributeError {
+                context.tracker.warn(display, attributeError)
+            }
             context.tracker.record(SFTPTransferEntry(path: display, result: .done(bytes: bytes)))
         case .skipped(let reason):
             context.tracker.record(SFTPTransferEntry(path: display, result: .skipped(reason)))
@@ -236,7 +246,7 @@ extension SFTPClient {
             ancestors: ancestors + [info.id], context: context
         )
         if context.options.preserveAttributes {
-            await applyRemoteDirectoryAttributes(info, to: child)
+            try await applyRemoteDirectoryAttributes(info, to: child, display: display, tracker: context.tracker)
         }
     }
 
@@ -277,6 +287,8 @@ extension SFTPClient {
             await removeQuietly(staging)
             throw error
         }
+        context.tracker.discover(bytes: 0, files: 1)
         context.tracker.record(SFTPTransferEntry(path: display, result: .done(bytes: 0)))
+        context.tracker.fileFinished()
     }
 }
