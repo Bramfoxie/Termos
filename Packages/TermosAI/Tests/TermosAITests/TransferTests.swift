@@ -194,9 +194,20 @@ private func approve(
     try scratch.write("existing", Data("old".utf8))
     let (_, session) = await harness.session()
     let replacing = try object(try await call(harness, "ssh_download", download(session, local: scratch.path("existing"))))
-    #expect(replacing["replaces_existing"] as? Bool == true)
+    #expect(Set(replacing.keys) == ["status", "approval_id"])
     let fresh = try object(try await call(harness, "ssh_download", download(session, local: scratch.path("new"))))
-    #expect(fresh["replaces_existing"] as? Bool == false)
+    #expect(Set(fresh.keys) == ["status", "approval_id"])
+    await harness.gate.waitForRequests(2)
+    let cards = await harness.gate.received
+    for (reply, replacesExisting) in [(replacing, true), (fresh, false)] {
+        let id = reply["approval_id"] as? String
+        let card = try #require(cards.first { $0.id.uuidString == id })
+        guard case .download(_, .localFile(let file)) = card.operation.kind else {
+            Issue.record("Expected a local download")
+            return
+        }
+        #expect(file.replacesExisting == replacesExisting)
+    }
 }
 
 @Test func aLocalDownloadCreatesTheFile() async throws {
