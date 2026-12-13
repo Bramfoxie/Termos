@@ -150,4 +150,88 @@ import Testing
         await expectError(.connectionLost) { _ = try await SFTPClient.withClient(channel: mute) { _ in 1 } }
         #expect(mute.channelClosed)
     }
+
+    @Test func aDirectoryThatBecameALinkIsNotDescendedInto() async throws {
+        let server = MemoryServer()
+        tree(server)
+        server.configure {
+            $0.setDirectory("/keep")
+            $0.setFile("/keep/precious", Data("p".utf8))
+            $0.intercept = { request, server in
+                guard request.type == SFTPPacketType.lstat.rawValue, request.firstPath == "/t/sub" else {
+                    return .handle
+                }
+                let link = SFTPAttributes(size: 0, permissions: 0o120777, accessedAt: 0, modifiedAt: 0)
+                return .reply([server.attributesPacket(request.id, link)])
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            let summary = try await client.removeTree("/t")
+            #expect(summary.failed.map(\.path).contains("/t/sub"))
+            #expect(summary.failed.first { $0.path == "/t/sub" }?.result == .failed(.typeMismatch(path: "/t/sub")))
+            #expect(server.entry("/t/sub/b.txt") != nil)
+            #expect(server.entry("/keep/precious") != nil)
+            #expect(server.entry("/t/a.txt") == nil)
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func entriesAreRemovedBeforeTheListingIsRead() async throws {
+        let server = MemoryServer()
+        let firstRemove = Counter()
+        server.configure {
+            $0.setDirectory("/d")
+            for index in 0..<40 {
+                $0.setFile("/d/f\(String(format: "%03d", index))", Data())
+            }
+            $0.readdirBatch = 10
+            $0.intercept = { request, server in
+                if request.type == SFTPPacketType.remove.rawValue, firstRemove.increment() == 1 {
+                    firstRemove.raise(to: 1000 + server.readdirs)
+                }
+                return .handle
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            let summary = try await client.removeTree("/d")
+            #expect(summary.removedFiles == 40)
+            #expect(firstRemove.maximum == 1001)
+            #expect(server.entry("/d") == nil)
+        }
+    }
+
+    @Test func aDirectoryOverTheEntryLimitFailsItsEntry() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/d")
+            for index in 0..<30 {
+                $0.setFile("/d/f\(index)", Data())
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            let summary = try await client.removeTree("/d", maximumEntriesPerDirectory: 20)
+            #expect(summary.failed == [SFTPTransferEntry(path: "/d", result: .failed(.directoryTooLarge(path: "/d")))])
+            #expect(server.openHandleCount == 0)
+        }
+    }
+
+    @Test func retainedFailuresAreCappedAndStillCounted() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/d")
+            for index in 0..<1200 {
+                $0.setFile("/d/f\(String(format: "%04d", index))", Data())
+            }
+            $0.intercept = { request, server in
+                request.type == SFTPPacketType.remove.rawValue
+                    ? .reply([server.statusPacket(request.id, .permissionDenied)]) : .handle
+            }
+        }
+        try await withMemoryClient(server) { client, _ in
+            let summary = try await client.removeTree("/d")
+            #expect(summary.failedCount == 1201)
+            #expect(summary.failed.count == SFTPRemoveSummary.retainedFailureLimit)
+            #expect(!summary.isComplete)
+        }
+    }
 }
