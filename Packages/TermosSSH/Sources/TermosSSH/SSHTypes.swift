@@ -46,8 +46,20 @@ public enum SSHPrompt: Sendable {
     case hostKeyChanged(
         endpoint: SSHEndpoint, keyType: String, oldFingerprint: String?,
         newFingerprint: String)
+    /// Not sent by OpenSSHTransport, which sends passwordAttempt.
     case password(endpoint: SSHEndpoint)
+    /// Not sent by OpenSSHTransport, which sends keyPassphrase.
     case passphrase(keyDescription: String)
+    /// A password for one hop. `hop` is the position in the route, jump
+    /// hosts first and the target last. `attempt` counts from 1 within one
+    /// connection attempt; above 1 the server rejected the previous answer.
+    /// Declining ends the attempt for this credential.
+    case passwordAttempt(endpoint: SSHEndpoint, hop: Int, attempt: Int)
+    /// The passphrase of a private key credential. `credential` is the
+    /// key's index in the credentials passed for hop `hop`. `fingerprint`
+    /// is the key's SHA256 fingerprint when the key file shows its public
+    /// half without the passphrase, as OpenSSH format keys do.
+    case keyPassphrase(endpoint: SSHEndpoint, hop: Int, credential: Int, fingerprint: String?)
     /// One keyboard-interactive challenge. `hop` is the position in the route,
     /// jump hosts first and the target last. `challenge` counts from 1 within
     /// one authentication attempt, across all prompts the server sends. The
@@ -103,8 +115,36 @@ public enum SSHDisconnectReason: Sendable, Equatable {
 public enum SSHConnectionState: Sendable, Equatable {
     case connecting
     case authenticating
+    /// Sent by OpenSSHTransport after authenticating, once as each hop of
+    /// the route starts, jump hosts first.
+    case authenticatingHop(SSHHopProgress)
     case connected
     case disconnected(SSHDisconnectReason)
+}
+
+public struct SSHHopProgress: Sendable, Hashable {
+    /// Position in the route from 0, jump hosts first and the target last.
+    public var index: Int
+    public var count: Int
+    public var endpoint: SSHEndpoint
+
+    public init(index: Int, count: Int, endpoint: SSHEndpoint) {
+        self.index = index
+        self.count = count
+        self.endpoint = endpoint
+    }
+}
+
+/// A local process that holds a port, as far as it can be found without
+/// privileges: processes of other users are not visible.
+public struct SSHPortHolder: Sendable, Hashable {
+    public var pid: Int32
+    public var processName: String
+
+    public init(pid: Int32, processName: String) {
+        self.pid = pid
+        self.processName = processName
+    }
 }
 
 public protocol SSHTransport: Sendable {
@@ -149,7 +189,8 @@ extension SSHTransport {
 
 public protocol SSHConnection: Sendable {
     /// Transitions are buffered, so subscribing right after a successful
-    /// connect still replays connecting, authenticating and connected.
+    /// connect still replays connecting, authenticating, the hops and
+    /// connected.
     /// Attach a single consumer; values are split across iterators.
     var state: AsyncStream<SSHConnectionState> { get }
     /// Runs command through the remote user's login shell. The command may
@@ -255,8 +296,20 @@ public enum SSHError: Error, Sendable, Equatable {
     case connectionRefused(endpoint: SSHEndpoint)
     case timedOut(endpoint: SSHEndpoint)
     case dnsFailure(host: String)
+    /// The server closed the connection before authentication, for example
+    /// before or right after its banner.
+    case connectionClosed(endpoint: SSHEndpoint)
+    /// This Mac has no route to the host: the network or the host is unreachable or down.
+    case networkUnreachable(endpoint: SSHEndpoint)
     /// The server refused every credential of the hop.
     case authenticationFailed(endpoint: SSHEndpoint)
+    /// The server disconnected after reaching its limit of authentication attempts.
+    case tooManyAuthenticationFailures(endpoint: SSHEndpoint)
+    /// The server offers none of the methods the credentials of the hop
+    /// use. `offered` lists the server's methods, such as publickey.
+    case authenticationMethodsUnsupported(endpoint: SSHEndpoint, offered: [String])
+    /// Jump host `jump` could not open a connection to the next hop `target`.
+    case proxyFailed(jump: SSHEndpoint, target: SSHEndpoint)
     /// A local executable the transport needs is missing or not executable.
     case missingTool(path: String)
     /// A private key could not be loaded locally. The next credential is not tried.
@@ -269,6 +322,10 @@ public enum SSHError: Error, Sendable, Equatable {
     case trustChangedDuringConnect
     case execQueueFull
     case forwardFailed(SSHForwardFailure)
+    /// A local or dynamic forward cannot listen because another socket on
+    /// this Mac holds its address and port. Has the code and message key of
+    /// forwardFailed(.localPortInUse).
+    case localPortInUse(port: Int, holder: SSHPortHolder?)
     /// The server refused or broke one session while the connection stayed up.
     case sessionFailed
     case connectionLost
@@ -294,7 +351,12 @@ extension SSHError: DomainError {
         case .connectionRefused: return "ssh.connectionRefused"
         case .timedOut: return "ssh.timedOut"
         case .dnsFailure: return "ssh.dnsFailure"
+        case .connectionClosed: return "ssh.connectionClosed"
+        case .networkUnreachable: return "ssh.networkUnreachable"
         case .authenticationFailed: return "ssh.authenticationFailed"
+        case .tooManyAuthenticationFailures: return "ssh.tooManyAuthenticationFailures"
+        case .authenticationMethodsUnsupported: return "ssh.authenticationMethodsUnsupported"
+        case .proxyFailed: return "ssh.proxyFailed"
         case .missingTool: return "ssh.missingTool"
         case .keyLoadFailed(let reason): return "ssh.keyLoadFailed." + reason.rawValue
         case .agentUnavailable: return "ssh.agentUnavailable"
@@ -304,6 +366,7 @@ extension SSHError: DomainError {
         case .trustChangedDuringConnect: return "ssh.trustChangedDuringConnect"
         case .execQueueFull: return "ssh.execQueueFull"
         case .forwardFailed(let reason): return "ssh.forwardFailed." + reason.rawValue
+        case .localPortInUse: return "ssh.forwardFailed.localPortInUse"
         case .sessionFailed: return "ssh.sessionFailed"
         case .connectionLost: return "ssh.connectionLost"
         case .cancelled: return "ssh.cancelled"
@@ -316,7 +379,12 @@ extension SSHError: DomainError {
         case .connectionRefused: return "ssh.error.connectionRefused"
         case .timedOut: return "ssh.error.timedOut"
         case .dnsFailure: return "ssh.error.dnsFailure"
+        case .connectionClosed: return "ssh.error.connectionClosed"
+        case .networkUnreachable: return "ssh.error.networkUnreachable"
         case .authenticationFailed: return "ssh.error.authenticationFailed"
+        case .tooManyAuthenticationFailures: return "ssh.error.tooManyAuthenticationFailures"
+        case .authenticationMethodsUnsupported: return "ssh.error.authenticationMethodsUnsupported"
+        case .proxyFailed: return "ssh.error.proxyFailed"
         case .missingTool: return "ssh.error.missingTool"
         case .keyLoadFailed(let reason): return "ssh.error.keyLoadFailed." + reason.rawValue
         case .agentUnavailable: return "ssh.error.agentUnavailable"
@@ -326,6 +394,7 @@ extension SSHError: DomainError {
         case .trustChangedDuringConnect: return "ssh.error.trustChangedDuringConnect"
         case .execQueueFull: return "ssh.error.execQueueFull"
         case .forwardFailed(let reason): return "ssh.error.forwardFailed." + reason.rawValue
+        case .localPortInUse: return "ssh.error.forwardFailed.localPortInUse"
         case .sessionFailed: return "ssh.error.sessionFailed"
         case .connectionLost: return "ssh.error.connectionLost"
         case .cancelled: return "ssh.error.cancelled"

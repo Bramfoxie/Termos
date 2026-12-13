@@ -39,11 +39,12 @@ public struct ReconnectPolicy: Sendable, Equatable {
     /// authentication, keys and host trust need the user.
     public static func isRetryable(_ error: SSHError) -> Bool {
         switch error {
-        case .connectionRefused, .timedOut, .dnsFailure, .connectionLost, .sessionFailed, .execQueueFull,
-            .unknown:
+        case .connectionRefused, .timedOut, .dnsFailure, .connectionClosed, .networkUnreachable, .proxyFailed,
+            .connectionLost, .sessionFailed, .execQueueFull, .unknown:
             true
-        case .authenticationFailed, .missingTool, .keyLoadFailed, .agentUnavailable, .hostKeyRejected,
-            .hostKeyChanged, .invalidTrustStore, .trustChangedDuringConnect, .forwardFailed, .cancelled:
+        case .authenticationFailed, .tooManyAuthenticationFailures, .authenticationMethodsUnsupported,
+            .missingTool, .keyLoadFailed, .agentUnavailable, .hostKeyRejected, .hostKeyChanged, .invalidTrustStore,
+            .trustChangedDuringConnect, .forwardFailed, .localPortInUse, .cancelled:
             false
         }
     }

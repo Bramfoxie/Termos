@@ -328,6 +328,8 @@ final class ForwardRunner {
                 ports[rule.id] = active.port
             } catch SSHError.forwardFailed(let reason) {
                 throw ForwardFailure.rule(id: rule.id, reason: reason, port: rule.listenPort)
+            } catch SSHError.localPortInUse {
+                throw ForwardFailure.rule(id: rule.id, reason: .localPortInUse, port: rule.listenPort)
             }
             try Task.checkCancellation()
         }

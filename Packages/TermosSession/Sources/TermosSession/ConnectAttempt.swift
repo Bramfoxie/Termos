@@ -25,7 +25,7 @@ final class ConnectAttempt {
     func noteState(_ state: SSHConnectionState) {
         switch state {
         case .connecting: progress.phase = .connecting
-        case .authenticating: progress.phase = .authenticating
+        case .authenticating, .authenticatingHop: progress.phase = .authenticating
         case .connected, .disconnected: return
         }
         onChange?()
@@ -143,6 +143,12 @@ final class ConnectAttempt {
             let start = progress.activeHop ?? 0
             let hop = route.hops[min(start, route.hops.count - 1)...].first { $0.identityKind == .key }
             return .passphrase(hop: hop, keyDescription: description, canSave: hop?.identityID != nil)
+        case .passwordAttempt(let endpoint, let index, _):
+            let hop = route.hops.indices.contains(index) ? route.hops[index] : hop(for: endpoint)
+            return .password(hop: hop, canSave: hop.identityKind == .password && hop.identityID != nil)
+        case .keyPassphrase(let endpoint, let index, _, _):
+            let hop = route.hops.indices.contains(index) ? route.hops[index] : hop(for: endpoint)
+            return .passphrase(hop: hop, keyDescription: "Private key", canSave: hop.identityID != nil)
         case .keyboardInteractive(let endpoint, let index, let challenge, let text):
             let hop = route.hops.indices.contains(index) ? route.hops[index] : hop(for: endpoint)
             return .keyboardInteractive(hop: hop, challenge: challenge, text: text)
