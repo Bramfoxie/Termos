@@ -151,6 +151,19 @@ struct SessionTests {
         #expect(clock.sleeps.get() == [ReconnectPolicy.sessions.delay(forAttempt: 1, random: 0)])
     }
 
+    @Test("Shutdown returns at its deadline when a connection does not close")
+    func shutdownDeadline() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let connection = try #require(transport.last)
+        connection.hangsOnClose.set(true)
+        defer { connection.hangsOnClose.set(false) }
+        let start = ContinuousClock.now
+        await engine.shutdown(deadline: .milliseconds(200))
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+
     @Test("A shell that dies with its connection counts as one loss")
     func deadShellCountsOnce() async throws {
         let engine = engine()

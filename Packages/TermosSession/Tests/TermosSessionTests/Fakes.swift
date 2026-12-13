@@ -127,6 +127,8 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     let cancelled = Locked<[SSHPortForward]>([])
     let closed = Locked(false)
     let alive = Locked(true)
+    /// Makes close() wait until the test ends, as a connection stuck in teardown.
+    let hangsOnClose = Locked(false)
     /// Ports that fail with localPortInUse.
     let busyPorts: Set<Int>
     let endpoint: SSHEndpoint
@@ -180,6 +182,9 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     func activeForwards() async -> [SSHActiveForward] { [] }
 
     func close() async {
+        while hangsOnClose.get() {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         guard !closed.get() else { return }
         closed.set(true)
         alive.set(false)

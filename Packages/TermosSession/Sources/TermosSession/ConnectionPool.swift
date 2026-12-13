@@ -131,13 +131,18 @@ public final class ConnectionPool {
         entries.removeAll()
         let pending = Array(closing.values)
         closing.removeAll()
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
+        // Awaiting a task's value ignores cancellation, so a task group would wait for a
+        // close that never returns. The race resumes on whichever side finishes first.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let race = Race(continuation)
+            Task {
                 for task in pending { await task.value }
+                race.finish()
             }
-            group.addTask { try? await Task.sleep(for: deadline) }
-            await group.next()
-            group.cancelAll()
+            Task {
+                try? await Task.sleep(for: deadline)
+                race.finish()
+            }
         }
     }
 
@@ -248,5 +253,23 @@ final class WeakBox<Value: AnyObject>: Sendable {
 
     @MainActor init(_ value: Value?) {
         self.value = value
+    }
+}
+
+/// Resumes a continuation once, from whichever caller comes first.
+private final class Race: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+    }
+
+    func finish() {
+        let pending = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        pending?.resume()
     }
 }
