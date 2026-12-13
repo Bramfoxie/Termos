@@ -108,9 +108,13 @@ public struct AIHostEdit: Sendable, Equatable {
         self.operatingSystem = operatingSystem
     }
 
-    /// True when the edit names a different connection target. A stored credential must not
-    /// follow the host to a new target.
-    public var changesEndpoint: Bool { hostname != nil || port != nil || username != nil }
+    /// Compare against the stored host in the same isolation step as the edit.
+    public func changesEndpoint(of host: AIHost) -> Bool {
+        if let hostname, !hostname.utf8.elementsEqual(host.hostname.utf8) { return true }
+        if let port, port != host.port { return true }
+        if let username, !username.utf8.elementsEqual(host.username.utf8) { return true }
+        return false
+    }
 }
 
 public enum AIHostEditOutcome: Sendable, Equatable {

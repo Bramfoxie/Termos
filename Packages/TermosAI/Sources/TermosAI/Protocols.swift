@@ -20,7 +20,7 @@ public protocol AIHostDirectory: Sendable {
     /// says which. A group that is missing or not AI-assignable gives `.groupNotFound`.
     func createHost(_ draft: AINewHost) async throws(AIServiceFailure) -> AICreateHostOutcome
 
-    /// When `edit.changesEndpoint` is true the implementation must drop every stored credential
+    /// When `edit.changesEndpoint(of:)` is true the implementation must drop every stored credential
     /// of the host, or refuse the edit, so a credential never follows the host to a new target.
     /// A host that is missing or hidden gives `.hostNotFound`; a group that is missing or not
     /// AI-assignable gives `.groupNotFound`. Nothing changes in either case.

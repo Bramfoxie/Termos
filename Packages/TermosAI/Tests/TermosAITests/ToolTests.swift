@@ -75,10 +75,12 @@ import Testing
 }
 
 @Test func hostEditKnowsWhenTheEndpointChanges() {
-    #expect(AIHostEdit(hostname: "x").changesEndpoint)
-    #expect(AIHostEdit(port: 1).changesEndpoint)
-    #expect(AIHostEdit(username: "u").changesEndpoint)
-    #expect(!AIHostEdit(label: "l", group: .ungroup, operatingSystem: "o").changesEndpoint)
+    let host = AIHost(label: "host", hostname: "example.com", port: 22, username: "ssh")
+    #expect(AIHostEdit(hostname: "x").changesEndpoint(of: host))
+    #expect(AIHostEdit(port: 1).changesEndpoint(of: host))
+    #expect(AIHostEdit(username: "u").changesEndpoint(of: host))
+    #expect(!AIHostEdit(hostname: "example.com", port: 22, username: "ssh").changesEndpoint(of: host))
+    #expect(!AIHostEdit(label: "l", group: .ungroup, operatingSystem: "o").changesEndpoint(of: host))
 }
 
 @Test func deleteHostRemovesIt() async throws {

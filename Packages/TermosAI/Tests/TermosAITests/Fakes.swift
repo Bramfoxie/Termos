@@ -326,12 +326,12 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         log.append("updateHost")
         guard var entry = visible(id) else { return .hostNotFound }
         guard apply(group: edit.group, to: &entry.host) else { return .groupNotFound }
+        if edit.changesEndpoint(of: entry.host) { entry.credentialsDetached = true }
         if let label = edit.label { entry.host.label = label }
         if let hostname = edit.hostname { entry.host.hostname = hostname }
         if let port = edit.port { entry.host.port = port }
         if let username = edit.username { entry.host.username = username }
         if let os = edit.operatingSystem { entry.host.operatingSystem = os }
-        if edit.changesEndpoint { entry.credentialsDetached = true }
         hostEntries[id] = entry
         return .updated(entry.host)
     }
