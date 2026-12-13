@@ -311,6 +311,7 @@ final class LocalExecStream: SSHExecStream, @unchecked Sendable {
     private let input = Pipe()
     private let output = Pipe()
     private let errors = Pipe()
+    private let ended = Locked<(status: Int32?, waiters: [CheckedContinuation<Int32, Never>])>((nil, []))
 
     init(shell: String, command: String) throws {
         signal(SIGPIPE, SIG_IGN)
@@ -320,28 +321,46 @@ final class LocalExecStream: SSHExecStream, @unchecked Sendable {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
+        let ended = ended
+        process.terminationHandler = { process in
+            let status = process.terminationStatus
+            let waiters = ended.update { state in
+                state.status = status
+                defer { state.waiters = [] }
+                return state.waiters
+            }
+            for waiter in waiters { waiter.resume(returning: status) }
+        }
         try process.run()
     }
 
     func readStdout() async throws -> Data? { await Self.read(output) }
     func readStderr() async throws -> Data? { await Self.read(errors) }
 
+    /// Blocks a dispatch thread, not a cooperative one: the pump needs a cooperative thread to
+    /// write the input that these reads wait for.
     private static func read(_ pipe: Pipe) async -> Data? {
-        await Task.detached {
-            let data = pipe.fileHandleForReading.availableData
-            return data.isEmpty ? nil : data
-        }.value
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                let data = pipe.fileHandleForReading.availableData
+                continuation.resume(returning: data.isEmpty ? nil : data)
+            }
+        }
     }
 
     func write(_ data: Data) async throws { try input.fileHandleForWriting.write(contentsOf: data) }
     func closeInput() async { try? input.fileHandleForWriting.close() }
 
+    /// Waits for the termination handler. Process.waitUntilExit on a cooperative thread was seen
+    /// to sleep forever after the shell had exited and been reaped (macOS 26).
     func exitStatus() async throws -> Int32 {
-        let process = process
-        return await Task.detached {
-            process.waitUntilExit()
-            return process.terminationStatus
-        }.value
+        await withCheckedContinuation { continuation in
+            let status: Int32? = ended.update { state in
+                if state.status == nil { state.waiters.append(continuation) }
+                return state.status
+            }
+            if let status { continuation.resume(returning: status) }
+        }
     }
 
     func cancel() async { process.terminate() }
