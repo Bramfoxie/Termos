@@ -96,6 +96,40 @@ struct SessionTests {
         #expect(transport.connectCount.get() == 1)
     }
 
+    @Test("A failed attempt records the hop it stopped at")
+    func failureNamesTheHop() async throws {
+        let timeout = SSHError.timedOut(endpoint: Fixture.hop.endpoint)
+        transport.enqueue(.fail(timeout))
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .failed(.ssh(timeout)) })
+        #expect(session.failedAt?.hops == [Fixture.hop])
+        #expect(session.failedAt?.activeHop == 0)
+        session.retry()
+        #expect(await eventually { session.state == .connected })
+        #expect(session.failedAt == nil)
+    }
+
+    @Test("The stop of a failure is the hop the error names, else the active hop")
+    func failureStop() {
+        let jump = RouteHop(name: "bastion", endpoint: SSHEndpoint(host: "b", username: "u"))
+        let hops = [jump, Fixture.hop]
+        let start = SessionState.connecting(ConnectProgress(hops: hops))
+        let working = SessionState.connecting(ConnectProgress(hops: hops, phase: .authenticating, activeHop: 1))
+        #expect(Session.stop(of: .ssh(.timedOut(endpoint: Fixture.hop.endpoint)), in: start)?.activeHop == 1)
+        #expect(Session.stop(of: .ssh(.timedOut(endpoint: jump.endpoint)), in: working)?.activeHop == 0)
+        #expect(Session.stop(of: .ssh(.dnsFailure(host: "b")), in: working)?.activeHop == 0)
+        let proxy = SessionFailure.ssh(.proxyFailed(jump: jump.endpoint, target: Fixture.hop.endpoint))
+        #expect(Session.stop(of: proxy, in: start)?.activeHop == 1)
+        #expect(Session.stop(of: .ssh(.connectionLost), in: working)?.activeHop == 1)
+        #expect(Session.stop(of: .ssh(.connectionLost), in: start)?.activeHop == 0)
+        let asking = SessionState.waitingForUser(.other(text: "?"), ConnectProgress(hops: hops, activeHop: 0))
+        #expect(Session.stop(of: .ssh(.authenticationFailed(endpoint: jump.endpoint)), in: asking)?.activeHop == 0)
+        #expect(Session.stop(of: .hostNotFound, in: working) == nil)
+        #expect(Session.stop(of: .ssh(.connectionLost), in: .connected) == nil)
+        #expect(Session.stop(of: .ssh(.connectionLost), in: .connecting(ConnectProgress(hops: []))) == nil)
+    }
+
     @Test("A typed password is saved only after the connection succeeds")
     func savesPassword() async throws {
         let prompt = SSHPrompt.password(endpoint: Fixture.hop.endpoint)

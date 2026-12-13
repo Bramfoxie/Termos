@@ -26,6 +26,9 @@ public final class Session: Identifiable {
     /// True after the server or the key rejected a secret the user typed; the next prompt
     /// of the same kind should say so.
     public private(set) var secretRejected = false
+    /// Where a failed connection attempt stopped: its route with `activeHop` at the hop that
+    /// failed. Nil when no SSH attempt failed or a new attempt has started.
+    public private(set) var failedAt: ConnectProgress?
 
     @ObservationIgnored private let context: SessionContext
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -156,6 +159,7 @@ public final class Session: Identifiable {
 
     private func connectFirst() async {
         reconnecting = false
+        failedAt = nil
         state = .connecting(ConnectProgress(hops: route?.hops ?? []))
         var retries = 0
         while true {
@@ -179,10 +183,41 @@ public final class Session: Identifiable {
                     continue
                 }
                 secretRejected = false
+                failedAt = Self.stop(of: failure, in: state)
                 state = .failed(failure)
                 return
             }
         }
+    }
+
+    /// The progress of `state` with the hop that `failure` belongs to: the hop the error
+    /// names, such as the one a proxy could not reach, else the hop the attempt worked on.
+    private static func names(_ endpoint: SSHEndpoint, _ error: SSHError) -> Bool {
+        switch error {
+        case .proxyFailed(_, let target): target == endpoint
+        case .dnsFailure(let host): host == endpoint.host
+        case .connectionRefused(let failed), .timedOut(let failed), .connectionClosed(let failed),
+            .networkUnreachable(let failed), .authenticationFailed(let failed),
+            .tooManyAuthenticationFailures(let failed), .authenticationMethodsUnsupported(let failed, _),
+            .hostKeyRejected(let failed), .hostKeyChanged(let failed):
+            failed == endpoint
+        default: false
+        }
+    }
+
+    static func stop(of failure: SessionFailure, in state: SessionState) -> ConnectProgress? {
+        guard let error = failure.sshError else { return nil }
+        var progress: ConnectProgress
+        switch state {
+        case .connecting(let current), .waitingForUser(_, let current): progress = current
+        default: return nil
+        }
+        guard !progress.hops.isEmpty else { return nil }
+        if let index = progress.hops.firstIndex(where: { Self.names($0.endpoint, error) }) {
+            progress.activeHop = index
+        }
+        progress.activeHop = min(progress.activeHop ?? 0, progress.hops.count - 1)
+        return progress
     }
 
     static func rejectsTypedSecret(_ failure: SessionFailure) -> Bool {
