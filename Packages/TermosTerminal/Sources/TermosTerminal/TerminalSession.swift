@@ -68,6 +68,8 @@ public final class TerminalSession {
     /// Set when output arrives while the view is hidden, cleared on show.
     public private(set) var hasUnseenOutput = false
     public private(set) var isRunning = true
+    /// Whether text is selected. Observable, for enabling Copy.
+    public private(set) var hasSelection = false
     public private(set) var usesMetalRenderer = false
 
     /// The error from the most recent failed input write, cleared by the next
@@ -149,6 +151,7 @@ public final class TerminalSession {
             enableMetalIfPossible()
         }
         view.visibilityChangedHandler = { [weak feedClock] in feedClock?.refresh() }
+        view.selectionChangedHandler = { [weak self] in self?.refreshSelection() }
         feedClock.bind(to: view)
 
         applyAppearance()
@@ -254,6 +257,49 @@ public final class TerminalSession {
         hasUnseenOutput = true
     }
 
+    private func refreshSelection() {
+        guard !disposed else { return }
+        let active = terminalView.selectionActive
+        if hasSelection != active { hasSelection = active }
+    }
+
+    /// The selected text, or nil when nothing is selected.
+    public var selectedText: String? {
+        terminalView.getSelection()
+    }
+
+    /// Copies the selection to the clipboard. Does nothing without a selection.
+    public func copySelection() {
+        guard !disposed, let text = terminalView.getSelection(), !text.isEmpty else { return }
+        terminalView.clipboard.write(text)
+    }
+
+    /// Pastes the clipboard text through the same checks as `paste(_:)`.
+    public func pasteFromClipboard() {
+        guard !disposed, let text = terminalView.clipboard.read() else { return }
+        paste(text)
+    }
+
+    public func selectAll() {
+        guard !disposed else { return }
+        terminalView.selectAll()
+        refreshSelection()
+    }
+
+    public func clearSelection() {
+        guard !disposed else { return }
+        terminalView.selectNone()
+        refreshSelection()
+    }
+
+    /// Erases the screen and the scrollback in the local terminal. Nothing
+    /// is sent to the host, so the shell prompt reappears only when the
+    /// host draws it again.
+    public func clearBuffer() {
+        guard !disposed else { return }
+        terminalView.feedSender.feed(text: "\u{1b}[H\u{1b}[2J\u{1b}[3J")
+    }
+
     /// Selects the next match for `term` in scrollback.
     @discardableResult
     public func findNext(_ term: String) -> Bool {
@@ -310,6 +356,7 @@ public final class TerminalSession {
         terminalView.fontSizeHandler = nil
         terminalView.didMoveToWindowHandler = nil
         terminalView.visibilityChangedHandler = nil
+        terminalView.selectionChangedHandler = nil
         terminalView.removeFromSuperview()
         rendererShutdown = Task { [pump, terminalView, shutdownRenderer] in
             await pump.abort()

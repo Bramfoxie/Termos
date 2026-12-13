@@ -26,6 +26,8 @@ final class TermosTerminalView: SwiftTerm.TerminalView {
     /// Fires when the view joins or leaves a window.
     var didMoveToWindowHandler: (() -> Void)?
     var visibilityChangedHandler: (() -> Void)?
+    /// Fires on the main thread when the selection changes.
+    var selectionChangedHandler: (() -> Void)?
 
     private var dropTypesRegistered = false
 
@@ -57,6 +59,11 @@ final class TermosTerminalView: SwiftTerm.TerminalView {
     nonisolated override func send(source: Terminal, data: ArraySlice<UInt8>) {
         guard !Thread.isMainThread else { return }
         super.send(source: source, data: data)
+    }
+
+    nonisolated override func selectionChanged(source: Terminal) {
+        super.selectionChanged(source: source)
+        Task { @MainActor [weak self] in self?.selectionChangedHandler?() }
     }
 
     override func paste(_ sender: Any) {
