@@ -34,7 +34,8 @@ struct SessionsView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarSpacer(.flexible)
+            ToolbarItem(placement: .automatic) {
                 Button { window.newHost() } label: {
                     Label { Text(verbatim: l(.toolbarNewHost)) } icon: { Image(systemName: "plus") }
                         .labelStyle(.titleAndIcon)

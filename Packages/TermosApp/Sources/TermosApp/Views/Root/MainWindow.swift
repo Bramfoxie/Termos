@@ -5,7 +5,6 @@ import TermosStore
 struct MainWindow: View {
     @State private var model: WindowModel
     @SceneStorage("termos.window.selection") private var storedSelection: Data?
-    @State private var columnVisibility = NavigationSplitViewVisibility.all
     @State private var didApplyLaunchScreen = false
     @Environment(\.localizer) private var l
     @Environment(\.openSettings) private var openSettings
@@ -44,10 +43,24 @@ struct MainWindow: View {
     }
 
     private var library: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            SidebarView(model: model)
-        } detail: {
+        ZStack(alignment: .topLeading) {
             DetailView(model: model)
+                .safeAreaPadding(.leading, model.showsSidebar ? SidebarPanel.width + 2 * SidebarPanel.inset : 0)
+            if model.showsSidebar {
+                SidebarPanel(model: model)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.25), value: model.showsSidebar)
+        .toolbar {
+            if !model.showsSidebar {
+                ToolbarItem(placement: .navigation) {
+                    Button { model.showsSidebar = true } label: {
+                        Label(l(.menuShowSidebar), systemImage: "sidebar.leading")
+                    }
+                    .help(Text(verbatim: l(.menuShowSidebar)))
+                }
+            }
         }
         .navigationTitle(Text(verbatim: title))
         .toolbar(removing: .title)

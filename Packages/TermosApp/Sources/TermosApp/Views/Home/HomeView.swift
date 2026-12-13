@@ -30,12 +30,13 @@ struct HomeView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarSpacer(.flexible)
+        ToolbarItem(placement: .automatic) {
             if !model.isFirstLaunch {
                 LayoutPicker(layout: Bindable(environment.settings).homeLayout)
             }
         }
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarItem(placement: .automatic) {
             Button { window.newHost() } label: {
                 Label { Text(verbatim: l(.toolbarNewHost)) } icon: { Image(systemName: "plus") }
                     .labelStyle(.titleAndIcon)

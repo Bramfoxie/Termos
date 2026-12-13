@@ -83,6 +83,8 @@ struct WindowActions {
     var clear: () -> Void
     var hasTabs: Bool
     var showsTerminal: Bool
+    var showsSidebar: Bool
+    var toggleSidebar: () -> Void
 
     @MainActor
     init(model: WindowModel) {
@@ -114,6 +116,8 @@ struct WindowActions {
         clear = { if let id = model.activeSession { center.clear(id) } }
         hasTabs = !model.tabs.isEmpty
         showsTerminal = model.showsTerminal
+        showsSidebar = model.showsSidebar
+        toggleSidebar = { model.showsSidebar.toggle() }
     }
 }
 
@@ -188,7 +192,11 @@ struct TermosCommands: Commands {
                 .keyboardShortcut("k", modifiers: [.command, .shift])
                 .disabled(actions?.showsTerminal != true)
         }
-        SidebarCommands()
+        CommandGroup(replacing: .sidebar) {
+            Button(localizer(actions?.showsSidebar == false ? .menuShowSidebar : .menuHideSidebar)) { actions?.toggleSidebar() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(actions == nil || actions?.showsTerminal == true)
+        }
         ToolbarCommands()
         InspectorCommands()
     }

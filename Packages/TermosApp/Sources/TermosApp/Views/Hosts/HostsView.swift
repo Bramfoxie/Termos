@@ -54,10 +54,11 @@ struct HostsView: View {
         }
         .background(WindowBackdrop(colors: folderColor.map { [$0] } ?? [.violet, .teal], intensity: 0.8))
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarSpacer(.flexible)
+            ToolbarItem(placement: .automatic) {
                 LayoutPicker(layout: Bindable(environment.settings).homeLayout)
             }
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .automatic) {
                 Button { window.newHost() } label: {
                     Label { Text(verbatim: l(.toolbarNewHost)) } icon: { Image(systemName: "plus") }
                         .labelStyle(.titleAndIcon)

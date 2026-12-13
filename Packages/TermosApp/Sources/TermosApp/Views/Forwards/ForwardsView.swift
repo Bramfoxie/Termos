@@ -44,7 +44,8 @@ struct ForwardsView: View {
         }
         .background(WindowBackdrop(colors: [.teal, .blue, .violet], intensity: 0.8))
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarSpacer(.flexible)
+            ToolbarItem(placement: .automatic) {
                 Menu {
                     Button { window.newFolder(.forwards) } label: { Text(verbatim: l(.forwardsNewFolder)) }
                 } label: {

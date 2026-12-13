@@ -6085,6 +6085,23 @@
         }
       }
     },
+    "menu.hideSidebar" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide sidebar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скрыть боковую панель"
+          }
+        }
+      }
+    },
     "menu.newFolder" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6251,6 +6268,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Показать главную"
+          }
+        }
+      }
+    },
+    "menu.showSidebar" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show sidebar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать боковую панель"
           }
         }
       }

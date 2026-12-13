@@ -52,6 +52,7 @@ public enum PendingDeletion: Identifiable {
 public final class WindowModel {
     public let id = UUID()
     public var selection: SidebarItem = .home
+    public var showsSidebar = true
     /// The tab shown in the terminal screen.
     public var activeSession: UUID?
     /// True while the window shows the terminal screen instead of the library.

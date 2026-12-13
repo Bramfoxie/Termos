@@ -36,16 +36,20 @@ struct SidebarView: View {
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.never)
-            .focusable()
-            .focused($listFocused)
-            .focusEffectDisabled()
-            .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
-            .onKeyPress(.downArrow) { moveSelection(1); return .handled }
+            // The focus stop sits behind the rows: rows inside a focused view all read
+            // isFocused as true and would each draw a focus ring.
+            .background {
+                Color.clear
+                    .focusable()
+                    .focused($listFocused)
+                    .focusEffectDisabled()
+                    .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
+                    .onKeyPress(.downArrow) { moveSelection(1); return .handled }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Text(verbatim: l(.sidebarAccessibilityLabel)))
             footer
         }
-        .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 320)
     }
 
     private var order: [SidebarItem] {
@@ -67,6 +71,7 @@ struct SidebarView: View {
             model.selection = item
         }
         .focusable(false)
+        .prismFocusRing(listFocused && model.selection == item, in: RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous))
     }
 
     private func folderRow(_ folder: FolderSnapshot) -> some View {
@@ -181,5 +186,36 @@ struct SidebarView: View {
             }
         }
         return handled
+    }
+}
+
+/// The sidebar as a glass panel inset from the window edge, over the window backdrop.
+struct SidebarPanel: View {
+    static let width: CGFloat = 240
+    static let inset: CGFloat = 8
+    /// Leaves room for the window buttons, which sit inside the panel.
+    private static let headerHeight: CGFloat = 44
+
+    @Bindable var model: WindowModel
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        GlassPanel(padding: 0) {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    PrismIconButton(systemImage: "sidebar.leading", accessibilityLabel: l(.menuHideSidebar), style: .toolbar, diameter: 28) {
+                        model.showsSidebar = false
+                    }
+                    .help(Text(verbatim: l(.menuHideSidebar)))
+                }
+                .padding(.horizontal, 10)
+                .frame(height: Self.headerHeight)
+                SidebarView(model: model)
+            }
+        }
+        .frame(width: Self.width)
+        .padding(Self.inset)
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
     }
 }
