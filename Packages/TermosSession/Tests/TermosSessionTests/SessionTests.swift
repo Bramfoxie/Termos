@@ -1,5 +1,6 @@
 import Foundation
 import TermosSSH
+import TermosStore
 import Testing
 @testable import TermosSession
 
@@ -260,6 +261,26 @@ struct SessionTests {
         let shell = try #require(transport.last?.shells.get().first)
         shell.push("after")
         #expect(try await session.io.read() == Data("after".utf8))
+        engine.close(session)
+    }
+}
+
+@MainActor
+struct HostRecordTests {
+    @Test("A connection stores its time and the detected OS and reports both")
+    func recordsConnection() async throws {
+        let container = try makeStoreContainer(inMemory: true)
+        let hosts = LiveHostRepository(container: container, secretStore: InMemorySecretStore())
+        let host = try await hosts.create(NewHost(id: Fixture.hostID, label: "api-eu-1", hostname: "10.0.4.12"))
+        let engine = SessionEngine(transport: FakeTransport(), resolver: Fixture.resolver(), hosts: hosts, clock: TestClock())
+        let reports = Locked(0)
+        engine.onHostRecordChanged = { _ in reports.update { $0 += 1 } }
+        let session = engine.open(.host(host.id))
+        #expect(await eventually { reports.get() == 2 })
+        let stored = try await hosts.get(host.id)
+        #expect(stored.lastConnectedAt != nil)
+        #expect(stored.detectedOS == "Fake OS 1.0")
+        #expect(session.detectedOS == "Fake OS 1.0")
         engine.close(session)
     }
 }

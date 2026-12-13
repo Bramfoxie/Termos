@@ -44,6 +44,8 @@ public final class Session: Identifiable {
     @ObservationIgnored private let log = AppLog(category: .ssh)
     /// Called after the remote shell exited with status 0 or the terminal closed the IO.
     @ObservationIgnored var onFinished: ((Session) -> Void)?
+    /// Called after the host record changed: the connection time or the detected OS was stored.
+    @ObservationIgnored var onHostRecordChanged: ((Session) -> Void)?
 
     init(target: ConnectTarget, context: SessionContext, id: UUID = UUID()) {
         self.id = id
@@ -249,13 +251,16 @@ public final class Session: Identifiable {
                     try? await shell.write(Data((command + "\n").utf8))
                 }
                 _ = try await hosts.markConnected(hostID)
+                if let self { self.onHostRecordChanged?(self) }
             } catch {
                 log.logger.error("Recording the connection failed: \(String(describing: error), privacy: .public)")
             }
             guard detect else { return }
             if let os = await OSDetection.detect(on: connection) {
-                await MainActor.run { self?.detectedOS = os }
-                _ = try? await hosts.recordDetectedOS(os, for: hostID)
+                self?.detectedOS = os
+                if (try? await hosts.recordDetectedOS(os, for: hostID)) != nil, let self {
+                    self.onHostRecordChanged?(self)
+                }
             }
         }
     }

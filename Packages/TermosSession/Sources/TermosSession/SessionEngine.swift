@@ -18,6 +18,8 @@ public final class SessionEngine {
     /// Called when a session ended by itself: its shell exited with status 0, or its
     /// terminal closed the IO. The owner closes the tab.
     @ObservationIgnored public var onSessionFinished: ((Session) -> Void)?
+    /// Called after a session stored its connection time or detected OS in the host record.
+    @ObservationIgnored public var onHostRecordChanged: ((Session) -> Void)?
     @ObservationIgnored private var lockedForwards = false
 
     public init(
@@ -72,6 +74,7 @@ public final class SessionEngine {
             self.remove(session)
             self.onSessionFinished?(session)
         }
+        session.onHostRecordChanged = { [weak self] session in self?.onHostRecordChanged?(session) }
         sessions.append(session)
         session.start()
         return session
