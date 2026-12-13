@@ -62,14 +62,18 @@ import Testing
 }
 
 @Test func validatesTintPaletteAndFont() async throws {
-    #expect(try StoreValidation.tint(nil) == nil)
-    #expect(try StoreValidation.tint(0) == 0)
-    #expect(try StoreValidation.tint(7) == 7)
-    #expect(throws: StoreError.invalidTint) { try StoreValidation.tint(-1) }
-    #expect(throws: StoreError.invalidTint) { try StoreValidation.tint(8) }
-    #expect(try StoreValidation.palette(nil) == nil)
-    #expect(try StoreValidation.palette(3) == 3)
-    #expect(throws: StoreError.invalidPalette) { try StoreValidation.palette(-1) }
+    #expect(try StoreValidation.paletteID(nil) == nil)
+    #expect(try StoreValidation.paletteID("prism-night") == "prism-night")
+    for bad in ["", " ", "night day", "n\u{00EF}ght", String(repeating: "a", count: 65)] {
+        #expect(throws: StoreError.invalidPalette) { try StoreValidation.paletteID(bad) }
+    }
+    #expect(try StoreValidation.symbol(nil) == nil)
+    #expect(try StoreValidation.symbol("server.rack") == "server.rack")
+    #expect(try StoreValidation.symbol("os:ubuntu") == "os:ubuntu")
+    #expect(try StoreValidation.symbol(String(repeating: "a", count: 64)) != nil)
+    for bad in ["", " ", "a b", "ser\u{00E9}ver", "a/b", "a\n", String(repeating: "a", count: 65)] {
+        #expect(throws: StoreError.invalidSymbol) { try StoreValidation.symbol(bad) }
+    }
     #expect(try StoreValidation.fontSize(nil) == nil)
     #expect(try StoreValidation.fontSize(13) == 13)
     #expect(throws: StoreError.invalidFontSize) { try StoreValidation.fontSize(0) }

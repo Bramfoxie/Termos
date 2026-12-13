@@ -36,7 +36,7 @@ struct HostLibraryTests {
         #expect(saved.jumpHostID == jump.id)
         #expect(saved.identityID == identity.id)
         #expect(saved.usernameOverride == "root")
-        #expect(saved.palette == TerminalPaletteChoice.night.rawValue)
+        #expect(saved.paletteID == TerminalPaletteChoice.night.identifier)
         #expect(saved.fontFamily == "Menlo")
         #expect(saved.fontSize == 14)
         #expect(saved.startupCommand == "tmux attach")

@@ -17,12 +17,19 @@ public final class Host {
     @Relationship(deleteRule: .nullify, inverse: \Host.jumpHost)
     public var jumpDependents: [Host] = []
 
-    public var tint: Int? = nil
-    public var palette: Int? = nil
+    public var symbol: String? = nil
+    public var tintName: String? = nil
+    @Attribute(originalName: "tint") public var legacyTint: Int? = nil
+    public var paletteID: String? = nil
+    @Attribute(originalName: "palette") public var legacyPalette: Int? = nil
     public var fontFamily: String? = nil
     public var fontSize: Double? = nil
     public var startupCommand: String = ""
     public var aiVisible: Bool = false
+    public var aiConfirmationRaw: Int = HostCommandConfirmation.followDefault.rawValue
+    public var aiTabRaw: Int = HostAITabVisibility.followDefault.rawValue
+    public var isPinned: Bool = false
+    public var pinOrder: Int = 0
     public var detectedOS: String = ""
 
     @Relationship(deleteRule: .cascade, inverse: \Forward.host)
@@ -41,12 +48,17 @@ public final class Host {
         identity: Identity? = nil,
         usernameOverride: String = "",
         jumpHost: Host? = nil,
-        tint: Int? = nil,
-        palette: Int? = nil,
+        symbol: String? = nil,
+        tint: TintName? = nil,
+        paletteID: String? = nil,
         fontFamily: String? = nil,
         fontSize: Double? = nil,
         startupCommand: String = "",
         aiVisible: Bool = false,
+        aiConfirmation: HostCommandConfirmation = .followDefault,
+        aiTab: HostAITabVisibility = .followDefault,
+        isPinned: Bool = false,
+        pinOrder: Int = 0,
         detectedOS: String = "",
         sortIndex: Int = 0,
         createdAt: Date = Date(),
@@ -60,16 +72,36 @@ public final class Host {
         self.identity = identity
         self.usernameOverride = usernameOverride
         self.jumpHost = jumpHost
-        self.tint = tint
-        self.palette = palette
+        self.symbol = symbol
+        self.tintName = tint?.rawValue
+        self.paletteID = paletteID
         self.fontFamily = fontFamily
         self.fontSize = fontSize
         self.startupCommand = startupCommand
         self.aiVisible = aiVisible
+        self.aiConfirmationRaw = aiConfirmation.rawValue
+        self.aiTabRaw = aiTab.rawValue
+        self.isPinned = isPinned
+        self.pinOrder = pinOrder
         self.detectedOS = detectedOS
         self.sortIndex = sortIndex
         self.createdAt = createdAt
         self.lastConnectedAt = lastConnectedAt
+    }
+
+    public var tint: TintName? {
+        get { tintName.flatMap(TintName.init(rawValue:)) }
+        set { tintName = newValue?.rawValue }
+    }
+
+    public var aiConfirmation: HostCommandConfirmation {
+        get { HostCommandConfirmation(rawValue: aiConfirmationRaw) ?? .followDefault }
+        set { aiConfirmationRaw = newValue.rawValue }
+    }
+
+    public var aiTab: HostAITabVisibility {
+        get { HostAITabVisibility(rawValue: aiTabRaw) ?? .followDefault }
+        set { aiTabRaw = newValue.rawValue }
     }
 }
 
@@ -85,12 +117,17 @@ public struct HostSnapshot: Sendable, Equatable, Identifiable {
     public let usernameOverride: String
     public let jumpHostID: UUID?
     public let jumpHostLabel: String?
-    public let tint: Int?
-    public let palette: Int?
+    public let symbol: String?
+    public let tint: TintName?
+    public let paletteID: String?
     public let fontFamily: String?
     public let fontSize: Double?
     public let startupCommand: String
     public let aiVisible: Bool
+    public let aiConfirmation: HostCommandConfirmation
+    public let aiTab: HostAITabVisibility
+    public let isPinned: Bool
+    public let pinOrder: Int
     public let detectedOS: String
     public let sortIndex: Int
     public let createdAt: Date
@@ -108,12 +145,17 @@ public struct HostSnapshot: Sendable, Equatable, Identifiable {
         usernameOverride: String,
         jumpHostID: UUID?,
         jumpHostLabel: String?,
-        tint: Int?,
-        palette: Int?,
+        symbol: String? = nil,
+        tint: TintName?,
+        paletteID: String?,
         fontFamily: String?,
         fontSize: Double?,
         startupCommand: String,
         aiVisible: Bool,
+        aiConfirmation: HostCommandConfirmation = .followDefault,
+        aiTab: HostAITabVisibility = .followDefault,
+        isPinned: Bool = false,
+        pinOrder: Int = 0,
         detectedOS: String,
         sortIndex: Int,
         createdAt: Date,
@@ -130,12 +172,17 @@ public struct HostSnapshot: Sendable, Equatable, Identifiable {
         self.usernameOverride = usernameOverride
         self.jumpHostID = jumpHostID
         self.jumpHostLabel = jumpHostLabel
+        self.symbol = symbol
         self.tint = tint
-        self.palette = palette
+        self.paletteID = paletteID
         self.fontFamily = fontFamily
         self.fontSize = fontSize
         self.startupCommand = startupCommand
         self.aiVisible = aiVisible
+        self.aiConfirmation = aiConfirmation
+        self.aiTab = aiTab
+        self.isPinned = isPinned
+        self.pinOrder = pinOrder
         self.detectedOS = detectedOS
         self.sortIndex = sortIndex
         self.createdAt = createdAt
@@ -155,12 +202,17 @@ public struct HostSnapshot: Sendable, Equatable, Identifiable {
             usernameOverride: host.usernameOverride,
             jumpHostID: host.jumpHost?.id,
             jumpHostLabel: host.jumpHost?.label,
+            symbol: host.symbol,
             tint: host.tint,
-            palette: host.palette,
+            paletteID: host.paletteID,
             fontFamily: host.fontFamily,
             fontSize: host.fontSize,
             startupCommand: host.startupCommand,
             aiVisible: host.aiVisible,
+            aiConfirmation: host.aiConfirmation,
+            aiTab: host.aiTab,
+            isPinned: host.isPinned,
+            pinOrder: host.pinOrder,
             detectedOS: host.detectedOS,
             sortIndex: host.sortIndex,
             createdAt: host.createdAt,

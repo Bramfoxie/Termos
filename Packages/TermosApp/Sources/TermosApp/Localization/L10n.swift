@@ -432,7 +432,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case storeErrorInvalidHostname = "store.error.invalidHostname"
     case storeErrorInvalidPalette = "store.error.invalidPalette"
     case storeErrorInvalidPort = "store.error.invalidPort"
-    case storeErrorInvalidTint = "store.error.invalidTint"
+    case storeErrorInvalidSymbol = "store.error.invalidSymbol"
     case storeErrorInvalidUsername = "store.error.invalidUsername"
     case storeErrorJumpHostCycle = "store.error.jumpHostCycle"
     case storeErrorKeyImportFailed = "store.error.keyImportFailed"

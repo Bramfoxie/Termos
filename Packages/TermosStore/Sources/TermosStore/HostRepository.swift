@@ -10,12 +10,15 @@ public struct NewHost: Sendable {
     public var identityID: UUID?
     public var usernameOverride: String
     public var jumpHostID: UUID?
-    public var tint: Int?
-    public var palette: Int?
+    public var symbol: String?
+    public var tint: TintName?
+    public var paletteID: String?
     public var fontFamily: String?
     public var fontSize: Double?
     public var startupCommand: String
     public var aiVisible: Bool
+    public var aiConfirmation: HostCommandConfirmation
+    public var aiTab: HostAITabVisibility
 
     public init(
         id: UUID = UUID(),
@@ -26,12 +29,15 @@ public struct NewHost: Sendable {
         identityID: UUID? = nil,
         usernameOverride: String = "",
         jumpHostID: UUID? = nil,
-        tint: Int? = nil,
-        palette: Int? = nil,
+        symbol: String? = nil,
+        tint: TintName? = nil,
+        paletteID: String? = nil,
         fontFamily: String? = nil,
         fontSize: Double? = nil,
         startupCommand: String = "",
-        aiVisible: Bool = false
+        aiVisible: Bool = false,
+        aiConfirmation: HostCommandConfirmation = .followDefault,
+        aiTab: HostAITabVisibility = .followDefault
     ) {
         self.id = id
         self.label = label
@@ -41,12 +47,15 @@ public struct NewHost: Sendable {
         self.identityID = identityID
         self.usernameOverride = usernameOverride
         self.jumpHostID = jumpHostID
+        self.symbol = symbol
         self.tint = tint
-        self.palette = palette
+        self.paletteID = paletteID
         self.fontFamily = fontFamily
         self.fontSize = fontSize
         self.startupCommand = startupCommand
         self.aiVisible = aiVisible
+        self.aiConfirmation = aiConfirmation
+        self.aiTab = aiTab
     }
 }
 
@@ -58,12 +67,15 @@ public struct HostEdit: Sendable {
     public var identityID: UUID?
     public var usernameOverride: String
     public var jumpHostID: UUID?
-    public var tint: Int?
-    public var palette: Int?
+    public var symbol: String?
+    public var tint: TintName?
+    public var paletteID: String?
     public var fontFamily: String?
     public var fontSize: Double?
     public var startupCommand: String
     public var aiVisible: Bool
+    public var aiConfirmation: HostCommandConfirmation
+    public var aiTab: HostAITabVisibility
 
     public init(
         label: String,
@@ -73,12 +85,15 @@ public struct HostEdit: Sendable {
         identityID: UUID? = nil,
         usernameOverride: String = "",
         jumpHostID: UUID? = nil,
-        tint: Int? = nil,
-        palette: Int? = nil,
+        symbol: String? = nil,
+        tint: TintName? = nil,
+        paletteID: String? = nil,
         fontFamily: String? = nil,
         fontSize: Double? = nil,
         startupCommand: String = "",
-        aiVisible: Bool = false
+        aiVisible: Bool = false,
+        aiConfirmation: HostCommandConfirmation = .followDefault,
+        aiTab: HostAITabVisibility = .followDefault
     ) {
         self.label = label
         self.hostname = hostname
@@ -87,12 +102,15 @@ public struct HostEdit: Sendable {
         self.identityID = identityID
         self.usernameOverride = usernameOverride
         self.jumpHostID = jumpHostID
+        self.symbol = symbol
         self.tint = tint
-        self.palette = palette
+        self.paletteID = paletteID
         self.fontFamily = fontFamily
         self.fontSize = fontSize
         self.startupCommand = startupCommand
         self.aiVisible = aiVisible
+        self.aiConfirmation = aiConfirmation
+        self.aiTab = aiTab
     }
 }
 
@@ -104,6 +122,12 @@ public protocol HostRepository: Sendable {
     @StoreActor func delete(_ id: UUID) throws
     @StoreActor func reorder(_ ids: [UUID]) throws -> [HostSnapshot]
     @StoreActor func markConnected(_ id: UUID) throws -> HostSnapshot
+    /// Sets the last connection time to `date`, which may be any past moment.
+    @StoreActor func setLastConnectedAt(_ date: Date, for id: UUID) throws -> HostSnapshot
+    /// Pins a host after the hosts already pinned, or unpins it.
+    @StoreActor func setPinned(_ pinned: Bool, for id: UUID) throws -> HostSnapshot
+    /// Orders the pinned hosts. `ids` must be exactly the pinned hosts.
+    @StoreActor func reorderPinned(_ ids: [UUID]) throws -> [HostSnapshot]
     @StoreActor func recordDetectedOS(_ os: String, for id: UUID) throws -> HostSnapshot
     @StoreActor func connectionSecrets(for id: UUID) throws -> HostConnectionSecrets
 }
@@ -147,12 +171,15 @@ public struct LiveHostRepository: HostRepository {
             identity: identity,
             usernameOverride: try StoreValidation.username(input.usernameOverride),
             jumpHost: jumpHost,
-            tint: try StoreValidation.tint(input.tint),
-            palette: try StoreValidation.palette(input.palette),
+            symbol: try StoreValidation.symbol(input.symbol),
+            tint: input.tint,
+            paletteID: try StoreValidation.paletteID(input.paletteID),
             fontFamily: try StoreValidation.fontFamily(input.fontFamily),
             fontSize: try StoreValidation.fontSize(input.fontSize),
             startupCommand: input.startupCommand,
             aiVisible: input.aiVisible,
+            aiConfirmation: input.aiConfirmation,
+            aiTab: input.aiTab,
             sortIndex: StoreSupport.nextSortIndex(hosts.map(\.sortIndex))
         )
         context.insert(host)
@@ -174,12 +201,15 @@ public struct LiveHostRepository: HostRepository {
         host.identity = identity
         host.usernameOverride = try StoreValidation.username(edit.usernameOverride)
         host.jumpHost = jumpHost
-        host.tint = try StoreValidation.tint(edit.tint)
-        host.palette = try StoreValidation.palette(edit.palette)
+        host.symbol = try StoreValidation.symbol(edit.symbol)
+        host.tint = edit.tint
+        host.paletteID = try StoreValidation.paletteID(edit.paletteID)
         host.fontFamily = try StoreValidation.fontFamily(edit.fontFamily)
         host.fontSize = try StoreValidation.fontSize(edit.fontSize)
         host.startupCommand = edit.startupCommand
         host.aiVisible = edit.aiVisible
+        host.aiConfirmation = edit.aiConfirmation
+        host.aiTab = edit.aiTab
         try StoreSupport.save(context)
         return HostSnapshot(host)
     }
@@ -205,6 +235,33 @@ public struct LiveHostRepository: HostRepository {
         host.lastConnectedAt = Date()
         try StoreSupport.save(context)
         return HostSnapshot(host)
+    }
+
+    public func setLastConnectedAt(_ date: Date, for id: UUID) throws -> HostSnapshot {
+        let context = ModelContext(container)
+        let host = try StoreSupport.host(in: context, id: id)
+        host.lastConnectedAt = date
+        try StoreSupport.save(context)
+        return HostSnapshot(host)
+    }
+
+    public func setPinned(_ pinned: Bool, for id: UUID) throws -> HostSnapshot {
+        let context = ModelContext(container)
+        let hosts = try context.fetch(FetchDescriptor<Host>())
+        guard let host = hosts.first(where: { $0.id == id }) else { throw StoreError.recordNotFound }
+        guard host.isPinned != pinned else { return HostSnapshot(host) }
+        host.pinOrder = pinned ? StoreSupport.nextSortIndex(hosts.filter(\.isPinned).map(\.pinOrder)) : 0
+        host.isPinned = pinned
+        try StoreSupport.save(context)
+        return HostSnapshot(host)
+    }
+
+    public func reorderPinned(_ ids: [UUID]) throws -> [HostSnapshot] {
+        let context = ModelContext(container)
+        let pinned = try context.fetch(FetchDescriptor<Host>()).filter(\.isPinned)
+        try StoreSupport.reorder(pinned, ids: ids, idOf: \.id, setIndex: { $0.pinOrder = $1 })
+        try StoreSupport.save(context)
+        return try list(folderID: nil)
     }
 
     public func recordDetectedOS(_ os: String, for id: UUID) throws -> HostSnapshot {

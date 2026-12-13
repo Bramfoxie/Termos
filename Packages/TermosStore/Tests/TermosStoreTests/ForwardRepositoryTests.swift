@@ -16,13 +16,14 @@ private func makeHost(_ fixture: StoreFixture) async throws -> HostSnapshot {
     let created = try await fixture.forwards.create(NewForward(
         name: "db", hostID: host.id, folderID: folder.id,
         kind: .local, rules: rules, enabled: true,
-        autoStart: .always, tint: 2))
+        autoStart: .always, tint: .amber))
     #expect(created.name == "db")
     #expect(created.hostID == host.id)
     #expect(created.hostLabel == "web")
     #expect(created.rules == rules)
     #expect(created.enabled)
     #expect(created.autoStart == .always)
+    #expect(created.tint == .amber)
     #expect(try await fixture.forwards.list(folderID: nil).count == 1)
     #expect(try await fixture.forwards.list(folderID: folder.id).count == 1)
     let updated = try await fixture.forwards.update(created.id, ForwardEdit(

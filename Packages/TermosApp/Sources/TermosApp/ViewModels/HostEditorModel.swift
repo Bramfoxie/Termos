@@ -74,7 +74,7 @@ public final class HostEditorModel: Identifiable {
         jumpHostID = host.jumpHostID
         identityID = host.identityID
         usernameOverride = host.usernameOverride
-        palette = host.palette.flatMap(TerminalPaletteChoice.init(rawValue:))
+        palette = host.paletteID.flatMap(TerminalPaletteChoice.init(identifier:))
         fontFamily = host.fontFamily
         fontSizeText = host.fontSize.map { Self.format(size: $0) } ?? ""
         startupCommand = host.startupCommand
@@ -143,14 +143,14 @@ public final class HostEditorModel: Identifiable {
                 saved = try await environment.hosts.create(NewHost(
                     id: hostID, label: label, hostname: hostname, port: port, folderID: folderID,
                     identityID: identityID, usernameOverride: usernameOverride, jumpHostID: jumpHostID,
-                    tint: tint, palette: palette?.rawValue, fontFamily: fontFamily, fontSize: fontSize,
+                    tint: tint, paletteID: palette?.identifier, fontFamily: fontFamily, fontSize: fontSize,
                     startupCommand: startupCommand, aiVisible: aiVisible
                 ))
             } else {
                 saved = try await environment.hosts.update(hostID, HostEdit(
                     label: label, hostname: hostname, port: port, folderID: folderID,
                     identityID: identityID, usernameOverride: usernameOverride, jumpHostID: jumpHostID,
-                    tint: tint, palette: palette?.rawValue, fontFamily: fontFamily, fontSize: fontSize,
+                    tint: tint, paletteID: palette?.identifier, fontFamily: fontFamily, fontSize: fontSize,
                     startupCommand: startupCommand, aiVisible: aiVisible
                 ))
             }

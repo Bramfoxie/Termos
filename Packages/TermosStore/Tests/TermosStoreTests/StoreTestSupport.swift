@@ -13,7 +13,10 @@ struct StoreFixture {
     let forwards: LiveForwardRepository
 
     init(secrets: any SecretStore = InMemorySecretStore()) throws {
-        let container = try makeStoreContainer(inMemory: true)
+        try self.init(container: makeStoreContainer(inMemory: true), secrets: secrets)
+    }
+
+    init(container: ModelContainer, secrets: any SecretStore = InMemorySecretStore()) throws {
         self.container = container
         self.secrets = secrets
         self.folders = LiveFolderRepository(container: container, secretStore: secrets)

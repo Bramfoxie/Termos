@@ -15,13 +15,13 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
     let created = try await fixture.hosts.create(NewHost(
         label: "web 1", hostname: "example.com", port: 2222,
         folderID: folder.id, identityID: identity.id,
-        tint: 3, startupCommand: "uptime", aiVisible: true))
+        tint: .green, startupCommand: "uptime", aiVisible: true))
     #expect(created.label == "web 1")
     #expect(created.port == 2222)
     #expect(created.folderID == folder.id)
     #expect(created.folderName == "prod")
     #expect(created.identityID == identity.id)
-    #expect(created.tint == 3)
+    #expect(created.tint == .green)
     #expect(try await fixture.hosts.list(folderID: nil).count == 1)
     #expect(try await fixture.hosts.list(folderID: folder.id).count == 1)
     #expect(try await fixture.hosts.list(folderID: UUID()).isEmpty)
@@ -54,8 +54,11 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
     await #expect(throws: StoreError.unknownHost) {
         try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", jumpHostID: UUID()))
     }
-    await #expect(throws: StoreError.invalidTint) {
-        try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", tint: 9))
+    await #expect(throws: StoreError.invalidSymbol) {
+        try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", symbol: "bad symbol"))
+    }
+    await #expect(throws: StoreError.invalidPalette) {
+        try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", paletteID: ""))
     }
     await #expect(throws: StoreError.recordNotFound) { try await fixture.hosts.get(UUID()) }
 }
@@ -143,4 +146,87 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
     let reordered = try await fixture.hosts.reorder([second.id, first.id])
     #expect(reordered.map(\.id) == [second.id, first.id])
     await #expect(throws: StoreError.reorderMismatch) { try await fixture.hosts.reorder([first.id]) }
+}
+
+@Test func hostKeepsAppearanceAndAISettings() async throws {
+    let fixture = try StoreFixture()
+    let created = try await fixture.hosts.create(NewHost(
+        label: "web", hostname: "example.com",
+        symbol: "os:ubuntu", tint: .slate, paletteID: "night", fontFamily: "Menlo", fontSize: 14,
+        aiVisible: true, aiConfirmation: .neverConfirm, aiTab: .off))
+    #expect(created.symbol == "os:ubuntu")
+    #expect(created.tint == .slate)
+    #expect(created.paletteID == "night")
+    #expect(created.fontFamily == "Menlo")
+    #expect(created.fontSize == 14)
+    #expect(created.aiVisible)
+    #expect(created.aiConfirmation == .neverConfirm)
+    #expect(created.aiTab == .off)
+    #expect(!created.isPinned)
+    let fetched = try await fixture.hosts.get(created.id)
+    #expect(fetched == created)
+    var edit = HostEdit(
+        label: "web", hostname: "example.com", symbol: nil, tint: .pink, paletteID: nil,
+        aiConfirmation: .alwaysConfirm, aiTab: .on)
+    edit.fontFamily = nil
+    let updated = try await fixture.hosts.update(created.id, edit)
+    #expect(updated.symbol == nil)
+    #expect(updated.tint == .pink)
+    #expect(updated.paletteID == nil)
+    #expect(updated.fontFamily == nil)
+    #expect(!updated.aiVisible)
+    #expect(updated.aiConfirmation == .alwaysConfirm)
+    #expect(updated.aiTab == .on)
+}
+
+@Test func everyTintRoundTripsThroughHosts() async throws {
+    let fixture = try StoreFixture()
+    for tint in TintName.allCases {
+        let host = try await fixture.hosts.create(NewHost(label: tint.rawValue, hostname: "example.com", tint: tint))
+        #expect(try await fixture.hosts.get(host.id).tint == tint)
+    }
+}
+
+@Test func hostPinsKeepTheirOrder() async throws {
+    let fixture = try StoreFixture()
+    let first = try await fixture.hosts.create(NewHost(label: "a", hostname: "a.example.com"))
+    let second = try await fixture.hosts.create(NewHost(label: "b", hostname: "b.example.com"))
+    let third = try await fixture.hosts.create(NewHost(label: "c", hostname: "c.example.com"))
+    _ = try await fixture.hosts.setPinned(true, for: third.id)
+    _ = try await fixture.hosts.setPinned(true, for: first.id)
+    let pinned = { () async throws -> [UUID] in
+        try await fixture.hosts.list(folderID: nil).filter(\.isPinned).sorted { $0.pinOrder < $1.pinOrder }.map(\.id)
+    }
+    #expect(try await pinned() == [third.id, first.id])
+    #expect(try await fixture.hosts.setPinned(true, for: third.id).pinOrder == 0)
+    _ = try await fixture.hosts.reorderPinned([first.id, third.id])
+    #expect(try await pinned() == [first.id, third.id])
+    await #expect(throws: StoreError.reorderMismatch) {
+        try await fixture.hosts.reorderPinned([first.id])
+    }
+    await #expect(throws: StoreError.reorderMismatch) {
+        try await fixture.hosts.reorderPinned([first.id, third.id, second.id])
+    }
+    _ = try await fixture.hosts.setPinned(false, for: first.id)
+    #expect(try await pinned() == [third.id])
+    let unpinned = try await fixture.hosts.get(first.id)
+    #expect(!unpinned.isPinned)
+    _ = try await fixture.hosts.setPinned(true, for: first.id)
+    #expect(try await pinned() == [third.id, first.id])
+    await #expect(throws: StoreError.recordNotFound) {
+        try await fixture.hosts.setPinned(true, for: UUID())
+    }
+}
+
+@Test func lastConnectedAtTakesAnyDate() async throws {
+    let fixture = try StoreFixture()
+    let host = try await fixture.hosts.create(NewHost(label: "a", hostname: "a.example.com"))
+    let past = Date(timeIntervalSince1970: 86_400)
+    #expect(try await fixture.hosts.setLastConnectedAt(past, for: host.id).lastConnectedAt == past)
+    #expect(try await fixture.hosts.get(host.id).lastConnectedAt == past)
+    let earlier = Date(timeIntervalSince1970: 10)
+    #expect(try await fixture.hosts.setLastConnectedAt(earlier, for: host.id).lastConnectedAt == earlier)
+    await #expect(throws: StoreError.recordNotFound) {
+        try await fixture.hosts.setLastConnectedAt(past, for: UUID())
+    }
 }

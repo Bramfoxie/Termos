@@ -164,14 +164,12 @@ public final class AppEnvironment {
                 container = try makeStoreContainer(inMemory: true)
                 recordStatus = .temporary
             case .persistent:
-                let url = try defaultStoreURL()
-                container = try makeContainer(at: url)
-                recordStatus = .persistent(url)
+                let directory = try defaultStoreDirectory()
+                container = try makeStoreContainer(directory: directory)
+                recordStatus = .persistent(directory.appendingPathComponent(storeFileName))
             case .directory(let directory):
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let url = directory.appendingPathComponent("Termos.store")
-                container = try makeContainer(at: url)
-                recordStatus = .persistent(url)
+                container = try makeStoreContainer(directory: directory)
+                recordStatus = .persistent(directory.appendingPathComponent(storeFileName))
             }
         } catch {
             log.error("Store could not be opened, records are kept in memory for this run")
@@ -242,22 +240,6 @@ public final class AppEnvironment {
         let defaults = UserDefaults(suiteName: suite) ?? .standard
         defaults.removePersistentDomain(forName: suite)
         return defaults
-    }
-
-    static func defaultStoreURL() throws -> URL {
-        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let directory = support.appendingPathComponent("Termos", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory.appendingPathComponent("Termos.store")
-    }
-
-    static func makeContainer(at url: URL) throws -> ModelContainer {
-        let configuration = ModelConfiguration(url: url, cloudKitDatabase: .none)
-        return try ModelContainer(
-            for: Schema(versionedSchema: TermosStoreSchemaV1.self),
-            migrationPlan: TermosStoreMigrationPlan.self,
-            configurations: [configuration]
-        )
     }
 }
 

@@ -56,16 +56,25 @@ public enum StoreValidation {
         }
     }
 
-    public static func tint(_ value: Int?) throws -> Int? {
+    /// An SF Symbol name or an OS glyph identifier such as `os:ubuntu`.
+    public static func symbol(_ value: String?) throws -> String? {
         guard let value else { return nil }
-        guard (0..<8).contains(value) else { throw StoreError.invalidTint }
+        guard isShortIdentifier(value, allowing: ".-_:") else { throw StoreError.invalidSymbol }
         return value
     }
 
-    public static func palette(_ value: Int?) throws -> Int? {
+    public static func paletteID(_ value: String?) throws -> String? {
         guard let value else { return nil }
-        guard value >= 0 else { throw StoreError.invalidPalette }
+        guard isShortIdentifier(value, allowing: ".-_") else { throw StoreError.invalidPalette }
         return value
+    }
+
+    private static func isShortIdentifier(_ value: String, allowing extra: String) -> Bool {
+        guard (1...64).contains(value.utf8.count) else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII
+                && (CharacterSet.alphanumerics.contains(scalar) || extra.unicodeScalars.contains(scalar))
+        }
     }
 
     public static func fontSize(_ value: Double?) throws -> Double? {

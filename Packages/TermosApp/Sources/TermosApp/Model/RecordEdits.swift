@@ -12,12 +12,15 @@ extension HostEdit {
             identityID: host.identityID,
             usernameOverride: host.usernameOverride,
             jumpHostID: host.jumpHostID,
+            symbol: host.symbol,
             tint: host.tint,
-            palette: host.palette,
+            paletteID: host.paletteID,
             fontFamily: host.fontFamily,
             fontSize: host.fontSize,
             startupCommand: host.startupCommand,
-            aiVisible: host.aiVisible
+            aiVisible: host.aiVisible,
+            aiConfirmation: host.aiConfirmation,
+            aiTab: host.aiTab
         )
     }
 }
@@ -33,12 +36,15 @@ extension NewHost {
             identityID: host.identityID,
             usernameOverride: host.usernameOverride,
             jumpHostID: host.jumpHostID,
+            symbol: host.symbol,
             tint: host.tint,
-            palette: host.palette,
+            paletteID: host.paletteID,
             fontFamily: host.fontFamily,
             fontSize: host.fontSize,
             startupCommand: host.startupCommand,
-            aiVisible: host.aiVisible
+            aiVisible: host.aiVisible,
+            aiConfirmation: host.aiConfirmation,
+            aiTab: host.aiTab
         )
     }
 }

@@ -13,10 +13,20 @@ import Testing
     #expect(try await fixture.folders.list(kind: .forwards).isEmpty)
     let fetched = try await fixture.folders.get(created.id)
     #expect(fetched == created)
-    let updated = try await fixture.folders.update(created.id, FolderEdit(name: "Home", symbol: "house"))
+    #expect(created.color == nil)
+    let updated = try await fixture.folders.update(created.id, FolderEdit(name: "Home", symbol: "house", color: .indigo))
     #expect(updated.name == "Home")
+    #expect(updated.color == .indigo)
+    #expect(try await fixture.folders.get(created.id).color == .indigo)
+    #expect(try await fixture.folders.update(created.id, FolderEdit(name: "Home")).color == nil)
     try await fixture.folders.delete(created.id)
     #expect(try await fixture.folders.list(kind: nil).isEmpty)
+}
+
+@Test func folderKeepsItsColorFromCreation() async throws {
+    let fixture = try StoreFixture()
+    let created = try await fixture.folders.create(NewFolder(name: "Work", color: .slate, kind: .forwards))
+    #expect(created.color == .slate)
 }
 
 @Test func folderRejectsEmptyName() async throws {

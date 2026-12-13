@@ -313,7 +313,7 @@ private func keyInput() -> SecretInput {
             id: UUID(), label: "web", hostname: "example.com", port: 22,
             folderID: nil, folderName: nil, identityID: nil, identityName: nil,
             usernameOverride: "", jumpHostID: nil, jumpHostLabel: nil,
-            tint: nil, palette: nil, fontFamily: nil, fontSize: nil,
+            tint: nil, paletteID: nil, fontFamily: nil, fontSize: nil,
             startupCommand: "", aiVisible: false, detectedOS: "",
             sortIndex: 0, createdAt: Date(), lastConnectedAt: nil),
         username: "deploy", password: "s3cret-pw", privateKey: "key-bytes-9", passphrase: "phrase-9")

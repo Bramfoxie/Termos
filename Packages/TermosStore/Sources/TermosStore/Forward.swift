@@ -52,7 +52,8 @@ public final class Forward {
 
     public var enabled: Bool = false
     public var autoStartRaw: Int = AutoStartPolicy.followGlobal.rawValue
-    public var tint: Int? = nil
+    public var tintName: String? = nil
+    @Attribute(originalName: "tint") public var legacyTint: Int? = nil
     public var sortIndex: Int = 0
     public var createdAt: Date = Date()
     public var lastConnectedAt: Date? = nil
@@ -65,7 +66,7 @@ public final class Forward {
         folder: Folder? = nil,
         enabled: Bool = false,
         autoStart: AutoStartPolicy = .followGlobal,
-        tint: Int? = nil,
+        tint: TintName? = nil,
         sortIndex: Int = 0,
         createdAt: Date = Date(),
         lastConnectedAt: Date? = nil
@@ -77,10 +78,15 @@ public final class Forward {
         self.folder = folder
         self.enabled = enabled
         self.autoStartRaw = autoStart.rawValue
-        self.tint = tint
+        self.tintName = tint?.rawValue
         self.sortIndex = sortIndex
         self.createdAt = createdAt
         self.lastConnectedAt = lastConnectedAt
+    }
+
+    public var tint: TintName? {
+        get { tintName.flatMap(TintName.init(rawValue:)) }
+        set { tintName = newValue?.rawValue }
     }
 
     public var kind: ForwardKind {
@@ -129,7 +135,7 @@ public struct ForwardSnapshot: Sendable, Equatable, Identifiable {
     public let folderName: String?
     public let enabled: Bool
     public let autoStart: AutoStartPolicy
-    public let tint: Int?
+    public let tint: TintName?
     public let sortIndex: Int
     public let createdAt: Date
     public let lastConnectedAt: Date?
@@ -146,7 +152,7 @@ public struct ForwardSnapshot: Sendable, Equatable, Identifiable {
         folderName: String?,
         enabled: Bool,
         autoStart: AutoStartPolicy,
-        tint: Int?,
+        tint: TintName?,
         sortIndex: Int,
         createdAt: Date,
         lastConnectedAt: Date?

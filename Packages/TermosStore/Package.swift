@@ -17,7 +17,8 @@ let package = Package(
         ),
         .testTarget(
             name: "TermosStoreTests",
-            dependencies: ["TermosStore"]
+            dependencies: ["TermosStore"],
+            resources: [.copy("Fixtures")]
         ),
     ],
     swiftLanguageModes: [.v6]

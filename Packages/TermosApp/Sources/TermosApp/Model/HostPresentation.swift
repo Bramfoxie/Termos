@@ -4,9 +4,11 @@ import TermosStore
 
 /// How hosts, folders and forwards look: colors, symbols, addresses and dates.
 enum Presentation {
-    /// The host colors the store accepts, in tint index order. `StoreValidation.tint`
-    /// allows indexes 0..<8, so pink and slate cannot be saved yet.
-    static let selectableColors: [HostColor] = Array(HostColor.allCases.prefix(8))
+    static let selectableColors: [HostColor] = HostColor.allCases
+
+    /// The colors a record without a color falls back to. Pink and slate are left out,
+    /// so a record keeps the fallback it had before those two could be chosen.
+    private static let fallbackColors: [HostColor] = Array(HostColor.allCases.prefix(8))
 
     static let defaultHostSymbol = HostSymbol.rack
     static let defaultFolderSymbol = "folder.fill"
@@ -18,13 +20,12 @@ enum Presentation {
         "flask", "cylinder.split.1x2", "house", "briefcase", "building.2", "person.2",
     ]
 
-    static func color(tint: Int?, id: UUID) -> HostColor {
-        if let tint, selectableColors.indices.contains(tint) { return selectableColors[tint] }
-        return defaultColor(for: id)
+    static func color(tint: TintName?, id: UUID) -> HostColor {
+        tint.flatMap { HostColor(rawValue: $0.rawValue) } ?? defaultColor(for: id)
     }
 
-    static func tint(for color: HostColor) -> Int? {
-        selectableColors.firstIndex(of: color)
+    static func tint(for color: HostColor) -> TintName? {
+        TintName(rawValue: color.rawValue)
     }
 
     /// A stable color for a record without one, from an FNV-1a hash of its id.
@@ -34,7 +35,7 @@ enum Presentation {
             hash ^= UInt64(byte)
             hash = hash &* 0x0000_0100_0000_01B3
         }
-        return selectableColors[Int(hash % UInt64(selectableColors.count))]
+        return fallbackColors[Int(hash % UInt64(fallbackColors.count))]
     }
 
     static func osGlyph(for detectedOS: String) -> OSGlyph? {

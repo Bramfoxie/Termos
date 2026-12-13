@@ -10,7 +10,7 @@ public struct NewForward: Sendable {
     public var rules: [ForwardRule]
     public var enabled: Bool
     public var autoStart: AutoStartPolicy
-    public var tint: Int?
+    public var tint: TintName?
 
     public init(
         id: UUID = UUID(),
@@ -21,7 +21,7 @@ public struct NewForward: Sendable {
         rules: [ForwardRule],
         enabled: Bool = false,
         autoStart: AutoStartPolicy = .followGlobal,
-        tint: Int? = nil
+        tint: TintName? = nil
     ) {
         self.id = id
         self.name = name
@@ -43,7 +43,7 @@ public struct ForwardEdit: Sendable {
     public var rules: [ForwardRule]
     public var enabled: Bool
     public var autoStart: AutoStartPolicy
-    public var tint: Int?
+    public var tint: TintName?
 
     public init(
         name: String,
@@ -53,7 +53,7 @@ public struct ForwardEdit: Sendable {
         rules: [ForwardRule],
         enabled: Bool = false,
         autoStart: AutoStartPolicy = .followGlobal,
-        tint: Int? = nil
+        tint: TintName? = nil
     ) {
         self.name = name
         self.hostID = hostID
@@ -117,7 +117,7 @@ public struct LiveForwardRepository: ForwardRepository {
             folder: folder,
             enabled: input.enabled,
             autoStart: input.autoStart,
-            tint: try StoreValidation.tint(input.tint),
+            tint: input.tint,
             sortIndex: StoreSupport.nextSortIndex(forwards.map(\.sortIndex))
         )
         forward.rulesData = rulesData
@@ -141,7 +141,7 @@ public struct LiveForwardRepository: ForwardRepository {
         forward.folder = folder
         forward.enabled = edit.enabled
         forward.autoStart = edit.autoStart
-        forward.tint = try StoreValidation.tint(edit.tint)
+        forward.tint = edit.tint
         try StoreSupport.save(context)
         return snapshot(forward)
     }

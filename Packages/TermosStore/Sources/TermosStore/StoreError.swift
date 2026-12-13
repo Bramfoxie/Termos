@@ -31,7 +31,7 @@ public enum StoreError: DomainError, Equatable {
     case keyImportFailed
     case keyImportTimeout
     case saveFailed
-    case invalidTint
+    case invalidSymbol
     case invalidFontSize
     case invalidPalette
     case reorderMismatch
@@ -69,7 +69,7 @@ public enum StoreError: DomainError, Equatable {
         case .keyImportFailed: return "store.keyImportFailed"
         case .keyImportTimeout: return "store.keyImportTimeout"
         case .saveFailed: return "store.saveFailed"
-        case .invalidTint: return "store.invalidTint"
+        case .invalidSymbol: return "store.invalidSymbol"
         case .invalidFontSize: return "store.invalidFontSize"
         case .invalidPalette: return "store.invalidPalette"
         case .reorderMismatch: return "store.reorderMismatch"
@@ -109,7 +109,7 @@ public enum StoreError: DomainError, Equatable {
         case .keyImportFailed: return "store.error.keyImportFailed"
         case .keyImportTimeout: return "store.error.keyImportTimeout"
         case .saveFailed: return "store.error.saveFailed"
-        case .invalidTint: return "store.error.invalidTint"
+        case .invalidSymbol: return "store.error.invalidSymbol"
         case .invalidFontSize: return "store.error.invalidFontSize"
         case .invalidPalette: return "store.error.invalidPalette"
         case .reorderMismatch: return "store.error.reorderMismatch"

@@ -8,6 +8,20 @@ public enum TerminalPaletteChoice: Int, CaseIterable, Sendable, Codable, Identif
     case day = 2
 
     public var id: Int { rawValue }
+
+    /// The identifier a host stores for this choice.
+    public var identifier: String {
+        switch self {
+        case .automatic: "automatic"
+        case .night: "night"
+        case .day: "day"
+        }
+    }
+
+    public init?(identifier: String) {
+        guard let choice = Self.allCases.first(where: { $0.identifier == identifier }) else { return nil }
+        self = choice
+    }
 }
 
 public enum ClipboardWritePolicy: String, CaseIterable, Sendable, Codable, Identifiable {

@@ -5,12 +5,20 @@ public struct NewFolder: Sendable {
     public var id: UUID
     public var name: String
     public var symbol: String
+    public var color: TintName?
     public var kind: FolderKind
 
-    public init(id: UUID = UUID(), name: String, symbol: String = "folder.fill", kind: FolderKind) {
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        symbol: String = "folder.fill",
+        color: TintName? = nil,
+        kind: FolderKind
+    ) {
         self.id = id
         self.name = name
         self.symbol = symbol
+        self.color = color
         self.kind = kind
     }
 }
@@ -18,10 +26,12 @@ public struct NewFolder: Sendable {
 public struct FolderEdit: Sendable {
     public var name: String
     public var symbol: String
+    public var color: TintName?
 
-    public init(name: String, symbol: String = "folder.fill") {
+    public init(name: String, symbol: String = "folder.fill", color: TintName? = nil) {
         self.name = name
         self.symbol = symbol
+        self.color = color
     }
 }
 
@@ -66,6 +76,7 @@ public struct LiveFolderRepository: FolderRepository {
             id: input.id,
             name: name,
             symbol: input.symbol.trimmingCharacters(in: .whitespacesAndNewlines),
+            color: input.color,
             kind: input.kind,
             sortIndex: StoreSupport.nextSortIndex(folders.map(\.sortIndex))
         )
@@ -81,6 +92,7 @@ public struct LiveFolderRepository: FolderRepository {
         folder.name = try StoreValidation.label(edit.name)
         let symbol = edit.symbol.trimmingCharacters(in: .whitespacesAndNewlines)
         folder.symbol = symbol.isEmpty ? "folder.fill" : symbol
+        folder.color = edit.color
         try StoreSupport.save(context)
         return FolderSnapshot(folder)
     }

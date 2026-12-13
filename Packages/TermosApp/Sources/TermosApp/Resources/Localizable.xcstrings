@@ -8012,19 +8012,19 @@
         }
       }
     },
-    "store.error.invalidTint" : {
+    "store.error.invalidSymbol" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose one of the offered colors."
+            "value" : "Choose one of the offered symbols."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выберите один из предложенных цветов."
+            "value" : "Выберите один из предложенных символов."
           }
         }
       }
