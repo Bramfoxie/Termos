@@ -96,6 +96,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     var intercept: (@Sendable (Request, MemoryServer) -> Reaction)?
     var readdirBatch = 100
     var maxReadChunk = Int.max
+    var creationMask: UInt32 = 0
     var maxReadLength = Int.max
     var chunkSize = Int.max
 
@@ -591,7 +592,8 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
                 guard nodes[target.parent]?.kind != nil else {
                     return status(id, .noSuchFile, "No such directory")
                 }
-                nodes[target] = Entry(kind: .file(Data()), mode: (attrs?.permissions ?? 0o644) & 0o7777)
+                let mode = (attrs?.permissions ?? 0o644) & 0o7777 & ~creationMask
+                nodes[target] = Entry(kind: .file(Data()), mode: mode)
             }
             opens += 1
             let handle = nextHandle

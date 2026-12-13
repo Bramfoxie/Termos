@@ -117,8 +117,8 @@ extension SFTPClient {
                 depth: depth, chunk: chunk, readChunk: readChunk, io: io
             )
         }
-        let finalMode = local.mode & (options.preserveAttributes ? 0o777 : 0o666)
-        let openAttributes = SFTPAttributes(permissions: atomic ? 0o600 : finalMode)
+        let requestedMode = local.mode & (options.preserveAttributes ? 0o777 : 0o666)
+        let openAttributes = SFTPAttributes(permissions: atomic ? 0o600 : requestedMode)
         let handle: SFTPHandle
         if flags.contains(.create), flags.contains(.exclusive) {
             handle = try await openNewFile(
@@ -129,7 +129,12 @@ extension SFTPClient {
         }
         let keepsPartial = resuming
         var attributeError: SFTPError?
+        var finalMode: UInt32? = requestedMode
+        let writtenAttributes: SFTPAttributes
         do {
+            if atomic, flags.contains(.create) {
+                try await setPrivateModeIfNeeded(handle)
+            }
             tracker.advance(bytes: startOffset)
             try await push(
                 handle: handle, from: startOffset, total: local.size, file: file, io: io,
@@ -138,11 +143,19 @@ extension SFTPClient {
             if serverExtensions.keys.contains("fsync@openssh.com") {
                 try await bestEffort { try await self.fsync(handle) }
             }
-            let written = try await fstat(handle).size
-            if let written, written != local.size {
+            writtenAttributes = try await fstat(handle)
+            if let written = writtenAttributes.size, written != local.size {
                 throw SFTPError.sizeMismatch(path: remote.string, expected: local.size, actual: written)
             }
             if atomic {
+                if !options.preserveAttributes, requestedMode != 0 {
+                    do {
+                        finalMode = try await remoteCreationMode(requestedMode, in: directoryPath)
+                    } catch let error as SFTPError where !isFatalTransferError(error) {
+                        finalMode = writtenAttributes.permissions.map { $0 & requestedMode }
+                        attributeError = error
+                    }
+                }
                 try await publishRemoteFile(from: target, to: remote, replacing: options.conflict == .overwrite)
             }
         } catch {
@@ -153,7 +166,8 @@ extension SFTPClient {
             throw error
         }
         do {
-            if atomic || options.preserveAttributes {
+            let stagedMode = writtenAttributes.permissions.map { $0 & 0o7777 }
+            if let finalMode, options.preserveAttributes || (atomic && finalMode != stagedMode) {
                 let attributes = SFTPAttributes(
                     permissions: finalMode,
                     accessedAt: options.preserveAttributes ? clampedProtocolTime(local.accessedAt) : nil,
@@ -165,7 +179,7 @@ extension SFTPClient {
                         writer.writeAttributes(attributes)
                     })
                 } catch let error as SFTPError where !isFatalTransferError(error) {
-                    attributeError = error
+                    attributeError = attributeError ?? error
                 }
             }
             try await closeHandle(handle)
@@ -180,6 +194,35 @@ extension SFTPClient {
             await removeQuietly(recordPath)
         }
         return .transferred(bytes: local.size - startOffset, attributeError: attributeError)
+    }
+
+    /// The server applies its creation mask on OPEN, before FSETSTAT can
+    /// set the final mode. Only the empty probe is created with wider bits.
+    private func remoteCreationMode(_ requested: UInt32, in directory: SFTPPath) async throws -> UInt32 {
+        let name = PartialName.random(for: Data("mask".utf8))
+        let path = directory.appending(SFTPPath(bytes: name))
+        let handle = try await openNewFile(
+            path, flags: [.write, .create, .exclusive], attributes: SFTPAttributes(permissions: requested),
+            removeLateStagingFile: true
+        )
+        let info: SFTPAttributes
+        do {
+            info = try await fstat(handle)
+            try await closeHandle(handle)
+        } catch {
+            await closeQuietly(handle)
+            await removeQuietly(path)
+            throw error
+        }
+        try checked(try await exchange(type: .remove, cancellable: false) { $0.writePath(path) })
+        guard let mode = info.permissions else { throw SFTPError.unexpectedResponse }
+        return mode & requested
+    }
+
+    private func setPrivateModeIfNeeded(_ handle: SFTPHandle) async throws {
+        if let mode = try await fstat(handle).permissions, mode & 0o7777 != 0o600 {
+            try await setStat(handle, attributes: SFTPAttributes(permissions: 0o600))
+        }
     }
 
     /// Creates the partial's record, or checks the existing one, and decides
@@ -216,6 +259,7 @@ extension SFTPClient {
                 removeLateStagingFile: true
             )
             do {
+                try await setPrivateModeIfNeeded(handle)
                 for offset in stride(from: 0, to: bytes.count, by: chunk) {
                     let end = min(offset + chunk, bytes.count)
                     try await write(handle, offset: UInt64(offset), data: bytes.subdata(in: offset..<end))

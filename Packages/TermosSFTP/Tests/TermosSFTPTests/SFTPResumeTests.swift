@@ -314,6 +314,7 @@ import Testing
         let bytes = patternData(count: 5000)
         let server = MemoryServer()
         server.configure {
+            $0.creationMask = 0o200
             $0.intercept = { request, server in
                 request.type == SFTPPacketType.rename.rawValue
                     ? .reply([server.statusPacket(request.id, .permissionDenied)]) : .handle

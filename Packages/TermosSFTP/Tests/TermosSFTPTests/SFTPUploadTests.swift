@@ -281,6 +281,18 @@ import Testing
         }
     }
 
+    @Test func stagedUploadRespectsTheServersCreationMask() async throws {
+        let server = MemoryServer()
+        server.configure { $0.creationMask = 0o077 }
+        try await withTransfer(server) { client, server, dir in
+            let local = try writeLocal(dir, "source", Data("private".utf8), mode: 0o664)
+            try await client.upload(localURL: local, to: "/a")
+            #expect(server.remoteMode("/a") == 0o600)
+            #expect(server.fileData("/a") == Data("private".utf8))
+            #expect(remoteTemporaryNames(server).isEmpty)
+        }
+    }
+
     @Test func aFifoIsRefusedWithoutBlocking() async throws {
         try await withTransfer { client, server, dir in
             let fifo = dir.appendingPathComponent("pipe")
