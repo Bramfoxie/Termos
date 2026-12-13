@@ -474,7 +474,7 @@ struct SessionTests {
             promptHandler: acceptHostKeys())
         let root = context.stateDirectory + "/"
         func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: root + name) }
-        func touch(_ name: String) -> String { "touch " + SSHRemoteCommand.quote(root + name) }
+        @Sendable func touch(_ name: String) -> String { "touch " + SSHRemoteCommand.quote(root + name) }
         let holder = Task {
             try await connection.exec(
                 touch("held") + "; while [ ! -e " + SSHRemoteCommand.quote(root + "release")
