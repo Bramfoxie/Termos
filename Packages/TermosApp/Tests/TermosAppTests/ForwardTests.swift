@@ -42,6 +42,12 @@ struct ForwardTests {
         #expect(editor.ruleError(id, .bindAddress) == .invalidBindAddress)
         #expect(editor.ruleError(id, .destinationHost) == .incompleteRule)
         #expect(editor.ruleError(id, .destinationPort) == .invalidPort)
+
+        editor.rules[0].listenPort = "8080"
+        editor.name = "db"
+        #expect(editor.ruleError(id, .listenPort) == nil)
+        #expect(editor.error(.name) == nil)
+        #expect(editor.ruleError(id, .destinationPort) == .invalidPort)
     }
 
     @Test func rejectsDuplicateListenPorts() async throws {

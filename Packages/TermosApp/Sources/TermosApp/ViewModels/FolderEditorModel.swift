@@ -12,7 +12,9 @@ public final class FolderEditorModel: Identifiable {
     public let kind: FolderKind
     public let isNew: Bool
 
-    public var name = ""
+    public var name = "" {
+        didSet { if error != nil { error = nil } }
+    }
     public var symbol: String = Presentation.defaultFolderSymbol
     public var color: HostColor
     public private(set) var error: StoreError?

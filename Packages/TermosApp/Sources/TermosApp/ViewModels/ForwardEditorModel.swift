@@ -28,13 +28,15 @@ public final class ForwardEditorModel: Identifiable {
     public let forwardID: UUID
     public let isNew: Bool
 
-    public var name = ""
+    public var name = "" { didSet { clearError(.name) } }
     public var kind: ForwardKind = .local {
         didSet { if kind != oldValue { ruleErrors = [:] } }
     }
-    public var hostID: UUID?
-    public var folderID: UUID?
-    public var rules: [RuleDraft] = [RuleDraft()]
+    public var hostID: UUID? { didSet { clearError(.host) } }
+    public var folderID: UUID? { didSet { clearError(.folder) } }
+    public var rules: [RuleDraft] = [RuleDraft()] {
+        didSet { clearChangedRuleErrors(from: oldValue) }
+    }
     public var enabled = false
     public var autoStart: AutoStartPolicy = .followGlobal
     public var color: HostColor
@@ -79,6 +81,23 @@ public final class ForwardEditorModel: Identifiable {
     public var usesDestination: Bool { kind != .dynamic }
 
     public func error(_ field: Field) -> StoreError? { errors[field] }
+
+    private func clearError(_ field: Field) {
+        if errors[field] != nil { errors[field] = nil }
+    }
+
+    private func clearChangedRuleErrors(from old: [RuleDraft]) {
+        guard !ruleErrors.isEmpty else { return }
+        let previous = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for rule in rules {
+            guard let before = previous[rule.id], var fieldErrors = ruleErrors[rule.id] else { continue }
+            if before.bindAddress != rule.bindAddress { fieldErrors[.bindAddress] = nil }
+            if before.listenPort != rule.listenPort { fieldErrors[.listenPort] = nil }
+            if before.destinationHost != rule.destinationHost { fieldErrors[.destinationHost] = nil }
+            if before.destinationPort != rule.destinationPort { fieldErrors[.destinationPort] = nil }
+            if fieldErrors != ruleErrors[rule.id] { ruleErrors[rule.id] = fieldErrors.isEmpty ? nil : fieldErrors }
+        }
+    }
 
     public func ruleError(_ rule: UUID, _ field: RuleField) -> StoreError? { ruleErrors[rule]?[field] }
 

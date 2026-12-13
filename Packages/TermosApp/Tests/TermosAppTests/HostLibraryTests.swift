@@ -79,6 +79,8 @@ struct HostLibraryTests {
         #expect(environment.library.hosts.isEmpty)
 
         editor.label = "ok"
+        #expect(editor.error(.name) == nil)
+        #expect(editor.error(.address) == .invalidHostname)
         editor.hostname = "ok.example.com"
         editor.portText = "22"
         editor.usernameOverride = ""
@@ -229,6 +231,7 @@ struct FolderTests {
         #expect(await editor.save() == nil)
         #expect(editor.error == .emptyLabel)
         editor.name = "Clients"
+        #expect(editor.error == nil)
         editor.symbol = "briefcase"
         editor.color = .amber
         let folder = try #require(await editor.save())

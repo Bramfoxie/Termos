@@ -23,16 +23,16 @@ public final class IdentityEditorModel: Identifiable {
     /// The saved identity when editing; nil for a new one.
     public let original: IdentitySnapshot?
 
-    public var name = ""
-    public var username = ""
+    public var name = "" { didSet { clearError(.name) } }
+    public var username = "" { didSet { clearError(.username) } }
     public var kind: IdentityKind = .key
     /// A new password. Empty while editing keeps the saved one.
-    public var password = ""
+    public var password = "" { didSet { clearError(.password) } }
     /// The private key text of a newly imported key.
     public private(set) var keyText = ""
     public private(set) var keyState: KeyImportState = .empty
     /// A new passphrase. Empty while editing keeps the saved one unless `removePassphrase`.
-    public var passphrase = ""
+    public var passphrase = "" { didSet { clearError(.passphrase) } }
     public var removePassphrase = false
 
     public private(set) var errors: [Field: StoreError] = [:]
@@ -76,6 +76,10 @@ public final class IdentityEditorModel: Identifiable {
     }
 
     public func error(_ field: Field) -> StoreError? { errors[field] }
+
+    private func clearError(_ field: Field) {
+        if errors[field] != nil { errors[field] = nil }
+    }
 
     /// Reads and checks a private key file chosen by the user.
     public func importKey(from url: URL) async {

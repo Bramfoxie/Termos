@@ -16,21 +16,21 @@ public final class HostEditorModel: Identifiable {
     public let hostID: UUID
     public let isNew: Bool
 
-    public var label = ""
-    public var hostname = ""
-    public var portText = "22"
-    public var folderID: UUID?
+    public var label = "" { didSet { clearError(.name) } }
+    public var hostname = "" { didSet { clearError(.address) } }
+    public var portText = "22" { didSet { clearError(.port) } }
+    public var folderID: UUID? { didSet { clearError(.folder) } }
     public var color: HostColor
     public var symbol: HostSymbol = Presentation.defaultHostSymbol
-    public var jumpHostID: UUID?
-    public var identityID: UUID?
-    public var usernameOverride = ""
+    public var jumpHostID: UUID? { didSet { clearError(.jumpHost) } }
+    public var identityID: UUID? { didSet { clearError(.identity) } }
+    public var usernameOverride = "" { didSet { clearError(.username) } }
     /// nil follows the default palette from settings.
     public var palette: TerminalPaletteChoice?
     /// nil follows the default font from settings.
     public var fontFamily: String?
     /// Empty follows the default size from settings.
-    public var fontSizeText = ""
+    public var fontSizeText = "" { didSet { clearError(.fontSize) } }
     public var startupCommand = ""
     public var aiVisible = false
     public var aiPolicy: HostAIPolicy = .followDefault
@@ -101,6 +101,10 @@ public final class HostEditorModel: Identifiable {
     }
 
     public func error(_ field: Field) -> StoreError? { errors[field] }
+
+    private func clearError(_ field: Field) {
+        if errors[field] != nil { errors[field] = nil }
+    }
 
     /// Checks every field without saving. Returns true when the draft can be saved.
     @discardableResult
