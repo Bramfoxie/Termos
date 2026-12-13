@@ -31,8 +31,14 @@ struct TerminalScreen: View {
             ZStack(alignment: .top) {
                 palette.background.color
                 if let summary {
+                    // The terminal view is opaque, so the glow fades out before the grid
+                    // starts instead of ending in a visible edge.
                     HostGlow(color: summary.color, intensity: colorScheme == .dark ? 0.55 : 0.8)
                         .frame(height: 260)
+                        .mask(alignment: .top) {
+                            LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom)
+                                .frame(height: TerminalTitleBar.height + TerminalTabContent.topInset)
+                        }
                         .allowsHitTesting(false)
                 }
             }
@@ -48,6 +54,7 @@ struct TerminalScreen: View {
 
 /// The title bar row: room for the window buttons, then the tab strip and tools.
 private struct TerminalTitleBar: View {
+    static let height: CGFloat = 52
     @Bindable var window: WindowModel
     @Environment(\.localizer) private var l
 
@@ -78,7 +85,7 @@ private struct TerminalTitleBar: View {
         }
         .padding(.leading, 84)
         .padding(.trailing, 16)
-        .frame(height: 52)
+        .frame(height: Self.height)
         .background(WindowDragArea())
     }
 }
@@ -95,6 +102,8 @@ private struct WindowDragArea: View {
 
 /// The terminal of one tab with whatever its connection needs from the user on top.
 private struct TerminalTabContent: View {
+    /// Space between the title bar and the first terminal row.
+    static let topInset: CGFloat = 20
     let window: WindowModel
     @Bindable var handle: SessionHandle
     let summary: HostSummary
@@ -104,7 +113,8 @@ private struct TerminalTabContent: View {
         let session = handle.session
         ZStack(alignment: .top) {
             TerminalView(session: handle.terminal, wantsFocus: session.prompt == nil && handle.security.question == nil && !handle.isFinding)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 28)
+                .padding(.top, Self.topInset)
                 .padding(.bottom, 52)
                 .accessibilityLabel(Text(verbatim: summary.name))
             overlay(for: session.state)
