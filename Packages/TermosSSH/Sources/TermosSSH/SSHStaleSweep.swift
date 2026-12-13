@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 struct LeaseRecord: Codable {
     let directory: String
@@ -12,6 +13,8 @@ final class RuntimeLease: Sendable {
     let directory: String
     let descriptor: Int32
     private let inode: ino_t
+    /// Every process group leader spawned under this lease that may still run.
+    private let spawned = Mutex<[ProcessIdentity]>([])
 
     static func reserve(
         makePaths: () -> SSHConnectionPaths
@@ -70,11 +73,37 @@ final class RuntimeLease: Sendable {
         try JSONEncoder().encode(child).write(to: file, options: .atomic)
     }
 
-    deinit {
+    /// Remembers a process group leader started in the directory, so
+    /// killSpawned can end it even when its owner never stops it.
+    func track(_ pid: pid_t) {
+        guard let identity = ProcessIdentity.lookup(pid) else { return }
+        spawned.withLock { list in
+            list.removeAll { !$0.isAlive }
+            list.append(identity)
+        }
+    }
+
+    /// Sends SIGKILL to the group of every tracked leader that still runs.
+    /// A leader that is gone is skipped: its group ID may belong to another
+    /// process by now.
+    func killSpawned() {
+        for identity in spawned.withLock({ $0 }) where identity.isAlive {
+            kill(-identity.pid, SIGKILL)
+            kill(identity.pid, SIGKILL)
+        }
+    }
+
+    /// Removes the directory now instead of when the last reference goes.
+    /// Idempotent.
+    func removeDirectory() {
         var info = stat()
         if lstat(directory + "/owner", &info) == 0, info.st_ino == inode {
             SSHStaleSweep.removeOwnedEntries(directory, marker: info)
         }
+    }
+
+    deinit {
+        removeDirectory()
         close(descriptor)
     }
 }

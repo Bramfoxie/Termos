@@ -44,6 +44,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
             throw SSHError.unknown(text: "shell: forkpty failed")
         }
         self.fd = master
+        supervision?.lease.track(child)
         let status = ChildStatus(child)
         self.child = status
         Task { _ = await status.join() }

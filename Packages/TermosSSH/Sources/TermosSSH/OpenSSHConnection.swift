@@ -211,8 +211,51 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     }
 
     private var teardown: Task<Void, Never>?
+    /// The longest close waits for an orderly teardown before it kills what
+    /// remains and removes the runtime directory.
+    var closeDeadline: Duration = .seconds(5)
 
-    public func close() async { await shutdown(.closed).value }
+    public func close() async {
+        let task = shutdown(.closed)
+        if await !Self.wait(for: task, upTo: lock.withLock { closeDeadline }) {
+            forceTeardown(.closed)
+        }
+    }
+
+    /// True when task finished within limit. Ignores the caller's
+    /// cancellation, so close stays bounded and complete in a cancelled task.
+    private static func wait(for task: Task<Void, Never>, upTo limit: Duration) async -> Bool {
+        let outcome = FirstOutcome()
+        return await withCheckedContinuation { continuation in
+            outcome.set(continuation)
+            let timer = Task.detached {
+                try? await Task.sleep(for: limit)
+                outcome.resolve(false)
+            }
+            Task.detached {
+                await task.value
+                timer.cancel()
+                outcome.resolve(true)
+            }
+        }
+    }
+
+    /// Ends every process spawned in the runtime directory, removes the
+    /// directory and publishes the disconnect while the orderly teardown
+    /// may still be waiting for an operation.
+    private func forceTeardown(_ reason: SSHDisconnectReason) {
+        let (runtime, publish) = lock.withLock {
+            defer { finished = true }
+            return (lease, !finished)
+        }
+        forwards.close()
+        runtime?.killSpawned()
+        runtime?.removeDirectory()
+        if publish {
+            stateContinuation.yield(.disconnected(reason))
+            stateContinuation.finish()
+        }
+    }
 
     private func shutdown(_ reason: SSHDisconnectReason) -> Task<Void, Never> {
         lock.withLock {
@@ -227,21 +270,30 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             let task = Task.detached { [self] in
                 forwards.close()
                 for work in pending { work.cancel() }
-                for shell in active { await shell.close() }
-                for reference in running {
-                    if let stream = reference.value {
-                        await stream.stop(streamReason)
-                    } else {
-                        _ = await reference.process.child.terminate()
+                await withTaskGroup(of: Void.self) { group in
+                    for shell in active { group.addTask { await shell.close() } }
+                    for reference in running {
+                        group.addTask {
+                            if let stream = reference.value {
+                                await stream.stop(streamReason)
+                            } else {
+                                _ = await reference.process.child.terminate()
+                            }
+                        }
                     }
                 }
                 for work in pending { await work.join() }
                 await cleanup()
                 // Yielding resumes the state consumer, which must not happen
                 // under the connection lock.
-                lock.withLock { finished = true }
-                stateContinuation.yield(.disconnected(reason))
-                stateContinuation.finish()
+                let publish = lock.withLock {
+                    defer { finished = true }
+                    return !finished
+                }
+                if publish {
+                    stateContinuation.yield(.disconnected(reason))
+                    stateContinuation.finish()
+                }
             }
             teardown = task
             return task
@@ -271,6 +323,39 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             return masters
         }
         for child in children.reversed() { await child.stop() }
-        lease = nil
+        let runtime = lock.withLock {
+            defer { lease = nil }
+            return lease
+        }
+        // Operations that were cancelled but still hold the lease would keep
+        // their processes and the directory alive.
+        runtime?.killSpawned()
+        runtime?.removeDirectory()
+    }
+}
+
+/// Resumes one continuation with the first value it is given.
+private final class FirstOutcome: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+    private var early: Bool?
+
+    func set(_ continuation: CheckedContinuation<Bool, Never>) {
+        let value = lock.withLock { () -> Bool? in
+            if let early { return early }
+            self.continuation = continuation
+            return nil
+        }
+        if let value { continuation.resume(returning: value) }
+    }
+
+    func resolve(_ value: Bool) {
+        let waiting = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+            guard early == nil else { return nil }
+            early = value
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume(returning: value)
     }
 }

@@ -245,6 +245,7 @@ final class SpawnedProcess: @unchecked Sendable {
         var pid: pid_t = 0
         guard posix_spawn(&pid, path, &actions, &attrs, &argv, &envp) == 0 else { throw failure }
         child = ChildStatus(pid)
+        lease?.track(pid)
         try? pipes[0]?.fileHandleForReading.close()
         try? pipes[1]?.fileHandleForWriting.close()
         try? pipes[2]?.fileHandleForWriting.close()

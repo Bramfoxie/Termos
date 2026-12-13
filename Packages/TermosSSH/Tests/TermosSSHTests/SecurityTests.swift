@@ -463,6 +463,36 @@ struct SecurityTests {
         #expect(try await TestSupport.processesReferencing(native.paths.directory).isEmpty)
     }
 
+    @Test func closeIsBoundedWhenAnOperationIgnoresCancellation() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let connection = try await makeTransport(ctx).connect(
+            to: ctx.endpoint,
+            credentials: [.privateKey(pem: ctx.keys.ed25519PEM, passphrase: nil)], jumpHosts: [],
+            promptHandler: acceptHostKeys())
+        let native = try #require(connection as? OpenSSHConnection)
+        native.closeDeadline = .seconds(1)
+        let shell = try await native.openShell(term: "xterm", cols: 80, rows: 24)
+        let master = try #require(native.master)
+        let latch = Latch()
+        defer { latch.open() }
+        native.beforeShellLaunch = { await latch.wait() }
+        let pending = Task { try await native.openShell(term: "xterm", cols: 80, rows: 24) }
+        let end = ContinuousClock.now + .seconds(5)
+        while latch.waiting == 0, ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(latch.waiting == 1)
+        try #require(await SessionTests.within(4) { await native.close() } != nil)
+        #expect(await waitForDisconnected(connection, timeout: 2) == .disconnected(.closed))
+        #expect(!master.isRunning)
+        #expect(!FileManager.default.fileExists(atPath: native.paths.directory))
+        #expect(try await TestSupport.processesReferencing(native.paths.directory).isEmpty)
+        latch.open()
+        _ = try? await pending.value
+        withExtendedLifetime(shell) {}
+    }
+
     @Test func longStateRootWithSpecialCharactersWorksEndToEnd() async throws {
         let askpass = try skipIfMissingAskpass()
         let keys = try SharedKeys.shared.get()
@@ -565,5 +595,33 @@ struct SecurityTests {
             return false
         }.count == 1)
         #expect(!FileManager.default.fileExists(atPath: state + "/kh"))
+    }
+}
+
+/// Suspends waiters, ignoring cancellation, until opened.
+final class Latch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    var waiting: Int { lock.withLock { waiters.count } }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let proceed = lock.withLock {
+                if !isOpen { waiters.append(continuation) }
+                return isOpen
+            }
+            if proceed { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let pending = lock.withLock {
+            isOpen = true
+            defer { waiters.removeAll() }
+            return waiters
+        }
+        for waiter in pending { waiter.resume() }
     }
 }
