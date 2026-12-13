@@ -134,10 +134,14 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     /// Ports that fail with localPortInUse.
     let busyPorts: Set<Int>
     let endpoint: SSHEndpoint
+    /// The SFTP server behind the sftp subsystem; nil refuses the subsystem.
+    let sftp: FakeSFTPServer?
+    let subsystems = Locked<[FakeSFTPSession]>([])
 
-    init(endpoint: SSHEndpoint, busyPorts: Set<Int>) {
+    init(endpoint: SSHEndpoint, busyPorts: Set<Int>, sftp: FakeSFTPServer? = nil) {
         self.endpoint = endpoint
         self.busyPorts = busyPorts
+        self.sftp = sftp
         (state, continuation) = AsyncStream.makeStream(of: SSHConnectionState.self)
         continuation.yield(.connecting)
         continuation.yield(.connected)
@@ -149,6 +153,7 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
         continuation.yield(.disconnected(.lost(.connectionLost)))
         continuation.finish()
         for shell in shells.get() { shell.exit(255) }
+        for session in subsystems.get() { session.drop() }
     }
 
     func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult {
@@ -160,7 +165,11 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     }
 
     func openSubsystem(_ name: String) async throws -> any SSHSubsystemChannel {
-        throw SSHError.sessionFailed
+        guard alive.get() else { throw SSHError.connectionLost }
+        guard name == "sftp", let sftp else { throw SSHError.sessionFailed }
+        let session = sftp.session()
+        subsystems.update { $0.append(session) }
+        return session
     }
 
     func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell {
@@ -205,6 +214,8 @@ final class FakeTransport: SSHTransport, @unchecked Sendable {
     /// Holds connects until released, to test joining an attempt in flight.
     let gate = Locked<CheckedContinuation<Void, Never>?>(nil)
     let holdConnects = Locked(false)
+    /// The SFTP server every new connection offers.
+    let sftp = Locked<FakeSFTPServer?>(nil)
 
     init(busyPorts: Set<Int> = []) {
         self.busyPorts = busyPorts
@@ -244,7 +255,7 @@ final class FakeTransport: SSHTransport, @unchecked Sendable {
                 try await ask(prompt, expected: expected, endpoint: endpoint, promptHandler: promptHandler)
             }
         }
-        let connection = FakeConnection(endpoint: endpoint, busyPorts: busyPorts)
+        let connection = FakeConnection(endpoint: endpoint, busyPorts: busyPorts, sftp: sftp.get())
         connections.update { $0.append(connection) }
         return connection
     }

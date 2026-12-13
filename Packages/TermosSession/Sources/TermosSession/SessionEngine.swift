@@ -10,6 +10,7 @@ public final class SessionEngine {
     /// Open sessions in the order they were opened, across all windows.
     public private(set) var sessions: [Session] = []
     public let forwards: ForwardEngine
+    public let transfers: TransferEngine
     @ObservationIgnored public let pool: ConnectionPool
     @ObservationIgnored private let context: SessionContext
     @ObservationIgnored private var events: (any SystemEventSource)?
@@ -32,6 +33,7 @@ public final class SessionEngine {
         messages: SessionMessages = .english,
         sessionPolicy: ReconnectPolicy = .sessions,
         forwardPolicy: ReconnectPolicy = .forwards,
+        transferPolicy: ReconnectPolicy = .transfers,
         terminalType: String = "xterm-256color"
     ) {
         let pool = ConnectionPool(transport: transport, resolver: resolver, saver: saver)
@@ -39,9 +41,10 @@ public final class SessionEngine {
         let context = SessionContext(
             pool: pool, resolver: resolver, hosts: hosts, forwards: forwardRepository, clock: clock,
             messages: messages, sessionPolicy: sessionPolicy, forwardPolicy: forwardPolicy,
-            terminalType: terminalType)
+            transferPolicy: transferPolicy, terminalType: terminalType)
         self.context = context
         forwards = ForwardEngine(context: context)
+        transfers = TransferEngine(context: context)
     }
 
     /// The engine for a host app: OpenSSH with the given helper and state directory, routes
@@ -98,7 +101,7 @@ public final class SessionEngine {
     public var liveSessions: [Session] { sessions.filter { $0.state.isLive } }
 
     /// True when quitting would end something the user may care about.
-    public var hasLiveWork: Bool { !liveSessions.isEmpty || forwards.runningCount > 0 }
+    public var hasLiveWork: Bool { !liveSessions.isEmpty || forwards.runningCount > 0 || transfers.activeCount > 0 }
 
     /// Starts following sleep, wake, network and screen lock.
     public func observe(_ source: any SystemEventSource) {
@@ -116,6 +119,7 @@ public final class SessionEngine {
                 await pool.probeAll(timeout: 5)
                 for session in sessions { session.retryNow() }
                 forwards.retryNow()
+                transfers.retryNow()
             }
         case .screenLocked:
             guard disconnectsOnLock() else { return }
@@ -129,11 +133,12 @@ public final class SessionEngine {
         }
     }
 
-    /// Closes every session, forward and connection, waiting at most `deadline` for the
-    /// SSH processes to end.
+    /// Closes every transfer, session, forward and connection, waiting at most `deadline`
+    /// for transfers to remove their partial files and again for the SSH processes to end.
     public func shutdown(deadline: Duration) async {
         events?.stop()
         events = nil
+        await transfers.shutdown(deadline: deadline)
         for session in sessions { session.close() }
         sessions.removeAll()
         forwards.stopAll()

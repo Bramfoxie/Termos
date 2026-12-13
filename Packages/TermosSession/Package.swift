@@ -9,6 +9,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../TermosKit"),
+        .package(path: "../TermosSFTP"),
         .package(path: "../TermosSSH"),
         .package(path: "../TermosStore"),
         .package(path: "../TermosTerminal"),
@@ -18,6 +19,7 @@ let package = Package(
             name: "TermosSession",
             dependencies: [
                 .product(name: "TermosCore", package: "TermosKit"),
+                .product(name: "TermosSFTP", package: "TermosSFTP"),
                 .product(name: "TermosSSH", package: "TermosSSH"),
                 .product(name: "TermosStore", package: "TermosStore"),
                 .product(name: "TermosTerminal", package: "TermosTerminal"),

@@ -44,12 +44,14 @@ final class SessionContext {
     let messages: SessionMessages
     let sessionPolicy: ReconnectPolicy
     let forwardPolicy: ReconnectPolicy
+    let transferPolicy: ReconnectPolicy
     let terminalType: String
 
     init(
         pool: ConnectionPool, resolver: any RouteResolving, hosts: (any HostRepository)?,
         forwards: (any ForwardRepository)?, clock: any EngineClock, messages: SessionMessages,
-        sessionPolicy: ReconnectPolicy, forwardPolicy: ReconnectPolicy, terminalType: String
+        sessionPolicy: ReconnectPolicy, forwardPolicy: ReconnectPolicy, transferPolicy: ReconnectPolicy = .transfers,
+        terminalType: String
     ) {
         self.pool = pool
         self.resolver = resolver
@@ -59,6 +61,7 @@ final class SessionContext {
         self.messages = messages
         self.sessionPolicy = sessionPolicy
         self.forwardPolicy = forwardPolicy
+        self.transferPolicy = transferPolicy
         self.terminalType = terminalType
     }
 }
