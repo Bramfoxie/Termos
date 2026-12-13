@@ -53,8 +53,12 @@ enum AIRequestPolicy: Sendable {
 
     static func constantTimeEquals(_ presented: String, _ token: String) -> Bool {
         guard !token.isEmpty else { return false }
-        let left = SHA256.hash(data: Data(presented.utf8))
-        let right = SHA256.hash(data: Data(token.utf8))
+        return constantTimeEquals(tokenDigest(presented), tokenDigest(token))
+    }
+
+    static func tokenDigest(_ value: String) -> SHA256.Digest { SHA256.hash(data: Data(value.utf8)) }
+
+    static func constantTimeEquals(_ left: SHA256.Digest, _ right: SHA256.Digest) -> Bool {
         var diff: UInt8 = 0
         for (lhs, rhs) in zip(left, right) { diff |= lhs ^ rhs }
         return diff == 0

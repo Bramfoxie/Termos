@@ -484,3 +484,18 @@ private func expectStatus(
         await eventually("socket released") { await running.server.connectionCount == 0 }
     }
 }
+
+@Test func tokenRotationRejectsAnAuthenticatedHeadBeforeBodyDispatch() async throws {
+    try await withServer { running in
+        let client = try running.client()
+        let request = requestText(port: running.port)
+        let marker = try #require(request.range(of: "\r\n\r\n"))
+        client.send(String(request[..<marker.upperBound]) + String(pingBody.prefix(1)))
+        await eventually("authenticated head consumed") { await running.server.bufferedByteCounts == [1] }
+        running.token.value = "replacement"
+        client.send(String(pingBody.dropFirst()))
+        await eventually("delay pending") { running.clock.remaining.contains { $0 < .seconds(1) } }
+        running.clock.advance(by: .milliseconds(200))
+        #expect(status(await client.readResponse()) == 401)
+    }
+}

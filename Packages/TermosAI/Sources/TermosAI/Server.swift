@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 
@@ -67,8 +68,8 @@ public enum TermosAIServerError: Error, Sendable {
 /// - A request without MCP-Protocol-Version is treated as 2025-03-26. A listed version has no
 ///   effect on dispatch and an unlisted one gets 400.
 /// - Cancel notifications are acknowledged and ignored.
-/// - The request body is capped at 1 MiB, so an inline upload carries under about 768 KiB of
-///   decoded data. Larger files go through local_path.
+/// - The request body is capped at 1 MiB. Inline text fits within that cap after JSON overhead,
+///   and base64 carries at most about 768 KiB before JSON overhead. Larger files use local_path.
 ///
 /// `start()` returns once the listener is ready. `stop()` returns after the listener is closed,
 /// pending approvals are settled, work is cancelled and the AI sessions are disconnected. Call
@@ -84,7 +85,7 @@ public final class TermosAIServer: @unchecked Sendable {
         unowned let run: Run
         var buffer = Data()
         var phase = Phase.idle
-        var plan: (length: Int, keepAlive: Bool)?
+        var plan: (length: Int, keepAlive: Bool, token: SHA256.Digest)?
         var remoteEOF = false
         var request: UUID?
         var lingerBudget = 0
@@ -122,7 +123,7 @@ public final class TermosAIServer: @unchecked Sendable {
     private var run: Run?
     private var retirement: Task<Void, Never>?
     private var failures = 0
-    private var lastFailure: Date?
+    private var lastFailure: Duration?
 
     public init(configuration: TermosAIServerConfiguration, dependencies: AIToolDependencies) {
         self.configuration = configuration
@@ -327,8 +328,9 @@ public final class TermosAIServer: @unchecked Sendable {
         let token = connection.timerToken
         let clock = configuration.clock
         let duration = Duration.milliseconds(max(1, Int((seconds * 1000).rounded(.up))))
+        let deadline = clock.monotonicTime() + duration
         connection.timer = Task { [weak self, weak connection] in
-            do { try await clock.sleep(for: duration) } catch { return }
+            do { try await clock.sleep(until: deadline) } catch { return }
             self?.queue.async { [weak self, weak connection] in
                 guard let self, let connection, connection.phase != .closed,
                       connection.timerToken == token else { return }
@@ -373,6 +375,12 @@ public final class TermosAIServer: @unchecked Sendable {
             let body = Data(connection.buffer.prefix(plan.length))
             connection.buffer.removeFirst(plan.length)
             connection.plan = nil
+            let current = configuration.tokenProvider()
+            guard !current.isEmpty,
+                  AIRequestPolicy.constantTimeEquals(plan.token, AIRequestPolicy.tokenDigest(current)) else {
+                rejectAuthentication(connection)
+                return
+            }
             dispatch(connection, body: body, keepAlive: plan.keepAlive)
             return
         }
@@ -418,19 +426,22 @@ public final class TermosAIServer: @unchecked Sendable {
             sendError(connection, status: status, message: message)
         case .length(let length):
             let presented = AIRequestPolicy.bearer(head.header("authorization"))
-            guard AIRequestPolicy.constantTimeEquals(presented, configuration.tokenProvider()) else {
+            let token = configuration.tokenProvider()
+            guard AIRequestPolicy.constantTimeEquals(presented, token) else {
                 rejectAuthentication(connection)
                 return
             }
-            connection.plan = (length, AIHTTPParser.keepAlive(head: head, responseConnection: nil))
+            connection.plan = (
+                length, AIHTTPParser.keepAlive(head: head, responseConnection: nil),
+                AIRequestPolicy.tokenDigest(token))
             pump(connection)
         }
     }
 
     /// The delay grows with failures from all sockets together, so reconnecting does not reset it.
     private func rejectAuthentication(_ connection: Connection) {
-        let now = configuration.clock.now()
-        if let lastFailure, now.timeIntervalSince(lastFailure) > 10 { failures = 0 }
+        let now = configuration.clock.monotonicTime()
+        if let lastFailure, now - lastFailure > .seconds(10) { failures = 0 }
         lastFailure = now
         failures = min(failures + 1, 7)
         let delay = min(5 * (1 << (failures - 1)), 200)

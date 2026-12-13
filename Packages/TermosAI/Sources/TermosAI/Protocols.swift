@@ -120,8 +120,9 @@ public struct AICredentialSnapshot: Sendable {
     public init(redactionValues: [String]) { self.redactionValues = redactionValues }
 }
 
-/// Returns the current bearer token. Called for every request: it must be fast, thread-safe and
-/// return a snapshot. An empty string never authenticates.
+/// Returns a fast, thread-safe snapshot of the current bearer token. An empty string never
+/// authenticates. All clients holding the token act as one principal and share approvals and
+/// session grants. Rotation rejects requests still awaiting dispatch under the old token.
 public typealias AITokenProvider = @Sendable () -> String
 
 public struct AIToolDependencies: Sendable {
