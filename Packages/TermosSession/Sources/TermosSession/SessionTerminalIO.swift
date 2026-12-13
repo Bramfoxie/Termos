@@ -247,7 +247,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
     }
 
     /// Queues terminal output that does not come from the shell, such as a marker line.
-    func inject(_ data: Data) {
+    public func inject(_ data: Data) {
         guard !data.isEmpty else { return }
         lock.withLock {
             var rest = data[...]
