@@ -346,9 +346,13 @@ extension RawClient.Read {
     await eventually("connection accepted") { await server?.connectionCount == 1 }
     weak let released = server
     server = nil
-    #expect(released == nil)
     #expect(await client.readUntilClosed() == .eof)
-    #expect(throws: (any Error).self) { _ = try RawClient(port: port) }
+    await eventually("last callback released the server") { released == nil }
+    await eventually("listener stopped accepting connections") {
+        guard let probe = try? RawClient(port: port) else { return true }
+        probe.close()
+        return false
+    }
 }
 
 @Test func restartWaitsForThePreviousGenerationAndKeepsOtherSessions() async throws {
