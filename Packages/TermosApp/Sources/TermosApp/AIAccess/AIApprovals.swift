@@ -8,12 +8,18 @@ public struct AIForwardApproval: Sendable, Equatable {
     public var name: String
     public var direction: AIForwardDirection
     public var rules: [AIForwardRule]
+    /// Listen addresses other than loopback, which other machines can reach.
+    public var exposedAddresses: [String]
 
-    public init(forwardID: UUID, name: String, direction: AIForwardDirection, rules: [AIForwardRule]) {
+    public init(
+        forwardID: UUID, name: String, direction: AIForwardDirection, rules: [AIForwardRule],
+        exposedAddresses: [String] = []
+    ) {
         self.forwardID = forwardID
         self.name = name
         self.direction = direction
         self.rules = rules
+        self.exposedAddresses = exposedAddresses
     }
 }
 

@@ -957,6 +957,23 @@
         }
       }
     },
+    "agent.effectListensBeyondLoopback" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listens on %@, reachable from other computers"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слушает на %@, доступен с других компьютеров"
+          }
+        }
+      }
+    },
     "agent.effectOpensPort" : {
       "extractionState" : "manual",
       "localizations" : {

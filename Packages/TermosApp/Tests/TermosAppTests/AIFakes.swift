@@ -32,6 +32,8 @@ final class FakeAITransport: SSHTransport, @unchecked Sendable {
     let sftp = FakeSFTPServer()
     /// Answers each remote command.
     let execHandler = Locked<@Sendable (String) -> FakeExecStream>({ _ in FakeExecStream() })
+    /// Local ports whose forwards fail as in use.
+    let busyPorts = Locked<Set<Int>>([])
 
     static func key(_ endpoint: SSHEndpoint) -> String { "\(endpoint.host):\(endpoint.port)" }
 
@@ -73,7 +75,7 @@ final class FakeAITransport: SSHTransport, @unchecked Sendable {
             return nil
         }
         deliveries.update { $0.append(Delivery(endpoint: endpoint, passwords: passwords)) }
-        let connection = FakeAIConnection(endpoint: endpoint, sftp: sftp, execHandler: execHandler)
+        let connection = FakeAIConnection(endpoint: endpoint, sftp: sftp, execHandler: execHandler, busyPorts: busyPorts)
         connections.update { $0.append(connection) }
         return connection
     }
@@ -88,11 +90,16 @@ final class FakeAIConnection: SSHConnection, @unchecked Sendable {
     let streams = Locked<[(command: String, stream: FakeExecStream)]>([])
     let forwards = Locked<[SSHPortForward]>([])
     let alive = Locked(true)
+    let busyPorts: Locked<Set<Int>>
 
-    init(endpoint: SSHEndpoint, sftp: FakeSFTPServer, execHandler: Locked<@Sendable (String) -> FakeExecStream>) {
+    init(
+        endpoint: SSHEndpoint, sftp: FakeSFTPServer, execHandler: Locked<@Sendable (String) -> FakeExecStream>,
+        busyPorts: Locked<Set<Int>> = Locked([])
+    ) {
         self.endpoint = endpoint
         self.sftp = sftp
         self.execHandler = execHandler
+        self.busyPorts = busyPorts
         (state, continuation) = AsyncStream.makeStream(of: SSHConnectionState.self)
         continuation.yield(.connecting)
         continuation.yield(.connected)
@@ -122,6 +129,7 @@ final class FakeAIConnection: SSHConnection, @unchecked Sendable {
 
     func addForward(_ forward: SSHPortForward) async throws -> SSHActiveForward {
         guard alive.get() else { throw SSHError.connectionLost }
+        if busyPorts.get().contains(forward.port) { throw SSHError.forwardFailed(.localPortInUse) }
         forwards.update { $0.append(forward) }
         return SSHActiveForward(forward: forward, port: forward.port == 0 ? 40123 : forward.port)
     }

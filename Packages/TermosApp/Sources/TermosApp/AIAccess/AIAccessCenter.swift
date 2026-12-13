@@ -167,6 +167,7 @@ public final class AIAccessCenter {
         self.server = nil
         approvals.rejectAll()
         sessions.closeAll()
+        forwards.revokeAll()
         await server.stop()
         serverState = .stopped
     }
@@ -217,7 +218,9 @@ public final class AIAccessCenter {
 
     private func refresh() {
         defaults.update(confirmation: settings.aiConfirmation, showsTabs: settings.aiShowsTabs)
-        if library.isLoaded { sessions.refresh(hosts: library.hosts) }
+        guard library.isLoaded else { return }
+        sessions.refresh(hosts: library.hosts)
+        forwards.refresh(hosts: library.hosts)
     }
 
     private func observe() {

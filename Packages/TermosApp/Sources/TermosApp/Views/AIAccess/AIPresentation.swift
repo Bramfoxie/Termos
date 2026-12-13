@@ -117,11 +117,18 @@ enum AIPresentation {
                     ? l(.agentForwardLocal, rule.listenPort, visible(rule.destHost), rule.destPort)
                     : l(.agentForwardRemote, rule.listenPort, visible(rule.destHost), rule.destPort)
             }
+            var effects = [AIApprovalEffect(systemImage: "network", text: l(.agentEffectOpensPort), isWarning: false)]
+            if !forward.exposedAddresses.isEmpty {
+                effects.append(AIApprovalEffect(
+                    systemImage: "exclamationmark.triangle",
+                    text: l(.agentEffectListensBeyondLoopback, forward.exposedAddresses.map(visible).joined(separator: ", ")),
+                    isWarning: true))
+            }
             return OperationText(
                 title: l(.agentApproveForwardTitle, host), reason: l(.agentApproveForwardReason),
                 body: (forward.name.isEmpty ? "" : visible(forward.name) + "\n") + lines.joined(separator: "\n"),
                 prompt: "\u{21C4}",
-                effects: [AIApprovalEffect(systemImage: "network", text: l(.agentEffectOpensPort), isWarning: false)])
+                effects: effects)
         }
     }
 

@@ -58,6 +58,121 @@ struct AIRouteTests {
         await rig.stop()
     }
 
+    @Test func storedEnabledFlagDoesNotSkipTheForwardCard() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .alwaysConfirm)
+        let forward = try await rig.environment.forwards.create(NewForward(
+            name: "db", hostID: host.id, kind: .local,
+            rules: [ForwardRule(listenPort: 15432, destinationHost: "db", destinationPort: 5432)],
+            enabled: true, autoStart: .never))
+        #expect(rig.environment.sessions.forwards.state(of: forward.id) == .inactive)
+
+        let enabling = Task {
+            try await rig.client.call("set_port_forward_enabled", ["forward_id": forward.id.uuidString, "enabled": true])
+        }
+        #expect(await eventually { rig.approvals.pending.count == 1 })
+        let card = try #require(rig.approvals.pending.first)
+        rig.approvals.decide(card.id, .reject)
+
+        #expect(try await enabling.value.isError)
+        #expect(rig.environment.sessions.forwards.state(of: forward.id) == .inactive)
+        #expect(rig.transport.connections.get().allSatisfy { $0.forwards.get().isEmpty })
+        await rig.stop()
+    }
+
+    @Test func forwardApprovalDoesNotEnableAnEditedRule() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .alwaysConfirm)
+        let id = try await AIAccessTests.forward(rig, host, port: 15432)
+        let enabling = Task {
+            try await rig.client.call("set_port_forward_enabled", ["forward_id": id.uuidString, "enabled": true])
+        }
+        #expect(await eventually { rig.approvals.pending.count == 1 })
+        let card = try #require(rig.approvals.pending.first)
+        let current = try await rig.environment.forwards.get(id)
+        _ = try await rig.environment.forwards.update(id, ForwardEdit(
+            name: current.name, hostID: current.hostID, kind: current.kind,
+            rules: [ForwardRule(bindAddress: "0.0.0.0", listenPort: 15432, destinationHost: "db", destinationPort: 5432)]))
+
+        rig.approvals.decide(card.id, .allowOnce)
+
+        #expect(try await enabling.value.isError)
+        #expect(try await rig.environment.forwards.get(id).enabled == false)
+        #expect(rig.environment.sessions.forwards.state(of: id) == .inactive)
+        await rig.stop()
+    }
+
+    @Test func forwardCardNamesListenAddressesBeyondLoopback() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .alwaysConfirm)
+        let forward = try await rig.environment.forwards.create(NewForward(
+            name: "db", hostID: host.id, kind: .local,
+            rules: [ForwardRule(bindAddress: "0.0.0.0", listenPort: 15432, destinationHost: "db", destinationPort: 5432)]))
+        let enabling = Task {
+            try await rig.client.call("set_port_forward_enabled", ["forward_id": forward.id.uuidString, "enabled": true])
+        }
+        #expect(await eventually { rig.approvals.pending.count == 1 })
+        let card = try #require(rig.approvals.pending.first)
+        guard case .forward(let approval) = card.subject else {
+            Issue.record("Expected a forward card")
+            return
+        }
+        #expect(approval.exposedAddresses == ["0.0.0.0"])
+        let text = AIPresentation.describe(card, localizer: Localizer(language: .english, preferredLanguages: ["en"]))
+        #expect(text.effects.contains { $0.isWarning && $0.text.contains("0.0.0.0") })
+        rig.approvals.decide(card.id, .reject)
+        _ = try await enabling.value
+        await rig.stop()
+    }
+
+    @Test func failedForwardStartIsReportedAndDisabled() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web")
+        let id = try await AIAccessTests.forward(rig, host, port: 15432)
+        rig.transport.busyPorts.set([15432])
+
+        let result = try await rig.client.call("set_port_forward_enabled", ["forward_id": id.uuidString, "enabled": true])
+
+        #expect(result.isError)
+        #expect(try await rig.environment.forwards.get(id).enabled == false)
+        await rig.stop()
+    }
+
+    @Test func hiddenJumpHostBlocksAgentForwards() async throws {
+        let rig = try await AIRig.make()
+        let bastion = try await rig.host("bastion", hostname: "10.0.0.1", visible: false)
+        let target = try await rig.host("internal", hostname: "10.0.0.2")
+        try await rig.edit(target) { $0.jumpHostID = bastion.id }
+        let id = try await AIAccessTests.forward(rig, target, port: 15432)
+
+        let result = try await rig.client.call("set_port_forward_enabled", ["forward_id": id.uuidString, "enabled": true])
+
+        #expect(result.isError)
+        #expect(try await rig.environment.forwards.get(id).enabled == false)
+        #expect(rig.transport.deliveries.get().isEmpty)
+        await rig.stop()
+    }
+
+    @Test func agentStartedForwardStopsWhenItsRouteChanges() async throws {
+        let rig = try await AIRig.make()
+        let bastion = try await rig.host("bastion", hostname: "10.0.0.1")
+        let target = try await rig.host("internal", hostname: "10.0.0.2")
+        try await rig.edit(target) { $0.jumpHostID = bastion.id }
+        let id = try await AIAccessTests.forward(rig, target, port: 15432)
+        let enabled = try await rig.client.call("set_port_forward_enabled", ["forward_id": id.uuidString, "enabled": true])
+        try #require(!enabled.isError)
+        try #require(await eventually {
+            if case .active = rig.environment.sessions.forwards.state(of: id) { return true }
+            return false
+        })
+
+        try await rig.edit(bastion) { $0.aiVisible = false }
+
+        #expect(await eventually { rig.environment.sessions.forwards.state(of: id) == .inactive })
+        #expect(await eventuallyAsync { (try? await rig.environment.forwards.get(id).enabled) == false })
+        await rig.stop()
+    }
+
     @Test func secretSplitAcrossStdoutWithStderrBetweenIsRedacted() async throws {
         let rig = try await AIRig.make()
         rig.transport.execHandler.set { _ in
@@ -73,4 +188,15 @@ struct AIRouteTests {
         #expect(output.contains("warning"))
         await rig.stop()
     }
+}
+
+/// Polls an async condition until it holds or two seconds pass.
+@MainActor
+func eventuallyAsync(_ condition: @MainActor () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(2)
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return await condition()
 }

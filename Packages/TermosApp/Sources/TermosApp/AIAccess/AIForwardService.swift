@@ -6,10 +6,12 @@ import TermosStore
 
 /// Port forwards of agent-visible hosts on the app's forward engine.
 ///
-/// A forward the agent creates starts disabled. Enabling one on a host whose commands need
-/// confirmation asks the user first. The forward then connects with the user's host key
-/// rules: a changed key disables it again and fails the call before any credential is sent,
-/// and an unknown key waits for the user in the forwards list.
+/// A forward the agent creates starts disabled. An enable call that would start a listener on
+/// a host whose commands need confirmation asks the user first, whatever the stored flag says.
+/// The forward then connects with the user's host key rules: a changed key disables it again
+/// and fails the call before any credential is sent, and an unknown key waits for the user in
+/// the forwards list. A forward the agent started is stopped and disabled when its host's
+/// route, endpoints, visibility or policy change, and when AI access turns off.
 @MainActor
 public final class AIForwardService: AIForwardDirectory {
     private let forwards: any ForwardRepository
@@ -20,6 +22,26 @@ public final class AIForwardService: AIForwardDirectory {
     private let recorder: AIActivityRecorder
     private let settleTimeout: Duration
     private let changed: @MainActor () -> Void
+    /// Forwards whose listener an agent started, with what it was started under.
+    private var started: [UUID: Started] = [:]
+
+    /// The parts of a forward and its host that an agent's start depends on.
+    struct Started: Equatable {
+        var kind: ForwardKind
+        var rules: [ForwardRule]
+        var hostID: UUID
+        var pin: AIRoutePin
+        var policy: AICommandPolicy
+
+        init?(forward: ForwardSnapshot, host: HostSnapshot, pin: AIRoutePin?, defaults: AIPolicyDefaults) {
+            guard let pin, host.id == forward.hostID, host.aiVisible, !forward.rulesCorrupt else { return nil }
+            kind = forward.kind
+            rules = forward.rules
+            hostID = forward.hostID
+            self.pin = pin
+            policy = AIPolicy.commandPolicy(host, defaults: defaults)
+        }
+    }
 
     public init(
         forwards: any ForwardRepository, hosts: any HostRepository, engine: ForwardEngine, approvals: AIApprovalCenter,
@@ -87,10 +109,36 @@ public final class AIForwardService: AIForwardDirectory {
     public func setForwardEnabled(id: UUID, enabled: Bool) async throws(AIServiceFailure) -> AIForward? {
         let mark = recorder.start()
         let action: AIActivityEntry.Action = enabled ? .enableForward : .disableForward
-        guard let (host, forward) = try await visibleForward(id), let described = describe(forward) else { return nil }
-        if enabled, !forward.enabled, AIPolicy.commandPolicy(host, defaults: defaults) == .confirmEach {
+        let read: (host: HostSnapshot, forward: ForwardSnapshot, pin: AIRoutePin?)?
+        do {
+            read = try await Self.visibleWithRoute(id, hosts: hosts, forwards: forwards)
+        } catch {
+            throw .unavailable
+        }
+        guard let read, let described = describe(read.forward) else { return nil }
+        let (host, forward) = (read.host, read.forward)
+        guard enabled else {
+            let updated: ForwardSnapshot?
+            do {
+                updated = try await Self.setEnabled(false, id: id, hosts: hosts, forwards: forwards)
+            } catch {
+                throw .unavailable
+            }
+            guard let updated else { return nil }
+            started[id] = nil
+            engine.intentChanged(updated)
+            changed()
+            recorder.record(action, from: mark, hostID: host.id, hostLabel: host.label, detail: Self.summary(described),
+                            result: .succeeded)
+            return describe(updated)
+        }
+        // A route through a host hidden from agents is refused like a hidden forward.
+        guard let expected = Started(forward: forward, host: host, pin: read.pin, defaults: defaults) else { return nil }
+        let startsListener = !forward.enabled || !engine.state(of: id).isRunning
+        if startsListener, expected.policy == .confirmEach {
             let approval = AIForwardApproval(
-                forwardID: id, name: forward.name, direction: described.direction, rules: described.rules)
+                forwardID: id, name: forward.name, direction: described.direction, rules: described.rules,
+                exposedAddresses: Self.exposedAddresses(forward))
             guard await approvals.approveForward(approval, hostID: host.id, hostLabel: host.label) else {
                 recorder.record(action, from: mark, hostID: host.id, hostLabel: host.label, detail: Self.summary(described),
                                 result: .rejected)
@@ -99,19 +147,26 @@ public final class AIForwardService: AIForwardDirectory {
         }
         let updated: ForwardSnapshot?
         do {
-            updated = try await Self.setEnabled(enabled, id: id, hosts: hosts, forwards: forwards)
+            updated = try await Self.enable(id, expecting: expected, defaults: defaults, hosts: hosts, forwards: forwards)
         } catch {
             throw .unavailable
         }
-        guard let updated else { return nil }
+        guard let updated else {
+            // The forward, its host or its route changed while the card was open.
+            recorder.record(action, from: mark, hostID: host.id, hostLabel: host.label, detail: Self.summary(described),
+                            result: .stale)
+            throw .unavailable
+        }
+        if startsListener { started[id] = expected }
         engine.intentChanged(updated)
         changed()
-        if enabled {
+        if startsListener {
             do throws(AIServiceFailure) {
                 try await settle(id)
             } catch {
-                _ = try? await forwards.setEnabled(false, for: id)
+                started[id] = nil
                 engine.stop(id)
+                _ = try? await Self.disable(id, ifStill: expected, hosts: hosts, forwards: forwards)
                 changed()
                 recorder.record(action, from: mark, hostID: host.id, hostLabel: host.label, detail: Self.summary(described),
                                 result: .failed(error))
@@ -123,8 +178,43 @@ public final class AIForwardService: AIForwardDirectory {
         return describe(updated)
     }
 
-    /// Waits until the forward listens, fails, or waits for the user. A changed host key
-    /// fails the call; the engine is stopped by the caller.
+    /// Stops and disables the forwards an agent started whose host, route or policy no longer
+    /// match their start, and those that stopped by other means.
+    func refresh(hosts snapshot: [HostSnapshot]) {
+        let byID = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (id, expected) in started {
+            guard engine.state(of: id).isRunning else {
+                started[id] = nil
+                continue
+            }
+            let host = byID[expected.hostID]
+            let current = host.map { (pin: AIRoutePin.make($0.id, in: snapshot), host: $0) }
+            if let current, current.pin == expected.pin, current.host.aiVisible,
+               AIPolicy.commandPolicy(current.host, defaults: defaults) == expected.policy { continue }
+            revoke(id, expected)
+        }
+    }
+
+    /// Stops and disables every forward an agent started, for AI access turning off.
+    func revokeAll() {
+        for (id, expected) in started { revoke(id, expected) }
+    }
+
+    private func revoke(_ id: UUID, _ expected: Started) {
+        started[id] = nil
+        engine.stop(id)
+        let hosts = hosts
+        let forwards = forwards
+        let changed = changed
+        Task { @MainActor in
+            _ = try? await Self.disable(id, ifStill: expected, hosts: hosts, forwards: forwards)
+            changed()
+        }
+    }
+
+    /// Waits until the forward listens, fails, or waits for the user. A listener that failed
+    /// throws its reason; a forward still starting at the deadline returns, and the caller
+    /// reports its state.
     private func settle(_ id: UUID) async throws(AIServiceFailure) {
         let deadline = ContinuousClock.now + settleTimeout
         // The runner reports `.starting` from its own task, so `.inactive` right after
@@ -139,11 +229,9 @@ public final class AIForwardService: AIForwardDirectory {
                 } catch {
                     throw .cancelled
                 }
-            case .active, .failed, .inactive, .reconnecting:
-                if case .failed(.connection(let failure)) = engine.state(of: id),
-                   AISessionRegistry.category(failure) == .hostKeyRejected {
-                    throw .hostKeyRejected
-                }
+            case .failed(let failure):
+                throw Self.category(failure)
+            case .active, .inactive, .reconnecting:
                 return
             case .waitingForUser(let prompt):
                 if case .hostKeyChanged = prompt { throw .hostKeyRejected }
@@ -157,6 +245,20 @@ public final class AIForwardService: AIForwardDirectory {
                 }
             }
         }
+    }
+
+    static func category(_ failure: ForwardFailure) -> AIServiceFailure {
+        switch failure {
+        case .connection(let failure): AISessionRegistry.category(failure)
+        case .rule(_, .localPortInUse, _, _): .unavailable
+        case .rule: .remoteRejected
+        case .rulesCorrupt, .noRules: .unavailable
+        }
+    }
+
+    static func exposedAddresses(_ forward: ForwardSnapshot) -> [String] {
+        var seen: Set<String> = []
+        return forward.rules.map(\.bindAddress).filter { !ForwardEngine.isLoopback($0) && seen.insert($0).inserted }
     }
 
     private func visibleForward(_ id: UUID) async throws(AIServiceFailure) -> (HostSnapshot, ForwardSnapshot)? {
@@ -253,6 +355,35 @@ public final class AIForwardService: AIForwardDirectory {
         guard let (_, forward) = try visible(id, hosts: hosts, forwards: forwards) else { return nil }
         try forwards.delete(id)
         return forward
+    }
+
+    @StoreActor
+    private static func visibleWithRoute(_ id: UUID, hosts: any HostRepository, forwards: any ForwardRepository) throws
+        -> (host: HostSnapshot, forward: ForwardSnapshot, pin: AIRoutePin?)? {
+        guard let (host, forward) = try visible(id, hosts: hosts, forwards: forwards) else { return nil }
+        return (host, forward, AIRoutePin.current(host.id, hosts: hosts))
+    }
+
+    /// Enables the forward only while it, its host and its route are as the user approved.
+    @StoreActor
+    private static func enable(
+        _ id: UUID, expecting expected: Started, defaults: AIPolicyDefaults, hosts: any HostRepository,
+        forwards: any ForwardRepository
+    ) throws -> ForwardSnapshot? {
+        guard let read = try visibleWithRoute(id, hosts: hosts, forwards: forwards),
+              Started(forward: read.forward, host: read.host, pin: read.pin, defaults: defaults) == expected
+        else { return nil }
+        return try forwards.setEnabled(true, for: id)
+    }
+
+    /// Disables the forward unless the user changed it since the agent started it.
+    @StoreActor
+    private static func disable(
+        _ id: UUID, ifStill expected: Started, hosts: any HostRepository, forwards: any ForwardRepository
+    ) throws -> ForwardSnapshot? {
+        guard let forward = try? forwards.get(id), forward.enabled, forward.kind == expected.kind,
+              forward.rules == expected.rules, forward.hostID == expected.hostID else { return nil }
+        return try forwards.setEnabled(false, for: id)
     }
 
     @StoreActor

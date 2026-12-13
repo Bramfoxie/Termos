@@ -53,6 +53,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case agentDurationSeconds = "agent.durationSeconds"
     case agentEffectHidden = "agent.effectHidden"
     case agentEffectLines = "agent.effectLines"
+    case agentEffectListensBeyondLoopback = "agent.effectListensBeyondLoopback"
     case agentEffectOpensPort = "agent.effectOpensPort"
     case agentEffectReadsLocal = "agent.effectReadsLocal"
     case agentEffectReplaces = "agent.effectReplaces"
