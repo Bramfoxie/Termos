@@ -24,6 +24,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     private var operations: [UUID: Operation] = [:]
     var lost = false
     var streams: [UUID: ExecStreamReference] = [:]
+    let forwards = ForwardRegistry()
     private var controlSocketIdentity: (dev_t, ino_t)?
     let execGate: AsyncGate
     /// Runs after an exec passed its loss check and before the slave starts.
@@ -120,9 +121,11 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         }
     }
 
-    func admitted<Value: Sendable>(_ body: @escaping @Sendable () async throws -> Value) async throws
-        -> Value
-    {
+    /// With checkingCancellationAfter false, a value body returns after the
+    /// caller was cancelled is still returned.
+    func admitted<Value: Sendable>(
+        checkingCancellationAfter: Bool = true, _ body: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
         let id = UUID()
         let task = try lock.withLock {
             guard alive && !finished && !closing else { throw SSHError.connectionLost }
@@ -137,7 +140,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             } onCancel: {
                 task.cancel()
             }
-            try Task.checkCancellation()
+            if checkingCancellationAfter { try Task.checkCancellation() }
             return value
         } catch {
             if lock.withLock({ lost }) { throw SSHError.connectionLost }
@@ -202,7 +205,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         return lstat(file, &info) == 0 && info.st_size > 0
     }
 
-    private func remainingSeconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
+    func remainingSeconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
         let duration = ContinuousClock.now.duration(to: deadline).components
         return Double(duration.seconds) + Double(duration.attoseconds) / 1e18
     }
@@ -222,6 +225,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             let running = Array(streams.values)
             let streamReason: SSHError = lost ? .connectionLost : .cancelled
             let task = Task.detached { [self] in
+                forwards.close()
                 for work in pending { work.cancel() }
                 for shell in active { await shell.close() }
                 for reference in running {

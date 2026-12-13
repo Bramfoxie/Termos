@@ -1,0 +1,236 @@
+@testable import TermosSSH
+import Foundation
+import Testing
+
+@Suite("SSH port forwarding")
+struct ForwardTests {
+    /// A local sshd whose echo service is on this Mac's loopback.
+    private func withSite(
+        allowTCPForwarding: Bool = true, jump: Bool = false,
+        _ body: (ForwardSite, ConnectionTestContext) async throws -> Void
+    ) async throws {
+        let context = try makeContext(allowTCPForwarding: allowTCPForwarding)
+        defer { context.cleanup() }
+        let echo = try EchoServer()
+        defer { echo.stop() }
+        let transport = OpenSSHTransport(
+            configuration: OpenSSHConfiguration(
+                stateDirectory: context.stateDirectory, askpassPath: context.askpass))
+        let credentials: [SSHCredential] = [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)]
+        let site = ForwardSite(
+            connect: {
+                try await transport.connect(
+                    to: context.endpoint, credentials: credentials,
+                    jumpHosts: jump ? [SSHJumpHost(endpoint: context.endpoint, credentials: credentials)] : [],
+                    promptHandler: acceptHostKeys())
+            },
+            serviceHost: "127.0.0.1", servicePort: echo.port,
+            remoteClient: { host, port in
+                let script =
+                    "exec 3<>/dev/tcp/\(host)/\(port) && printf 'ping\\n' >&3 && IFS= read -r line <&3 && printf %s \"$line\""
+                return "/bin/bash -c " + SSHRemoteCommand.quote(script)
+            },
+            remotePort: { try TCP.freePorts(1)[0] })
+        try await body(site, context)
+    }
+
+    @Test("Data crosses local, dynamic and remote forwards on a connection without a session")
+    func roundTrips() async throws {
+        try await withSite { site, _ in try await ForwardScenarios.roundTrips(site) }
+    }
+
+    @Test("Cancel closes the listener and is idempotent")
+    func cancellation() async throws {
+        try await withSite { site, _ in try await ForwardScenarios.cancellation(site) }
+    }
+
+    @Test("50 forwards are added and cancelled concurrently")
+    func concurrency() async throws {
+        try await withSite { site, _ in try await ForwardScenarios.concurrency(site) }
+    }
+
+    @Test("Forwards die with the master and can be added again")
+    func deathWithMaster() async throws {
+        try await withSite { site, _ in try await ForwardScenarios.deathWithMaster(site) }
+    }
+
+    @Test("Forwards run through a jump host")
+    func throughJumpHost() async throws {
+        try await withSite(jump: true) { site, _ in try await ForwardScenarios.roundTrips(site) }
+    }
+
+    @Test("A taken local port fails with localPortInUse")
+    func localPortInUse() async throws {
+        try await withSite { site, _ in
+            let connection = try await site.connect()
+            try await ForwardScenarios.with(connection) {
+                let (fd, port) = try TCP.listen()
+                defer { close(fd) }
+                await #expect(throws: SSHError.forwardFailed(.localPortInUse)) {
+                    _ = try await connection.addForward(
+                        .local(port: port, host: site.serviceHost, hostPort: site.servicePort))
+                }
+                await #expect(throws: SSHError.forwardFailed(.localPortInUse)) {
+                    _ = try await connection.addForward(.dynamic(port: port))
+                }
+                let free = try TCP.freePorts(1)[0]
+                let first = SSHPortForward.local(port: free, host: site.serviceHost, hostPort: site.servicePort)
+                _ = try await connection.addForward(first)
+                await #expect(throws: SSHError.forwardFailed(.alreadyActive)) {
+                    _ = try await connection.addForward(first)
+                }
+                await #expect(throws: SSHError.forwardFailed(.localPortInUse)) {
+                    _ = try await connection.addForward(.local(port: free, host: "localhost", hostPort: 9))
+                }
+                #expect(await connection.activeForwards().map(\.forward) == [first])
+            }
+        }
+    }
+
+    @Test("A bind this Mac refuses fails with bindNotPermitted")
+    func bindNotPermitted() async throws {
+        try await withSite { site, _ in
+            let connection = try await site.connect()
+            try await ForwardScenarios.with(connection) {
+                await #expect(throws: SSHError.forwardFailed(.bindNotPermitted)) {
+                    _ = try await connection.addForward(
+                        .local(bind: .address("192.0.2.1"), port: 40000, host: site.serviceHost, hostPort: site.servicePort))
+                }
+                if geteuid() != 0 {
+                    await #expect(throws: SSHError.forwardFailed(.bindNotPermitted)) {
+                        _ = try await connection.addForward(.dynamic(port: 80))
+                    }
+                }
+                #expect(await connection.activeForwards().isEmpty)
+            }
+        }
+    }
+
+    @Test("Malformed forwards are rejected before reaching OpenSSH")
+    func invalidForwards() async throws {
+        try await withSite { site, _ in
+            let connection = try await site.connect()
+            try await ForwardScenarios.with(connection) {
+                let invalid: [SSHPortForward] = [
+                    .local(port: 0, host: "127.0.0.1", hostPort: 22),
+                    .dynamic(port: 0),
+                    .local(port: 70000, host: "127.0.0.1", hostPort: 22),
+                    .remote(port: -1, host: "127.0.0.1", hostPort: 22),
+                    .remote(port: 0, host: "127.0.0.1", hostPort: 0),
+                    .local(port: 4000, host: "a b", hostPort: 22),
+                    .local(port: 4000, host: "/tmp/socket", hostPort: 22),
+                    .local(port: 4000, host: "-oProxyCommand=x", hostPort: 22),
+                    .local(bind: .address("localhost"), port: 4000, host: "127.0.0.1", hostPort: 22),
+                    .dynamic(bind: .address("127.0.0.1:1"), port: 4000),
+                ]
+                for forward in invalid {
+                    await #expect(throws: SSHError.forwardFailed(.invalidForward)) {
+                        _ = try await connection.addForward(forward)
+                    }
+                    try await connection.cancelForward(forward)
+                }
+            }
+        }
+    }
+
+    @Test("Remote forwards fail when the server refuses them")
+    func refusedRemoteForward() async throws {
+        try await withSite(allowTCPForwarding: false) { site, _ in
+            let connection = try await site.connect()
+            try await ForwardScenarios.with(connection) {
+                await #expect(throws: SSHError.forwardFailed(.refusedByServer)) {
+                    _ = try await connection.addForward(.remote(port: 0, host: "127.0.0.1", hostPort: 22))
+                }
+                #expect(await connection.activeForwards().isEmpty)
+            }
+        }
+        try await withSite { site, context in
+            let connection = try await site.connect()
+            try await ForwardScenarios.with(connection) {
+                await #expect(throws: SSHError.forwardFailed(.refusedByServer)) {
+                    _ = try await connection.addForward(
+                        .remote(port: context.server.port, host: "127.0.0.1", hostPort: 22))
+                }
+            }
+        }
+    }
+
+    @Test("Explicit non-loopback binds listen where asked")
+    func nonLoopbackBind() async throws {
+        try await withSite { site, _ in
+            let connection = try await site.connect()
+            try await ForwardScenarios.with(connection) {
+                let ports = try TCP.freePorts(2)
+                let wildcard = SSHBindAddress.address("0.0.0.0")
+                _ = try await connection.addForward(
+                    .local(bind: wildcard, port: ports[0], host: site.serviceHost, hostPort: site.servicePort))
+                #expect(try ForwardScenarios.listening(connection, wildcard, port: ports[0]))
+                #expect(try !ForwardScenarios.listening(connection, port: ports[0]))
+                #expect(try await TCP.exchange("127.0.0.1", ports[0]) == "ping")
+                _ = try await connection.addForward(.dynamic(bind: wildcard, port: ports[1]))
+                #expect(try ForwardScenarios.listening(connection, wildcard, port: ports[1]))
+
+                let v6 = SSHBindAddress.address("::1")
+                let v6Port = try TCP.freePorts(1)[0]
+                _ = try await connection.addForward(
+                    .local(bind: v6, port: v6Port, host: site.serviceHost, hostPort: site.servicePort))
+                #expect(try ForwardScenarios.listening(connection, v6, port: v6Port))
+                #expect(try await TCP.exchange("::1", v6Port) == "ping")
+
+                if let external = TCP.externalIPv4() {
+                    let address = SSHBindAddress.address(external)
+                    let port = try TCP.freePorts(1)[0]
+                    _ = try await connection.addForward(
+                        .local(bind: address, port: port, host: site.serviceHost, hostPort: site.servicePort))
+                    #expect(try ForwardScenarios.listening(connection, address, port: port))
+                    #expect(try !ForwardScenarios.listening(connection, port: port))
+                    try await connection.cancelForward(
+                        .local(bind: address, port: port, host: site.serviceHost, hostPort: site.servicePort))
+                    #expect(try !ForwardScenarios.listening(connection, address, port: port))
+                }
+            }
+        }
+    }
+
+    @Test("Cancelling an add rolls the forward back")
+    func cancelledAdd() async throws {
+        try await withSite { site, _ in
+            let connection = try await site.connect()
+            try await ForwardScenarios.with(connection) {
+                let port = try TCP.freePorts(1)[0]
+                let forward = SSHPortForward.local(port: port, host: site.serviceHost, hostPort: site.servicePort)
+                for delay in 0..<30 {
+                    let adding = Task { try await connection.addForward(forward) }
+                    try await Task.sleep(for: .milliseconds(delay))
+                    adding.cancel()
+                    let result = await adding.result
+                    let recorded = await connection.activeForwards().contains { $0.forward == forward }
+                    #expect(recorded == (try ForwardScenarios.listening(connection, port: port)))
+                    if case .success = result {
+                        #expect(recorded)
+                        try await connection.cancelForward(forward)
+                    } else {
+                        #expect(!recorded)
+                    }
+                }
+                _ = try await connection.addForward(forward)
+                #expect(try await TCP.exchange("127.0.0.1", port) == "ping")
+            }
+        }
+    }
+
+    @Test("Closing the connection ends its forwards")
+    func closeEndsForwards() async throws {
+        try await withSite { site, _ in
+            let connection = try await site.connect()
+            let port = try TCP.freePorts(1)[0]
+            let forward = SSHPortForward.local(port: port, host: site.serviceHost, hostPort: site.servicePort)
+            _ = try await connection.addForward(forward)
+            await connection.close()
+            #expect(await connection.activeForwards().isEmpty)
+            #expect(await TCP.refuses("127.0.0.1", port))
+            await #expect(throws: SSHError.connectionLost) { _ = try await connection.addForward(forward) }
+            try await connection.cancelForward(forward)
+        }
+    }
+}

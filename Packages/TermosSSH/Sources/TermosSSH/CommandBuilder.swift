@@ -85,6 +85,14 @@ enum SSHCommandBuilder {
         ]
     }
 
+    /// `request` is an `-O` command with its options, such as
+    /// `-O forward -L 127.0.0.1:8080:host:80`.
+    static func controlArguments(
+        sshPath: String, configFile: String, controlSocket: String, alias: String, request: [String]
+    ) -> [String] {
+        [sshPath, "-F", configFile] + request + ["-S", controlSocket, "--", alias]
+    }
+
     static func stopArguments(
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {

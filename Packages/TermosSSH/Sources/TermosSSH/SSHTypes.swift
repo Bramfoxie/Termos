@@ -170,6 +170,20 @@ public protocol SSHConnection: Sendable {
     /// with sessionFailed when the server refuses the subsystem.
     func openSubsystem(_ name: String) async throws -> any SSHSubsystemChannel
     func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell
+    /// Starts listening and returns once the listener is confirmed: a local
+    /// or dynamic listener is found on this Mac, and the server accepted a
+    /// remote one. Fails with forwardFailed when the forward cannot listen,
+    /// timedOut after the exec timeout, and execQueueFull when too many
+    /// forward requests wait. A connection needs no shell or exec to carry
+    /// forwards. Forwards end with the connection and are not restored.
+    func addForward(_ forward: SSHPortForward) async throws -> SSHActiveForward
+    /// Stops listening. Connections already accepted stay open. Returns
+    /// at once when the forward is not active or the connection has ended.
+    /// Requests for the same forward run in call order.
+    func cancelForward(_ forward: SSHPortForward) async throws
+    /// Forwards added and not cancelled, in the order they were added.
+    /// Empty once the connection has ended.
+    func activeForwards() async -> [SSHActiveForward]
     /// Idempotent. Yields disconnected once, then finishes the state stream.
     func close() async
 }
@@ -254,6 +268,7 @@ public enum SSHError: Error, Sendable, Equatable {
     case invalidTrustStore
     case trustChangedDuringConnect
     case execQueueFull
+    case forwardFailed(SSHForwardFailure)
     /// The server refused or broke one session while the connection stayed up.
     case sessionFailed
     case connectionLost
@@ -288,6 +303,7 @@ extension SSHError: DomainError {
         case .invalidTrustStore: return "ssh.invalidTrustStore"
         case .trustChangedDuringConnect: return "ssh.trustChangedDuringConnect"
         case .execQueueFull: return "ssh.execQueueFull"
+        case .forwardFailed(let reason): return "ssh.forwardFailed." + reason.rawValue
         case .sessionFailed: return "ssh.sessionFailed"
         case .connectionLost: return "ssh.connectionLost"
         case .cancelled: return "ssh.cancelled"
@@ -309,6 +325,7 @@ extension SSHError: DomainError {
         case .invalidTrustStore: return "ssh.error.invalidTrustStore"
         case .trustChangedDuringConnect: return "ssh.error.trustChangedDuringConnect"
         case .execQueueFull: return "ssh.error.execQueueFull"
+        case .forwardFailed(let reason): return "ssh.error.forwardFailed." + reason.rawValue
         case .sessionFailed: return "ssh.error.sessionFailed"
         case .connectionLost: return "ssh.error.connectionLost"
         case .cancelled: return "ssh.error.cancelled"
