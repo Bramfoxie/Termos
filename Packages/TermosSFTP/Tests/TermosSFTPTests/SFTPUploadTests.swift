@@ -67,6 +67,32 @@ import Testing
         }
     }
 
+    @Test func failedPublicationRestoresThePreviousFileWithoutPosixRename() async throws {
+        let server = MemoryServer()
+        let renames = Counter()
+        server.configure {
+            $0.extensions = [:]
+            $0.setFile("/a", Data("old".utf8))
+            $0.intercept = { request, server in
+                guard request.type == SFTPPacketType.rename.rawValue, renames.increment() == 2 else {
+                    return .handle
+                }
+                return .reply([server.statusPacket(request.id, .permissionDenied)])
+            }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let local = try writeLocal(dir, "source", Data("new".utf8))
+            await expectServerStatus(.permissionDenied) {
+                try await client.upload(
+                    localURL: local, to: "/a", options: SFTPTransferOptions(conflict: .overwrite)
+                )
+            }
+            #expect(renames.value == 3)
+            #expect(server.fileData("/a") == Data("old".utf8))
+            #expect(remoteTemporaryNames(server).isEmpty)
+        }
+    }
+
     @Test func conflictPoliciesDecideWhatHappensToAnExistingRemoteFile() async throws {
         let server = MemoryServer()
         server.configure {

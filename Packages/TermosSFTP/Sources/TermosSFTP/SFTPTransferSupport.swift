@@ -33,13 +33,52 @@ extension SFTPClient {
 
     /// Plain rename that fails when the target exists, on servers that
     /// implement version 3 rename as the draft describes.
-    func renameWithoutReplacing(_ path: SFTPPath, to newPath: SFTPPath) async throws {
+    func renameWithoutReplacing(_ path: SFTPPath, to newPath: SFTPPath, cancellable: Bool = true) async throws {
         try checked(
-            try await exchange(type: .rename) { writer in
+            try await exchange(type: .rename, cancellable: cancellable) { writer in
                 writer.writePath(path)
                 writer.writePath(newPath)
             }
         )
+    }
+
+    func publishRemoteFile(from temporary: SFTPPath, to remote: SFTPPath, replacing: Bool) async throws {
+        if replacing {
+            if serverExtensions.keys.contains("posix-rename@openssh.com") {
+                try await rename(temporary, to: remote)
+            } else {
+                guard let existing = try await lstatIfPresent(remote) else {
+                    try await renameWithoutReplacing(temporary, to: remote)
+                    return
+                }
+                guard !existing.isDirectory else {
+                    throw SFTPError.typeMismatch(path: remote.string)
+                }
+                let backup = remote.parent.appending(SFTPPath(bytes: PartialName.random(for: remote.lastComponent.bytes)))
+                try Task.checkCancellation()
+                try await renameWithoutReplacing(remote, to: backup, cancellable: false)
+                do {
+                    try await renameWithoutReplacing(temporary, to: remote, cancellable: false)
+                } catch {
+                    do {
+                        try await renameWithoutReplacing(backup, to: remote, cancellable: false)
+                    } catch {
+                        throw SFTPError.replacementRecoveryRequired(backup: backup)
+                    }
+                    throw error
+                }
+                await removeQuietly(backup)
+            }
+            return
+        }
+        do {
+            try await renameWithoutReplacing(temporary, to: remote)
+        } catch SFTPError.serverStatus(let code, _) where code == .failure {
+            if (try? await lstatIfPresent(remote)) != nil {
+                throw SFTPError.conflict(path: remote.string)
+            }
+            throw SFTPError.serverStatus(code: code, message: "")
+        }
     }
 
     /// Removes a file during cleanup, also for a task that is cancelled.

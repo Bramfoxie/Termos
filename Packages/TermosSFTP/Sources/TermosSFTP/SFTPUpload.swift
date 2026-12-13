@@ -164,7 +164,7 @@ extension SFTPClient {
         }
         if options.atomic {
             do {
-                try await finishUpload(from: target, to: remote, replacing: options.conflict == .overwrite)
+                try await publishRemoteFile(from: target, to: remote, replacing: options.conflict == .overwrite)
             } catch {
                 if !keepsPartial {
                     await removeQuietly(target)
@@ -173,28 +173,6 @@ extension SFTPClient {
             }
         }
         return .transferred(bytes: local.size - startOffset, attributeError: attributeError)
-    }
-
-    private func finishUpload(from temporary: SFTPPath, to remote: SFTPPath, replacing: Bool) async throws {
-        if replacing {
-            if serverExtensions.keys.contains("posix-rename@openssh.com") {
-                try await rename(temporary, to: remote)
-            } else {
-                if (try await lstatIfPresent(remote)) != nil {
-                    try await remove(remote)
-                }
-                try await renameWithoutReplacing(temporary, to: remote)
-            }
-            return
-        }
-        do {
-            try await renameWithoutReplacing(temporary, to: remote)
-        } catch SFTPError.serverStatus(let code, _) where code == .failure {
-            if (try? await lstatIfPresent(remote)) != nil {
-                throw SFTPError.conflict(path: remote.string)
-            }
-            throw SFTPError.serverStatus(code: code, message: "")
-        }
     }
 
     static func resumePoint(size: UInt64, depth: Int, chunk: Int) -> UInt64 {
