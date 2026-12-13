@@ -99,6 +99,31 @@ struct TransferTests {
         name.hasSuffix(".sftp-resume") || name.hasSuffix(".sftp-resume.meta") || name.hasSuffix(".sftp-part")
     }
 
+    @Test func pausedTransferDoesNotResumeOnAnEditedRoute() async throws {
+        let transport = FakeTransport()
+        let server = FakeSFTPServer()
+        transport.sftp.set(server)
+        let resolver = MutableResolver([Self.target: Fixture.route])
+        let engine = SessionEngine(transport: transport, resolver: resolver, clock: TestClock(), transferPolicy: Self.fast)
+        let rig = Rig(engine: engine, transport: transport, server: server, scratch: try Scratch())
+        defer { rig.scratch.remove() }
+        let source = try rig.scratch.file("report.pdf", pattern(1000))
+        let item = try #require(rig.transfers.upload([source], to: "/home/tester", on: Self.target).first)
+        rig.transfers.pause(item.id)
+        try #require(await wait { item.state == .paused })
+        try await Task.sleep(for: .milliseconds(50))
+        var moved = Fixture.hop
+        moved.endpoint = SSHEndpoint(host: "10.0.9.9", port: 22, username: "deploy")
+        resolver.routes.set([Self.target: ConnectionRoute(hops: [moved])])
+
+        rig.transfers.resume(item.id)
+
+        #expect(await settled(item) == .failed(.routeChanged))
+        #expect(!transport.connections.get().contains { $0.endpoint == moved.endpoint })
+        #expect(server.data("/home/tester/report.pdf") == nil)
+        await engine.shutdown(deadline: .seconds(2))
+    }
+
     @Test func uploadsAFile() async throws {
         try await withRig { rig in
             let data = pattern(300_000)

@@ -16185,6 +16185,23 @@
         }
       }
     },
+    "transfer.error.routeChanged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The host's address, login or jump host changed after this transfer was queued. Start a new transfer to use the new settings."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Адрес, вход или промежуточный хост изменились после постановки передачи в очередь. Начните новую передачу, чтобы использовать новые настройки."
+          }
+        }
+      }
+    },
     "transfer.error.sftpUnavailable" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16627,6 +16644,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Нет SFTP на сервере"
+          }
+        }
+      }
+    },
+    "transfer.short.routeChanged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host settings changed"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройки хоста изменились"
           }
         }
       }

@@ -362,6 +362,20 @@ struct FakeResolver: RouteResolving {
     func credentials(for hop: RouteHop) async throws -> [SSHCredential] { [.none] }
 }
 
+/// A resolver whose routes a test can change, as a host edit does.
+final class MutableResolver: RouteResolving, @unchecked Sendable {
+    let routes: Locked<[ConnectTarget: ConnectionRoute]>
+
+    init(_ routes: [ConnectTarget: ConnectionRoute]) { self.routes = Locked(routes) }
+
+    func route(for target: ConnectTarget) async throws -> ConnectionRoute {
+        guard let route = routes.get()[target] else { throw SessionFailure.hostNotFound }
+        return route
+    }
+
+    func credentials(for hop: RouteHop) async throws -> [SSHCredential] { [.none] }
+}
+
 final class FakeSaver: SecretSaving, @unchecked Sendable {
     let saved = Locked<[(TypedSecret, UUID)]>([])
     func save(_ secret: TypedSecret, identity: UUID) async throws {

@@ -107,6 +107,16 @@ final class TransferMemory: @unchecked Sendable {
     func complete(_ path: String) { lock.withLock { _ = completed.insert(path) } }
 
     private var preparedRoot: String?
+    private var pinnedRoute: RouteKey?
+
+    /// Pins `route` when none is pinned. Returns false when another route is pinned.
+    func pin(_ route: RouteKey) -> Bool {
+        lock.withLock {
+            if let pinnedRoute { return pinnedRoute == route }
+            pinnedRoute = route
+            return true
+        }
+    }
 
     /// The directory a directory item writes into, once a run made or chose it. Later
     /// runs use it without asking again.

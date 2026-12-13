@@ -13,6 +13,7 @@ extension Localizer {
         case .sftp(let error): message(for: error)
         case .entries(let failed, let first, let path): self(.transferErrorEntries, failed, path, message(for: first))
         case .reconnectGaveUp(let error): self(.transferErrorReconnectGaveUp, message(for: error))
+        case .routeChanged: self(.transferErrorRouteChanged)
         }
     }
 
@@ -33,6 +34,7 @@ extension Localizer {
         switch failure {
         case .connection: return self(.transferShortConnect)
         case .sftpUnavailable: return self(.transferShortNoSftp)
+        case .routeChanged: return self(.transferShortRouteChanged)
         case .entries(let failed, _, _): return self(.transferShortEntries, failed)
         case .reconnectGaveUp(let underlying): error = underlying
         case .sftp(let underlying): error = underlying

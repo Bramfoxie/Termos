@@ -94,13 +94,15 @@ public enum TransferFailure: Error, Sendable, Equatable {
     case entries(failed: Int, first: SFTPError, path: String)
     /// Reconnection stopped after the last allowed attempt.
     case reconnectGaveUp(SFTPError)
+    /// The host's route changed after the item was queued. A new transfer is needed.
+    case routeChanged
 
     /// The SFTP error behind the failure, if one.
     public var sftpError: SFTPError? {
         switch self {
         case .sftp(let error), .reconnectGaveUp(let error): error
         case .entries(_, let first, _): first
-        case .connection, .sftpUnavailable: nil
+        case .connection, .sftpUnavailable, .routeChanged: nil
         }
     }
 }
@@ -113,6 +115,7 @@ extension TransferFailure: DomainError {
         case .sftp(let error): error.code
         case .entries: "transfer.entries"
         case .reconnectGaveUp: "transfer.reconnectGaveUp"
+        case .routeChanged: "transfer.routeChanged"
         }
     }
 
@@ -123,6 +126,7 @@ extension TransferFailure: DomainError {
         case .sftp(let error): error.messageKey
         case .entries: "transfer.error.entries"
         case .reconnectGaveUp: "transfer.error.reconnectGaveUp"
+        case .routeChanged: "transfer.error.routeChanged"
         }
     }
 }

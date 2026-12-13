@@ -93,7 +93,20 @@ public final class TransferEngine {
     private func enqueue(_ new: [TransferItem]) {
         guard !shuttingDown else { return }
         items.append(contentsOf: new)
+        for item in new { pinRoute(item) }
         schedule()
+    }
+
+    /// Records the route the item was queued for, so an edit of the host before or between
+    /// runs cannot send the rest of it to another server.
+    private func pinRoute(_ item: TransferItem) {
+        let resolver = context.resolver
+        let target = item.target
+        let memory = item.memory
+        Task {
+            guard let route = try? await resolver.route(for: target) else { return }
+            _ = memory.pin(route.key)
+        }
     }
 
     /// Stops a running or queued item and keeps its partial files for resume.
@@ -522,6 +535,7 @@ final class TransferRunner {
             throw TransferFailure.connection(sessionFailure(error))
         }
         try Task.checkCancellation()
+        guard item.memory.pin(route.key) else { throw TransferFailure.routeChanged }
         key = route.key
         if case .reconnecting = item.state {} else { item.state = .connecting(ConnectProgress(hops: route.hops)) }
         let connection: any SSHConnection
@@ -675,7 +689,7 @@ final class TransferRunner {
         case .connection(let session):
             guard let ssh = session.sshError else { return false }
             return ReconnectPolicy.isRetryable(ssh)
-        case .sftpUnavailable, .entries, .reconnectGaveUp:
+        case .sftpUnavailable, .entries, .reconnectGaveUp, .routeChanged:
             return false
         }
     }
