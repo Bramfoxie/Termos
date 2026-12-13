@@ -403,18 +403,11 @@ struct HostKeyTests {
             {
                 return .accept
             }
-            if case .hostKeyUnknown = prompt { return .accept }
             return .decline
         })
         _ = try await second.exec("echo two", stdin: nil)
         await second.close()
-        let changes = seen.all.filter {
-            if case .hostKeyChanged(let endpoint, _, _, _) = $0 {
-                return endpoint.port == hop.port
-            }
-            return false
-        }
-        #expect(changes.count == 1)
+        #expect(seen.all.count == 1)
     }
     @Test("Rotation of the target behind a jump asks once for the target")
     func targetRotationBehindJump() async throws {
@@ -492,6 +485,39 @@ struct HostKeyTests {
         await second.close()
         #expect(seen.all.isEmpty)
         #expect(try nonEmptyLines(stateDirectory) == pinned)
+    }
+
+    @Test func failedTrustRenameRemovesTemporaryFile() throws {
+        let root = try TestSupport.makeDirectory(named: "rename")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let destination = root + "/kh"
+        try FileManager.default.createDirectory(atPath: destination, withIntermediateDirectories: false)
+        let sentinel = URL(fileURLWithPath: destination + "/keep")
+        try Data("keep".utf8).write(to: sentinel)
+        #expect(throws: SSHError.invalidTrustStore) {
+            try KnownHostsStore.install(["test key data"], file: destination)
+        }
+        #expect(try Data(contentsOf: sentinel) == Data("keep".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root) == ["kh"])
+    }
+
+    @Test func oversizedTrustStoreFailsOnReadAndWrite() throws {
+        let root = try TestSupport.makeDirectory(named: "oversized")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let file = root + "/kh"
+        let fd = open(file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        let oversized = KnownHostsStore.byteLimit + 1
+        try #require(ftruncate(fd, off_t(oversized)) == 0)
+        #expect(throws: SSHError.invalidTrustStore) { try KnownHostsStore.readStore(file) }
+        #expect(throws: SSHError.invalidTrustStore) {
+            try KnownHostsStore.install([String(repeating: "x", count: oversized)], file: file)
+        }
+        var info = stat()
+        try #require(lstat(file, &info) == 0)
+        #expect(info.st_size == oversized)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root) == ["kh"])
     }
 
     @Test("A pin replaced while connecting fails the attempt")

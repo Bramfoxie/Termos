@@ -59,12 +59,18 @@ enum KnownHostsStore {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-            info.st_uid == geteuid(), info.st_nlink == 1, info.st_size <= byteLimit,
-            let data = try? (FileHandle(fileDescriptor: fd, closeOnDealloc: false)
-                .read(upToCount: byteLimit + 1) ?? Data()),
-            data.count <= byteLimit,
-            let text = String(data: data, encoding: .utf8), !text.utf8.contains(0)
+            info.st_uid == geteuid(), info.st_nlink == 1, info.st_size <= byteLimit
         else { throw failure }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let count = read(fd, &buffer, min(buffer.count, byteLimit - data.count + 1))
+            if count == 0 { break }
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0, count <= byteLimit - data.count else { throw failure }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+        guard let text = String(data: data, encoding: .utf8), !text.utf8.contains(0) else { throw failure }
         let lines = text.split(separator: "\n").map(String.init)
         var pins = Set<String>()
         for line in lines {
@@ -163,7 +169,7 @@ enum KnownHostsStore {
         }
     }
 
-    private static func install(_ lines: [String], file: String) throws {
+    static func install(_ lines: [String], file: String) throws {
         var remaining = byteLimit
         for line in lines {
             guard line.utf8.count < remaining else { throw failure }
