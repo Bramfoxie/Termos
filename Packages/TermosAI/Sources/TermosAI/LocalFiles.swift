@@ -110,39 +110,71 @@ final class AIRequestLifetime: Sendable {
 }
 
 final class AIPublicationGate: Sendable {
+    struct Scope: Sendable {
+        let hostID: UUID
+        let sessionID: UUID
+    }
+
     private struct State {
-        var generation: UInt64 = 0
+        var floor: UInt64 = 0
         var closed = false
-        var active = Set<UUID>()
+        var hosts: [UUID: UInt64] = [:]
+        var sessions: [UUID: UInt64] = [:]
+        var active: [UUID: Scope?] = [:]
+
+        func allows(_ generation: UInt64, scope: Scope?) -> Bool {
+            guard !closed, generation >= floor else { return false }
+            if let scope {
+                return generation >= (hosts[scope.hostID] ?? floor) && generation >= (sessions[scope.sessionID] ?? floor)
+            }
+            return true
+        }
     }
 
     private let state = Mutex(State())
 
-    func invalidate(generation: UInt64, closed: Bool = false) {
+    func invalidate(generation: UInt64, hostID: UUID? = nil, sessionID: UUID? = nil, closed: Bool = false) {
         state.withLock {
-            $0.generation = generation
             $0.closed = closed
-            $0.active.removeAll()
+            if let hostID {
+                $0.hosts[hostID] = generation
+                $0.active = $0.active.filter { $0.value?.hostID != hostID }
+            } else if let sessionID {
+                $0.sessions[sessionID] = generation
+                $0.active = $0.active.filter { $0.value?.sessionID != sessionID }
+            } else {
+                $0.floor = generation
+                $0.active.removeAll()
+            }
+            if closed || $0.hosts.count + $0.sessions.count >= 1024 {
+                $0.floor = generation
+                $0.hosts.removeAll()
+                $0.sessions.removeAll()
+            }
         }
     }
 
-    func register(generation: UInt64) -> UUID? {
+    func allows(generation: UInt64, scope: Scope) -> Bool {
+        state.withLock { $0.allows(generation, scope: scope) }
+    }
+
+    func register(generation: UInt64, scope: Scope?) -> UUID? {
         state.withLock {
-            guard !$0.closed, $0.generation == generation else { return nil }
+            guard $0.allows(generation, scope: scope) else { return nil }
             let id = UUID()
-            $0.active.insert(id)
+            $0.active.updateValue(scope, forKey: id)
             return id
         }
     }
 
     func cancel(_ id: UUID) {
-        state.withLock { _ = $0.active.remove(id) }
+        state.withLock { _ = $0.active.removeValue(forKey: id) }
     }
 
     func publish(_ id: UUID, _ rename: () throws(AILocalFileError) -> Void) throws(AILocalFileError) {
         do {
             try state.withLock {
-                guard $0.active.remove(id) != nil else { throw AILocalFileError.cancelled }
+                guard $0.active.removeValue(forKey: id) != nil else { throw AILocalFileError.cancelled }
                 try rename()
             }
         } catch {
@@ -386,8 +418,11 @@ final class AIFileWriter: AIByteSink, Sendable {
         }
     }
 
-    func commit(gate: AIPublicationGate = AIPublicationGate(), generation: UInt64 = 0) async throws(AILocalFileError) {
-        guard let id = gate.register(generation: generation) else {
+    func commit(
+        gate: AIPublicationGate = AIPublicationGate(), generation: UInt64 = 0,
+        scope: AIPublicationGate.Scope? = nil
+    ) async throws(AILocalFileError) {
+        guard let id = gate.register(generation: generation, scope: scope) else {
             await discard()
             throw .cancelled
         }

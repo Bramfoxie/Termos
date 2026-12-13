@@ -69,6 +69,8 @@ public struct AIOperation: Sendable, Hashable {
     public var sessionID: UUID
     public var kind: Kind
 
+    var publicationScope: AIPublicationGate.Scope { .init(hostID: hostID, sessionID: sessionID) }
+
     public init(hostID: UUID, sessionID: UUID, kind: Kind) {
         self.hostID = hostID
         self.sessionID = sessionID
@@ -192,7 +194,8 @@ actor AIApprovalBroker {
         _ operation: AIOperation, policy: AICommandPolicy, revision: UInt64,
         hostLabel: String, approvalID: UUID?, generation: UInt64
     ) async -> AIApprovalOutcome {
-        guard !closed, self.generation == generation, !Task.isCancelled else { return .revoked }
+        guard !Task.isCancelled,
+              publicationGate.allows(generation: generation, scope: operation.publicationScope) else { return .revoked }
         if let approvalID {
             guard let entry = entries[approvalID], entry.request.operation == operation else { return .mismatch }
             guard entry.revision == revision else {
@@ -216,7 +219,7 @@ actor AIApprovalBroker {
 
     func revoke(hostID: UUID) {
         generation &+= 1
-        publicationGate.invalidate(generation: generation, closed: closed)
+        publicationGate.invalidate(generation: generation, hostID: hostID, closed: closed)
         for (id, entry) in entries where entry.request.operation.hostID == hostID {
             discard(id, wake: .revoked)
         }
@@ -225,7 +228,7 @@ actor AIApprovalBroker {
 
     func revoke(sessionID: UUID) {
         generation &+= 1
-        publicationGate.invalidate(generation: generation, closed: closed)
+        publicationGate.invalidate(generation: generation, sessionID: sessionID, closed: closed)
         for (id, entry) in entries where entry.request.operation.sessionID == sessionID {
             discard(id, wake: .revoked)
         }

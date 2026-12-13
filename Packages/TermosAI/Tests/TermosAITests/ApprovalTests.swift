@@ -489,3 +489,18 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     #expect(result.isError)
     #expect(await harness.app.commands(for: session).isEmpty)
 }
+
+@Test func unrelatedRevocationDoesNotInvalidateCardAuthority() async {
+    let harness = Harness.make()
+    let (host, session) = await harness.session()
+    let generation = await harness.executor.broker.generation
+    await harness.executor.revoke(sessionID: UUID())
+    let result = await harness.executor.broker.authorize(
+        AIOperation(hostID: host.id, sessionID: session, kind: .command("uptime")),
+        policy: .confirmEach, revision: 1, hostLabel: host.label, approvalID: nil, generation: generation)
+    guard case .awaiting = result else {
+        Issue.record("Expected a card for the unaffected session")
+        return
+    }
+    await harness.executor.shutdown()
+}

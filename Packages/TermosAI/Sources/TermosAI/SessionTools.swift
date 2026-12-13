@@ -18,7 +18,11 @@ extension AIToolExecutor {
             hostLabel: authority.session.hostLabel, approvalID: approvalID, generation: generation)
         switch outcome {
         case .approved:
-            return Task.isCancelled ? .failure("The request was cancelled.") : nil
+            guard !Task.isCancelled else { return .failure("The request was cancelled.") }
+            guard broker.publicationGate.allows(generation: generation, scope: operation.publicationScope) else {
+                return .failure("The approval is no longer valid. Call again to ask again.")
+            }
+            return nil
         case .awaiting(let request):
             return Self.ok([
                 "status": "awaiting_user_approval", "approval_id": .string(request.id.uuidString),
@@ -211,7 +215,7 @@ extension AIToolExecutor {
             sessionID: sessionID, remotePath: remotePath, revision: authority.revision)
         switch destination {
         case .inline: return await downloadInline(request)
-        case .localFile(let file): return await downloadToFile(request, file: file, generation: generation)
+        case .localFile(let file): return await downloadToFile(request, file: file, generation: generation, scope: operation.publicationScope)
         }
     }
 
@@ -239,7 +243,7 @@ extension AIToolExecutor {
     }
 
     private func downloadToFile(
-        _ request: AIDownloadRequest, file: AILocalFile, generation: UInt64
+        _ request: AIDownloadRequest, file: AILocalFile, generation: UInt64, scope: AIPublicationGate.Scope
     ) async -> AIToolResult {
         let writer: AIFileWriter
         do {
@@ -247,13 +251,14 @@ extension AIToolExecutor {
         } catch {
             return .failure("Could not write the local file.")
         }
-        let result = await finishDownload(request, file: file, writer: writer, generation: generation)
+        let result = await finishDownload(request, file: file, writer: writer, generation: generation, scope: scope)
         await writer.discard()
         return result
     }
 
     private func finishDownload(
-        _ request: AIDownloadRequest, file: AILocalFile, writer: AIFileWriter, generation: UInt64
+        _ request: AIDownloadRequest, file: AILocalFile, writer: AIFileWriter,
+        generation: UInt64, scope: AIPublicationGate.Scope
     ) async -> AIToolResult {
         let outcome = await dependencies.transfers.download(request, sink: writer)
         switch outcome {
@@ -266,7 +271,7 @@ extension AIToolExecutor {
                 return .failure("The session changed. Nothing was saved.")
             }
             do throws(AILocalFileError) {
-                try await writer.commit(gate: broker.publicationGate, generation: generation)
+                try await writer.commit(gate: broker.publicationGate, generation: generation, scope: scope)
             } catch {
                 switch error {
                 case .changed: return .failure("The destination changed after approval. Nothing was saved.")
