@@ -74,6 +74,7 @@ struct RemoteFileTable: NSViewRepresentable {
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
         table.setDraggingSourceOperationMask([], forLocal: true)
         table.menu = coordinator.menu
+        coordinator.applyModifiedWidth(locale: locale)
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -89,6 +90,7 @@ struct RemoteFileTable: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         guard let table = coordinator.table else { return }
+        coordinator.applyModifiedWidth(locale: locale)
         if coordinator.appliedText != text {
             coordinator.appliedText = text
             for column in Column.allCases {
@@ -149,6 +151,7 @@ struct RemoteFileTable: NSViewRepresentable {
         var rows: [RemoteEntry] = []
         var shownPath: SFTPPath?
         var appliedText: RemoteFileTableText?
+        private var modifiedWidthLocale: Locale?
         var applyingSort = false
         private var syncingSelection = false
         let menu = NSMenu()
@@ -164,6 +167,29 @@ struct RemoteFileTable: NSViewRepresentable {
         }
 
         private var model: RemoteBrowserModel? { parent?.model }
+
+        func applyModifiedWidth(locale: Locale) {
+            guard modifiedWidthLocale != locale, let column = table?.tableColumn(withIdentifier: Column.modified.identifier) else { return }
+            modifiedWidthLocale = locale
+            let width = Self.modifiedWidth(locale: locale)
+            column.minWidth = width
+            column.width = width
+        }
+
+        /// Fits the widest date the column shows in `locale`: the 28th of every month at
+        /// 23:58, this year and the year before.
+        static func modifiedWidth(locale: Locale, now: Date = .now) -> CGFloat {
+            let calendar = Calendar.current
+            let year = calendar.component(.year, from: now)
+            var widest: CGFloat = 0
+            for shownYear in [year, year - 1] {
+                for month in 1...12 {
+                    guard let date = calendar.date(from: DateComponents(year: shownYear, month: month, day: 28, hour: 23, minute: 58)) else { continue }
+                    widest = max(widest, RemoteCellView.textWidth(shortDate(date, locale: locale, now: now), monospaced: true))
+                }
+            }
+            return ceil(widest) + RemoteCellView.horizontalInsets
+        }
 
         func syncSelection() {
             guard let table, let model else { return }
@@ -204,7 +230,8 @@ struct RemoteFileTable: NSViewRepresentable {
                 return date.formatted(Date.FormatStyle().month(.abbreviated).day().year().locale(locale))
             }
             let day = date.formatted(Date.FormatStyle().month(.abbreviated).day().locale(locale))
-            let time = date.formatted(Date.FormatStyle().hour(.twoDigits(amPM: .omitted)).minute().locale(locale))
+            // Without .twoDigits the minute of 10:00 is "0" in Russian.
+            let time = date.formatted(Date.FormatStyle().hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(locale))
             return day + " " + time
         }
 
@@ -361,6 +388,15 @@ final class RemoteTableView: NSTableView {
 }
 
 final class RemoteCellView: NSTableCellView {
+    static let monospacedFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    static let textFont = NSFont.systemFont(ofSize: 12.5)
+    /// The label's 2 point margins plus the text field cell's own padding.
+    static let horizontalInsets: CGFloat = 4 + 6
+
+    static func textWidth(_ text: String, monospaced: Bool) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: monospaced ? monospacedFont : textFont]).width
+    }
+
     private let label = NSTextField(labelWithString: "")
     private let icon = NSImageView()
 
@@ -398,7 +434,7 @@ final class RemoteCellView: NSTableCellView {
         label.stringValue = text
         label.alignment = alignment
         label.textColor = secondary ? .secondaryLabelColor : .labelColor
-        label.font = monospaced ? .monospacedDigitSystemFont(ofSize: 11, weight: .regular) : .systemFont(ofSize: 12.5)
+        label.font = monospaced ? Self.monospacedFont : Self.textFont
         if let symbol {
             icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             icon.contentTintColor = symbol.hasPrefix("folder") ? .controlAccentColor : .secondaryLabelColor

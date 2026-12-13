@@ -121,6 +121,23 @@ struct TransferTests {
         #expect(RemoteSort(column: .size, ascending: false).sorted(entries).map(\.name) == ["b", "link", "a.txt", "file9", "file10", "C.log"])
     }
 
+    @Test(arguments: ["en", "ru"])
+    func modificationDatesShowWholeAndFitTheColumn(language: String) throws {
+        let locale = Locale(identifier: language)
+        let calendar = Calendar.current
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 12)))
+        let ten = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 10, minute: 0)))
+        #expect(RemoteFileTable.Coordinator.shortDate(ten, locale: locale, now: now).hasSuffix("10:00"))
+        let width = RemoteFileTable.Coordinator.modifiedWidth(locale: locale, now: now)
+        for year in [2026, 2025] {
+            for month in 1...12 {
+                let date = try #require(calendar.date(from: DateComponents(year: year, month: month, day: 28, hour: 20, minute: 0)))
+                let text = RemoteFileTable.Coordinator.shortDate(date, locale: locale, now: now)
+                #expect(RemoteCellView.textWidth(text, monospaced: true) + RemoteCellView.horizontalInsets <= width, "\(text)")
+            }
+        }
+    }
+
     @Test func newNamesAreSingleComponents() {
         #expect(RemoteBrowserModel.child(named: " logs ", in: "/var") == "/var/logs")
         #expect(RemoteBrowserModel.child(named: "a/b", in: "/var") == nil)
