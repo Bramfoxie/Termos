@@ -25,17 +25,21 @@ final class ManualClock: AIClock, Sendable {
         state.withLock { start.addingTimeInterval(Double($0.elapsed.components.seconds)) }
     }
 
-    func sleep(for duration: Duration) async throws {
+    func monotonicTime() -> Duration { state.withLock { $0.elapsed } }
+
+    func sleep(until deadline: Duration) async throws {
         let id = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let ready = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+                let ready = state.withLock { state -> [CheckedContinuation<Void, Never>]? in
+                    guard deadline > state.elapsed else { return nil }
                     state.sleepers.append(Sleeper(
-                        id: id, deadline: state.elapsed + duration, continuation: continuation))
+                        id: id, deadline: deadline, continuation: continuation))
                     let ready = state.waiters.filter { state.sleepers.count >= $0.count }
                     state.waiters.removeAll { state.sleepers.count >= $0.count }
                     return ready.map(\.continuation)
                 }
+                guard let ready else { continuation.resume(); return }
                 ready.forEach { $0.resume() }
                 if Task.isCancelled {
                     let stale = state.withLock { state -> Sleeper? in

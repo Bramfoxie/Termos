@@ -463,3 +463,16 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     #expect(await harness.app.commands(for: session).isEmpty)
     #expect(!(try await call(harness, "ssh_run", runArguments(session, original, approval: id))).isError)
 }
+
+@Test func revocationRejectsCardAdmissionUsingAnEarlierGeneration() async throws {
+    let harness = Harness.make()
+    let (host, session) = await harness.session()
+    let generation = await harness.executor.broker.generation
+    await harness.executor.revoke(hostID: host.id)
+    let operation = AIOperation(hostID: host.id, sessionID: session, kind: .command("uptime"))
+    let result = await harness.executor.broker.authorize(
+        operation, policy: .confirmEach, revision: 1, hostLabel: host.label,
+        approvalID: nil, generation: generation)
+    #expect(result == .revoked)
+    #expect(await harness.gate.received.isEmpty)
+}

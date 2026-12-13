@@ -11,11 +11,11 @@ extension AIToolExecutor {
 
     /// Nil when the operation may proceed, otherwise the result to return to the client.
     private func requireApproval(
-        _ operation: AIOperation, _ authority: AISessionAuthority, approvalID: UUID?
+        _ operation: AIOperation, _ authority: AISessionAuthority, approvalID: UUID?, generation: UInt64
     ) async -> AIToolResult? {
         let outcome = await broker.authorize(
             operation, policy: authority.policy, revision: authority.revision,
-            hostLabel: authority.session.hostLabel, approvalID: approvalID)
+            hostLabel: authority.session.hostLabel, approvalID: approvalID, generation: generation)
         switch outcome {
         case .approved:
             return Task.isCancelled ? .failure("The request was cancelled.") : nil
@@ -54,11 +54,12 @@ extension AIToolExecutor {
         guard let sessionID = a.uuid("session_id"), let command = a.string("command") else {
             return .failure("session_id and command are required")
         }
+        let generation = await broker.generation
         guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
         let hostID = authority.session.hostID
         let operation = AIOperation(hostID: hostID, sessionID: sessionID, kind: .command(command))
         if let response = await requireApproval(
-            operation, authority, approvalID: a.uuid("approval_id")) {
+            operation, authority, approvalID: a.uuid("approval_id"), generation: generation) {
             return response
         }
         let collector = AIOutputCollector(
@@ -114,6 +115,7 @@ extension AIToolExecutor {
         guard let sessionID = a.uuid("session_id"), let remotePath = a.string("remote_path") else {
             return .failure("session_id and remote_path are required")
         }
+        let generation = await broker.generation
         guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
         let source: UploadSource
         let operationSource: AIOperation.Source
@@ -135,7 +137,7 @@ extension AIToolExecutor {
             hostID: authority.session.hostID, sessionID: sessionID,
             kind: .upload(remotePath: remotePath, source: operationSource))
         if let response = await requireApproval(
-            operation, authority, approvalID: a.uuid("approval_id")) {
+            operation, authority, approvalID: a.uuid("approval_id"), generation: generation) {
             return response
         }
         let reader: any AIByteSource
@@ -186,6 +188,7 @@ extension AIToolExecutor {
         guard let sessionID = a.uuid("session_id"), let remotePath = a.string("remote_path") else {
             return .failure("session_id and remote_path are required")
         }
+        let generation = await broker.generation
         guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
         let destination: AIOperation.Destination
         if let localPath = a.string("local_path") {
@@ -199,7 +202,7 @@ extension AIToolExecutor {
             hostID: authority.session.hostID, sessionID: sessionID,
             kind: .download(remotePath: remotePath, destination: destination))
         if let response = await requireApproval(
-            operation, authority, approvalID: a.uuid("approval_id")) {
+            operation, authority, approvalID: a.uuid("approval_id"), generation: generation) {
             return response
         }
         let request = AIDownloadRequest(

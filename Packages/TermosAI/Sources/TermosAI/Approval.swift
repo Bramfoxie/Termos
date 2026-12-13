@@ -4,14 +4,29 @@ import Foundation
 public protocol AIClock: Sendable {
     /// Wall time, used only to tell the user when a request expires.
     func now() -> Date
-    /// Suspends for `duration` of monotonic time and throws when the task is cancelled.
-    func sleep(for duration: Duration) async throws
+    /// Elapsed monotonic time from an arbitrary, fixed origin.
+    func monotonicTime() -> Duration
+    func sleep(until deadline: Duration) async throws
+}
+
+public extension AIClock {
+    func sleep(for duration: Duration) async throws {
+        try await sleep(until: monotonicTime() + duration)
+    }
 }
 
 public struct AISystemClock: AIClock {
+    private let origin = ContinuousClock.now
+
     public init() {}
+
     public func now() -> Date { Date() }
-    public func sleep(for duration: Duration) async throws { try await ContinuousClock().sleep(for: duration) }
+
+    public func monotonicTime() -> Duration { origin.duration(to: .now) }
+
+    public func sleep(until deadline: Duration) async throws {
+        try await ContinuousClock().sleep(until: origin.advanced(by: deadline))
+    }
 }
 
 /// One exact operation. An approval is valid for this value and no other.
@@ -136,6 +151,7 @@ actor AIApprovalBroker {
     private struct Entry {
         var request: AIApprovalRequest
         var revision: UInt64
+        var deadline: Duration
         var decision: AIApprovalDecision?
         var claimed = false
         var waiter: Waiter?
@@ -157,6 +173,7 @@ actor AIApprovalBroker {
     private var grants: [UUID: Grant] = [:]
     private var grantSequence = 0
     private var closed = false
+    private(set) var generation: UInt64 = 0
 
     init(gate: any AIApprovalGate, clock: any AIClock, timeout: Duration) {
         self.gate = gate
@@ -172,9 +189,9 @@ actor AIApprovalBroker {
 
     func authorize(
         _ operation: AIOperation, policy: AICommandPolicy, revision: UInt64,
-        hostLabel: String, approvalID: UUID?
+        hostLabel: String, approvalID: UUID?, generation: UInt64
     ) async -> AIApprovalOutcome {
-        guard !closed else { return .revoked }
+        guard !closed, self.generation == generation, !Task.isCancelled else { return .revoked }
         if let approvalID {
             guard let entry = entries[approvalID], entry.request.operation == operation else { return .mismatch }
             guard entry.revision == revision else {
@@ -197,6 +214,7 @@ actor AIApprovalBroker {
     }
 
     func revoke(hostID: UUID) {
+        generation &+= 1
         for (id, entry) in entries where entry.request.operation.hostID == hostID {
             discard(id, wake: .revoked)
         }
@@ -204,6 +222,7 @@ actor AIApprovalBroker {
     }
 
     func revoke(sessionID: UUID) {
+        generation &+= 1
         for (id, entry) in entries where entry.request.operation.sessionID == sessionID {
             discard(id, wake: .revoked)
         }
@@ -223,6 +242,7 @@ actor AIApprovalBroker {
         guard entries.count < Self.maxPending, pendingForSession < Self.maxPendingPerSession else {
             return .tooManyPending
         }
+        let deadline = clock.monotonicTime() + timeout
         let now = clock.now()
         let seconds = Double(timeout.components.seconds)
             + Double(timeout.components.attoseconds) / 1e18
@@ -230,13 +250,13 @@ actor AIApprovalBroker {
             hostLabel: hostLabel, operation: operation,
             presentedAt: now, expiresAt: now.addingTimeInterval(seconds))
         let id = request.id
-        var entry = Entry(request: request, revision: revision)
+        var entry = Entry(request: request, revision: revision, deadline: deadline)
         entry.gateTask = Task { [gate] in
             let decision = await gate.present(request)
             self.decided(id, decision)
         }
-        entry.timer = Task { [clock, timeout] in
-            do { try await clock.sleep(for: timeout) } catch { return }
+        entry.timer = Task { [clock] in
+            do { try await clock.sleep(until: deadline) } catch { return }
             self.expire(id)
         }
         entries[id] = entry
@@ -246,6 +266,10 @@ actor AIApprovalBroker {
 
     private func follow(_ id: UUID) async -> AIApprovalOutcome {
         guard let entry = entries[id] else { return .revoked }
+        guard clock.monotonicTime() < entry.deadline else {
+            expire(id)
+            return .expired
+        }
         guard !entry.claimed else { return .busy }
         if let decision = entry.decision {
             consume(id, decision)
@@ -280,6 +304,10 @@ actor AIApprovalBroker {
 
     private func decided(_ id: UUID, _ decision: AIApprovalDecision) {
         guard let entry = entries[id], entry.decision == nil else { return }
+        guard clock.monotonicTime() < entry.deadline else {
+            expire(id)
+            return
+        }
         if let waiter = entry.waiter {
             consume(id, decision)
             waiter.continuation.resume(returning: .decided(decision))
