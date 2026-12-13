@@ -71,6 +71,9 @@ public enum SFTPError: Error, Sendable, Equatable {
     /// The caller cancelled a request that changes the server after it was
     /// written, or while it was being written. The server may have run it.
     case cancelledAfterSend
+    /// A listing returned more entries than the limit, or kept returning
+    /// batches without entries, so the server may never end it.
+    case directoryTooLarge(path: String)
 
     /// Text supplied by the server, present only for serverStatus.
     public var serverMessage: String? {
@@ -108,6 +111,7 @@ extension SFTPError: DomainError {
         case .replacementRecoveryRequired: return "sftp.replacementRecoveryRequired"
         case .malformedEntry: return "sftp.malformedEntry"
         case .cancelledAfterSend: return "sftp.cancelledAfterSend"
+        case .directoryTooLarge: return "sftp.directoryTooLarge"
         }
     }
 
@@ -137,6 +141,7 @@ extension SFTPError: DomainError {
         case .replacementRecoveryRequired: return "sftp.error.replacementRecoveryRequired"
         case .malformedEntry: return "sftp.error.malformedEntry"
         case .cancelledAfterSend: return "sftp.error.cancelledAfterSend"
+        case .directoryTooLarge: return "sftp.error.directoryTooLarge"
         }
     }
 }

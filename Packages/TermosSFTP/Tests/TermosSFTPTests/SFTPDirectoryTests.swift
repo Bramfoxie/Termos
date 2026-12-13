@@ -14,6 +14,68 @@ import Testing
         return server
     }
 
+    private func namePacket(_ id: UInt32, names: [String]) -> Data {
+        var writer = SFTPWriter()
+        writer.writeByte(SFTPPacketType.name.rawValue)
+        writer.writeUInt32(id)
+        writer.writeUInt32(UInt32(names.count))
+        for name in names {
+            writer.writeString(name)
+            writer.writeString("longname")
+            writer.writeAttributes(SFTPAttributes(size: 1, permissions: 0o100644))
+        }
+        var packet = Data()
+        let length = UInt32(writer.data.count)
+        packet.append(contentsOf: [UInt8(length >> 24), UInt8(length >> 16 & 0xff), UInt8(length >> 8 & 0xff), UInt8(length & 0xff)])
+        packet.append(writer.data)
+        return packet
+    }
+
+    @Test func aListingThatNeverEndsFailsWithATypedErrorAndClosesTheHandle() async throws {
+        let server = MemoryServer()
+        let batch = (0..<10).map { "n\($0)" }
+        server.configure {
+            $0.setDirectory("/d")
+            $0.intercept = { [self] request, _ in
+                request.type == SFTPPacketType.readdir.rawValue
+                    ? .reply([namePacket(request.id, names: batch)]) : .handle
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            await expectError(.directoryTooLarge(path: "/d")) {
+                _ = try await client.contentsOfDirectory(at: "/d", limit: 1000)
+            }
+            #expect(server.readdirs <= 101)
+            #expect(server.openDirectoryHandleCount == 0)
+        }
+    }
+
+    @Test func aListingOfEmptyBatchesNeverEndsEither() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/d")
+            $0.intercept = { [self] request, _ in
+                request.type == SFTPPacketType.readdir.rawValue
+                    ? .reply([namePacket(request.id, names: [])]) : .handle
+            }
+        }
+        try await withMemoryClient(server) { client, server in
+            await expectError(.directoryTooLarge(path: "/d")) { _ = try await client.contentsOfDirectory(at: "/d") }
+            #expect(server.openDirectoryHandleCount == 0)
+        }
+    }
+
+    @Test func theEntryLimitCountsWhatTheServerSent() async throws {
+        try await withMemoryClient(populated(10, batch: 3)) { client, server in
+            let all = try await client.contentsOfDirectory(at: "/d", limit: 10)
+            #expect(all.count == 10)
+            await expectError(.directoryTooLarge(path: "/d")) {
+                _ = try await client.contentsOfDirectory(at: "/d", limit: 9)
+            }
+            #expect(server.openDirectoryHandleCount == 0)
+        }
+    }
+
     @Test func closeDuringOpenDiscardsTheLateDirectoryHandle() async throws {
         let server = MemoryServer()
         server.configure {

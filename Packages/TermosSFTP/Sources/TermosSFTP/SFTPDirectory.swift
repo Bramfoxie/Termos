@@ -8,13 +8,22 @@ public actor SFTPDirectoryReader {
     private let path: SFTPPath
     private var handle: SFTPHandle?
     private let validatesNames: Bool
+    private let maximumEntries: Int?
+    private var received = 0
+    private var emptyBatches = 0
     private var finished = false
     private var reading = false
 
-    init(client: SFTPClient, path: SFTPPath, validatesNames: Bool = true) {
+    /// Batches in a row without an entry that end a listing as endless.
+    private static let emptyBatchLimit = 64
+
+    /// With maximumEntries set, a listing that returns more entries than that,
+    /// dot entries included, fails with directoryTooLarge.
+    init(client: SFTPClient, path: SFTPPath, validatesNames: Bool = true, maximumEntries: Int? = nil) {
         self.client = client
         self.path = path
         self.validatesNames = validatesNames
+        self.maximumEntries = maximumEntries
     }
 
     deinit {
@@ -50,6 +59,14 @@ public actor SFTPDirectoryReader {
                 guard let entries = reply else {
                     await close()
                     return nil
+                }
+                received += entries.count
+                emptyBatches = entries.isEmpty ? emptyBatches + 1 : 0
+                if let maximumEntries, received > maximumEntries {
+                    throw SFTPError.directoryTooLarge(path: path.string)
+                }
+                if emptyBatches > Self.emptyBatchLimit {
+                    throw SFTPError.directoryTooLarge(path: path.string)
                 }
                 var kept: [SFTPEntry] = []
                 kept.reserveCapacity(entries.count)
@@ -170,20 +187,35 @@ extension SFTPClient {
 
     /// Every entry of a directory, names unchecked, so the caller can reject
     /// a hostile name for that entry alone.
-    func uncheckedEntries(at path: SFTPPath) async throws -> [SFTPEntry] {
-        let reader = SFTPDirectoryReader(client: self, path: path, validatesNames: false)
+    func uncheckedEntries(at path: SFTPPath, limit: Int = 1_000_000) async throws -> [SFTPEntry] {
+        let reader = SFTPDirectoryReader(client: self, path: path, validatesNames: false, maximumEntries: limit)
         var entries: [SFTPEntry] = []
-        while let batch = try await reader.nextBatch() {
-            entries.append(contentsOf: batch)
+        do {
+            while let batch = try await reader.nextBatch() {
+                entries.append(contentsOf: batch)
+            }
+        } catch {
+            await reader.close()
+            throw error
         }
         return entries
     }
 
-    /// Loads a whole directory. Use directoryEntries for large ones.
-    public func contentsOfDirectory(at path: some SFTPPathConvertible) async throws -> [SFTPEntry] {
+    /// Loads a whole directory. Use directoryEntries for large ones. A
+    /// listing of more than limit entries fails with directoryTooLarge, which
+    /// also ends a server that never stops sending.
+    public func contentsOfDirectory(
+        at path: some SFTPPathConvertible, limit: Int = 1_000_000
+    ) async throws -> [SFTPEntry] {
+        let reader = SFTPDirectoryReader(client: self, path: path.sftpPath, maximumEntries: limit)
         var entries: [SFTPEntry] = []
-        for try await entry in directoryEntries(at: path) {
-            entries.append(entry)
+        do {
+            while let batch = try await reader.nextBatch() {
+                entries.append(contentsOf: batch)
+            }
+        } catch {
+            await reader.close()
+            throw error
         }
         return entries
     }
