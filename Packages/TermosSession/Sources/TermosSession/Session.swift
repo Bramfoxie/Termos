@@ -23,6 +23,9 @@ public final class Session: Identifiable {
     /// Shells started in this tab after the first one.
     public private(set) var reconnectCount = 0
     public let io: SessionTerminalIO
+    /// True after the server or the key rejected a secret the user typed; the next prompt
+    /// of the same kind should say so.
+    public private(set) var secretRejected = false
 
     @ObservationIgnored private let context: SessionContext
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -35,6 +38,9 @@ public final class Session: Identifiable {
     @ObservationIgnored private var lastLoss: SSHError = .connectionLost
     @ObservationIgnored private let retrySignal = RetrySignal()
     @ObservationIgnored private var closed = false
+    @ObservationIgnored private var secretPromptSeen = false
+    @ObservationIgnored private var userDeclined = false
+    static let maximumSecretRetries = 3
     @ObservationIgnored private let log = AppLog(category: .ssh)
     /// Called after the remote shell exited with status 0 or the terminal closed the IO.
     @ObservationIgnored var onFinished: ((Session) -> Void)?
@@ -82,6 +88,7 @@ public final class Session: Identifiable {
 
     public func answer(_ answer: PromptAnswer) {
         guard let key else { return }
+        if answer == .reject { userDeclined = true }
         context.pool.answer(answer, key: key)
     }
 
@@ -137,12 +144,38 @@ public final class Session: Identifiable {
     private func connectFirst() async {
         reconnecting = false
         state = .connecting(ConnectProgress(hops: route?.hops ?? []))
-        do {
-            try await connectOnce()
-        } catch {
-            guard !Task.isCancelled, !closed else { return }
-            releaseConnection()
-            state = .failed(sessionFailure(error))
+        var retries = 0
+        while true {
+            secretPromptSeen = false
+            userDeclined = false
+            do {
+                try await connectOnce()
+                secretRejected = false
+                return
+            } catch {
+                guard !Task.isCancelled, !closed else { return }
+                releaseConnection()
+                let failure = sessionFailure(error)
+                // OpenSSH asks once per attempt, so a mistyped secret ends the attempt.
+                // A new attempt shows the prompt again.
+                if secretPromptSeen, !userDeclined, retries < Self.maximumSecretRetries,
+                    Self.rejectsTypedSecret(failure)
+                {
+                    retries += 1
+                    secretRejected = true
+                    continue
+                }
+                secretRejected = false
+                state = .failed(failure)
+                return
+            }
+        }
+    }
+
+    static func rejectsTypedSecret(_ failure: SessionFailure) -> Bool {
+        switch failure {
+        case .ssh(.authenticationFailed), .ssh(.keyLoadFailed(.wrongPassphrase)): true
+        default: false
         }
     }
 
@@ -232,6 +265,7 @@ public final class Session: Identifiable {
         case .progress(let progress, let prompt):
             guard state != .connected else { return }
             if let prompt {
+                if !prompt.isHostKey { secretPromptSeen = true }
                 state = .waitingForUser(prompt, progress)
             } else if reconnecting {
                 state = .reconnecting(attempt: backoff.attempt, nextRetry: nil)

@@ -103,13 +103,8 @@ struct SessionTests {
         let session = engine.open(.host(Fixture.hostID))
         #expect(await eventually { session.prompt == .password(hop: Fixture.hop, canSave: true) })
         session.answer(.secret("wrong", save: true))
-        #expect(await eventually {
-            if case .failed(.ssh(.authenticationFailed)) = session.state { return true }
-            return false
-        })
+        #expect(await eventually { session.secretRejected && session.prompt != nil })
         #expect(saver.saved.get().isEmpty)
-        session.retry()
-        #expect(await eventually { session.prompt != nil })
         session.answer(.secret("right", save: true))
         #expect(await eventually { session.state == .connected })
         #expect(await eventually { self.saver.saved.get().count == 1 })
@@ -136,6 +131,17 @@ struct SessionTests {
         try await io.write(Data("x".utf8))
         #expect(shell.writtenText == "x")
         #expect(clock.sleeps.get() == [ReconnectPolicy.sessions.delay(forAttempt: 1, random: 0)])
+    }
+
+    @Test("Declining a password prompt fails without another attempt")
+    func declinedPassword() async throws {
+        transport.enqueue(.prompt(.password(endpoint: Fixture.hop.endpoint), expected: "right"))
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.prompt != nil })
+        session.answer(.reject)
+        #expect(await eventually { session.state == .failed(.ssh(.authenticationFailed(endpoint: Fixture.hop.endpoint))) })
+        #expect(transport.connectCount.get() == 1)
     }
 
     @Test("Reconnection stops at an authentication failure")
