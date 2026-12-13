@@ -65,6 +65,7 @@ public final class QuitCoordinator {
             return
         }
         Task {
+            await environment.aiAccess.shutdown()
             await environment.sessions.shutdown(deadline: Self.deadline)
             SSHSetup.removeIsolatedState(launch: environment.launch)
             NSApp.reply(toApplicationShouldTerminate: true)

@@ -59,6 +59,8 @@ public final class WindowModel {
     public private(set) var showsTerminal = false
     /// A live tab waiting for confirmation before it closes.
     public var pendingTabClose: UUID?
+    /// An agent tab whose close waits for the user to keep or end the agent session.
+    public var pendingWatchClose: UUID?
     public var sheet: WindowSheet?
     public var forwardEditor: ForwardEditorModel?
     public var pendingDeletion: PendingDeletion?
@@ -88,6 +90,21 @@ public final class WindowModel {
         return handle
     }
 
+    private var agents: AISessionRegistry { environment.aiAccess.sessions }
+
+    /// Agent tabs of this window, after the user's tabs.
+    public var watchTabs: [AIWatchSession] { agents.sessions.filter { $0.windowID == id } }
+
+    public var activeWatch: AIWatchSession? {
+        guard let activeSession, let watch = agents.session(activeSession), watch.windowID == id else { return nil }
+        return watch
+    }
+
+    /// Every tab of this window in strip order.
+    public var tabIDs: [UUID] { tabs.map(\.id) + watchTabs.map(\.id) }
+
+    private var hasActiveTab: Bool { activeHandle != nil || activeWatch != nil }
+
     /// Opens a session in a new tab and shows it.
     @discardableResult
     public func openSession(_ target: SessionTarget) -> SessionHandle {
@@ -98,8 +115,13 @@ public final class WindowModel {
 
     /// Shows a tab of any window in this one.
     public func show(_ session: UUID) {
-        guard center.handle(session) != nil else { return }
-        center.move(session, to: id)
+        if center.handle(session) != nil {
+            center.move(session, to: id)
+        } else if agents.session(session) != nil {
+            agents.showTab(session, in: id)
+        } else {
+            return
+        }
         activeSession = session
         showsTerminal = true
     }
@@ -110,12 +132,16 @@ public final class WindowModel {
 
     /// Shows the terminal screen with the last active tab, if there is one.
     public func showTerminal() {
-        if activeHandle == nil { activeSession = tabs.first?.id }
-        showsTerminal = activeHandle != nil
+        if !hasActiveTab { activeSession = tabIDs.first }
+        showsTerminal = hasActiveTab
     }
 
     /// A new tab to the host of the active tab.
     public func newTab() {
+        if let watch = activeWatch {
+            openSession(.host(watch.hostID))
+            return
+        }
         guard let handle = activeHandle else {
             focusQuickConnect()
             return
@@ -125,6 +151,14 @@ public final class WindowModel {
 
     /// Closes the tab, asking first when its session is live.
     public func requestClose(_ session: UUID) {
+        if agents.session(session) != nil {
+            switch environment.settings.aiCloseBehavior {
+            case .ask: pendingWatchClose = session
+            case .keepAlive: closeWatch(session, endingSession: false)
+            case .disconnect: closeWatch(session, endingSession: true)
+            }
+            return
+        }
         guard let handle = center.handle(session) else { return }
         if handle.session.state.isLive {
             pendingTabClose = session
@@ -139,9 +173,33 @@ public final class WindowModel {
         close(session)
     }
 
+    /// Removes an agent tab; the agent session keeps running unless `endingSession`.
+    public func closeWatch(_ session: UUID, endingSession: Bool) {
+        pendingWatchClose = nil
+        let order = tabIDs
+        if endingSession { agents.stop(session) } else { agents.hideTab(session) }
+        moveOff(session, order: order)
+    }
+
+    /// The user types in a terminal of their own on the agent's host; the agent's commands
+    /// are refused until the user hands the session back.
+    public func takeOver(_ session: UUID) {
+        guard let watch = agents.session(session) else { return }
+        agents.takeOver(session)
+        openSession(.host(watch.hostID))
+    }
+
+    public func handBack(_ session: UUID) {
+        agents.handBack(session)
+    }
+
     private func close(_ session: UUID) {
-        let order = tabs.map(\.id)
+        let order = tabIDs
         center.close(session)
+        moveOff(session, order: order)
+    }
+
+    private func moveOff(_ session: UUID, order: [UUID]) {
         guard activeSession == session else { return }
         let index = order.firstIndex(of: session) ?? 0
         let remaining = order.filter { $0 != session }
@@ -151,25 +209,26 @@ public final class WindowModel {
 
     /// Selects the tab at `index`, counted from zero; the last tab for 8 and beyond, as Cmd 9 does.
     public func selectTab(at index: Int) {
-        let tabs = tabs
+        let tabs = tabIDs
         guard !tabs.isEmpty else { return }
-        show(tabs[index >= 8 ? tabs.count - 1 : min(index, tabs.count - 1)].id)
+        show(tabs[index >= 8 ? tabs.count - 1 : min(index, tabs.count - 1)])
     }
 
     /// Moves to the next or previous tab, wrapping around.
     public func cycleTab(by offset: Int) {
-        let tabs = tabs
+        let tabs = tabIDs
         guard !tabs.isEmpty else { return }
-        let current = tabs.firstIndex { $0.id == activeSession } ?? 0
-        show(tabs[(current + offset + tabs.count) % tabs.count].id)
+        let current = tabs.firstIndex { $0 == activeSession } ?? 0
+        show(tabs[(current + offset + tabs.count) % tabs.count])
     }
 
     /// Drops the active tab when its session ended by itself in another place.
     public func validateTabs() {
-        if let activeSession, center.handle(activeSession)?.windowID != id {
-            self.activeSession = tabs.first?.id
+        if activeSession != nil, !hasActiveTab {
+            activeSession = tabIDs.first
         }
-        if showsTerminal, activeHandle == nil { showsTerminal = false }
+        if let pendingWatchClose, agents.session(pendingWatchClose) == nil { self.pendingWatchClose = nil }
+        if showsTerminal, !hasActiveTab { showsTerminal = false }
     }
 
     /// The folder new hosts go into: the selected host folder, if any.

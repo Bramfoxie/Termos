@@ -16,6 +16,7 @@ let package = Package(
         .package(path: "../TermosTerminal"),
         .package(path: "../TermosSession"),
         .package(path: "../TermosSFTP"),
+        .package(path: "../TermosAI"),
     ],
     targets: [
         .target(
@@ -28,6 +29,7 @@ let package = Package(
                 .product(name: "TermosTerminal", package: "TermosTerminal"),
                 .product(name: "TermosSession", package: "TermosSession"),
                 .product(name: "TermosSFTP", package: "TermosSFTP"),
+                .product(name: "TermosAI", package: "TermosAI"),
             ],
             resources: [.process("Resources")]
         ),
@@ -38,6 +40,8 @@ let package = Package(
                 .product(name: "TermosSSH", package: "TermosSSH"),
                 .product(name: "TermosSession", package: "TermosSession"),
                 .product(name: "TermosTerminal", package: "TermosTerminal"),
+                .product(name: "TermosAI", package: "TermosAI"),
+                .product(name: "TermosSFTP", package: "TermosSFTP"),
             ]
         ),
     ],

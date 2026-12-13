@@ -40,7 +40,7 @@ public final class HomeViewModel {
     /// Open sessions of every window.
     public var sessions: [SessionHandle] { environment.sessions.handles }
     public var transfers: [TransferItem] { environment.transfers.items }
-    public var agents: [ConnectedAgent] { environment.aiAccess.agents }
+    public var agentSessions: [AIWatchSession] { environment.aiAccess.sessions.sessions }
     public var forwards: [ForwardSnapshot] { library.forwards }
 
     /// Up to three host colors for the light across the top of home.
@@ -180,61 +180,4 @@ public final class IdentitiesViewModel {
     public var passwordCount: Int { identities.filter { $0.kind == .password && $0.hasSecret }.count }
     public var keyCount: Int { identities.filter { $0.kind == .key && $0.hasSecret }.count }
     public var passphraseCount: Int { identities.filter(\.hasPassphrase).count }
-}
-
-/// The token and server controls of the AI access settings.
-@MainActor
-@Observable
-public final class AIAccessSettingsModel {
-    public enum TokenState: Equatable, Sendable {
-        case unknown
-        case loaded(String)
-        case unavailable
-    }
-
-    public private(set) var token: TokenState = .unknown
-    public var isTokenShown = false
-
-    @ObservationIgnored let environment: AppEnvironment
-
-    public init(environment: AppEnvironment) {
-        self.environment = environment
-    }
-
-    public var settings: AppSettings { environment.settings }
-    public var serverState: AIServerState { environment.aiAccess.serverState }
-
-    public func loadToken() {
-        do {
-            token = .loaded(try environment.aiTokens.token())
-        } catch {
-            token = .unavailable
-        }
-    }
-
-    public func regenerateToken() async {
-        do {
-            token = .loaded(try environment.aiTokens.regenerate())
-            await environment.aiAccess.configurationChanged(enabled: settings.aiEnabled, port: settings.aiPort)
-        } catch {
-            token = .unavailable
-        }
-    }
-
-    public func copyToken() {
-        guard case .loaded(let value) = token else { return }
-        environment.clipboard.copy(value)
-    }
-
-    public func applyConfiguration() async {
-        await environment.aiAccess.configurationChanged(enabled: settings.aiEnabled, port: settings.aiPort)
-    }
-
-    /// The JSON an MCP client needs to reach the local server.
-    public var clientConfiguration: String? {
-        guard case .loaded(let value) = token else { return nil }
-        return """
-        {"mcpServers":{"termos":{"type":"http","url":"http://127.0.0.1:\(settings.aiPort)/mcp","headers":{"Authorization":"Bearer \(value)"}}}}
-        """
-    }
 }

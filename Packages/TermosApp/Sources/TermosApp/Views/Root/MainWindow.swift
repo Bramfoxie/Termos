@@ -47,8 +47,12 @@ struct MainWindow: View {
             if state == .key { environment.quit.lastKeyWindow = model.id }
         }
         .onAppear { environment.sessions.registerWindow(model.id) }
-        .onDisappear { environment.sessions.unregisterWindow(model.id) }
+        .onDisappear {
+            environment.sessions.unregisterWindow(model.id)
+            environment.aiAccess.sessions.windowClosed(model.id, heir: environment.sessions.windowIDs.last)
+        }
         .onChange(of: environment.sessions.handles.map(\.id)) { _, _ in model.validateTabs() }
+        .onChange(of: environment.aiAccess.sessions.sessions.map(\.id)) { _, _ in model.validateTabs() }
         .task { await applyLaunchScreen() }
     }
 
@@ -205,7 +209,7 @@ struct DetailView: View {
         case .sessions: SessionsView(window: model)
         case .forwards: ForwardsView(window: model)
         case .transfers: TransfersView(window: model)
-        case .aiAccess: AIAccessView(window: model)
+        case .aiAccess: AIAccessScreen(window: model)
         case .allHosts: HostsView(window: model, folder: nil)
         case .folder(let id): HostsView(window: model, folder: id).id(id)
         }
@@ -240,6 +244,25 @@ private struct TabCloseConfirmation: ViewModifier {
         } message: {
             Text(verbatim: l(.tabCloseConfirmMessage))
         }
+        .alert(
+            Text(verbatim: l(.agentCloseTitle, watchName)),
+            isPresented: Binding(get: { model.pendingWatchClose != nil }, set: { if !$0 { model.pendingWatchClose = nil } })
+        ) {
+            Button { if let id = model.pendingWatchClose { model.closeWatch(id, endingSession: false) } } label: {
+                Text(verbatim: l(.aiCloseKeep))
+            }
+            Button(role: .destructive) { if let id = model.pendingWatchClose { model.closeWatch(id, endingSession: true) } } label: {
+                Text(verbatim: l(.aiCloseDisconnect))
+            }
+            Button(role: .cancel) { model.pendingWatchClose = nil } label: { Text(verbatim: l(.commonCancel)) }
+        } message: {
+            Text(verbatim: l(.agentCloseMessage))
+        }
+    }
+
+    private var watchName: String {
+        guard let id = model.pendingWatchClose, let watch = model.environment.aiAccess.sessions.session(id) else { return "" }
+        return AIPresentation.summary(watch, library: model.environment.library).name
     }
 }
 

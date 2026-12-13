@@ -49,7 +49,7 @@ public final class AppEnvironment {
     public let quit = QuitCoordinator()
     /// Uploads and downloads of every window, on the same SSH engine.
     public let transfers: TransferCenter
-    public let aiAccess: any AIAccessController
+    public let aiAccess: AIAccessCenter
     public let aiTokens: AITokenStore
     public let authenticator: any OwnerAuthenticator
     public let pasteboard: any Pasteboard
@@ -71,7 +71,6 @@ public final class AppEnvironment {
         transport: any SSHTransport = UnavailableTransport(),
         sshStateDirectory: URL? = nil,
         notifier: any TransferNotifier = SilentTransferNotifier(),
-        aiAccess: any AIAccessController = PlaceholderAIAccessController(),
         authenticator: any OwnerAuthenticator = DeviceOwnerAuthenticator(),
         pasteboard: any Pasteboard = SystemPasteboard(),
         sleeper: any Sleeper = TaskSleeper(),
@@ -97,13 +96,39 @@ public final class AppEnvironment {
         sessions = SessionCenter(engine: engine, settings: settings, library: library)
         self.sshStateDirectory = sshStateDirectory
         transfers = TransferCenter(engine: engine.transfers, library: library, settings: settings, notifier: notifier)
-        self.aiAccess = aiAccess
         aiTokens = AITokenStore(store: tokenStore)
+        aiAccess = AIAccessCenter(
+            settings: settings, library: library, sessionCenter: sessions, hosts: hosts, identities: identities,
+            folders: folders, forwardRepository: forwards, tokens: aiTokens, sleeper: sleeper)
+        aiAccess.preferredWindow = { [weak sessions, weak quit] in
+            let windows = sessions?.windowIDs ?? []
+            if let last = quit?.lastKeyWindow, windows.contains(last) { return last }
+            return windows.first
+        }
+        aiAccess.onAttention = { [weak settings] attention in
+            guard let settings, !notifier.appIsActive else { return }
+            notifier.prepare()
+            notifier.post(id: UUID(), title: Self.title(of: attention, settings.localizer), body: Self.body(of: attention, settings.localizer))
+        }
         self.authenticator = authenticator
         self.pasteboard = pasteboard
         clipboard = ClipboardGuard(pasteboard: pasteboard, sleeper: sleeper)
         self.sleeper = sleeper
         self.launch = launch
+    }
+
+    private static func title(of attention: AIAttention, _ l: Localizer) -> String {
+        switch attention {
+        case .approval: l(.agentNotificationApprovalTitle)
+        case .connection: l(.agentNotificationConnectionTitle)
+        }
+    }
+
+    private static func body(of attention: AIAttention, _ l: Localizer) -> String {
+        switch attention {
+        case .approval(_, _, let host): l(.agentNotificationApprovalBody, host)
+        case .connection(_, _, let host): l(.agentNotificationConnectionBody, host)
+        }
     }
 
     /// An isolated environment with an in-memory store and in-memory secrets, for tests and previews.
@@ -240,6 +265,7 @@ public final class AppEnvironment {
         await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
         await library.reload()
         sessions.startForwards(restoreAtLaunch: settings.restoreForwardsAtLaunch)
+        await aiAccess.start()
     }
 
     static func probe(_ store: any SecretStore) -> SecretStorageStatus {

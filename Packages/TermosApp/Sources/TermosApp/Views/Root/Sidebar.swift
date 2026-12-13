@@ -25,7 +25,7 @@ struct SidebarView: View {
                     row(.sessions, title: l(.sidebarSessions), icon: .symbol("apple.terminal"), trailing: sessionsTrailing)
                     row(.forwards, title: l(.sidebarForwards), icon: .symbol("arrow.left.arrow.right"), trailing: forwardsTrailing)
                     row(.transfers, title: l(.sidebarTransfers), icon: .symbol("arrow.up.arrow.down"), trailing: transfersTrailing)
-                    row(.aiAccess, title: l(.sidebarAIAccess), icon: .symbol("sparkles"))
+                    row(.aiAccess, title: l(.sidebarAIAccess), icon: .symbol("sparkles"), trailing: aiTrailing)
                     SidebarSectionHeader(l(.sidebarFolders))
                     row(.allHosts, title: l(.sidebarAllHosts), icon: .symbol("square.stack.3d.up"), trailing: count(library.hosts.count))
                         .dropDestination(for: LibraryItemReference.self) { items, _ in
@@ -72,6 +72,15 @@ struct SidebarView: View {
         }
         let next = min(max(index + offset, 0), items.count - 1)
         model.selection = items[next]
+    }
+
+    /// Requests that wait for the user come first, then running agent sessions.
+    private var aiTrailing: SidebarRow.Trailing {
+        let center = environment.aiAccess
+        let waiting = center.approvals.pending.count + center.sessions.waitingSessions.count
+        if waiting > 0 { return .attention(waiting.formatted(.number.locale(l.locale))) }
+        let active = center.sessions.sessions.count
+        return active > 0 ? .live(active.formatted(.number.locale(l.locale))) : .none
     }
 
     private func row(_ item: SidebarItem, title: String, icon: SidebarRow.Icon, trailing: SidebarRow.Trailing = .none) -> some View {

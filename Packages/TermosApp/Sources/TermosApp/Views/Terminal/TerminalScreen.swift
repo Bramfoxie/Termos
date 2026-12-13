@@ -17,14 +17,19 @@ struct TerminalScreen: View {
 
     var body: some View {
         let handle = window.activeHandle
-        let host = handle?.hostID.flatMap { environment.library.host($0) }
+        let watch = window.activeWatch
+        let host = (handle?.hostID ?? watch?.hostID).flatMap { environment.library.host($0) }
         let summary = handle.map { SessionPresentation.summary($0, library: environment.library) }
+            ?? watch.map { AIPresentation.summary($0, library: environment.library) }
         let palette = TerminalStyle.prismPalette(settings: environment.settings, host: host, isDark: colorScheme == .dark)
         VStack(spacing: 0) {
             TerminalTitleBar(window: window)
             ZStack {
                 if let handle, let summary {
                     TerminalTabContent(window: window, handle: handle, summary: summary)
+                } else if let watch, let summary {
+                    AIWatchTabContent(window: window, watch: watch, summary: summary)
+                        .id(watch.id)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -61,19 +66,30 @@ private struct TerminalTitleBar: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             HStack(spacing: 10) {
                 TabStrip(
-                    tabs: window.tabs.map { SessionPresentation.tab($0, library: environment.library, localizer: l, now: context.date) },
+                    tabs: window.tabs.map { SessionPresentation.tab($0, library: environment.library, localizer: l, now: context.date) }
+                        + window.watchTabs.map {
+                            AIPresentation.tab($0, approvals: environment.aiAccess.approvals, library: environment.library, localizer: l)
+                        },
                     selection: Binding(get: { window.activeSession }, set: { if let id = $0 { window.show(id) } }),
                     labels: TabStripLabels(home: l(.tabHome), newTab: l(.tabNew), close: l(.tabClose), overflow: l(.tabOverflow), agent: l(.tabAgent)),
                     onHome: { window.showLibrary() },
                     onNewTab: { window.newTab() },
                     onClose: { window.requestClose($0) },
-                    onMove: { environment.sessions.reorder($0, before: $1) }
+                    onMove: { moved, target in
+                        guard environment.sessions.handle(moved) != nil, environment.sessions.handle(target) != nil else { return }
+                        environment.sessions.reorder(moved, before: target)
+                    }
                 )
                 Spacer(minLength: 8)
-                PrismIconButton(systemImage: "magnifyingglass", accessibilityLabel: l(.menuFind), style: .toolbar, diameter: 30) {
-                    window.activeHandle?.isFinding = true
+                if let watch = window.activeWatch {
+                    AIDrivingCapsule(window: window, watch: watch)
                 }
-                .help(Text(verbatim: l(.menuFind)))
+                if window.activeHandle != nil {
+                    PrismIconButton(systemImage: "magnifyingglass", accessibilityLabel: l(.menuFind), style: .toolbar, diameter: 30) {
+                        window.activeHandle?.isFinding = true
+                    }
+                    .help(Text(verbatim: l(.menuFind)))
+                }
                 PrismIconButton(systemImage: "arrow.left.arrow.right", accessibilityLabel: l(.sidebarForwards), style: .toolbar, diameter: 30) {
                     window.selection = .forwards
                     window.showLibrary()
@@ -390,7 +406,7 @@ private struct DropNoticeCard: View {
 }
 
 /// Dims the terminal under a card so the card reads first.
-private struct Scrim: View {
+struct Scrim: View {
     var opacity: Double = 0.55
     var body: some View {
         Rectangle()
@@ -403,7 +419,7 @@ private struct Scrim: View {
 }
 
 /// Progress of a connection, one row per hop.
-private struct ConnectingCard: View {
+struct ConnectingCard: View {
     let summary: HostSummary
     let progress: ConnectProgress
     let title: String

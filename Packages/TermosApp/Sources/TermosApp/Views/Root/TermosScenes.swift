@@ -118,14 +118,20 @@ struct WindowActions {
         cycleTab = { model.cycleTab(by: $0) }
         showHome = { model.showLibrary() }
         showTerminal = { model.showTerminal() }
-        zoom = { step in if let id = model.activeSession { center.zoom(id, by: step) } }
+        zoom = { step in
+            if let watch = model.activeWatch {
+                if step > 0 { watch.terminal.zoomIn() } else if step < 0 { watch.terminal.zoomOut() } else { watch.terminal.resetZoom() }
+            } else if let id = model.activeSession {
+                center.zoom(id, by: step)
+            }
+        }
         clear = { if let id = model.activeSession { center.clear(id) } }
         editingTerminal = {
             guard model.showsTerminal, let handle = model.activeHandle else { return nil }
             if NSApp.keyWindow?.firstResponder is NSText { return nil }
             return handle.terminal
         }
-        hasTabs = !model.tabs.isEmpty
+        hasTabs = !model.tabIDs.isEmpty
         showsTerminal = model.showsTerminal
         showsSidebar = model.showsSidebar
         toggleSidebar = { model.showsSidebar.toggle() }

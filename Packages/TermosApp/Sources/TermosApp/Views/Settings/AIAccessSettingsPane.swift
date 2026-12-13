@@ -4,19 +4,16 @@ import TermosStore
 
 struct AIAccessSettingsPane: View {
     let environment: AppEnvironment
-    @State private var model: AIAccessSettingsModel
-    @State private var portText = ""
-    @State private var confirmRegenerate = false
-    @State private var copiedConfig = false
+    @State private var model: AIAccessModel
     @Environment(\.localizer) private var l
 
     init(environment: AppEnvironment) {
         self.environment = environment
-        _model = State(initialValue: AIAccessSettingsModel(environment: environment))
+        _model = State(initialValue: AIAccessModel(environment: environment))
     }
 
     var body: some View {
-        @Bindable var settings = environment.settings
+        let settings = environment.settings
         let visible = environment.library.hosts.filter(\.aiVisible)
         VStack(alignment: .leading, spacing: 0) {
             SettingsTitle(title: l(.settingsAIAccess)) {
@@ -24,10 +21,12 @@ struct AIAccessSettingsPane: View {
                     Text(verbatim: l(.aiAllowAgents))
                         .font(PrismTextStyle.body.font)
                         .foregroundStyle(PrismColorToken.inkSecondary)
-                    Toggle(isOn: $settings.aiEnabled) { EmptyView() }
-                        .toggleStyle(PrismSwitchToggleStyle())
-                        .fixedSize()
-                        .accessibilityLabel(Text(verbatim: l(.aiAllowAgents)))
+                    Toggle(isOn: Binding(get: { settings.aiEnabled }, set: { value in Task { await model.setEnabled(value) } })) {
+                        EmptyView()
+                    }
+                    .toggleStyle(PrismSwitchToggleStyle())
+                    .fixedSize()
+                    .accessibilityLabel(Text(verbatim: l(.aiAllowAgents)))
                 }
             }
             SettingsHero(
@@ -36,64 +35,18 @@ struct AIAccessSettingsPane: View {
                 title: l(.aiHeroTitle),
                 message: l(.aiHeroMessage),
                 figures: [
-                    l(.aiAgentsFigure, environment.aiAccess.agents.count),
+                    l(.agentSessionsFigure, environment.aiAccess.sessions.sessions.count),
                     l(.aiVisibleFigure, visible.count),
                 ]
             )
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 0) {
-                    SettingsSection(title: l(.aiServer), note: serverNote) {
-                        SettingsRow(title: l(.aiPort), systemImage: "network") {
-                            PrismTextField(nil, text: $portText, prompt: String(AppSettings.defaultAIPort), monospaced: true, labelWidth: nil)
-                                .frame(width: 90)
-                                .accessibilityLabel(Text(verbatim: l(.aiPort)))
-                                .onSubmit(commitPort)
-                        }
-                        tokenRow
-                        SettingsRow(title: l(.aiClientConfig), systemImage: "curlybraces") {
-                            Button {
-                                if let config = model.clientConfiguration {
-                                    environment.clipboard.copy(config)
-                                    copiedConfig = true
-                                }
-                            } label: {
-                                Label { Text(verbatim: copiedConfig ? l(.aiCopied) : l(.aiCopyConfig)) } icon: { Image(systemName: "doc.on.doc") }
-                            }
-                            .buttonStyle(.prism(.secondary, size: .small))
-                            .fixedSize()
-                            .disabled(model.clientConfiguration == nil)
-                        }
-                    }
-                    SettingsSection(title: l(.aiDefaults)) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(verbatim: l(.aiConfirmationDefault))
-                                .font(PrismTextStyle.body.font)
-                                .foregroundStyle(PrismColorToken.inkPrimary)
-                            PrismSegmentedControl(selection: $settings.aiConfirmation, segments: [
-                                PrismSegment(AICommandConfirmation.confirmEach, title: l(.aiPolicyConfirm)),
-                                PrismSegment(AICommandConfirmation.autoRun, title: l(.aiPolicyAutoRun)),
-                            ], fillsWidth: true)
-                        }
-                        .padding(12)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(verbatim: l(.aiCloseBehavior))
-                                .font(PrismTextStyle.body.font)
-                                .foregroundStyle(PrismColorToken.inkPrimary)
-                            PrismSegmentedControl(selection: $settings.aiCloseBehavior, segments: [
-                                PrismSegment(AICloseBehavior.ask, title: l(.aiCloseAsk)),
-                                PrismSegment(AICloseBehavior.keepAlive, title: l(.aiCloseKeep)),
-                                PrismSegment(AICloseBehavior.disconnect, title: l(.aiCloseDisconnect)),
-                            ], fillsWidth: true)
-                        }
-                        .padding(12)
-                    }
+                    AIServerSection(model: model)
+                    AIClientSection(model: model)
                 }
                 .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 0) {
-                    SettingsSection(title: l(.aiConnectedAgents)) {
-                        PanelEmptyState(systemImage: "sparkles", title: l(.aiNoAgentsTitle), message: l(.aiNoAgentsMessage))
-                            .padding(12)
-                    }
+                    AIDefaultsSection(settings: settings)
                     SettingsSection(title: l(.aiVisibleHosts), note: l(.aiVisibleHostsNote)) {
                         if visible.isEmpty {
                             PanelEmptyState(systemImage: "eye.slash", title: l(.aiNoVisibleTitle), message: l(.aiNoVisibleMessage))
@@ -107,7 +60,7 @@ struct AIAccessSettingsPane: View {
                                     .font(PrismTextStyle.bodyEmphasis.font)
                                     .foregroundStyle(PrismColorToken.inkPrimary)
                                 Spacer()
-                                Text(verbatim: policyName(host.aiConfirmation))
+                                Text(verbatim: AIPresentation.confirmationName(host.aiConfirmation, localizer: l))
                                     .font(PrismTextStyle.caption.font)
                                     .foregroundStyle(PrismColorToken.inkSecondary)
                             }
@@ -120,74 +73,6 @@ struct AIAccessSettingsPane: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .onAppear {
-            portText = String(settings.aiPort)
-            model.loadToken()
-        }
-        .onDisappear(perform: commitPort)
-        .onChange(of: settings.aiEnabled) { _, _ in Task { await model.applyConfiguration() } }
-        .alert(Text(verbatim: l(.aiRegenerateTitle)), isPresented: $confirmRegenerate) {
-            Button(role: .destructive) { Task { await model.regenerateToken() } } label: { Text(verbatim: l(.aiRegenerate)) }
-            Button(role: .cancel) {} label: { Text(verbatim: l(.commonCancel)) }
-        } message: {
-            Text(verbatim: l(.aiRegenerateMessage))
-        }
-    }
-
-    private var serverNote: String {
-        switch model.serverState {
-        case .stopped: environment.settings.aiEnabled ? l(.aiServerPending, environment.settings.aiPort) : l(.aiServerOff)
-        case .running(let port): l(.aiServerRunning, port)
-        case .failed(let message): message
-        }
-    }
-
-    private var tokenRow: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch model.token {
-            case .loaded(let token):
-                SecretField(
-                    l(.aiToken),
-                    systemImage: "key",
-                    value: .constant(token),
-                    isRevealed: model.isTokenShown,
-                    concealedText: l(.aiTokenConcealed),
-                    footnote: environment.clipboard.pendingClear ? l(.secretCopiedNote) : nil,
-                    labels: SecretField.Labels(reveal: l(.secretReveal), hide: l(.secretHide), copy: l(.secretCopy)),
-                    onToggleReveal: { model.isTokenShown.toggle() },
-                    onCopy: { model.copyToken() }
-                )
-                HStack {
-                    Spacer()
-                    Button { confirmRegenerate = true } label: {
-                        Label { Text(verbatim: l(.aiRegenerate)) } icon: { Image(systemName: "arrow.triangle.2.circlepath") }
-                    }
-                    .buttonStyle(.prismLink)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-            case .unknown:
-                SettingsRow(title: l(.aiToken), systemImage: "key") { ProgressView().controlSize(.small) }
-            case .unavailable:
-                SettingsRow(title: l(.aiToken), subtitle: l(.aiTokenUnavailable), systemImage: "key") { EmptyView() }
-            }
-        }
-    }
-
-    private func commitPort() {
-        let settings = environment.settings
-        if let value = Int(portText.filter(\.isNumber)), value != settings.aiPort {
-            settings.aiPort = value
-            Task { await model.applyConfiguration() }
-        }
-        portText = String(settings.aiPort)
-    }
-
-    private func policyName(_ policy: HostCommandConfirmation) -> String {
-        switch policy {
-        case .followDefault: l(.aiPolicyDefault)
-        case .alwaysConfirm: l(.aiPolicyConfirm)
-        case .neverConfirm: l(.aiPolicyAutoRun)
-        }
+        .onDisappear { model.hideToken() }
     }
 }

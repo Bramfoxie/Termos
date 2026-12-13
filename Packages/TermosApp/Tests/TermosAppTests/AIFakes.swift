@@ -1,0 +1,200 @@
+import Foundation
+import TermosSSH
+
+final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) { self.value = value }
+
+    func get() -> Value { lock.withLock { value } }
+    func set(_ newValue: Value) { lock.withLock { value = newValue } }
+    @discardableResult
+    func update<T>(_ body: (inout Value) -> T) -> T { lock.withLock { body(&value) } }
+}
+
+/// An SSH transport that behaves as OpenSSH does at the boundary that matters for agents:
+/// it checks the server key against the trusted one first, asks about an unknown or changed
+/// key, and only then delivers the credentials, which it records.
+final class FakeAITransport: SSHTransport, @unchecked Sendable {
+    struct Delivery: Sendable {
+        var endpoint: SSHEndpoint
+        var passwords: [String]
+    }
+
+    /// The key each server offers, by "host:port". A missing entry offers "key-1".
+    let serverKeys = Locked<[String: String]>([:])
+    /// The keys the user trusts, by "host:port".
+    let trusted = Locked<[String: String]>([:])
+    let deliveries = Locked<[Delivery]>([])
+    let prompts = Locked<[String]>([])
+    let connections = Locked<[FakeAIConnection]>([])
+    let sftp = FakeSFTPServer()
+    /// Answers each remote command.
+    let execHandler = Locked<@Sendable (String) -> FakeExecStream>({ _ in FakeExecStream() })
+
+    static func key(_ endpoint: SSHEndpoint) -> String { "\(endpoint.host):\(endpoint.port)" }
+
+    func trust(_ host: String, port: Int = 22, key: String = "key-1") {
+        trusted.update { $0["\(host):\(port)"] = key }
+    }
+
+    func offer(_ host: String, port: Int = 22, key: String) {
+        serverKeys.update { $0["\(host):\(port)"] = key }
+    }
+
+    var deliveredPasswords: [String] { deliveries.get().flatMap(\.passwords) }
+
+    func connect(
+        to endpoint: SSHEndpoint, credentials: [SSHCredential], jumpHosts: [SSHJumpHost],
+        promptHandler: @escaping SSHPromptHandler
+    ) async throws -> any SSHConnection {
+        let name = Self.key(endpoint)
+        let offered = serverKeys.get()[name] ?? "key-1"
+        switch trusted.get()[name] {
+        case offered?:
+            break
+        case nil:
+            prompts.update { $0.append("unknown") }
+            let answer = await promptHandler(.hostKeyUnknown(endpoint: endpoint, keyType: "ssh-ed25519", fingerprint: "SHA256:" + offered))
+            try Task.checkCancellation()
+            guard case .accept = answer else { throw SSHError.hostKeyRejected(endpoint: endpoint) }
+            trusted.update { $0[name] = offered }
+        case let old?:
+            prompts.update { $0.append("changed") }
+            let answer = await promptHandler(.hostKeyChanged(
+                endpoint: endpoint, keyType: "ssh-ed25519", oldFingerprint: "SHA256:" + old, newFingerprint: "SHA256:" + offered))
+            try Task.checkCancellation()
+            guard case .accept = answer else { throw SSHError.hostKeyChanged(endpoint: endpoint) }
+            trusted.update { $0[name] = offered }
+        }
+        let passwords = credentials.compactMap { credential -> String? in
+            if case .password(let value) = credential { return value }
+            return nil
+        }
+        deliveries.update { $0.append(Delivery(endpoint: endpoint, passwords: passwords)) }
+        let connection = FakeAIConnection(endpoint: endpoint, sftp: sftp, execHandler: execHandler)
+        connections.update { $0.append(connection) }
+        return connection
+    }
+}
+
+final class FakeAIConnection: SSHConnection, @unchecked Sendable {
+    let state: AsyncStream<SSHConnectionState>
+    private let continuation: AsyncStream<SSHConnectionState>.Continuation
+    let endpoint: SSHEndpoint
+    let sftp: FakeSFTPServer
+    let execHandler: Locked<@Sendable (String) -> FakeExecStream>
+    let streams = Locked<[(command: String, stream: FakeExecStream)]>([])
+    let forwards = Locked<[SSHPortForward]>([])
+    let alive = Locked(true)
+
+    init(endpoint: SSHEndpoint, sftp: FakeSFTPServer, execHandler: Locked<@Sendable (String) -> FakeExecStream>) {
+        self.endpoint = endpoint
+        self.sftp = sftp
+        self.execHandler = execHandler
+        (state, continuation) = AsyncStream.makeStream(of: SSHConnectionState.self)
+        continuation.yield(.connecting)
+        continuation.yield(.connected)
+    }
+
+    func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult {
+        guard alive.get() else { throw SSHError.connectionLost }
+        return ExecResult(stdout: Data(), stderr: Data(), exitStatus: 0)
+    }
+
+    func execStream(_ command: String) async throws -> any SSHExecStream {
+        guard alive.get() else { throw SSHError.connectionLost }
+        let stream = execHandler.get()(command)
+        streams.update { $0.append((command, stream)) }
+        return stream
+    }
+
+    func openSubsystem(_ name: String) async throws -> any SSHSubsystemChannel {
+        guard alive.get() else { throw SSHError.connectionLost }
+        guard name == "sftp" else { throw SSHError.sessionFailed }
+        return sftp.session()
+    }
+
+    func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell {
+        throw SSHError.sessionFailed
+    }
+
+    func addForward(_ forward: SSHPortForward) async throws -> SSHActiveForward {
+        guard alive.get() else { throw SSHError.connectionLost }
+        forwards.update { $0.append(forward) }
+        return SSHActiveForward(forward: forward, port: forward.port == 0 ? 40123 : forward.port)
+    }
+
+    func cancelForward(_ forward: SSHPortForward) async throws {}
+
+    func activeForwards() async -> [SSHActiveForward] { [] }
+
+    func close() async {
+        guard alive.get() else { return }
+        alive.set(false)
+        continuation.yield(.disconnected(.closed))
+        continuation.finish()
+    }
+}
+
+/// A remote command with scripted output. `hold` keeps it running until `release()`.
+final class FakeExecStream: SSHExecStream, @unchecked Sendable {
+    private let stdout: Locked<[Data]>
+    private let stderr: Locked<[Data]>
+    let status: Int32
+    let stdin = Locked(Data())
+    let inputClosed = Locked(false)
+    let cancelled = Locked(false)
+    private let held: Locked<Bool>
+    private let waiters = Locked<[CheckedContinuation<Void, Never>]>([])
+
+    init(stdout: [Data], stderr: [Data] = [], status: Int32 = 0, hold: Bool = false) {
+        self.stdout = Locked(stdout)
+        self.stderr = Locked(stderr)
+        self.status = status
+        held = Locked(hold)
+    }
+
+    convenience init(stdout: [String] = [], stderr: [String] = [], status: Int32 = 0, hold: Bool = false) {
+        self.init(stdout: stdout.map { Data($0.utf8) }, stderr: stderr.map { Data($0.utf8) }, status: status, hold: hold)
+    }
+
+    func release() {
+        held.set(false)
+        let pending = waiters.update { list in defer { list = [] }; return list }
+        pending.forEach { $0.resume() }
+    }
+
+    private func waitWhileHeld() async throws {
+        if held.get() {
+            await withCheckedContinuation { continuation in
+                if held.get() { waiters.update { $0.append(continuation) } } else { continuation.resume() }
+            }
+        }
+        if cancelled.get() { throw SSHError.cancelled }
+    }
+
+    func readStdout() async throws -> Data? {
+        try await waitWhileHeld()
+        return stdout.update { $0.isEmpty ? nil : $0.removeFirst() }
+    }
+
+    func readStderr() async throws -> Data? {
+        try await waitWhileHeld()
+        return stderr.update { $0.isEmpty ? nil : $0.removeFirst() }
+    }
+
+    func write(_ data: Data) async throws { stdin.update { $0.append(data) } }
+    func closeInput() async { inputClosed.set(true) }
+
+    func exitStatus() async throws -> Int32 {
+        try await waitWhileHeld()
+        return status
+    }
+
+    func cancel() async {
+        cancelled.set(true)
+        release()
+    }
+}

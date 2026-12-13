@@ -93,6 +93,7 @@ public final class AppSettings {
         static let aiPort = "termos.ai.port"
         static let aiConfirmation = "termos.ai.confirmation"
         static let aiCloseBehavior = "termos.ai.closeBehavior"
+        static let aiShowsTabs = "termos.ai.showTabs"
         static let homeLayout = "termos.ui.homeLayout"
         static let hostSort = "termos.ui.hostSort"
     }
@@ -134,6 +135,8 @@ public final class AppSettings {
     @ObservationIgnored private var aiPortStorage: Int
     public var aiConfirmation: AICommandConfirmation { didSet { defaults.set(aiConfirmation.rawValue, forKey: Key.aiConfirmation) } }
     public var aiCloseBehavior: AICloseBehavior { didSet { defaults.set(aiCloseBehavior.rawValue, forKey: Key.aiCloseBehavior) } }
+    /// Whether agent sessions show a watch tab on hosts that follow the default.
+    public var aiShowsTabs: Bool { didSet { defaults.set(aiShowsTabs, forKey: Key.aiShowsTabs) } }
     public var homeLayout: CollectionLayout { didSet { defaults.set(homeLayout.rawValue, forKey: Key.homeLayout) } }
     public var hostSort: HostSortOrder { didSet { defaults.set(hostSort.rawValue, forKey: Key.hostSort) } }
 
@@ -154,6 +157,7 @@ public final class AppSettings {
         aiPortStorage = Self.clamp(defaults.object(forKey: Key.aiPort) as? Int ?? Self.defaultAIPort, to: Self.aiPortRange)
         aiConfirmation = defaults.string(forKey: Key.aiConfirmation).flatMap(AICommandConfirmation.init(rawValue:)) ?? .confirmEach
         aiCloseBehavior = defaults.string(forKey: Key.aiCloseBehavior).flatMap(AICloseBehavior.init(rawValue:)) ?? .ask
+        aiShowsTabs = defaults.object(forKey: Key.aiShowsTabs) as? Bool ?? true
         homeLayout = defaults.string(forKey: Key.homeLayout).flatMap(CollectionLayout.init(rawValue:)) ?? .grid
         hostSort = defaults.string(forKey: Key.hostSort).flatMap(HostSortOrder.init(rawValue:)) ?? .manual
     }

@@ -433,8 +433,37 @@ struct HostEditorSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(12)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(verbatim: l(.agentShowTabs))
+                        .font(PrismTextStyle.body.font)
+                        .foregroundStyle(PrismColorToken.inkPrimary)
+                    PrismSegmentedControl(
+                        selection: $editor.aiTab,
+                        segments: [
+                            PrismSegment(HostAITabVisibility.followDefault, title: l(.aiPolicyShortDefault), accessibilityLabel: l(.aiPolicyDefault)),
+                            PrismSegment(HostAITabVisibility.on, title: l(.agentTabShow)),
+                            PrismSegment(HostAITabVisibility.off, title: l(.agentTabHide)),
+                        ],
+                        fillsWidth: true
+                    )
+                    Text(verbatim: aiTabNote)
+                        .font(.system(size: 12))
+                        .lineSpacing(2)
+                        .foregroundStyle(PrismColorToken.inkTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
             }
         }
+    }
+
+    private var aiTabNote: String {
+        let shows = switch editor.aiTab {
+        case .followDefault: environment.settings.aiShowsTabs
+        case .on: true
+        case .off: false
+        }
+        return shows ? l(.agentTabShowNote) : l(.agentTabHideNote)
     }
 
     private var aiPolicyNote: String {

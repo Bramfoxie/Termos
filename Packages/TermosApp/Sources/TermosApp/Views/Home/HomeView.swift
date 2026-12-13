@@ -253,10 +253,48 @@ struct HomeView: View {
 
     private var aiPanel: some View {
         let settings = environment.settings
+        let center = environment.aiAccess
+        let sessions = model.agentSessions
+        let pending = center.approvals.pending.count
         return GlassCard {
             VStack(alignment: .leading, spacing: 12) {
-                PanelHeader(l(.sidebarAIAccess), systemImage: "sparkles", note: settings.aiEnabled ? l(.aiAgentsCount, model.agents.count) : nil)
-                if settings.aiEnabled {
+                PanelHeader(l(.sidebarAIAccess), systemImage: "sparkles", note: settings.aiEnabled ? l(.agentSessionsCount, sessions.count) : nil)
+                if pending > 0 {
+                    Button { window.selection = .aiAccess } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(PrismColorToken.statusWarnRing)
+                            Text(verbatim: l(.agentPendingTitle, pending))
+                                .font(PrismTextStyle.bodyEmphasis.font)
+                                .foregroundStyle(PrismColorToken.inkPrimary)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(PrismColorToken.inkTertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if !sessions.isEmpty {
+                    PanelRows {
+                        ForEach(sessions.prefix(4)) { watch in
+                            let summary = AIPresentation.summary(watch, library: environment.library)
+                            Button { window.show(watch.id) } label: {
+                                HStack(spacing: 10) {
+                                    HostTile(symbol: summary.symbol, color: summary.color, size: 22)
+                                    Text(verbatim: summary.name)
+                                        .font(PrismTextStyle.bodyEmphasis.font)
+                                        .foregroundStyle(PrismColorToken.inkPrimary)
+                                    Spacer()
+                                    StatusLabel(
+                                        AIPresentation.stateText(watch, waitingForApproval: !center.approvals.cards(forSession: watch.id).isEmpty, localizer: l),
+                                        status: AIPresentation.status(watch.state), size: .small)
+                                }
+                                .frame(height: 34)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } else if settings.aiEnabled {
                     PanelEmptyState(systemImage: "sparkles", title: l(.homeAINoAgentsTitle), message: l(.homeAINoAgentsMessage, settings.aiPort))
                 } else {
                     HStack(alignment: .center, spacing: 10) {
