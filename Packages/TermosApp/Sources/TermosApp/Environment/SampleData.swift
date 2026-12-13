@@ -103,8 +103,17 @@ enum SampleData {
         for label in ["api-eu-1", "edge-proxy", "build-mac", "nas"] {
             if let id = hostIDs[label] { _ = try await environment.hosts.setPinned(true, for: id) }
         }
-        for label in ["k8s-node-2", "acme-shop", "grafana", "ci-runner-03"] {
-            if let id = hostIDs[label] { _ = try await environment.hosts.markConnected(id) }
+        let now = Date()
+        let connections: [(String, TimeInterval)] = [
+            ("k8s-node-2", 4 * 60),
+            ("grafana", 2 * 3600),
+            ("acme-shop", 26 * 3600),
+            ("ci-runner-03", 3 * 24 * 3600),
+        ]
+        for (label, age) in connections {
+            if let id = hostIDs[label] {
+                _ = try await environment.hosts.setLastConnectedAt(now.addingTimeInterval(-age), for: id)
+            }
         }
 
         func rule(_ listen: Int, _ host: String?, _ port: Int?, bind: String = "127.0.0.1") -> ForwardRule {

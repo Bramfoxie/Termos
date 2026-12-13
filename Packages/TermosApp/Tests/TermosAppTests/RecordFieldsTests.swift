@@ -86,6 +86,16 @@ struct RecordFieldsTests {
         #expect(try #require(await reopened.save()).symbol == nil)
     }
 
+    @Test func lastSeenShowsRealRelativeTimes() {
+        let l = Localizer(language: .english)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(Presentation.lastSeen(nil, now: now, localizer: l) == nil)
+        #expect(Presentation.lastSeen(now.addingTimeInterval(-20), now: now, localizer: l) == l(.dateJustNow))
+        #expect(Presentation.lastSeen(now.addingTimeInterval(-5 * 60), now: now, localizer: l) == "5 min. ago")
+        #expect(Presentation.lastSeen(now.addingTimeInterval(-2 * 3600), now: now, localizer: l) == "2 hr. ago")
+        #expect(Presentation.lastSeen(now.addingTimeInterval(-3 * 86_400), now: now, localizer: l) == "3 days ago")
+    }
+
     @Test func sampleDataSeedsTheNewFields() async throws {
         let environment = try AppEnvironment.inMemory(defaults: makeDefaults())
         await SampleData.seed(into: environment)
@@ -97,6 +107,15 @@ struct RecordFieldsTests {
         #expect(library.host(library.hosts.first { $0.label == "build-mac" }?.id)?.symbol == "macmini")
         #expect(library.hostFolders.allSatisfy { $0.color != nil })
         #expect(library.forwardFolders.map(\.color) == [.orange])
+
+        let home = HomeViewModel(environment: environment)
+        let recents = home.recentHosts
+        #expect(recents.map(\.label) == ["k8s-node-2", "grafana", "acme-shop", "ci-runner-03"])
+        let now = Date()
+        let l = Localizer(language: .english)
+        let texts = recents.map { Presentation.lastSeen($0.lastConnectedAt, now: now, localizer: l) }
+        #expect(Set(texts.compactMap { $0 }).count == recents.count)
+        #expect(!texts.contains(l(.dateJustNow)))
     }
 
     @Test func legacyAttributesMoveIntoTheStoreOnce() async throws {
