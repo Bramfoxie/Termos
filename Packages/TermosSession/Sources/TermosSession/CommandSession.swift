@@ -20,6 +20,11 @@ public enum CommandSessionState: Sendable, Equatable {
     }
 }
 
+public enum CommandOutputStream: Sendable, Hashable {
+    case stdout
+    case stderr
+}
+
 /// How a command session treats the questions of its connection attempt.
 public struct CommandPromptRules: Sendable, Equatable {
     /// A changed host key ends the attempt at once instead of waiting for an answer.
@@ -144,6 +149,13 @@ public final class CommandSession: Identifiable {
     public func run(
         _ command: String, stdin: Data?, output: @escaping @Sendable (Data) async -> Void
     ) async throws -> Int32 {
+        try await run(command, stdin: stdin) { _, chunk in await output(chunk) }
+    }
+
+    /// Runs `command` as `run(_:stdin:output:)` does and names the stream of each chunk.
+    public func run(
+        _ command: String, stdin: Data?, streams output: @escaping @Sendable (CommandOutputStream, Data) async -> Void
+    ) async throws -> Int32 {
         guard let connection, state == .connected else { throw SSHError.connectionLost }
         let id = UUID()
         let task = Task {
@@ -160,7 +172,7 @@ public final class CommandSession: Identifiable {
 
     private nonisolated static func execute(
         _ command: String, stdin: Data?, on connection: any SSHConnection,
-        output: @escaping @Sendable (Data) async -> Void
+        output: @escaping @Sendable (CommandOutputStream, Data) async -> Void
     ) async throws -> Int32 {
         try Task.checkCancellation()
         let stream = try await connection.execStream(command)
@@ -172,10 +184,10 @@ public final class CommandSession: Identifiable {
                     await stream.closeInput()
                 }
                 group.addTask {
-                    while let chunk = try await stream.readStdout() { await output(chunk) }
+                    while let chunk = try await stream.readStdout() { await output(.stdout, chunk) }
                 }
                 group.addTask {
-                    while let chunk = try await stream.readStderr() { await output(chunk) }
+                    while let chunk = try await stream.readStderr() { await output(.stderr, chunk) }
                 }
                 try await group.waitForAll()
             }

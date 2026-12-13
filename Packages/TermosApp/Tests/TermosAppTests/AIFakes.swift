@@ -148,12 +148,37 @@ final class FakeExecStream: SSHExecStream, @unchecked Sendable {
     let cancelled = Locked(false)
     private let held: Locked<Bool>
     private let waiters = Locked<[CheckedContinuation<Void, Never>]>([])
+    /// When set, chunks are read in this order across both streams: true marks stdout.
+    private let order: Locked<[Bool]>?
 
     init(stdout: [Data], stderr: [Data] = [], status: Int32 = 0, hold: Bool = false) {
         self.stdout = Locked(stdout)
         self.stderr = Locked(stderr)
         self.status = status
         held = Locked(hold)
+        order = nil
+    }
+
+    /// Output whose stdout and stderr chunks are read in exactly the given order.
+    init(sequence: [(stdout: Bool, text: String)], status: Int32 = 0) {
+        stdout = Locked(sequence.filter(\.stdout).map { Data($0.text.utf8) })
+        stderr = Locked(sequence.filter { !$0.stdout }.map { Data($0.text.utf8) })
+        self.status = status
+        held = Locked(false)
+        order = Locked(sequence.map(\.stdout))
+    }
+
+    private func waitForTurn(stdout isStdout: Bool) async {
+        guard let order else { return }
+        while let next = order.get().first, next != isStdout, !cancelled.get() {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    private func take(_ chunks: Locked<[Data]>) -> Data? {
+        let chunk = chunks.update { $0.isEmpty ? nil : $0.removeFirst() }
+        if chunk != nil { order?.update { _ = $0.isEmpty ? nil : $0.removeFirst() } }
+        return chunk
     }
 
     convenience init(stdout: [String] = [], stderr: [String] = [], status: Int32 = 0, hold: Bool = false) {
@@ -177,12 +202,14 @@ final class FakeExecStream: SSHExecStream, @unchecked Sendable {
 
     func readStdout() async throws -> Data? {
         try await waitWhileHeld()
-        return stdout.update { $0.isEmpty ? nil : $0.removeFirst() }
+        await waitForTurn(stdout: true)
+        return take(stdout)
     }
 
     func readStderr() async throws -> Data? {
         try await waitWhileHeld()
-        return stderr.update { $0.isEmpty ? nil : $0.removeFirst() }
+        await waitForTurn(stdout: false)
+        return take(stderr)
     }
 
     func write(_ data: Data) async throws { stdin.update { $0.append(data) } }

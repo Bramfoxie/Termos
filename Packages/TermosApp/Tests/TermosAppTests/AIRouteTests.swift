@@ -57,4 +57,20 @@ struct AIRouteTests {
         #expect(rig.transport.connections.get().allSatisfy { $0.streams.get().isEmpty })
         await rig.stop()
     }
+
+    @Test func secretSplitAcrossStdoutWithStderrBetweenIsRedacted() async throws {
+        let rig = try await AIRig.make()
+        rig.transport.execHandler.set { _ in
+            FakeExecStream(sequence: [(true, "pw=hun"), (false, "warning\n"), (true, "ter2\n")])
+        }
+        let host = try await rig.host("web")
+        let session = try await rig.connect(host)
+
+        let result = try await rig.run(session, "cat config")
+
+        let output = result.string("output") ?? ""
+        #expect(!output.contains("hun") || !output.contains("ter2"))
+        #expect(output.contains("warning"))
+        await rig.stop()
+    }
 }

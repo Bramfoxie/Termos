@@ -130,9 +130,13 @@ struct AIStreamRedactor {
     private let secrets: [[UInt8]]
     private let longest: Int
     private var pending: [UInt8] = []
+    private let replacement: [UInt8]
     static let replacement = Array(AIRedaction.marker.utf8)
+    /// The marker agents see in place of a secret.
+    static let agentReplacement = Array("[redacted]".utf8)
 
-    init(secrets: [String]) {
+    init(secrets: [String], replacement: [UInt8] = AIStreamRedactor.replacement) {
+        self.replacement = replacement
         let unique = Set(secrets.filter { !$0.isEmpty }.map { Array($0.utf8) })
         self.secrets = unique.sorted { $0.count > $1.count }
         longest = self.secrets.first?.count ?? 0
@@ -154,7 +158,7 @@ struct AIStreamRedactor {
         while index < pending.count {
             let rest = pending[index...]
             if let secret = secrets.first(where: { rest.starts(with: $0) }) {
-                output.append(contentsOf: Self.replacement)
+                output.append(contentsOf: replacement)
                 index += secret.count
                 continue
             }
