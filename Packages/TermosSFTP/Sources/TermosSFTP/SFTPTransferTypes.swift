@@ -164,7 +164,7 @@ func isFatalTransferError(_ error: Error) -> Bool {
         return true
     }
     switch error {
-    case .connectionLost, .closed, .timedOut, .notStarted, .packetTooLarge:
+    case .connectionLost, .closed, .timedOut, .notStarted, .packetTooLarge, .cancelledAfterSend:
         return true
     default:
         return false

@@ -24,7 +24,11 @@ extension SFTPClient {
     /// the extension name. The result is the extended reply, or empty data for
     /// a plain OK status.
     public func extendedRequest(_ name: String, payload: Data = Data()) async throws -> Data {
-        let response = try await exchange(type: .extended) { writer in
+        try await extendedRequest(name, payload: payload, changesTheServer: true)
+    }
+
+    func extendedRequest(_ name: String, payload: Data, changesTheServer: Bool) async throws -> Data {
+        let response = try await exchange(type: .extended, changesTheServer: changesTheServer) { writer in
             writer.writeString(name)
             writer.data.append(payload)
         }
@@ -44,7 +48,7 @@ extension SFTPClient {
     /// Needs limits@openssh.com.
     public func limits() async throws -> SFTPLimits {
         try requireExtension("limits@openssh.com")
-        let reply = try await extendedRequest("limits@openssh.com")
+        let reply = try await extendedRequest("limits@openssh.com", payload: Data(), changesTheServer: false)
         var reader = SFTPReader(reply)
         return SFTPLimits(
             maximumPacketLength: try reader.readUInt64(),
@@ -58,7 +62,7 @@ extension SFTPClient {
     public func expandPath(_ path: some SFTPPathConvertible) async throws -> SFTPPath {
         try requireExtension("expand-path@openssh.com")
         let entries = try requireName(
-            try await exchange(type: .extended) { writer in
+            try await exchange(type: .extended, changesTheServer: false) { writer in
                 writer.writeString("expand-path@openssh.com")
                 writer.writePath(path.sftpPath)
             }

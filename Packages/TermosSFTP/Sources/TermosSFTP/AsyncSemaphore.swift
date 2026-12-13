@@ -17,6 +17,10 @@ final class AsyncSemaphore: @unchecked Sendable {
         self.value = max(1, value)
     }
 
+    var waiterCount: Int {
+        lock.withLock { waiters.count }
+    }
+
     func acquire() async throws {
         let id = lock.withLock {
             nextID += 1

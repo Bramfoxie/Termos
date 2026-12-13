@@ -28,6 +28,17 @@ enum SFTPPacketType: UInt8, Sendable {
     case attrs = 105
     case extended = 200
     case extendedReply = 201
+
+    /// Requests that can change something on the server. An extended
+    /// request counts unless its caller knows better.
+    var changesTheServer: Bool {
+        switch self {
+        case .remove, .mkdir, .rmdir, .rename, .symlink, .setstat, .fsetstat, .extended:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 struct SFTPReader {

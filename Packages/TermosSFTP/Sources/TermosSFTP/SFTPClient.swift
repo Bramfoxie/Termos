@@ -1,9 +1,10 @@
 import Foundation
 
 public struct SFTPClientConfiguration: Sendable {
-    /// Longest time without any byte from the server while a request is
-    /// waiting for its reply. The connection then fails with timedOut. Nil
-    /// disables the check.
+    /// Longest time a request may wait for its reply after it was written,
+    /// and a channel write may take to finish. The connection then fails
+    /// with timedOut. A server that is slower than this to answer a deep
+    /// pipeline needs a larger value. Nil disables the check.
     public let stallTimeout: Duration?
     /// Requests that may wait for a reply at the same time. Further callers
     /// wait their turn.
@@ -18,8 +19,13 @@ public struct SFTPClientConfiguration: Sendable {
 /// SFTP version 3 client (draft-ietf-secsh-filexfer-02) over an abstract byte
 /// channel. Replies are matched to requests by id, so any number of requests
 /// can be in flight; cancelling one request leaves the others running.
-/// A request that was cancelled after it was sent may still run on the server,
-/// so a cancelled remove, rename or mkdir can have taken effect.
+/// A request that was cancelled before its packet was written is dropped. One
+/// that was cancelled after that may still run on the server: a request that
+/// changes the server, such as remove, rename or mkdir, then fails with
+/// SFTPError.cancelledAfterSend instead of CancellationError. A cancelled
+/// request keeps its place against maximumOutstandingRequests until its
+/// packet has left the queue, and a cancelled open until the server has
+/// answered and the handle has been closed.
 /// Channel writes are serialized by the client. A failure of the connection
 /// fails every pending request with the same error and closes the channel.
 ///
@@ -331,7 +337,7 @@ public actor SFTPClient {
         guard serverExtensions.keys.contains("statvfs@openssh.com") else {
             throw SFTPError.unsupportedExtension("statvfs@openssh.com")
         }
-        let response = try await exchange(type: .extended) { writer in
+        let response = try await exchange(type: .extended, changesTheServer: false) { writer in
             writer.writeString("statvfs@openssh.com")
             writer.writePath(path.sftpPath)
         }
@@ -378,6 +384,11 @@ public actor SFTPClient {
         _ = try? await exchange(type: .close, cancellable: false) { $0.writeHandle(handle) }
     }
 
+    /// Packets waiting for the writer and callers waiting for a permit.
+    nonisolated var transportBacklog: (queued: Int, outstanding: Int, waiting: Int) {
+        (connection.pending.queuedCount, connection.pending.count, connection.limiter.waiterCount)
+    }
+
     /// Replies are matched by id, so concurrent exchanges never wait for each
     /// other. With cancellable false the call ignores cancellation of the
     /// calling task and ends with the reply or a failure of the connection.
@@ -387,11 +398,12 @@ public actor SFTPClient {
         type: SFTPPacketType,
         cancellable: Bool = true,
         returnsHandle: Bool = false,
+        changesTheServer: Bool? = nil,
         fill: (inout SFTPWriter) -> Void
     ) async throws -> SFTPResponse {
         try await Self.exchange(
             on: connection, type: type, cancellable: cancellable, returnsHandle: returnsHandle,
-            fill: fill
+            changesTheServer: changesTheServer ?? type.changesTheServer, fill: fill
         )
     }
 
@@ -412,7 +424,8 @@ public actor SFTPClient {
         _ handle: SFTPHandle, on connection: SFTPConnection
     ) async {
         _ = try? await exchange(
-            on: connection, type: .close, cancellable: false, returnsHandle: false
+            on: connection, type: .close, cancellable: false, returnsHandle: false,
+            changesTheServer: false
         ) { $0.writeHandle(handle) }
     }
 
@@ -421,6 +434,7 @@ public actor SFTPClient {
         type: SFTPPacketType,
         cancellable: Bool,
         returnsHandle: Bool,
+        changesTheServer: Bool,
         fill: (inout SFTPWriter) -> Void
     ) async throws -> SFTPResponse {
         if cancellable {
@@ -429,9 +443,18 @@ public actor SFTPClient {
         } else {
             await connection.limiter.acquireIgnoringCancellation()
         }
-        defer { connection.limiter.release() }
-        let late = returnsHandle ? lateHandleCloser(on: connection) : nil
-        let claim = try connection.pending.claim(onLateReply: late)
+        let limiter = connection.limiter
+        let claim: (id: UInt32, slot: ExchangeSlot)
+        do {
+            claim = try connection.pending.claim(
+                mutating: changesTheServer,
+                onLateReply: returnsHandle ? lateHandleCloser(on: connection) : nil,
+                release: { limiter.release() }
+            )
+        } catch {
+            limiter.release()
+            throw error
+        }
         let packet: Data
         do {
             packet = try SFTPProtocol.requestPacket(type: type, id: claim.id, fill: fill)
@@ -439,7 +462,7 @@ public actor SFTPClient {
             connection.pending.abandon(id: claim.id)
             throw error
         }
-        guard connection.send(packet) else {
+        guard connection.send(packet, id: claim.id) else {
             connection.pending.abandon(id: claim.id)
             throw connection.pending.terminalError ?? SFTPError.connectionLost
         }

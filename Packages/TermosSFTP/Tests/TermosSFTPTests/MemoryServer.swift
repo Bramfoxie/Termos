@@ -73,6 +73,8 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     private var handles: [UInt32: OpenHandle] = [:]
     private var nextHandle: UInt32 = 1
     private var concurrentWrites = 0
+    private var blocksWrites = false
+    private var blockedWrites: [CheckedContinuation<Void, Never>] = []
 
     var nodes: [SFTPPath: Entry] = ["/": Entry(kind: .directory, mode: 0o755)]
     var listingOverrides: [SFTPPath: [ListedEntry]] = [:]
@@ -107,6 +109,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     var openFileHandleCount: Int { lock.withLock { handles.values.filter { !$0.isDirectory }.count } }
     var openDirectoryHandleCount: Int { lock.withLock { handles.values.filter { $0.isDirectory }.count } }
     var heldCount: Int { lock.withLock { held.count } }
+    var blockedWriteCount: Int { lock.withLock { blockedWrites.count } }
 
     func lastBody(ofType type: UInt8) -> Data? {
         lock.withLock { lastBodies[type] }
@@ -207,6 +210,38 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
         }
     }
 
+    /// Makes channel writes wait before the server sees their bytes, as a
+    /// full pipe does, until releaseWrites or close.
+    func blockWrites() {
+        lock.withLock { blocksWrites = true }
+    }
+
+    func releaseWrites() {
+        let waiting: [CheckedContinuation<Void, Never>] = lock.withLock {
+            blocksWrites = false
+            let taken = blockedWrites
+            blockedWrites = []
+            return taken
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    private func waitWhileBlocked() async {
+        var ready: [CheckedContinuation<Void, Never>] = []
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if blocksWrites, !closed {
+                blockedWrites.append(continuation)
+                ready = notifyLocked()
+                lock.unlock()
+            } else {
+                lock.unlock()
+                continuation.resume()
+            }
+            ready.forEach { $0.resume() }
+        }
+    }
+
     func write(_ data: Data) async throws {
         let slow = lock.withLock { () -> Bool in
             channelWrites += 1
@@ -219,6 +254,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
                 await Task.yield()
             }
         }
+        await waitWhileBlocked()
         let (waiting, chunk, ready, isClosed): (
             CheckedContinuation<Data?, Error>?, Data?, [CheckedContinuation<Void, Never>], Bool
         ) = lock.withLock {
@@ -251,14 +287,19 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     }
 
     func close() async {
-        let (waiting, ready): (CheckedContinuation<Data?, Error>?, [CheckedContinuation<Void, Never>]) =
-            lock.withLock {
-                closed = true
-                channelClosed = true
-                let waiting = parked
-                parked = nil
-                return (waiting, notifyLocked())
-            }
+        let (waiting, ready, blocked): (
+            CheckedContinuation<Data?, Error>?, [CheckedContinuation<Void, Never>],
+            [CheckedContinuation<Void, Never>]
+        ) = lock.withLock {
+            closed = true
+            channelClosed = true
+            let waiting = parked
+            parked = nil
+            let blocked = blockedWrites
+            blockedWrites = []
+            return (waiting, notifyLocked(), blocked)
+        }
+        blocked.forEach { $0.resume() }
         waiting?.resume(returning: nil)
         for continuation in ready {
             continuation.resume()

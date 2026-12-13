@@ -10,8 +10,6 @@ final class SFTPConnection: @unchecked Sendable {
     let stallTimeout: Duration?
 
     private let lock = NSLock()
-    private let packets: AsyncStream<Data>
-    private let packetSink: AsyncStream<Data>.Continuation
     private var lastActivity = ContinuousClock.now
     private var handshaking = false
     private var tasks: [Task<Void, Never>] = []
@@ -27,18 +25,16 @@ final class SFTPConnection: @unchecked Sendable {
         self.pending = pending
         self.limiter = AsyncSemaphore(value: maximumOutstandingRequests)
         self.stallTimeout = stallTimeout
-        (packets, packetSink) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .unbounded)
     }
 
     /// Queues a packet. Packets leave in queue order, one channel write at a
     /// time. False once the connection has ended.
-    func send(_ packet: Data) -> Bool {
-        if case .terminated = packetSink.yield(packet) {
-            return false
-        }
-        return true
+    func send(_ packet: Data, id: UInt32) -> Bool {
+        pending.enqueue(id: id, packet: packet)
     }
 
+    /// Notes server traffic. Only the handshake relies on it: after that each
+    /// request and each channel write has its own deadline.
     func touch() {
         lock.withLock { lastActivity = ContinuousClock.now }
     }
@@ -59,8 +55,11 @@ final class SFTPConnection: @unchecked Sendable {
             while !Task.isCancelled {
                 try? await Task.sleep(for: max(interval, .milliseconds(5)))
                 let state = lock.withLock { (handshaking, lastActivity) }
-                let waiting = state.0 || pending.count > 0
-                if waiting, ContinuousClock.now - state.1 > stallTimeout {
+                let now = ContinuousClock.now
+                let stalled = state.0
+                    ? now - state.1 > stallTimeout
+                    : pending.isStalled(longerThan: stallTimeout, now: now)
+                if stalled {
                     await fail(.timedOut)
                     return
                 }
@@ -70,13 +69,14 @@ final class SFTPConnection: @unchecked Sendable {
 
     func startWriter() {
         spawn { [self] in
-            for await packet in packets {
+            while let next = await pending.nextToWrite() {
                 do {
-                    try await channel.write(packet)
+                    try await channel.write(next.packet)
                 } catch {
                     await fail(.connectionLost)
                     return
                 }
+                pending.writeFinished(id: next.id)
             }
         }
     }
@@ -90,7 +90,6 @@ final class SFTPConnection: @unchecked Sendable {
                         await fail(.connectionLost)
                         return
                     }
-                    touch()
                     parser.append(chunk)
                     while let packet = try parser.nextPacket() {
                         pending.deliver(type: packet.type, payload: packet.payload)
@@ -124,7 +123,6 @@ final class SFTPConnection: @unchecked Sendable {
         guard first else {
             return
         }
-        packetSink.finish()
         for task in running {
             task.cancel()
         }
