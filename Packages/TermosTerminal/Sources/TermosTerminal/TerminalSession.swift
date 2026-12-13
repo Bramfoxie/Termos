@@ -39,8 +39,13 @@ public final class TerminalSession {
     package var queuedPeak: Int { get async { await pump.highWater } }
 
     public var appearance: TerminalAppearance {
-        didSet { applyAppearance() }
+        didSet {
+            if !zooming { configuredFontSize = appearance.fontSize }
+            applyAppearance()
+        }
     }
+    @ObservationIgnored private var configuredFontSize: CGFloat
+    @ObservationIgnored private var zooming = false
     public var policy: TerminalSecurityPolicy
     public var securityDelegate: (any TerminalSecurityDelegate)? {
         didSet { approval?.cancel() }
@@ -91,6 +96,7 @@ public final class TerminalSession {
     ) {
         self.io = io
         self.appearance = appearance
+        self.configuredFontSize = appearance.fontSize
         self.policy = policy
         self.securityDelegate = securityDelegate
         let (inputStream, input) = AsyncStream.makeStream(of: PendingInput.self)
@@ -355,10 +361,12 @@ public final class TerminalSession {
     private func adjustFontSize(delta: CGFloat) {
         var next = appearance
         if delta == 0 {
-            next.fontSize = 13
+            next.fontSize = configuredFontSize
         } else {
             next.fontSize = min(max(next.fontSize + delta, 9), 22)
         }
+        zooming = true
+        defer { zooming = false }
         appearance = next
     }
 
