@@ -51,6 +51,7 @@ public struct AILocalFile: Sendable, Hashable {
 enum AILocalFileError: Error, Sendable, Equatable {
     case unavailable
     case changed
+    case cancelled
     case io
 }
 
@@ -60,6 +61,48 @@ enum AIFileIO {
             DispatchQueue.global(qos: .utility).async {
                 continuation.resume(with: Result { try work() })
             }
+        }
+    }
+}
+
+final class AIPublicationGate: Sendable {
+    private struct State {
+        var generation: UInt64 = 0
+        var closed = false
+        var active = Set<UUID>()
+    }
+
+    private let state = Mutex(State())
+
+    func invalidate(generation: UInt64, closed: Bool = false) {
+        state.withLock {
+            $0.generation = generation
+            $0.closed = closed
+            $0.active.removeAll()
+        }
+    }
+
+    func register(generation: UInt64) -> UUID? {
+        state.withLock {
+            guard !$0.closed, $0.generation == generation else { return nil }
+            let id = UUID()
+            $0.active.insert(id)
+            return id
+        }
+    }
+
+    func cancel(_ id: UUID) {
+        state.withLock { _ = $0.active.remove(id) }
+    }
+
+    func publish(_ id: UUID, _ rename: () throws(AILocalFileError) -> Void) throws(AILocalFileError) {
+        do {
+            try state.withLock {
+                guard $0.active.remove(id) != nil else { throw AILocalFileError.cancelled }
+                try rename()
+            }
+        } catch {
+            throw (error as? AILocalFileError) ?? .io
         }
     }
 }
@@ -254,17 +297,26 @@ final class AIFileWriter: AIByteSink, Sendable {
         }
     }
 
-    func commit() async throws(AILocalFileError) {
+    func commit(gate: AIPublicationGate = AIPublicationGate(), generation: UInt64 = 0) async throws(AILocalFileError) {
+        guard let id = gate.register(generation: generation) else {
+            abort()
+            throw .cancelled
+        }
+        defer { gate.cancel(id) }
         do {
-            try await AIFileIO.run { [self] in
-                try state.withLock { state in
-                    guard let descriptor = state.descriptor else { throw AILocalFileError.io }
-                    guard fsync(descriptor) == 0 else { throw AILocalFileError.io }
-                    try publish(descriptor)
-                    state.descriptor = nil
-                    state.finished = true
-                    Darwin.close(descriptor)
+            try await withTaskCancellationHandler {
+                try await AIFileIO.run { [self] in
+                    try state.withLock { state in
+                        guard let descriptor = state.descriptor else { throw AILocalFileError.io }
+                        guard fsync(descriptor) == 0 else { throw AILocalFileError.io }
+                        try gate.publish(id) { () throws(AILocalFileError) in try publish(descriptor) }
+                        state.descriptor = nil
+                        state.finished = true
+                        Darwin.close(descriptor)
+                    }
                 }
+            } onCancel: {
+                gate.cancel(id)
             }
         } catch {
             abort()

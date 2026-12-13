@@ -209,7 +209,7 @@ extension AIToolExecutor {
             sessionID: sessionID, remotePath: remotePath, revision: authority.revision)
         switch destination {
         case .inline: return await downloadInline(request)
-        case .localFile(let file): return await downloadToFile(request, file: file)
+        case .localFile(let file): return await downloadToFile(request, file: file, generation: generation)
         }
     }
 
@@ -236,7 +236,9 @@ extension AIToolExecutor {
         }
     }
 
-    private func downloadToFile(_ request: AIDownloadRequest, file: AILocalFile) async -> AIToolResult {
+    private func downloadToFile(
+        _ request: AIDownloadRequest, file: AILocalFile, generation: UInt64
+    ) async -> AIToolResult {
         let writer: AIFileWriter
         do {
             writer = try await AIFileIO.run { try AILocalPaths.openDestination(file) }
@@ -251,12 +253,17 @@ extension AIToolExecutor {
         case .failed(let failure): return Self.failure(failure)
         case .completed(let bytes):
             guard bytes == writer.bytesWritten else { return Self.failure(.unavailable) }
+            guard let current = await authority(for: request.sessionID), current.revision == request.revision else {
+                return .failure("The session changed. Nothing was saved.")
+            }
             do throws(AILocalFileError) {
-                try await writer.commit()
+                try await writer.commit(gate: broker.publicationGate, generation: generation)
             } catch {
-                return .failure(error == .changed
-                    ? "The destination changed after approval. Nothing was saved."
-                    : "Could not write the local file.")
+                switch error {
+                case .changed: return .failure("The destination changed after approval. Nothing was saved.")
+                case .cancelled: return .failure("The download was cancelled. Nothing was saved.")
+                case .io, .unavailable: return .failure("Could not write the local file.")
+                }
             }
             return Self.ok([
                 "ok": true, "saved_to": .string(file.path), "bytes": .integer(bytes),

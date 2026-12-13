@@ -217,3 +217,16 @@ private final class Scratch {
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory).isEmpty)
     #expect(try FileManager.default.contentsOfDirectory(atPath: moved).isEmpty)
 }
+
+@Test func aRevokedDownloadCannotPublishItsStagedFile() async throws {
+    let scratch = try Scratch()
+    let approved = AILocalPaths.resolveDestination(scratch.path("out"))
+    let writer = try AILocalPaths.openDestination(approved)
+    try await writer.write(Data("partial".utf8))
+    let gate = AIPublicationGate()
+    gate.invalidate(generation: 1)
+    await #expect(throws: AILocalFileError.cancelled) {
+        try await writer.commit(gate: gate, generation: 0)
+    }
+    #expect(scratch.entries.isEmpty)
+}

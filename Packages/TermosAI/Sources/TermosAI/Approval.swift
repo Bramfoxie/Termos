@@ -174,6 +174,7 @@ actor AIApprovalBroker {
     private var grantSequence = 0
     private var closed = false
     private(set) var generation: UInt64 = 0
+    nonisolated let publicationGate = AIPublicationGate()
 
     init(gate: any AIApprovalGate, clock: any AIClock, timeout: Duration) {
         self.gate = gate
@@ -215,6 +216,7 @@ actor AIApprovalBroker {
 
     func revoke(hostID: UUID) {
         generation &+= 1
+        publicationGate.invalidate(generation: generation, closed: closed)
         for (id, entry) in entries where entry.request.operation.hostID == hostID {
             discard(id, wake: .revoked)
         }
@@ -223,6 +225,7 @@ actor AIApprovalBroker {
 
     func revoke(sessionID: UUID) {
         generation &+= 1
+        publicationGate.invalidate(generation: generation, closed: closed)
         for (id, entry) in entries where entry.request.operation.sessionID == sessionID {
             discard(id, wake: .revoked)
         }
@@ -231,6 +234,7 @@ actor AIApprovalBroker {
 
     func shutdown() {
         closed = true
+        publicationGate.invalidate(generation: generation, closed: true)
         for id in Array(entries.keys) { discard(id, wake: .revoked) }
         grants.removeAll()
     }
