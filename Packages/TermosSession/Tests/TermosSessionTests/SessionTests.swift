@@ -363,8 +363,8 @@ struct SessionTests {
         engine.close(session)
     }
 
-    @Test("Replacing the shell lets its pending read end with the close")
-    func detachDoesNotCancelRead() async throws {
+    @Test("Replacing the shell cancels its pending read")
+    func detachCancelsRead() async throws {
         let engine = engine()
         let session = engine.open(.host(Fixture.hostID))
         #expect(await eventually { session.state == .connected })
@@ -375,7 +375,37 @@ struct SessionTests {
         session.io.inject(Data("marker".utf8))
         #expect(try await reader.value == Data("marker".utf8))
         #expect(await eventually { shell.closed.get() })
-        #expect(shell.cancelledReads.get() == 0)
+        #expect(await eventually { shell.cancelledReads.get() == 1 })
+        engine.close(session)
+    }
+
+    @Test("A cancelled terminal read cancels the shell read without ending the shell")
+    func cancelledReadKeepsShell() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let shell = try #require(transport.last?.shells.get().first)
+        let reader = Task { try await session.io.read() }
+        try await Task.sleep(for: .milliseconds(30))
+        reader.cancel()
+        await #expect(throws: CancellationError.self) { try await reader.value }
+        #expect(await eventually { shell.cancelledReads.get() == 1 })
+        shell.push("after")
+        #expect(try await session.io.read() == Data("after".utf8))
+        #expect(session.state == .connected)
+        engine.close(session)
+    }
+
+    @Test("A failed shell write reaches the terminal")
+    func writeFailureThrows() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let shell = try #require(transport.last?.shells.get().first)
+        shell.failWrites.update { $0 = true }
+        await #expect(throws: (any Error).self) { try await session.io.write(Data("ls\n".utf8)) }
+        session.io.detach()
+        try await session.io.write(Data("dropped".utf8))
         engine.close(session)
     }
 }

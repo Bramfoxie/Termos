@@ -10,8 +10,8 @@ import TermosTerminal
 /// session prints itself, such as the reconnect marker, is queued in `inject` and delivered
 /// before the next shell output.
 ///
-/// Writes never throw. `TerminalSession` stops sending input after a failed write, which
-/// would leave a reconnected tab without a keyboard, so input without a shell is dropped.
+/// A write fails with the shell's error, and `TerminalSession` keeps sending later input.
+/// Input while no shell is attached, such as during a reconnect, is dropped.
 public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
     private enum Step {
         case data(Data)
@@ -34,6 +34,8 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
     private var interrupt: CheckedContinuation<Outcome, Never>?
     /// The one shell read in flight for a generation, and its result once it completes.
     private var shellRead: (generation: Int, result: Outcome?)?
+    /// The task of the shell read in flight, cancelled when its result is no longer wanted.
+    private var readTask: Task<Void, Never>?
     private var reading = false
     private var closed = false
     private var size: (cols: Int, rows: Int)
@@ -92,10 +94,9 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
         }
     }
 
-    /// Waits for the shell's output, but returns early when text is injected or the shell is replaced.
-    /// A pending shell read is never cancelled: the next call picks up its result. Cancelling
-    /// `OpenSSHShell.read()` while the shell closes deadlocks (DescriptorWaiter resumes under the
-    /// lock its cancel handler takes), so the read ends only when the shell yields data or closes.
+    /// Waits for the shell's output, but returns early when text is injected or the shell is
+    /// replaced. Injected text leaves the shell read pending, and the next call picks up its
+    /// result. A replaced or closed shell, or a cancelled caller, cancels the shell read.
     private func race(_ shell: any SSHShell, generation current: Int) async throws -> Outcome {
         let outcome = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Outcome, Never>) in
@@ -117,13 +118,18 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
                 }
                 if let now { continuation.resume(returning: now) }
                 if start {
-                    Task { [weak self] in
+                    let task = Task { [weak self] in
                         let result = await Self.readOnce(shell)
                         self?.finishRead(result, generation: current)
+                    }
+                    lock.withLock {
+                        if shellRead?.generation == current, shellRead?.result == nil { readTask = task } else { task.cancel() }
                     }
                 }
             }
         } onCancel: {
+            // The read stays registered: data it still returns goes to the next caller.
+            cancelRead(forget: false)
             wake()
         }
         if Task.isCancelled {
@@ -133,18 +139,26 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
         return outcome
     }
 
-    private static func readOnce(_ shell: any SSHShell) async -> Outcome {
+    /// Nil when the read was cancelled without data: the shell has not ended.
+    private static func readOnce(_ shell: any SSHShell) async -> Outcome? {
         do {
             guard let data = try await shell.read() else { return .ended }
             return .data(data)
         } catch {
-            return .ended
+            return Task.isCancelled ? nil : .ended
         }
     }
 
-    private func finishRead(_ result: Outcome, generation current: Int) {
+    private func finishRead(_ result: Outcome?, generation current: Int) {
         let continuation: CheckedContinuation<Outcome, Never>? = lock.withLock {
-            guard let pending = shellRead, pending.generation == current else { return nil }
+            guard let pending = shellRead, pending.generation == current, pending.result == nil else { return nil }
+            readTask = nil
+            guard let result else {
+                // A cancelled read: a caller still waiting starts a new one.
+                shellRead = nil
+                defer { interrupt = nil }
+                return interrupt
+            }
             guard let waiting = interrupt else {
                 shellRead = (current, result)
                 return nil
@@ -153,7 +167,19 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
             shellRead = nil
             return waiting
         }
-        continuation?.resume(returning: result)
+        continuation?.resume(returning: result ?? .interrupted)
+    }
+
+    /// Cancels the shell read in flight. With `forget`, a result it still returns is dropped.
+    private func cancelRead(forget: Bool = true) {
+        let task = lock.withLock {
+            defer {
+                readTask = nil
+                if forget, shellRead?.result == nil { shellRead = nil }
+            }
+            return readTask
+        }
+        task?.cancel()
     }
 
     private func park() async {
@@ -185,7 +211,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
 
     public func write(_ data: Data) async throws {
         guard let shell = lock.withLock({ shell }) else { return }
-        try? await shell.write(data)
+        try await shell.write(data)
     }
 
     public func resize(cols: Int, rows: Int) {
@@ -204,6 +230,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
     }
 
     public func close() {
+        cancelRead()
         let (shell, notify) = lock.withLock {
             defer {
                 closed = true
@@ -220,6 +247,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
     /// Makes `shell` the source of output and input. Returns its generation.
     @discardableResult
     func attach(_ shell: any SSHShell) -> Int {
+        cancelRead()
         let (current, previous) = lock.withLock {
             let previous = self.shell
             generation += 1
@@ -235,6 +263,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
 
     /// Ends the current shell. Its output end is not reported.
     func detach() {
+        cancelRead()
         let shell = lock.withLock {
             let shell = self.shell
             self.shell = nil
