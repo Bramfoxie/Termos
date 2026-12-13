@@ -300,6 +300,7 @@ struct TransferTests {
 
             let resumed = rig.transfers.upload([same, other], to: "/home/tester", on: Self.target, policy: .resume)
             #expect(await wait { resumed.allSatisfy { $0.state.isSettled } })
+            try #require(resumed.allSatisfy { Self.isFinished($0.state) }, "\(resumed.map(\.state))")
             #expect(rig.server.data("/home/tester/same.bin") == pattern(1000), "same size counts as complete")
             #expect(rig.server.data("/home/tester/other.bin") == pattern(1000), "another size is replaced")
             if case .finished(let outcome) = resumed[0].state { #expect(outcome.skippedFiles == 1) }
