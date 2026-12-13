@@ -49,6 +49,26 @@ import Testing
         }
     }
 
+    @Test func closingThePartialReleasesItsLockEvenIfADuplicateIsOpen() async throws {
+        try await withTemporaryDirectory("local-lock") { url in
+            let path = url.appendingPathComponent("partial").path
+            let descriptor = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            try #require(descriptor >= 0)
+            let file = LocalFileHandle(descriptor: descriptor, path: path)
+            let duplicate = fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
+            try #require(duplicate >= 0)
+            defer { close(duplicate) }
+            let directory = try LocalDirectory.open(path: url.path)
+            let next = try directory.openFile(name("partial"), flags: O_RDWR)
+
+            let locked = try file.lockExclusively()
+            try #require(locked)
+            #expect(try !next.lockExclusively())
+            try file.close()
+            #expect(try next.lockExclusively())
+        }
+    }
+
     @Test func creationMaskMatchesWhatTheKernelAppliesToNewFiles() async throws {
         try await withTemporaryDirectory("local-mask") { url in
             let directory = try LocalDirectory.open(path: url.path)

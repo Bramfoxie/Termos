@@ -121,6 +121,7 @@ private func displayName(_ name: Data) -> String {
 final class LocalFileHandle: @unchecked Sendable {
     private let lock = NSLock()
     private var descriptor: Int32
+    private var holdsExclusiveLock = false
     let path: String
 
     init(descriptor: Int32, path: String) {
@@ -129,9 +130,7 @@ final class LocalFileHandle: @unchecked Sendable {
     }
 
     deinit {
-        if descriptor >= 0 {
-            Darwin.close(descriptor)
-        }
+        try? close()
     }
 
     private func fd() throws -> Int32 {
@@ -206,14 +205,17 @@ final class LocalFileHandle: @unchecked Sendable {
     /// Takes an exclusive advisory lock without waiting. False when another
     /// open file description holds it. The lock lasts until close.
     func lockExclusively() throws -> Bool {
-        let descriptor = try fd()
-        if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
-            return true
+        try lock.withLock {
+            guard descriptor >= 0 else { throw localFailure(path, EBADF) }
+            if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
+                holdsExclusiveLock = true
+                return true
+            }
+            if errno == EWOULDBLOCK {
+                return false
+            }
+            throw localFailure(path)
         }
-        if errno == EWOULDBLOCK {
-            return false
-        }
-        throw localFailure(path)
     }
 
     func setPermissions(_ mode: UInt32) throws {
@@ -230,12 +232,18 @@ final class LocalFileHandle: @unchecked Sendable {
     }
 
     func close() throws {
-        let value = lock.withLock {
-            let value = descriptor
+        let (value, wasLocked) = lock.withLock {
+            let previous = (descriptor, holdsExclusiveLock)
             descriptor = -1
-            return value
+            holdsExclusiveLock = false
+            return previous
         }
-        if value >= 0, Darwin.close(value) != 0 {
+        guard value >= 0 else { return }
+        if wasLocked {
+            // A subprocess can briefly inherit the open file description before exec.
+            while flock(value, LOCK_UN) != 0 && errno == EINTR {}
+        }
+        if Darwin.close(value) != 0 {
             throw localFailure(path)
         }
     }
