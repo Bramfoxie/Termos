@@ -226,6 +226,30 @@ struct KeyAuthTests {
         #expect(leftovers.isEmpty)
     }
 
+    @Test("A timed out passphrase is reported as a timeout")
+    func passphraseTimeout() async throws {
+        let context = try makeContext(authorize: { [$0.protectedPub] })
+        defer { context.cleanup() }
+        let transport = OpenSSHTransport(configuration: .init(
+            stateDirectory: context.stateDirectory, askpassPath: context.askpass, promptTimeout: 0.2))
+        let calls = LockedArray<Bool>()
+        await #expect(throws: SSHError.keyLoadFailed(.timedOut)) {
+            try await transport.connect(
+                to: context.endpoint,
+                credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: nil)],
+                jumpHosts: []
+            ) { prompt in
+                if case .passphrase = prompt {
+                    calls.append(true)
+                    try? await Task.sleep(for: .seconds(5))
+                    return .value(context.keys.passphrase)
+                }
+                return await acceptHostKeys()(prompt)
+            }
+        }
+        #expect(calls.all == [true])
+    }
+
     @Test("Local key failures do not advance to the next credential")
     func localFailuresStop() async throws {
         let context = try makeContext()

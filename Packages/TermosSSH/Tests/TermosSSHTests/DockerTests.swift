@@ -31,12 +31,16 @@ struct DockerTests {
         #expect(result.exitCode == 0, "fixture \(arguments): \(String(decoding: result.stderr, as: UTF8.self))")
     }
 
-    private func withState<Value>(_ body: (OpenSSHTransport, String) async throws -> Value) async throws -> Value {
+    private func withState<Value>(
+        masterTimeout: TimeInterval = 30,
+        _ body: (OpenSSHTransport, String) async throws -> Value
+    ) async throws -> Value {
         let askpass = try skipIfMissingAskpass()
         let state = try TestSupport.makeDirectory(named: "docker")
         defer { try? FileManager.default.removeItem(atPath: state) }
         let transport = OpenSSHTransport(
-            configuration: OpenSSHConfiguration(stateDirectory: state, askpassPath: askpass))
+            configuration: OpenSSHConfiguration(
+                stateDirectory: state, askpassPath: askpass, masterTimeout: masterTimeout))
         return try await body(transport, state)
     }
 
@@ -53,6 +57,26 @@ struct DockerTests {
             #expect(failed.stdoutText == "out\n")
             #expect(String(decoding: failed.stderr, as: UTF8.self) == "err\n")
             #expect(failed.exitStatus == 7)
+            await connection.close()
+        }
+    }
+
+    @Test("The master deadline excludes time waiting for a password")
+    func passwordPromptPausesMasterDeadline() async throws {
+        try await withState(masterTimeout: 2) { transport, _ in
+            let target = try endpoint("password")
+            let connection = try await transport.connect(
+                to: target, credentials: [.none], jumpHosts: []
+            ) { prompt in
+                switch prompt {
+                case .hostKeyUnknown: return .accept
+                case .password:
+                    try? await Task.sleep(for: .seconds(2.25))
+                    return .value("fixture-pass")
+                default: return .decline
+                }
+            }
+            #expect(try await connection.exec("id -un", stdin: nil).stdoutText == "tester\n")
             await connection.close()
         }
     }

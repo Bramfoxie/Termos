@@ -98,7 +98,16 @@ final class AskPassServer: @unchecked Sendable {
     private let interactive: Bool
     private var clientFD: Int32 = -1
     private var pending: Task<Void, Never>?
+    private var promptStarted: ContinuousClock.Instant?
+    private var promptDuration: Duration = .zero
+    private var timedOut = false
     private let done = DispatchGroup()
+
+    var promptTimedOut: Bool { lock.withLock { timedOut } }
+
+    func promptTime(at now: ContinuousClock.Instant) -> Duration {
+        lock.withLock { promptDuration + (promptStarted?.duration(to: now) ?? .zero) }
+    }
 
     func bindChild(_ pid: pid_t, helper: String, supervisedExecutable: String? = nil) {
         lock.withLock {
@@ -268,11 +277,20 @@ final class AskPassServer: @unchecked Sendable {
         let answer = lock.withLock { () -> Responder? in
             guard running, !consumed else { return nil }
             consumed = !interactive
+            promptStarted = .now
             let result = responder
             if consumed { responder = { _, _ in nil } }
             return result
         }
         guard let answer else { return }
+        defer {
+            lock.withLock {
+                if let promptStarted {
+                    promptDuration += promptStarted.duration(to: .now)
+                }
+                promptStarted = nil
+            }
+        }
         let box = AnswerBox()
         defer { box.close() }
         let semaphore = DispatchSemaphore(value: 0)
@@ -308,6 +326,7 @@ final class AskPassServer: @unchecked Sendable {
             }
         }
         task.cancel()
+        lock.withLock { if running { timedOut = true } }
         stop()
     }
 

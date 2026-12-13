@@ -395,11 +395,13 @@ private struct Hop: Sendable {
         } catch {
             await server.finish()
             try Task.checkCancellation()
+            if server.promptTimedOut { throw SSHError.keyLoadFailed(.timedOut) }
             if case SSHError.unknown(let text) = error, text.contains("timed out") {
                 throw SSHError.keyLoadFailed(.timedOut)
             }
             throw SSHError.keyLoadFailed(.agentFailed)
         }
+        if server.promptTimedOut { throw SSHError.keyLoadFailed(.timedOut) }
         let outcome = state.outcome
         switch result.exitCode {
         case 0: return
@@ -435,21 +437,24 @@ private struct Hop: Sendable {
                     controlSocket: socket, alias: "target"), environment: env, lease: lease)
             running = proc
             server.bindChild(proc.pid, helper: configuration.askpassPath)
-            let deadline = ContinuousClock.now + .seconds(configuration.masterTimeout)
+            let started = ContinuousClock.now
             while proc.isRunning {
                 try Task.checkCancellation()
-                guard ContinuousClock.now < deadline else { throw SSHError.timedOut(endpoint: endpoint) }
+                let now = ContinuousClock.now
+                let budget = Duration.seconds(configuration.masterTimeout)
+                let remaining = (budget - started.duration(to: now) + server.promptTime(at: now)).components
+                let seconds = Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
+                guard !server.promptTimedOut, seconds > 0 else {
+                    throw SSHError.timedOut(endpoint: endpoint)
+                }
                 if FileManager.default.fileExists(atPath: file(socket)) {
-                    let duration = ContinuousClock.now.duration(to: deadline).components
-                    let remaining = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
-                    guard remaining > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
                     let result = try await ProcessRunner.run(
                         path: configuration.sshPath,
                         arguments: SSHCommandBuilder.checkArguments(
                             sshPath: configuration.sshPath,
                             configFile: SSHConnectionPaths.slaveConfigName, controlSocket: socket,
                             alias: "target"),
-                        environment: base, timeout: min(5, remaining), supervision: supervision)
+                        environment: base, timeout: min(5, seconds), supervision: supervision)
                     if result.exitCode == 0,
                         SSHCommandBuilder.checkOutputMatchesPid(
                             String(decoding: result.stdout + result.stderr, as: UTF8.self), pid: proc.pid
@@ -464,6 +469,7 @@ private struct Hop: Sendable {
             }
             await proc.stop()
             running = nil
+            if server.promptTimedOut { throw SSHError.timedOut(endpoint: endpoint) }
             throw SSHFailureClassifier.classify(
                 exitCode: 255, stderr: proc.stderrText, endpoint: endpoint) ?? SSHError.connectionLost
         } catch {
