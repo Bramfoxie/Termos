@@ -84,28 +84,35 @@ struct DockerTests {
     @Test("A replaced pin cannot receive a password")
     func replacedPinBlocksPassword() async throws {
         try await withState { transport, state in
-            let target = try endpoint("password")
+            let target = try endpoint("pin")
             let docker = try variable("TERMOS_DOCKER")
-            let container = try variable("TERMOS_DOCKER_RUN") + "-password"
+            let container = try variable("TERMOS_DOCKER_RUN") + "-pin"
             func logins() async throws -> Int {
                 let logs = try await ProcessRunner.run(path: docker, arguments: ["logs", container], timeout: 10)
                 try #require(logs.exitCode == 0)
                 return String(decoding: logs.stdout + logs.stderr, as: UTF8.self)
                     .split(separator: "\n").filter { $0.contains("Accepted password for tester") }.count
             }
-            let initial = try await logins()
+            try #require(try await logins() == 0)
             let connection = try await transport.connect(
                 to: target, credentials: [.password("fixture-pass")], jumpHosts: [],
                 promptHandler: acceptHostKeys())
             await connection.close()
-            let baseline = try await logins()
-            try #require(baseline == initial + 1)
+            let deadline = ContinuousClock.now + .seconds(5)
+            var baseline = try await logins()
+            while baseline == 0, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+                baseline = try await logins()
+            }
+            try #require(baseline == 1)
             let store = state + "/kh"
             let original = try KnownHostsStore.readStore(store)
             let line = try #require(original.first)
             let host = String(KnownHostsStore.fields(line)[0])
             let publicKey = try String(contentsOfFile: variable("TERMOS_DOCKER_KEY") + ".pub", encoding: .utf8)
             let replacement = host + " " + publicKey.split(separator: " ").prefix(2).joined(separator: " ")
+            try #require(line != replacement)
+            try #require(KnownHostsStore.fields(line)[1] == KnownHostsStore.fields(replacement)[1])
             let asked = LockedArray<SSHEndpoint>()
             await #expect(throws: SSHError.trustChangedDuringConnect) {
                 try await transport.connect(to: target, credentials: [.none], jumpHosts: []) { prompt in

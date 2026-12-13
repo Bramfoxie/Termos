@@ -12,7 +12,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 image=termos-ssh-fixture:latest
 network="$TERMOS_DOCKER_RUN-inner"
 label="termos-ssh-fixture=$TERMOS_DOCKER_RUN"
-published="password kbdint keypass jump loss rotate"
+published="password kbdint keypass jump loss rotate pin"
 
 docker() { "$TERMOS_DOCKER" "$@"; }
 
@@ -55,7 +55,7 @@ start() {
     name=$1
     publish="-p 127.0.0.1:${2:-}:22"
     case "$name" in
-    password | loss | rotate) set -- -e ROLE=password -e PASSWORD=fixture-pass ;;
+    password | loss | rotate | pin) set -- -e ROLE=password -e PASSWORD=fixture-pass ;;
     kbdint) set -- -e ROLE=kbdint -e PASSWORD=kbd-pass -e CODE=424242 ;;
     keypass) set -- -e ROLE=keypass -e PASSWORD=second-pass -e AUTHORIZED_KEY ;;
     jump) set -- -e ROLE=password -e PASSWORD=jump-pass -e OTHER_PASSWORD=other-pass ;;
