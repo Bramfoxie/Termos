@@ -3,6 +3,7 @@ import TermosCore
 import TermosDesign
 import TermosSession
 import TermosSSH
+import TermosStore
 
 /// Localized text for session and forward states and failures.
 extension Localizer {
@@ -99,11 +100,11 @@ struct SessionStatusText {
 struct ForwardStatusText {
     var status: ConnectionStatus
     var text: String
-    /// The failure in words, or the allocated server ports.
+    /// The failure in words, or the ports a remote forward listens on at the server.
     var detail: String?
 
     @MainActor
-    init(_ state: ForwardState, enabled: Bool, localizer l: Localizer) {
+    init(_ state: ForwardState, kind: ForwardKind, enabled: Bool, localizer l: Localizer) {
         detail = nil
         switch state {
         case .inactive:
@@ -118,9 +119,9 @@ struct ForwardStatusText {
         case .active(let ports, _):
             status = .connected
             text = l(.forwardStateRunning)
-            let allocated = ports.values.sorted()
-            if !allocated.isEmpty {
-                detail = allocated.map { l(.forwardRemotePort, String($0)) }.joined(separator: ", ")
+            let serverPorts = kind == .remote ? ports.values.sorted() : []
+            if !serverPorts.isEmpty {
+                detail = serverPorts.map { l(.forwardRemotePort, String($0)) }.joined(separator: ", ")
             }
         case .reconnecting:
             status = .connecting

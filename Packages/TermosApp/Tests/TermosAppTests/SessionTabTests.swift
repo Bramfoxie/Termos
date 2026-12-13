@@ -163,7 +163,9 @@ struct SessionTabTests {
         let reconnecting = SessionStatusText(.reconnecting(attempt: 2, nextRetry: now.addingTimeInterval(3)), localizer: l, now: now)
         #expect(reconnecting.status == .connecting)
         #expect(reconnecting.text.contains("3"))
-        let active = ForwardStatusText(.active(ports: [UUID(): 40123], since: now), enabled: true, localizer: l)
-        #expect(active.detail?.contains("40123") == true)
+        let remote = ForwardStatusText(.active(ports: [UUID(): 40123], since: now), kind: .remote, enabled: true, localizer: l)
+        #expect(remote.detail?.contains("40123") == true)
+        let local = ForwardStatusText(.active(ports: [UUID(): 15432], since: now), kind: .local, enabled: true, localizer: l)
+        #expect(local.detail == nil)
     }
 }

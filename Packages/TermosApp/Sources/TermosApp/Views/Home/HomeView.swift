@@ -186,7 +186,7 @@ struct HomeView: View {
                 } else {
                     PanelRows {
                         ForEach(forwards.prefix(5)) { forward in
-                            let state = ForwardStatusText(environment.sessions.forwards.state(of: forward.id), enabled: forward.enabled, localizer: l)
+                            let state = ForwardStatusText(environment.sessions.forwards.state(of: forward.id), kind: forward.kind, enabled: forward.enabled, localizer: l)
                             Button { window.selection = .forwards; window.editForward(forward.id) } label: {
                                 SummaryRow(
                                     forward.name,

@@ -188,7 +188,7 @@ private struct ForwardCard: View {
         let environment = window.environment
         let engine = environment.sessions.forwards
         let runtime = engine.state(of: forward.id)
-        let state = ForwardStatusText(runtime, enabled: forward.enabled, localizer: l)
+        let state = ForwardStatusText(runtime, kind: forward.kind, enabled: forward.enabled, localizer: l)
         let exposed = ForwardEngine.exposesBeyondLoopback(forward)
         let color = Presentation.color(tint: forward.tint, id: forward.id)
         let isSelected = window.forwardEditor?.forwardID == forward.id
