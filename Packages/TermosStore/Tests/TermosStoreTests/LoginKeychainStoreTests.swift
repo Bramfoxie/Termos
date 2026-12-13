@@ -195,7 +195,6 @@ func unusableKeychainIsUnavailable(status: OSStatus) throws {
     let client = FakeKeychainClient()
     let store = makeStore(client)
     #expect(SecretStoreProbe.run(store) == .available)
-    #expect(client.itemCount == 0)
     client.answer(.copyAttributes, with: errSecMissingEntitlement)
     #expect(SecretStoreProbe.run(store) == .unavailable)
     client.answer(.copyAttributes, with: errSecIO)
@@ -204,10 +203,23 @@ func unusableKeychainIsUnavailable(status: OSStatus) throws {
     #expect(SecretStoreProbe.run(store) == .failed)
 }
 
-@Test func probeLeavesNothingBehindAndWritesNothing() throws {
+@Test func probeFindsAMissingEntitlementThatAnEmptyListingHides() throws {
     let client = FakeKeychainClient()
-    _ = SecretStoreProbe.run(makeStore(client))
+    let store = KeychainSecretStore(service: service, client: client)
+    client.answer(.add, with: errSecMissingEntitlement)
+    #expect(SecretStoreProbe.run(store) == .unavailable)
     #expect(client.itemCount == 0)
-    #expect(client.recordedQueries.count == 1)
-    #expect(client.recordedQueries[0][kSecReturnData as String] == nil)
+}
+
+@Test func probeLeavesNothingBehind() throws {
+    let client = FakeKeychainClient()
+    #expect(SecretStoreProbe.run(makeStore(client)) == .available)
+    #expect(client.itemCount == 0)
+    #expect(client.recordedQueries.allSatisfy { $0[kSecAttrService as String] as? String == service })
+}
+
+@Test func probeReportsAnItemItCouldNotRemove() throws {
+    let client = FakeKeychainClient()
+    client.answer(.delete, with: errSecIO)
+    #expect(SecretStoreProbe.run(makeStore(client)) == .failed)
 }

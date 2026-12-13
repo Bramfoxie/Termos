@@ -9,20 +9,23 @@ final class ScriptedSecretStore: SecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private let inner = InMemorySecretStore()
     private var listing: Result<Set<UUID>, StoreError>?
+    private var saveFailure: StoreError?
     private var loadFailure: StoreError?
     private var saves = 0
     private var deletes = 0
     private var loads = 0
     private var lists = 0
 
-    init(listing: Result<Set<UUID>, StoreError>? = nil) {
+    init(listing: Result<Set<UUID>, StoreError>? = nil, saveFailure: StoreError? = nil) {
         self.listing = listing
+        self.saveFailure = saveFailure
     }
 
     var saveCount: Int { lock.withLock { saves } }
     var deleteCount: Int { lock.withLock { deletes } }
     var loadCount: Int { lock.withLock { loads } }
     var listCount: Int { lock.withLock { lists } }
+    var storedCount: Int { (try? inner.listReferences().count) ?? -1 }
 
     func failLoads(with error: StoreError?) {
         lock.withLock { loadFailure = error }
@@ -30,7 +33,11 @@ final class ScriptedSecretStore: SecretStore, @unchecked Sendable {
 
     @discardableResult
     func save(_ secret: String, ref: UUID) throws -> UUID {
-        lock.withLock { saves += 1 }
+        let failure = lock.withLock { () -> StoreError? in
+            saves += 1
+            return saveFailure
+        }
+        if let failure { throw failure }
         return try inner.save(secret, ref: ref)
     }
 
@@ -125,16 +132,21 @@ struct SecretStorageTests {
         #expect(choice.status == .temporary(.keychainFailed))
     }
 
-    @Test func selectionOnlyListsAndNeverTouchesSecrets() {
+    @Test func selectionNeverReadsASecretAndRemovesItsProbeItems() {
         let protected = ScriptedSecretStore(listing: noEntitlement)
         let login = ScriptedSecretStore(listing: works)
         _ = choose(dataProtection: protected, login: login)
         for store in [protected, login] {
-            #expect(store.listCount == 1)
             #expect(store.loadCount == 0)
-            #expect(store.saveCount == 0)
-            #expect(store.deleteCount == 0)
+            #expect(store.saveCount == store.deleteCount)
+            #expect(store.storedCount == 0)
         }
+    }
+
+    @Test func aMissingEntitlementThatOnlySavingRevealsFallsBackToTheLoginKeychain() {
+        let protected = ScriptedSecretStore(listing: works, saveFailure: .secretStoreUnavailable)
+        let (choice, _) = choose(dataProtection: protected, login: ScriptedSecretStore(listing: works))
+        #expect(choice.status == .loginKeychain)
     }
 
     @Test func servicesOfTheTwoKeychainsAreSeparate() {
