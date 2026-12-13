@@ -55,6 +55,8 @@ public final class AIWatchSession: Identifiable {
     @ObservationIgnored var operations: [UUID: () -> Void] = [:]
     @ObservationIgnored var policyRevision: UInt64?
     @ObservationIgnored var authorityRevision: UInt64 = 0
+    /// The route the agent was admitted to. Set before the connection starts.
+    @ObservationIgnored var pin: AIRoutePin?
 
     init(id: UUID, hostID: UUID, hostLabel: String, owner: UUID, command: CommandSession, terminal: TerminalSession,
          feed: AIWatchFeed, startedAt: Date) {
@@ -199,7 +201,13 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         let mark = recorder.start()
         guard let host = await visibleHost(hostID) else { return .hostNotFound }
         let id = UUID()
-        let command = engine.commandSession(for: .host(hostID), id: id)
+        let hosts = self.hosts
+        let command = engine.commandSession(for: .host(hostID), id: id) { [weak self] route in
+            guard let pin = await AIRoutePin.current(hostID, hosts: hosts), pin.matches(route),
+                  let watch = self?.session(id) else { return false }
+            watch.pin = pin
+            return true
+        }
         let feed = AIWatchFeed()
         let watch = AIWatchSession(
             id: id, hostID: hostID, hostLabel: host.label, owner: owner, command: command,
@@ -220,7 +228,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             return .failed(failure)
         }
         command.onLost = { [weak self] lost in self?.connectionLost(lost.id) }
-        guard session(id) != nil, await visibleHost(hostID) != nil, session(id) != nil else {
+        guard session(id) != nil, await admittedHost(watch) != nil, session(id) != nil else {
             end(watch, notify: true)
             recorder.record(.connect, from: mark, hostID: hostID, hostLabel: host.label, result: .notFound)
             return .hostNotFound
@@ -231,10 +239,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
 
     public func authority(for sessionID: UUID) async -> AISessionAuthority? {
         guard let watch = session(sessionID), watch.state == .connected else { return nil }
-        guard let host = await visibleHost(watch.hostID) else {
-            hide(hostID: watch.hostID)
-            return nil
-        }
+        guard let host = await admittedHost(watch) else { return nil }
         guard session(sessionID) != nil, watch.state == .connected else { return nil }
         watch.hostLabel = host.label
         let policy = AIPolicy.commandPolicy(host, defaults: defaults)
@@ -269,16 +274,16 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             }
         }
         // Read once: the redaction values and the sudo password of this run come from the
-        // same read of the store.
-        let secrets: HostConnectionSecrets
-        do {
-            secrets = try await hosts.connectionSecrets(for: watch.hostID)
-        } catch {
-            return .failed(.unavailable)
+        // same read of the store, checked against the route the session was admitted to.
+        let secrets: [HostConnectionSecrets]
+        switch await pinnedSecrets(watch) {
+        case .some(.some(let read)): secrets = read
+        case .some(.none): return .notFound
+        case .none: return .failed(.unavailable)
         }
         guard isCurrent(watch, revision: request.revision) else { return .stale }
-        let password = secrets.password.flatMap { $0.isEmpty ? nil : $0 }
-        let redaction = [secrets.password, secrets.passphrase].compactMap { $0 }.filter { !$0.isEmpty }
+        let password = secrets.first?.password.flatMap { $0.isEmpty ? nil : $0 }
+        let redaction = AIRoutePin.redactionValues(secrets)
         let sink = makeOutput(AICredentialSnapshot(redactionValues: redaction))
         let usesSudo = password != nil && request.primesSudo
         let line = usesSudo ? Self.primed(request.command) : request.command
@@ -335,15 +340,15 @@ public final class AISessionRegistry: AISessionService, AITransferService {
 
     /// Logs an operation the user rejected. A rejected operation never reaches `run` or a transfer.
     func recordRejected(_ operation: AIOperation, hostLabel: String, presentedAt: Date) async {
-        let secrets = try? await hosts.connectionSecrets(for: operation.hostID)
-        let redaction = [secrets?.password, secrets?.passphrase].compactMap { $0 }.filter { !$0.isEmpty }
+        let redaction = await AIRoutePin.redactionValues(hostID: operation.hostID, hosts: hosts)
         let action: AIActivityEntry.Action
-        let detail: String
+        let text: String
         switch operation.kind {
-        case .command(let command): (action, detail) = (.command, AIRedaction.redact(command, secrets: redaction))
-        case .upload(let path, _): (action, detail) = (.upload, path)
-        case .download(let path, _): (action, detail) = (.download, path)
+        case .command(let command): (action, text) = (.command, command)
+        case .upload(let path, _): (action, text) = (.upload, path)
+        case .download(let path, _): (action, text) = (.download, path)
         }
+        let detail = AIRedaction.redact(text, secrets: redaction)
         recorder.record(
             action, from: AIActivityRecorder.Mark(date: presentedAt, clock: .now), hostID: operation.hostID,
             hostLabel: hostLabel, detail: detail, result: .rejected)
@@ -363,9 +368,10 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     private func upload(_ request: AIUploadRequest, source: any AIByteSource, watch: AIWatchSession) async -> AITransferOutcome {
         let mark = recorder.start()
         if let refusal = await check(watch, revision: request.revision) { return refusal.transfer }
-        let entry = watch.begin(.upload, text: request.remotePath, at: mark.date)
-        let outcome = await performUpload(request, source: source, watch: watch)
-        finishTransfer(watch, entry: entry, action: .upload, path: request.remotePath, outcome: outcome, mark: mark)
+        guard let shown = await shownPath(request.remotePath, watch: watch) else { return .notFound }
+        let entry = watch.begin(.upload, text: shown, at: mark.date)
+        let outcome = await performUpload(request, source: source, watch: watch, shown: shown)
+        finishTransfer(watch, entry: entry, action: .upload, path: shown, outcome: outcome, mark: mark)
         return outcome
     }
 
@@ -377,13 +383,16 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     private func download(_ request: AIDownloadRequest, sink: any AIByteSink, watch: AIWatchSession) async -> AITransferOutcome {
         let mark = recorder.start()
         if let refusal = await check(watch, revision: request.revision) { return refusal.transfer }
-        let entry = watch.begin(.download, text: request.remotePath, at: mark.date)
-        let outcome = await performDownload(request, sink: sink, watch: watch)
-        finishTransfer(watch, entry: entry, action: .download, path: request.remotePath, outcome: outcome, mark: mark)
+        guard let shown = await shownPath(request.remotePath, watch: watch) else { return .notFound }
+        let entry = watch.begin(.download, text: shown, at: mark.date)
+        let outcome = await performDownload(request, sink: sink, watch: watch, shown: shown)
+        finishTransfer(watch, entry: entry, action: .download, path: shown, outcome: outcome, mark: mark)
         return outcome
     }
 
-    private func performUpload(_ request: AIUploadRequest, source: any AIByteSource, watch: AIWatchSession) async -> AITransferOutcome {
+    private func performUpload(
+        _ request: AIUploadRequest, source: any AIByteSource, watch: AIWatchSession, shown: String
+    ) async -> AITransferOutcome {
         let client: SFTPClient
         do {
             client = try await watch.command.openFiles()
@@ -426,7 +435,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             try await client.setStat(staging, attributes: SFTPAttributes(permissions: existing?.permissions.map { $0 & 0o7777 } ?? 0o644))
             guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
             try await client.rename(staging, to: target)
-            await watch.feed.push(Self.noticeLine("\u{2191} \(request.remotePath)"))
+            await watch.feed.push(Self.noticeLine("\u{2191} \(shown)"))
             return .completed(bytes: Int64(offset))
         } catch {
             if open { try? await client.closeHandle(handle) }
@@ -439,7 +448,9 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         }
     }
 
-    private func performDownload(_ request: AIDownloadRequest, sink: any AIByteSink, watch: AIWatchSession) async -> AITransferOutcome {
+    private func performDownload(
+        _ request: AIDownloadRequest, sink: any AIByteSink, watch: AIWatchSession, shown: String
+    ) async -> AITransferOutcome {
         let client: SFTPClient
         do {
             client = try await watch.command.openFiles()
@@ -476,7 +487,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             }
             try? await client.closeHandle(handle)
             guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
-            await watch.feed.push(Self.noticeLine("\u{2193} \(request.remotePath)"))
+            await watch.feed.push(Self.noticeLine("\u{2193} \(shown)"))
             return .completed(bytes: Int64(offset))
         } catch AITransferStop.stale {
             return .stale
@@ -553,6 +564,11 @@ public final class AISessionRegistry: AISessionService, AITransferService {
                 hide(hostID: id)
                 continue
             }
+            let pin = AIRoutePin.make(id, in: snapshot)
+            if pin == nil || sessions.contains(where: { $0.hostID == id && $0.pin != nil && $0.pin != pin }) {
+                revokeRoute(id, current: pin)
+                if pin == nil { continue }
+            }
             if ledger.observe(id, visible: true, policy: AIPolicy.commandPolicy(host, defaults: defaults)).changed {
                 onRevokeHost?(id)
             }
@@ -582,10 +598,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     /// Visibility and revision at the start of an operation.
     private func check(_ watch: AIWatchSession, revision: UInt64) async -> Refusal? {
         guard session(watch.id) != nil, watch.state == .connected else { return .notFound }
-        guard let host = await visibleHost(watch.hostID) else {
-            hide(hostID: watch.hostID)
-            return .notFound
-        }
+        guard let host = await admittedHost(watch) else { return .notFound }
         guard session(watch.id) != nil, watch.state == .connected else { return .notFound }
         let current = ledger.observe(host.id, visible: true, policy: AIPolicy.commandPolicy(host, defaults: defaults))
         if current.changed { onRevokeHost?(host.id) }
@@ -611,6 +624,54 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     private func advanceAuthority(_ watch: AIWatchSession) {
         sequence &+= 1
         watch.authorityRevision = sequence
+    }
+
+    /// The target host while the session's route still matches its pin. A changed or hidden
+    /// route ends the sessions admitted to the old one and revokes the host's approvals.
+    private func admittedHost(_ watch: AIWatchSession) async -> HostSnapshot? {
+        let read = await AIRoutePin.target(watch.hostID, hosts: hosts)
+        guard session(watch.id) != nil else { return nil }
+        guard let read, read.host.aiVisible, let pin = watch.pin, pin == read.pin else {
+            revokeRoute(watch.hostID, current: read?.pin)
+            return nil
+        }
+        return read.host
+    }
+
+    /// Secrets of every hop of the pinned route; `.some(nil)` when the route changed, nil when
+    /// the store could not be read.
+    private func pinnedSecrets(_ watch: AIWatchSession) async -> [HostConnectionSecrets]?? {
+        guard let pin = watch.pin else { return .some(nil) }
+        let read: (HostSnapshot, [HostConnectionSecrets])?
+        do {
+            read = try await AIRoutePin.secrets(pin, hosts: hosts)
+        } catch {
+            return nil
+        }
+        guard let read else {
+            revokeRoute(watch.hostID, current: await AIRoutePin.current(watch.hostID, hosts: hosts))
+            return .some(nil)
+        }
+        return .some(read.1)
+    }
+
+    /// `path` with saved secrets of the route replaced, or nil when the route changed.
+    private func shownPath(_ path: String, watch: AIWatchSession) async -> String? {
+        switch await pinnedSecrets(watch) {
+        case .some(.some(let secrets)): AIRedaction.redact(path, secrets: AIRoutePin.redactionValues(secrets))
+        case .some(.none): nil
+        case .none: path
+        }
+    }
+
+    private func revokeRoute(_ hostID: UUID, current: AIRoutePin?) {
+        guard let current else {
+            hide(hostID: hostID)
+            return
+        }
+        let stale = sessions.filter { $0.hostID == hostID && $0.pin != nil && $0.pin != current }
+        for watch in stale { end(watch, notify: true) }
+        if !stale.isEmpty { onRevokeHost?(hostID) }
     }
 
     private func visibleHost(_ id: UUID) async -> HostSnapshot? {

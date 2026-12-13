@@ -53,12 +53,17 @@ public final class CommandSession: Identifiable {
     @ObservationIgnored private var attempt: Task<any SSHConnection, any Error>?
     @ObservationIgnored private var refusedKey: SSHEndpoint?
     @ObservationIgnored private var commands: [UUID: Task<Int32, any Error>] = [:]
+    @ObservationIgnored private let admits: (@MainActor (ConnectionRoute) async -> Bool)?
 
-    init(id: UUID, target: ConnectTarget, rules: CommandPromptRules, context: SessionContext) {
+    init(
+        id: UUID, target: ConnectTarget, rules: CommandPromptRules, context: SessionContext,
+        admits: (@MainActor (ConnectionRoute) async -> Bool)? = nil
+    ) {
         self.id = id
         self.target = target
         self.rules = rules
         self.context = context
+        self.admits = admits
     }
 
     /// Connects, waiting while a prompt is shown. Cancelling the caller gives up the attempt.
@@ -75,6 +80,14 @@ public final class CommandSession: Identifiable {
             throw sessionFailure(error)
         }
         guard state == .idle else { throw .ssh(.cancelled) }
+        if let admits {
+            let admitted = await admits(route)
+            guard state == .idle else { throw .ssh(.cancelled) }
+            guard admitted else {
+                state = .failed(.hostNotFound)
+                throw .hostNotFound
+            }
+        }
         self.route = route
         key = route.key
         state = .connecting(ConnectProgress(hops: route.hops))
@@ -230,9 +243,12 @@ public final class CommandSession: Identifiable {
 
 extension SessionEngine {
     /// A command session that the caller connects and closes. The engine does not list it.
+    /// `admits` sees the resolved route before any connection starts; false fails the
+    /// session with `hostNotFound`.
     public func commandSession(
-        for target: ConnectTarget, id: UUID = UUID(), rules: CommandPromptRules = CommandPromptRules()
+        for target: ConnectTarget, id: UUID = UUID(), rules: CommandPromptRules = CommandPromptRules(),
+        admits: (@MainActor (ConnectionRoute) async -> Bool)? = nil
     ) -> CommandSession {
-        CommandSession(id: id, target: target, rules: rules, context: context)
+        CommandSession(id: id, target: target, rules: rules, context: context, admits: admits)
     }
 }
