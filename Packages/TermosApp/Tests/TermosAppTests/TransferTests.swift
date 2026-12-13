@@ -121,6 +121,16 @@ struct TransferTests {
         #expect(RemoteSort(column: .size, ascending: false).sorted(entries).map(\.name) == ["b", "link", "a.txt", "file9", "file10", "C.log"])
     }
 
+    @MainActor
+    @Test(arguments: ["report.pdf", "archive.tar.gz", ".bashrc", "README"])
+    func theSavePanelOffersTheWholeName(name: String) {
+        let panel = RemoteFilesPanel.savePanel(name: name, prompt: "Download")
+        #expect(panel.nameFieldStringValue == name)
+        #expect(!panel.isExtensionHidden)
+        #expect(!panel.canSelectHiddenExtension)
+        #expect(panel.allowedContentTypes.isEmpty)
+    }
+
     @Test(arguments: ["en", "ru"])
     func modificationDatesShowWholeAndFitTheColumn(language: String) throws {
         let locale = Locale(identifier: language)

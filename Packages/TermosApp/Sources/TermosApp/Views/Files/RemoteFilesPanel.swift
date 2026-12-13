@@ -299,13 +299,22 @@ struct RemoteFilesPanel: View {
         }
     }
 
+    /// The panel that saves one remote file. The panel hides a known extension by default,
+    /// which reads as a name without one; the user should see and edit the whole name.
+    static func savePanel(name: String, prompt: String) -> NSSavePanel {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.isExtensionHidden = false
+        panel.canSelectHiddenExtension = false
+        panel.canCreateDirectories = true
+        panel.prompt = prompt
+        return panel
+    }
+
     private func downloadWithPanel(_ entries: [RemoteEntry]) {
         guard !entries.isEmpty else { return }
         if entries.count == 1, let entry = entries.first, entry.kind == .file {
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = entry.name
-            panel.canCreateDirectories = true
-            panel.prompt = l(.filesDownload)
+            let panel = Self.savePanel(name: entry.name, prompt: l(.filesDownload))
             panel.begin { response in
                 guard response == .OK, let url = panel.url else { return }
                 Task { @MainActor in _ = model.download(entry, toFile: url, keepingExisting: false) }
