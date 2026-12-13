@@ -26,12 +26,14 @@ import Testing
                     to: dir.appendingPathComponent("warm-back.bin")
                 )
                 let sampler = ResidentSizeSampler()
+                defer { _ = sampler.stop() }
                 try await client.upload(localURL: local, to: remoteChild(dir, "big"))
                 let back = dir.appendingPathComponent("back.bin")
                 try await client.download(remotePath: remoteChild(dir, "big"), to: back)
                 let growth = sampler.stop()
                 #expect(try fileSize(of: back) == size)
                 try checkMarkers(at: back, markers: markers)
+                #expect(try filesAreEqual(local, back))
                 recordPerf("fiveGiB_residentGrowthMiB=\(growth / 1024 / 1024)")
                 #expect(growth < 64 * 1024 * 1024)
             } catch {
@@ -67,12 +69,15 @@ import Testing
                 let downloadElapsed = clock.now - downloadStart
                 #expect(try fileSize(of: back) == size)
                 try checkMarkers(at: back, markers: markers)
+                #expect(try filesAreEqual(local, back))
                 let uploadMBps = Double(size) / 1_000_000 / uploadElapsed.seconds
                 let downloadMBps = Double(size) / 1_000_000 / downloadElapsed.seconds
                 recordPerf("upload_1GiB_MBps=\(uploadMBps)")
                 recordPerf("download_1GiB_MBps=\(downloadMBps)")
-                #expect(uploadMBps > 100)
-                #expect(downloadMBps > 100)
+                // A floor far below what the pipeline reaches. It catches a
+                // transfer that waits for every reply, not a busy machine.
+                #expect(uploadMBps > 10)
+                #expect(downloadMBps > 10)
             } catch {
                 await client.close()
                 await channel.close()
@@ -143,6 +148,27 @@ private func checkMarkers(at url: URL, markers: [Marker]) throws {
         guard got == marker.bytes.count, Array(buffer) == marker.bytes else {
             Issue.record("Marker mismatch at offset \(marker.offset)")
             return
+        }
+    }
+}
+
+/// Compares every byte, so zero-filled stretches between the markers are
+/// checked too.
+private func filesAreEqual(_ first: URL, _ second: URL) throws -> Bool {
+    let one = try FileHandle(forReadingFrom: first)
+    let two = try FileHandle(forReadingFrom: second)
+    defer {
+        try? one.close()
+        try? two.close()
+    }
+    while true {
+        let left = try one.read(upToCount: 4 * 1024 * 1024) ?? Data()
+        let right = try two.read(upToCount: 4 * 1024 * 1024) ?? Data()
+        if left != right {
+            return false
+        }
+        if left.isEmpty {
+            return true
         }
     }
 }

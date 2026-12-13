@@ -25,6 +25,7 @@ import Testing
             let (stream, continuation) = SFTPClient.makeProgressStream()
             let task = Task { try await client.download(remotePath: source.path, to: target, progress: continuation) }
             for await update in stream where update.completedBytes > 0 {
+                #expect(update.completedBytes < (update.totalBytes ?? .max), "the transfer ended before it was cancelled")
                 break
             }
             task.cancel()
@@ -47,6 +48,7 @@ import Testing
                 try await client.upload(localURL: source, to: remoteDirectory.appendingPathComponent("big.bin").path, progress: continuation)
             }
             for await update in stream where update.completedBytes > 0 {
+                #expect(update.completedBytes < (update.totalBytes ?? .max), "the transfer ended before it was cancelled")
                 break
             }
             task.cancel()
@@ -66,6 +68,7 @@ import Testing
             let (stream, continuation) = SFTPClient.makeProgressStream()
             let task = Task { try await client.download(remotePath: source.path, to: target, progress: continuation) }
             for await update in stream where update.completedBytes > 0 {
+                #expect(update.completedBytes < (update.totalBytes ?? .max), "the transfer ended before it was cancelled")
                 break
             }
             await client.close()
@@ -73,7 +76,7 @@ import Testing
                 _ = try await task.value
                 Issue.record("Expected a failure")
             } catch let error as SFTPError {
-                #expect(error == .closed || error == .connectionLost)
+                #expect(error == .closed)
             }
             let leftovers = try localNames(dir)
             #expect(leftovers == ["big.bin"])

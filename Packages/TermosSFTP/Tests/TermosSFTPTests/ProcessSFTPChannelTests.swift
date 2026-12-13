@@ -54,7 +54,7 @@ import Testing
         }
         let deadline = ContinuousClock.now + .seconds(10)
         while await channel.pendingWriteCount == 0, ContinuousClock.now < deadline {
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(2))
         }
         #expect(await channel.pendingWriteCount == 1)
         await channel.close()
@@ -106,9 +106,21 @@ import Testing
         #expect(tail.hasSuffix("aend\n"))
     }
 
+    private func waitForPendingRead(_ channel: ProcessSFTPChannel) async {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !(await channel.hasPendingRead) {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("the read never became pending")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
     @Test func cancellingAReadLeavesTheChannelUsable() async throws {
         let channel = try ProcessSFTPChannel(executableURL: URL(fileURLWithPath: "/bin/cat"))
         let reading = Task { try await channel.read() }
+        await waitForPendingRead(channel)
         reading.cancel()
         await expectCancellation { _ = try await reading.value }
         try await channel.write(Data("hi".utf8))
@@ -127,6 +139,7 @@ import Testing
     @Test func closeEndsAPendingRead() async throws {
         let channel = try ProcessSFTPChannel(executableURL: URL(fileURLWithPath: "/bin/cat"))
         let reading = Task { try await channel.read() }
+        await waitForPendingRead(channel)
         await channel.close()
         #expect(try await reading.value == nil)
     }

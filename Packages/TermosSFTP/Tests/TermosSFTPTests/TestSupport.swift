@@ -26,30 +26,35 @@ func sftpTestsRoot() throws -> URL {
     )
 }
 
-/// A run that was killed leaves its directories behind. They are removed
-/// once per process when they are older than an hour, so no other run is
-/// affected.
-private let removeStaleTestDirectories: Void = {
+/// Every test process works in its own directory below the shared root,
+/// named after its process identifier. When a process starts it removes the
+/// directories of processes that no longer exist, so a killed run leaves
+/// nothing behind for long and a run that is still going is never touched.
+private let testRunDirectory: URL? = {
     guard let root = try? sftpTestsRoot() else {
-        return
+        return nil
     }
-    let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-    for name in names {
-        let url = root.appendingPathComponent(name)
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
-        if let modified = values?.contentModificationDate, Date().timeIntervalSince(modified) > 3600 {
+    try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
+        guard name.hasPrefix("run-"), let owner = Int32(name.dropFirst(4)), owner != getpid() else {
+            continue
+        }
+        if kill(owner, 0) != 0, errno == ESRCH {
+            let url = root.appendingPathComponent(name)
             _ = try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
             try? FileManager.default.removeItem(at: url)
         }
     }
+    return root.appendingPathComponent("run-\(getpid())", isDirectory: true)
 }()
 
 func withTemporaryDirectory(
     _ name: String, perform body: (URL) async throws -> Void
 ) async throws {
-    let root = try sftpTestsRoot()
+    guard let root = testRunDirectory else {
+        throw NSError(domain: "TermosSFTPTests", code: 2, userInfo: [NSLocalizedDescriptionKey: "No scratch root"])
+    }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    _ = removeStaleTestDirectories
     let dir = root.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }

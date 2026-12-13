@@ -140,4 +140,12 @@ import Testing
             _ = try await task.value
         }
     }
+
+    @Test func aConditionThatNeverComesTrueEndsTheWaitAsAFailure() async {
+        let server = MemoryServer()
+        await withKnownIssue {
+            await server.waitUntil(timeout: .milliseconds(50)) { _ in false }
+        }
+        await server.waitUntil { _ in true }
+    }
 }

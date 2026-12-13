@@ -68,7 +68,14 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     private var outbound = Data()
     private var parked: CheckedContinuation<Data?, Error>?
     private var closed = false
-    private var conditionWaiters: [(@Sendable (MemoryServer) -> Bool, CheckedContinuation<Void, Never>)] = []
+    private struct ConditionWaiter {
+        var id: UInt64
+        var predicate: @Sendable (MemoryServer) -> Bool
+        var continuation: CheckedContinuation<Void, Never>
+    }
+
+    private var conditionWaiters: [ConditionWaiter] = []
+    private var conditionCounter: UInt64 = 0
     private var held: [Request] = []
     private var handles: [UInt32: OpenHandle] = [:]
     private var nextHandle: UInt32 = 1
@@ -155,24 +162,52 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
 
     // MARK: waiting
 
-    func waitUntil(_ predicate: @escaping @Sendable (MemoryServer) -> Bool) async {
+    /// Returns when the predicate holds. A condition that never comes true is
+    /// recorded as a test failure after the timeout, and the wait ends.
+    func waitUntil(
+        timeout: Duration = .seconds(30),
+        sourceLocation: SourceLocation = #_sourceLocation,
+        _ predicate: @escaping @Sendable (MemoryServer) -> Bool
+    ) async {
+        let id: UInt64 = lock.withLock {
+            conditionCounter += 1
+            return conditionCounter
+        }
+        let timer = Task {
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled, let expired = self.expireWaiter(id) else {
+                return
+            }
+            Issue.record("waitUntil timed out after \(timeout)", sourceLocation: sourceLocation)
+            expired.resume()
+        }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             lock.lock()
             if predicate(self) {
                 lock.unlock()
                 continuation.resume()
             } else {
-                conditionWaiters.append((predicate, continuation))
+                conditionWaiters.append(ConditionWaiter(id: id, predicate: predicate, continuation: continuation))
                 lock.unlock()
             }
+        }
+        timer.cancel()
+    }
+
+    private func expireWaiter(_ id: UInt64) -> CheckedContinuation<Void, Never>? {
+        lock.withLock {
+            guard let index = conditionWaiters.firstIndex(where: { $0.id == id }) else {
+                return nil
+            }
+            return conditionWaiters.remove(at: index).continuation
         }
     }
 
     private func notifyLocked() -> [CheckedContinuation<Void, Never>] {
         var ready: [CheckedContinuation<Void, Never>] = []
         conditionWaiters.removeAll { waiter in
-            if waiter.0(self) {
-                ready.append(waiter.1)
+            if waiter.predicate(self) {
+                ready.append(waiter.continuation)
                 return true
             }
             return false

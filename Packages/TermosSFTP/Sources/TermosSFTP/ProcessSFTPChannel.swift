@@ -24,6 +24,11 @@ public final class ProcessSFTPChannel: SFTPChannel, @unchecked Sendable {
         get async { await engine.pendingWriteCount() }
     }
 
+    /// True while a read call is waiting for output.
+    var hasPendingRead: Bool {
+        get async { await engine.hasPendingRead() }
+    }
+
     /// The child's process identifier.
     public var processIdentifier: Int32 {
         engine.pid
@@ -488,6 +493,14 @@ final class ProcessEngine: @unchecked Sendable {
     }
 
     // MARK: writing
+
+    func hasPendingRead() async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                continuation.resume(returning: reader != nil)
+            }
+        }
+    }
 
     func pendingWriteCount() async -> Int {
         await withCheckedContinuation { continuation in
