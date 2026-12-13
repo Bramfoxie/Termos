@@ -350,3 +350,37 @@ extension RawClient.Read {
     #expect(await client.readUntilClosed() == .eof)
     #expect(throws: (any Error).self) { _ = try RawClient(port: port) }
 }
+
+@Test func restartWaitsForThePreviousGenerationAndKeepsOtherSessions() async throws {
+    let made = makeServer()
+    let port = try await made.server.start()
+    let host = await made.harness.app.addHost(policy: .autoRun)
+    let client = try RawClient(port: port)
+    let body = try rpcBody("tools/call", params: [
+        "name": "ssh_connect", "arguments": ["host_id": host.id.uuidString],
+    ])
+    client.send(requestText(port: port, body: String(decoding: body, as: UTF8.self)))
+    guard case .response(let connected) = await client.readResponse() else {
+        Issue.record("Expected the connect reply")
+        await made.server.stop()
+        return
+    }
+    let id = try #require(UUID(uuidString: try toolPayload(connected)["session_id"] as? String ?? ""))
+    let unrelated = await made.harness.app.openSession(host: host.id)
+    let latch = Latch()
+    await made.harness.app.configure { $0.disconnectLatch = latch }
+    let stopped = Task { await made.server.stop() }
+    await latch.waitForArrival()
+    let secondStop = Task { await made.server.stop() }
+    let restarted = Task { try await made.server.start() }
+    await eventually("start is waiting for retirement") { await made.server.waitingStartCount == 1 }
+    #expect(await !made.server.isRunning)
+    #expect(await made.harness.app.authority(for: id) != nil)
+    await latch.release()
+    await stopped.value
+    await secondStop.value
+    _ = try await restarted.value
+    #expect(await made.harness.app.authority(for: id) == nil)
+    #expect(await made.harness.app.authority(for: unrelated) != nil)
+    await made.server.stop()
+}

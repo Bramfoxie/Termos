@@ -202,6 +202,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     private(set) var uploads: [(request: AIUploadRequest, data: Data, reads: [Int])] = []
     private(set) var downloads: [AIDownloadRequest] = []
     private(set) var disconnectAllCount = 0
+    var disconnectLatch: Latch?
 
     // MARK: Test controls
 
@@ -459,6 +460,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
 
     func disconnectOwned(by owner: UUID) async {
         disconnectAllCount += 1
+        if let disconnectLatch { await disconnectLatch.pass() }
         sessions = sessions.filter { $0.value.owner != owner }
     }
 

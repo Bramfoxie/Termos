@@ -123,6 +123,7 @@ public final class TermosAIServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.termos.app.ai-server")
     private var run: Run?
     private var retirement: Task<Void, Never>?
+    private var waitingStarts = 0
     private var failures = 0
     private var lastFailure: Duration?
 
@@ -139,6 +140,8 @@ public final class TermosAIServer: @unchecked Sendable {
             Task { await Self.release(run.executor, tasks: tasks) }
         }
     }
+
+    var waitingStartCount: Int { get async { await onQueue { self.waitingStarts } } }
 
     var connectionCount: Int { get async { await onQueue { self.run?.connections.count ?? 0 } } }
     var inFlightCount: Int { get async { await onQueue { self.run?.tasks.count ?? 0 } } }
@@ -215,9 +218,13 @@ public final class TermosAIServer: @unchecked Sendable {
 
     private func begin(_ continuation: CheckedContinuation<UInt16, any Error>) {
         if let retirement {
+            waitingStarts += 1
             Task {
                 await retirement.value
-                queue.async { self.begin(continuation) }
+                queue.async {
+                    self.waitingStarts -= 1
+                    self.begin(continuation)
+                }
             }
             return
         }
