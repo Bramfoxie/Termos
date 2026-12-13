@@ -148,10 +148,10 @@ import Testing
     }
 }
 
-@Test func rejectsRemotePortZeroAndWildcardShorthand() {
+@Test func rejectsLocalPortZeroAndWildcardShorthand() {
     let zero = ForwardRule(bindAddress: "127.0.0.1", listenPort: 0, destinationHost: "a", destinationPort: 80)
     #expect(throws: StoreError.invalidPort) {
-        try StoreValidation.rules([zero], kind: .remote)
+        try StoreValidation.rules([zero], kind: .local)
     }
     let star = ForwardRule(bindAddress: "*", listenPort: 8080, destinationHost: "a", destinationPort: 80)
     #expect(throws: StoreError.invalidBindAddress) {
@@ -205,4 +205,14 @@ import Testing
 @Test func canonicalizesBindAddresses() throws {
     #expect(try StoreValidation.bindAddress("[::]") == "::")
     #expect(try StoreValidation.bindAddress("LOCALHOST") == "localhost")
+}
+
+@Test func remoteRulesAllowListenPortZero() throws {
+    let server = ForwardRule(bindAddress: "127.0.0.1", listenPort: 0, destinationHost: "db", destinationPort: 5432)
+    #expect(try StoreValidation.rules([server], kind: .remote).first?.listenPort == 0)
+    let other = ForwardRule(bindAddress: "127.0.0.1", listenPort: 0, destinationHost: "web", destinationPort: 80)
+    #expect(try StoreValidation.rules([server, other], kind: .remote).count == 2)
+    #expect(throws: StoreError.invalidPort) { try StoreValidation.rules([server], kind: .local) }
+    let dynamic = ForwardRule(bindAddress: "127.0.0.1", listenPort: 0)
+    #expect(throws: StoreError.invalidPort) { try StoreValidation.rules([dynamic], kind: .dynamic) }
 }

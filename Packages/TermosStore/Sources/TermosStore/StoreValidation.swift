@@ -104,7 +104,11 @@ public enum StoreValidation {
     @discardableResult
     public static func rule(_ rule: ForwardRule, kind: ForwardKind) throws -> ForwardRule {
         var normalized = rule
-        normalized.listenPort = try port(rule.listenPort)
+        if kind == .remote && rule.listenPort == 0 {
+            normalized.listenPort = 0
+        } else {
+            normalized.listenPort = try port(rule.listenPort)
+        }
         normalized.bindAddress = try bindAddress(rule.bindAddress)
         switch kind {
         case .local, .remote:
@@ -126,7 +130,7 @@ public enum StoreValidation {
     }
 
     private static func conflicts(_ first: ForwardRule, _ second: ForwardRule) -> Bool {
-        guard first.listenPort == second.listenPort else { return false }
+        guard first.listenPort == second.listenPort, first.listenPort != 0 else { return false }
         if first.bindAddress == second.bindAddress { return true }
         return isWildcardBind(first.bindAddress) || isWildcardBind(second.bindAddress)
     }
