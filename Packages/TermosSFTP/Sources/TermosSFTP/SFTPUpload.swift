@@ -122,7 +122,9 @@ extension SFTPClient {
         openAttributes.permissions = local.mode & (options.preserveAttributes ? 0o777 : 0o666)
         let handle: SFTPHandle
         if flags.contains(.create), flags.contains(.exclusive) {
-            handle = try await openNewFile(target, flags: flags, attributes: openAttributes)
+            handle = try await openNewFile(
+                target, flags: flags, attributes: openAttributes, removeLateStagingFile: atomic
+            )
         } else {
             handle = try await open(target, flags: flags, attributes: openAttributes)
         }
@@ -200,7 +202,10 @@ extension SFTPClient {
             guard partial == nil else {
                 throw SFTPError.conflict(path: remote.string)
             }
-            let handle = try await openNewFile(record, flags: [.write, .create, .exclusive], attributes: SFTPAttributes())
+            let handle = try await openNewFile(
+                record, flags: [.write, .create, .exclusive], attributes: SFTPAttributes(),
+                removeLateStagingFile: true
+            )
             do {
                 try await write(handle, offset: 0, data: key.record())
                 try await closeHandle(handle)

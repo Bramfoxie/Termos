@@ -473,15 +473,14 @@ public actor SFTPClient {
         )
     }
 
-    /// Opens a file that this call must create. A handle in the reply proves
-    /// that it did, so if the caller is cancelled first, the late handle is
-    /// closed and the new file is removed again.
+    /// Only generated staging names are safe to remove after a late OPEN.
     func openNewFile(
-        _ path: SFTPPath, flags: SFTPOpenFlags, attributes: SFTPAttributes
+        _ path: SFTPPath, flags: SFTPOpenFlags, attributes: SFTPAttributes, removeLateStagingFile: Bool
     ) async throws -> SFTPHandle {
         precondition(flags.contains(.create) && flags.contains(.exclusive))
         let response = try await exchange(
-            type: .open, returnsHandle: true, removesLateFile: path, changesTheServer: true
+            type: .open, returnsHandle: true, removesLateFile: removeLateStagingFile ? path : nil,
+            changesTheServer: true
         ) { writer in
             writer.writePath(path)
             writer.writeUInt32(flags.rawValue)

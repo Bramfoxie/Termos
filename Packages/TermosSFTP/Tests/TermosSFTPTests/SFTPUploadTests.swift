@@ -143,8 +143,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [true, false])
-    func cancellingWhileTheOpenIsOutstandingRemovesTheFileTheServerCreates(_ atomic: Bool) async throws {
+    @Test func cancellingAnOutstandingOpenRemovesTheGeneratedStagingFile() async throws {
         let server = MemoryServer()
         server.configure {
             $0.intercept = { request, _ in request.type == SFTPPacketType.open.rawValue ? .hold : .handle }
@@ -152,9 +151,7 @@ import Testing
         try await withTransfer(server) { client, server, dir in
             let local = try writeLocal(dir, "source", patternData(count: 5000))
             let task = Task {
-                try await client.upload(
-                    localURL: local, to: "/a", options: SFTPTransferOptions(atomic: atomic)
-                )
+                try await client.upload(localURL: local, to: "/a")
             }
             await server.waitUntil { $0.heldCount > 0 }
             task.cancel()
@@ -166,6 +163,40 @@ import Testing
                 server.openHandleCount == 0 && server.requestLog.contains { $0.type == SFTPPacketType.remove.rawValue }
             }
             #expect(server.nodes.keys.map(\.string).filter { $0 != "/" }.isEmpty)
+        }
+    }
+
+    @Test func aLateExclusiveOpenNeverRemovesTheFinalName() async throws {
+        let server = MemoryServer()
+        let replacement = Data("other writer".utf8)
+        server.configure {
+            $0.intercept = { request, server in
+                if request.type == SFTPPacketType.open.rawValue {
+                    return .hold
+                }
+                if request.type == SFTPPacketType.close.rawValue {
+                    server.setFile("/a", replacement)
+                }
+                return .handle
+            }
+        }
+        try await withTemporaryDirectory("exclusive-open") { dir in
+            let local = try writeLocal(dir, "source", Data("upload".utf8))
+            try await withMemoryClient(
+                server, configuration: SFTPClientConfiguration(maximumOutstandingRequests: 1)
+            ) { client, server in
+                let task = Task {
+                    try await client.upload(localURL: local, to: "/a", options: SFTPTransferOptions(atomic: false))
+                }
+                await server.waitUntil { $0.heldCount == 1 }
+                task.cancel()
+                await expectError(.cancelledAfterSend) { _ = try await task.value }
+                server.releaseHeld()
+                _ = try await client.stat("/")
+                #expect(server.closes == 1)
+                #expect(server.fileData("/a") == replacement)
+                #expect(!server.requestTypes.contains(SFTPPacketType.remove.rawValue))
+            }
         }
     }
 
