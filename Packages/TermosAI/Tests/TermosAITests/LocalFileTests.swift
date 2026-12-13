@@ -237,3 +237,12 @@ private final class Scratch {
     #expect(try await source.read(maxLength: .max) == Data([2]))
     #expect(try await source.read(maxLength: .max).isEmpty)
 }
+
+@Test func uploadReaderFailsWhenTheApprovedFileChangesDuringStreaming() async throws {
+    let scratch = try Scratch()
+    let path = try scratch.write("source", "approved")
+    let reader = try AILocalPaths.openSource(AILocalPaths.resolveSource(path))
+    #expect(try await reader.read(maxLength: 1) == Data([97]))
+    _ = try scratch.write("source", "different content")
+    await #expect(throws: AIServiceFailure.localIO) { _ = try await reader.read(maxLength: 1) }
+}

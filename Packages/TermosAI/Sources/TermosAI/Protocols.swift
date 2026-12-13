@@ -95,7 +95,8 @@ public protocol AISessionService: Sendable {
 
 public protocol AITransferService: Sendable {
     /// Streams `source` to `request.remotePath` after the same visibility and revision check as
-    /// `run`. Reads in chunks of its own choosing and never holds the whole content.
+    /// `run`. Read in bounded chunks through EOF. Stage the remote write until the source
+    /// reaches EOF and discard staging if the source throws or the byte count differs.
     func upload(_ request: AIUploadRequest, source: any AIByteSource) async -> AITransferOutcome
 
     /// Streams the remote file into `sink` after the same check. Stops and reports

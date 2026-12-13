@@ -139,7 +139,7 @@ extension AIToolExecutor {
             return response
         }
         let reader: any AIByteSource
-        var closeReader: (@Sendable () -> Void)?
+        var localReader: AIFileReader?
         let byteCount: Int64
         switch source {
         case .inline(let data):
@@ -149,7 +149,7 @@ extension AIToolExecutor {
             do {
                 let opened = try await AIFileIO.run { try AILocalPaths.openSource(file) }
                 reader = opened
-                closeReader = { opened.close() }
+                localReader = opened
                 byteCount = file.byteCount ?? 0
             } catch {
                 return .failure((error as? AILocalFileError) == .changed
@@ -157,7 +157,7 @@ extension AIToolExecutor {
                     : "Could not read the local file.")
             }
         }
-        defer { closeReader?() }
+        defer { localReader?.close() }
         let outcome = await dependencies.transfers.upload(
             AIUploadRequest(
                 sessionID: sessionID, remotePath: remotePath,
@@ -168,6 +168,9 @@ extension AIToolExecutor {
         case .stale: return .failure("The host settings changed. Call again.")
         case .failed(let failure): return Self.failure(failure)
         case .completed(let bytes):
+            guard bytes == byteCount else { return Self.failure(.unavailable) }
+            do { try await localReader?.validate() }
+            catch { return .failure("The local file changed during the upload.") }
             return Self.ok(["ok": true, "remote_path": .string(remotePath), "bytes": .integer(bytes)])
         }
     }

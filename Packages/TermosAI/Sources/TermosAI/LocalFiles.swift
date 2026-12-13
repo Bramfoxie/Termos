@@ -12,6 +12,20 @@ public struct AIFileIdentity: Sendable, Hashable {
     }
 }
 
+struct AIFileVersion: Hashable {
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+    let changedSeconds: Int
+    let changedNanoseconds: Int
+
+    init(_ info: Darwin.stat) {
+        modifiedSeconds = info.st_mtimespec.tv_sec
+        modifiedNanoseconds = info.st_mtimespec.tv_nsec
+        changedSeconds = info.st_ctimespec.tv_sec
+        changedNanoseconds = info.st_ctimespec.tv_nsec
+    }
+}
+
 /// A local path as the user approves it: fully resolved, with the identity of the file that
 /// exists there at approval time.
 public struct AILocalFile: Sendable, Hashable {
@@ -21,6 +35,7 @@ public struct AILocalFile: Sendable, Hashable {
     /// Size of an upload source at approval time. Nil for destinations.
     public var byteCount: Int64?
     public var parentIdentity: AIFileIdentity?
+    var version: AIFileVersion?
 
     public init(
         path: String, identity: AIFileIdentity? = nil, byteCount: Int64? = nil,
@@ -35,6 +50,7 @@ public struct AILocalFile: Sendable, Hashable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.path.utf8.elementsEqual(rhs.path.utf8) && lhs.identity == rhs.identity
             && lhs.byteCount == rhs.byteCount && lhs.parentIdentity == rhs.parentIdentity
+            && lhs.version == rhs.version
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -42,6 +58,7 @@ public struct AILocalFile: Sendable, Hashable {
         hasher.combine(identity)
         hasher.combine(byteCount)
         hasher.combine(parentIdentity)
+        hasher.combine(version)
     }
 
     /// For a download destination: an existing file will be replaced.
@@ -114,7 +131,9 @@ enum AILocalPaths {
         guard let resolved = realPath(path) else { return AILocalFile(path: lexical(path)) }
         guard let info = metadata(of: resolved) else { return AILocalFile(path: resolved) }
         let size = (info.st_mode & S_IFMT) == S_IFREG ? Int64(info.st_size) : nil
-        return AILocalFile(path: resolved, identity: identity(info), byteCount: size)
+        var file = AILocalFile(path: resolved, identity: identity(info), byteCount: size)
+        file.version = AIFileVersion(info)
+        return file
     }
 
     /// Like `resolveSource` for a path that may not exist yet: the parent directory is resolved
@@ -163,11 +182,11 @@ enum AILocalPaths {
             close(descriptor)
             throw .unavailable
         }
-        guard Self.identity(info) == identity, Int64(info.st_size) == size else {
+        guard Self.identity(info) == identity, Int64(info.st_size) == size, AIFileVersion(info) == approved.version else {
             close(descriptor)
             throw .changed
         }
-        return AIFileReader(descriptor: descriptor)
+        return AIFileReader(descriptor: descriptor, approved: approved)
     }
 
     private static func destinationFile(path: String, target: AIFileIdentity?) -> AILocalFile {
@@ -212,18 +231,42 @@ enum AILocalPaths {
 final class AIFileReader: AIByteSource, Sendable {
     private let descriptor: Mutex<Int32?>
 
-    init(descriptor: Int32) { self.descriptor = Mutex(descriptor) }
+    private let approved: AILocalFile
+
+    init(descriptor: Int32, approved: AILocalFile) {
+        self.descriptor = Mutex(descriptor)
+        self.approved = approved
+    }
+
+    private func matchesApproval(_ descriptor: Int32) -> Bool {
+        var info = Darwin.stat()
+        guard fstat(descriptor, &info) == 0, let named = AILocalPaths.metadata(of: approved.path),
+              AILocalPaths.identity(named) == approved.identity else { return false }
+        return Int64(info.st_size) == approved.byteCount && AIFileVersion(info) == approved.version
+    }
+
+    func validate() async throws {
+        try await AIFileIO.run { [self] in
+            try descriptor.withLock { fd in
+                guard let fd, matchesApproval(fd) else { throw AILocalFileError.changed }
+            }
+        }
+    }
 
     func read(maxLength: Int) async throws(AIServiceFailure) -> Data {
-        let length = min(max(maxLength, 1), 1 << 20)
+        let length = min(max(maxLength, 0), 1 << 20)
+        guard length > 0 else { return Data() }
         do {
             return try await AIFileIO.run { [self] in
                 try descriptor.withLock { fd -> Data in
-                    guard let fd else { throw AILocalFileError.io }
+                    guard let fd, matchesApproval(fd) else { throw AILocalFileError.changed }
                     var buffer = [UInt8](repeating: 0, count: length)
                     while true {
                         let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, length) }
-                        if count >= 0 { return Data(buffer.prefix(count)) }
+                        if count >= 0 {
+                            guard matchesApproval(fd) else { throw AILocalFileError.changed }
+                            return Data(buffer.prefix(count))
+                        }
                         if errno != EINTR { throw AILocalFileError.io }
                     }
                 }
