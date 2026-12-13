@@ -90,6 +90,7 @@ public final class Session: Identifiable {
         guard !closed, !state.isLive else { return }
         backoff.reset()
         task?.cancel()
+        state = .connecting(ConnectProgress(hops: route?.hops ?? []))
         task = Task { [weak self] in await self?.connectFirst() }
     }
 
