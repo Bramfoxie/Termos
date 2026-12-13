@@ -52,6 +52,7 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
 ///   token. Only in a sample or temporary run, whose token store is in memory.
 /// - `--termos-quick-connect=<text>`: text typed into quick connect.
 /// - `--termos-seed-file=<path>`: an in-memory store seeded from a JSON file, see `SeedFile`.
+///   It replaces `--termos-store-directory`, so a seed never reaches a persistent store.
 /// - `--termos-open=<label>,<label>`: hosts to open in tabs of the first window.
 /// - `--termos-files`: shows the file browser in the tabs that `--termos-open` opened.
 /// - `--termos-upload=<label>|<local path>|<remote folder>` and
@@ -129,7 +130,7 @@ public struct LaunchOptions: Sendable, Equatable {
             default: break
             }
         }
-        if seedFile != nil, storeMode == .persistent { storeMode = .temporary }
+        if seedFile != nil, !isIsolated { storeMode = .temporary }
     }
 
     /// True when the run must not touch the user's store, Keychain or preferences.

@@ -107,6 +107,16 @@ struct SettingsTests {
         #expect(ai.aiPort == 51900 && ai.aiToken == "abc")
     }
 
+    @Test func seedFileNeverReachesAPersistentStore() {
+        let seeded = LaunchOptions(arguments: ["Termos", "--termos-store-directory=/tmp/x", "--termos-seed-file=/tmp/seed.json"])
+        #expect(seeded.storeMode == .temporary)
+        #expect(seeded.isIsolated)
+        let reordered = LaunchOptions(arguments: ["Termos", "--termos-seed-file=/tmp/seed.json", "--termos-store-directory=/tmp/x"])
+        #expect(reordered.storeMode == .temporary)
+        let sample = LaunchOptions(arguments: ["Termos", "--termos-sample-data", "--termos-seed-file=/tmp/seed.json"])
+        #expect(sample.storeMode == .sample)
+    }
+
     @Test func storeDirectoryKeepsPreferencesInside() throws {
         let directory = try workspaceTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
