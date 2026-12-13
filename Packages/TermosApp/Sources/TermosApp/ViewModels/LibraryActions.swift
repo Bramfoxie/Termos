@@ -9,6 +9,8 @@ import TermosStore
 @Observable
 public final class LibraryActions {
     public var failure: ActionFailure?
+    /// Opens a session in the window that owns these actions.
+    @ObservationIgnored public var onConnect: ((SessionTarget) -> Void)?
 
     @ObservationIgnored let environment: AppEnvironment
 
@@ -122,11 +124,11 @@ public final class LibraryActions {
         await perform { _ = try await environment.forwards.reorder(order) }
     }
 
-    /// Stores the intent only; the forward controller decides what runs.
+    /// Stores the intent and starts or stops the forward.
     public func setForwardEnabled(_ enabled: Bool, forward id: UUID) async {
         await perform {
             let updated = try await environment.forwards.setEnabled(enabled, for: id)
-            await environment.forwardController.intentChanged(updated)
+            environment.sessions.forwards.intentChanged(updated)
         }
     }
 
@@ -135,16 +137,8 @@ public final class LibraryActions {
         await perform { try await environment.identities.delete(id) }
     }
 
-    public func connect(_ target: SessionTarget) async {
-        do {
-            try await environment.sessions.open(target)
-            if case .host(let id) = target {
-                _ = try? await environment.hosts.markConnected(id)
-                await library.reload()
-            }
-        } catch {
-            failure = ActionFailure(error: error)
-        }
+    public func connect(_ target: SessionTarget) {
+        onConnect?(target)
     }
 
     @discardableResult

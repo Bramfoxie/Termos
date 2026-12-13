@@ -1,5 +1,6 @@
 import SwiftUI
 import TermosDesign
+import TermosSession
 import TermosStore
 
 /// Saved port forwards grouped by folder, with a kind filter. Enabling a forward stores the
@@ -180,10 +181,15 @@ private struct ForwardCard: View {
     let window: WindowModel
     let reorderScope: [UUID]
     @State private var isTargeted = false
+    @State private var isReviewing = false
     @Environment(\.localizer) private var l
 
     var body: some View {
         let environment = window.environment
+        let engine = environment.sessions.forwards
+        let runtime = engine.state(of: forward.id)
+        let state = ForwardStatusText(runtime, enabled: forward.enabled, localizer: l)
+        let exposed = ForwardEngine.exposesBeyondLoopback(forward)
         let color = Presentation.color(tint: forward.tint, id: forward.id)
         let isSelected = window.forwardEditor?.forwardID == forward.id
         let enabled = Binding(
@@ -207,12 +213,31 @@ private struct ForwardCard: View {
                     .foregroundStyle(PrismColorToken.inkSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if let detail = state.detail {
+                    Text(verbatim: detail)
+                        .font(PrismTextStyle.caption.font)
+                        .foregroundStyle(state.status == .failed ? PrismColorToken.statusBadText : PrismColorToken.inkTertiary)
+                        .lineLimit(2)
+                }
+                if exposed {
+                    Label { Text(verbatim: l(.forwardExposed)) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
+                        .font(PrismTextStyle.caption.font)
+                        .foregroundStyle(PrismColorToken.statusWarnText)
+                        .help(Text(verbatim: l(.forwardExposedHelp, forward.rules.first?.bindAddress ?? "")))
+                }
             }
             Spacer(minLength: 12)
             if forward.rulesCorrupt {
                 StatusLabel(l(.forwardRulesDamaged), status: .failed, size: .small)
             } else {
-                StatusLabel(stateText, status: .idle, size: .small)
+                StatusLabel(state.text, status: state.status, size: .small)
+            }
+            if case .waitingForUser = runtime {
+                Button { isReviewing = true } label: { Text(verbatim: l(.forwardAnswer)) }
+                    .buttonStyle(.prism(.primary, size: .small))
+            } else if case .failed = runtime, forward.enabled {
+                Button { engine.retry(forward.id) } label: { Text(verbatim: l(.forwardRetry)) }
+                    .buttonStyle(.prism(.secondary, size: .small))
             }
             Toggle(isOn: enabled) { EmptyView() }
                 .toggleStyle(PrismSwitchToggleStyle())
@@ -265,15 +290,36 @@ private struct ForwardCard: View {
             enabled.wrappedValue.toggle()
         }
         .accessibilityAction(named: Text(verbatim: l(.forwardDelete))) { window.pendingDeletion = .forward(forward) }
-    }
-
-    private var stateText: String {
-        switch window.environment.forwardController.state(of: forward.id) {
-        case .inactive: forward.enabled ? l(.forwardIntentOn) : l(.forwardIntentOff)
-        case .starting: l(.forwardStateStarting)
-        case .active: l(.forwardStateRunning)
-        case .failed(let message): message
+        .sheet(isPresented: $isReviewing) {
+            ForwardPromptSheet(forward: forward, window: window)
         }
+    }
+}
+
+/// The question a starting forward asks, such as an unknown host key.
+private struct ForwardPromptSheet: View {
+    let forward: ForwardSnapshot
+    let window: WindowModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        let engine = window.environment.sessions.forwards
+        let host = window.environment.library.host(forward.hostID)
+        let summary = host.map { Presentation.summary(for: $0, library: window.environment.library) }
+            ?? HostSummary(id: forward.id.uuidString, name: forward.hostLabel, address: forward.hostLabel, symbol: .rack, color: .slate)
+        Group {
+            if case .waitingForUser(let prompt) = engine.state(of: forward.id) {
+                SessionPromptCard(prompt: prompt, host: summary, secretRejected: false) { answer in
+                    engine.answer(answer, for: forward.id)
+                }
+            } else {
+                Color.clear.frame(width: 1, height: 1).onAppear { dismiss() }
+            }
+        }
+        .padding(8)
+        .presentationBackground(.clear)
+        .accessibilityLabel(Text(verbatim: l(.forwardPromptTitle, forward.name)))
     }
 }
 

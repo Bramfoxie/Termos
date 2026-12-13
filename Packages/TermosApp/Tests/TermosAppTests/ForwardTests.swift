@@ -1,4 +1,5 @@
 import Foundation
+import TermosSession
 import TermosStore
 import Testing
 
@@ -8,8 +9,7 @@ import Testing
 @Suite("Forwards", .removesDefaultsSuites)
 struct ForwardTests {
     @Test func createsALocalForward() async throws {
-        let controller = PlaceholderForwardController()
-        let environment = try await makeEnvironment(forwardController: controller)
+        let environment = try await makeEnvironment()
         let host = try await addHost(environment, label: "api-eu-1")
         let editor = ForwardEditorModel(newIn: nil, environment: environment)
         #expect(editor.hostID == host.id)
@@ -23,7 +23,8 @@ struct ForwardTests {
         #expect(saved.rules.first?.listenPort == 15432)
         #expect(saved.rules.first?.destinationHost == "10.0.6.20")
         #expect(saved.enabled)
-        #expect(controller.intentChanges == [saved.id])
+        let engine = environment.sessions.forwards
+        #expect(await eventually { engine.state(of: saved.id) == .failed(.connection(.ssh(.missingTool(path: "termos-askpass")))) })
     }
 
     @Test func validatesRules() async throws {
@@ -113,9 +114,8 @@ struct ForwardTests {
         #expect(editor.error(.host) == .unknownHost)
     }
 
-    @Test func enableToggleStoresIntentOnly() async throws {
-        let controller = PlaceholderForwardController()
-        let environment = try await makeEnvironment(forwardController: controller)
+    @Test func enableToggleStartsAndStops() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
         let host = try await addHost(environment, label: "h")
         let forward = try await environment.forwards.create(NewForward(
             name: "f", hostID: host.id, kind: .local,
@@ -125,8 +125,13 @@ struct ForwardTests {
         let actions = LibraryActions(environment: environment)
         await actions.setForwardEnabled(true, forward: forward.id)
         #expect(environment.library.forwards.first?.enabled == true)
-        #expect(controller.intentChanges == [forward.id])
-        #expect(controller.state(of: forward.id) == .inactive)
+        let engine = environment.sessions.forwards
+        #expect(engine.state(of: forward.id).isRunning)
+        await actions.setForwardEnabled(false, forward: forward.id)
+        #expect(engine.state(of: forward.id) == .inactive)
+        await actions.setForwardEnabled(true, forward: forward.id)
+        await actions.deleteForward(forward.id)
+        #expect(await eventually { engine.states[forward.id] == nil })
     }
 
     @Test func foldersFiltersAndMoves() async throws {

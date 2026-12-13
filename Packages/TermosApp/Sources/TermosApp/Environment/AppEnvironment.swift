@@ -3,6 +3,8 @@ import os
 import SwiftData
 import SwiftUI
 import TermosCore
+import TermosSession
+import TermosSSH
 import TermosStore
 
 /// Where saved passwords and keys are kept for this run.
@@ -42,8 +44,9 @@ public final class AppEnvironment {
     public let recordStatus: RecordStorageStatus
     public let settings: AppSettings
     public let library: Library
-    public let sessions: any SessionLauncher
-    public let forwardController: any ForwardController
+    /// Terminal tabs and forwards of every window, on one SSH engine.
+    public let sessions: SessionCenter
+    public let quit = QuitCoordinator()
     public let transfers: any TransferController
     public let aiAccess: any AIAccessController
     public let aiTokens: AITokenStore
@@ -52,6 +55,8 @@ public final class AppEnvironment {
     public let clipboard: ClipboardGuard
     public let sleeper: any Sleeper
     public let launch: LaunchOptions
+    /// Where OpenSSH keeps trusted host keys and control sockets for this run.
+    public let sshStateDirectory: URL?
 
     private let defaults: UserDefaults
 
@@ -62,8 +67,8 @@ public final class AppEnvironment {
         secretStatus: SecretStorageStatus,
         recordStatus: RecordStorageStatus,
         defaults: UserDefaults,
-        sessions: any SessionLauncher = PlaceholderSessionLauncher(),
-        forwardController: any ForwardController = PlaceholderForwardController(),
+        transport: any SSHTransport = UnavailableTransport(),
+        sshStateDirectory: URL? = nil,
         transfers: any TransferController = PlaceholderTransferController(),
         aiAccess: any AIAccessController = PlaceholderAIAccessController(),
         authenticator: any OwnerAuthenticator = DeviceOwnerAuthenticator(),
@@ -80,8 +85,16 @@ public final class AppEnvironment {
         settings = AppSettings(defaults: defaults)
         self.defaults = defaults
         library = Library(folders: folders, hosts: hosts, identities: identities, forwards: forwards)
-        self.sessions = sessions
-        self.forwardController = forwardController
+        if let language = launch.language { settings.language = language }
+        let engine = SessionEngine(
+            transport: transport,
+            resolver: StoreRouteResolver(hosts: hosts, identities: identities),
+            saver: StoreSecretSaver(identities: identities),
+            hosts: hosts,
+            forwardRepository: forwards,
+            messages: SessionMarkers.messages(settings.localizer))
+        sessions = SessionCenter(engine: engine, settings: settings, library: library)
+        self.sshStateDirectory = sshStateDirectory
         self.transfers = transfers
         self.aiAccess = aiAccess
         aiTokens = AITokenStore(store: tokenStore)
@@ -90,7 +103,6 @@ public final class AppEnvironment {
         clipboard = ClipboardGuard(pasteboard: pasteboard, sleeper: sleeper)
         self.sleeper = sleeper
         self.launch = launch
-        if let language = launch.language { settings.language = language }
     }
 
     /// An isolated environment with an in-memory store and in-memory secrets, for tests and previews.
@@ -100,8 +112,7 @@ public final class AppEnvironment {
         authenticator: any OwnerAuthenticator = DeviceOwnerAuthenticator(),
         pasteboard: any Pasteboard = SystemPasteboard(),
         sleeper: any Sleeper = TaskSleeper(),
-        sessions: any SessionLauncher = PlaceholderSessionLauncher(),
-        forwardController: any ForwardController = PlaceholderForwardController()
+        transport: any SSHTransport = UnavailableTransport()
     ) throws -> AppEnvironment {
         AppEnvironment(
             container: try makeStoreContainer(inMemory: true),
@@ -110,8 +121,7 @@ public final class AppEnvironment {
             secretStatus: .temporary(.isolatedRun),
             recordStatus: .temporary,
             defaults: defaults,
-            sessions: sessions,
-            forwardController: forwardController,
+            transport: transport,
             authenticator: authenticator,
             pasteboard: pasteboard,
             sleeper: sleeper
@@ -180,15 +190,20 @@ public final class AppEnvironment {
             recordStatus = .openFailed
         }
 
-        return AppEnvironment(
+        let ssh = SSHSetup.live(launch: launch)
+        let environment = AppEnvironment(
             container: container,
             secretStore: secretStore,
             tokenStore: tokenStore,
             secretStatus: secretStatus,
             recordStatus: recordStatus,
             defaults: defaults,
+            transport: ssh.transport,
+            sshStateDirectory: ssh.stateDirectory,
             launch: launch
         )
+        environment.sessions.engine.observe(MacSystemEvents())
+        return environment
     }
 
     /// Work that runs once after launch: sample data, orphan secret cleanup, the move of legacy
@@ -215,6 +230,7 @@ public final class AppEnvironment {
         }
         await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
         await library.reload()
+        sessions.startForwards(restoreAtLaunch: settings.restoreForwardsAtLaunch)
     }
 
     static func probe(_ store: any SecretStore) -> SecretStorageStatus {

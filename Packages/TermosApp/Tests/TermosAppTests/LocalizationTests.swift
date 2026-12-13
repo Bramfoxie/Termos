@@ -122,6 +122,5 @@ struct LocalizationTests {
         let l = Localizer(language: .russian)
         #expect(l(StoreError.emptyLabel) == "Введите название.")
         #expect(l.message(for: CocoaError(.fileNoSuchFile)) == l(.errorUnexpected))
-        #expect(l.message(for: SessionServiceError.unavailable) == l(.errorSessionsUnavailable))
     }
 }

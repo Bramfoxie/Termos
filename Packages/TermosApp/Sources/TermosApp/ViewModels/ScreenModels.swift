@@ -36,14 +36,15 @@ public final class HomeViewModel {
 
     public var hasConnectionHistory: Bool { library.hosts.contains { $0.lastConnectedAt != nil } }
 
-    public var liveSessions: [LiveSessionSummary] { environment.sessions.liveSessions }
+    /// Open sessions of every window.
+    public var sessions: [SessionHandle] { environment.sessions.handles }
     public var transfers: [TransferSummary] { environment.transfers.transfers }
     public var agents: [ConnectedAgent] { environment.aiAccess.agents }
     public var forwards: [ForwardSnapshot] { library.forwards }
 
     /// Up to three host colors for the light across the top of home.
     public var ambientColors: [HostColor] {
-        let sessionHosts = liveSessions.compactMap { library.host($0.hostID) }
+        let sessionHosts = sessions.compactMap { library.host($0.hostID) }
         let source = sessionHosts.isEmpty ? pinnedHosts + recentHosts : sessionHosts
         var colors: [HostColor] = []
         for host in source {

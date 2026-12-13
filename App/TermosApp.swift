@@ -3,9 +3,9 @@ import TermosApp
 
 @main
 struct TermosMain: App {
-    @State private var environment = AppEnvironment.live(launch: LaunchOptions(arguments: CommandLine.arguments))
+    @NSApplicationDelegateAdaptor private var delegate: TermosAppDelegate
 
     var body: some Scene {
-        TermosScenes(environment: environment)
+        TermosScenes(environment: delegate.environment)
     }
 }

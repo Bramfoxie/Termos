@@ -1,0 +1,537 @@
+import SwiftUI
+import TermosDesign
+import TermosSession
+import TermosStore
+import TermosTerminal
+
+/// The terminal screen of a window: tabs in the title bar, the active terminal, and the
+/// state of its connection drawn inside the tab.
+struct TerminalScreen: View {
+    @Bindable var window: WindowModel
+    @Environment(\.localizer) private var l
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var environment: AppEnvironment { window.environment }
+
+    var body: some View {
+        let handle = window.activeHandle
+        let host = handle?.hostID.flatMap { environment.library.host($0) }
+        let summary = handle.map { SessionPresentation.summary($0, library: environment.library) }
+        let palette = TerminalStyle.prismPalette(settings: environment.settings, host: host, isDark: colorScheme == .dark)
+        VStack(spacing: 0) {
+            TerminalTitleBar(window: window)
+            ZStack {
+                if let handle, let summary {
+                    TerminalTabContent(window: window, handle: handle, summary: summary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background {
+            ZStack(alignment: .top) {
+                palette.background.color
+                if let summary {
+                    HostGlow(color: summary.color, intensity: colorScheme == .dark ? 0.55 : 0.8)
+                        .frame(height: 260)
+                        .allowsHitTesting(false)
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .onAppear { environment.sessions.isDark = colorScheme == .dark }
+        .onChange(of: colorScheme) { _, scheme in environment.sessions.isDark = scheme == .dark }
+    }
+}
+
+/// The title bar row: room for the window buttons, then the tab strip and tools.
+private struct TerminalTitleBar: View {
+    @Bindable var window: WindowModel
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        let environment = window.environment
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(spacing: 10) {
+                TabStrip(
+                    tabs: window.tabs.map { SessionPresentation.tab($0, library: environment.library, localizer: l, now: context.date) },
+                    selection: Binding(get: { window.activeSession }, set: { if let id = $0 { window.show(id) } }),
+                    labels: TabStripLabels(home: l(.tabHome), newTab: l(.tabNew), close: l(.tabClose), overflow: l(.tabOverflow), agent: l(.tabAgent)),
+                    onHome: { window.showLibrary() },
+                    onNewTab: { window.newTab() },
+                    onClose: { window.requestClose($0) },
+                    onMove: { environment.sessions.reorder($0, before: $1) }
+                )
+                Spacer(minLength: 8)
+                PrismIconButton(systemImage: "magnifyingglass", accessibilityLabel: l(.menuFind), style: .toolbar, diameter: 30) {
+                    window.activeHandle?.isFinding = true
+                }
+                .help(Text(verbatim: l(.menuFind)))
+                PrismIconButton(systemImage: "arrow.left.arrow.right", accessibilityLabel: l(.sidebarForwards), style: .toolbar, diameter: 30) {
+                    window.selection = .forwards
+                    window.showLibrary()
+                }
+                .help(Text(verbatim: l(.sidebarForwards)))
+            }
+        }
+        .padding(.leading, 84)
+        .padding(.trailing, 16)
+        .frame(height: 52)
+        .background(WindowDragArea())
+    }
+}
+
+/// Lets an empty part of the custom title bar move the window, as a real title bar does.
+private struct WindowDragArea: View {
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(WindowDragGesture())
+            .allowsWindowActivationEvents(true)
+    }
+}
+
+/// The terminal of one tab with whatever its connection needs from the user on top.
+private struct TerminalTabContent: View {
+    let window: WindowModel
+    @Bindable var handle: SessionHandle
+    let summary: HostSummary
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        let session = handle.session
+        ZStack(alignment: .top) {
+            TerminalView(session: handle.terminal, wantsFocus: session.prompt == nil && handle.security.question == nil && !handle.isFinding)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 52)
+                .accessibilityLabel(Text(verbatim: summary.name))
+            overlay(for: session.state)
+            VStack(spacing: 8) {
+                if let refusal = handle.security.refusal {
+                    Banner(.warning, title: refusalText(refusal), dismissLabel: l(.securityDismiss)) {
+                        handle.security.dismissRefusal()
+                    }
+                    .frame(maxWidth: 560)
+                }
+                if handle.isFinding {
+                    HStack {
+                        Spacer()
+                        FindBar(handle: handle)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            if let question = handle.security.question {
+                Scrim()
+                SecurityQuestionCard(question: question, hostName: summary.name) { handle.security.answer($0) }
+                    .frame(maxHeight: .infinity)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            TerminalStatusPill(items: statusItems)
+                .padding(.bottom, 12)
+                .accessibilityLabel(Text(verbatim: l(.terminalStatusLabel) + ": " + statusItems.joined(separator: ", ")))
+        }
+    }
+
+    private var statusItems: [String] {
+        var items = [summary.address]
+        if let os = summary.osName ?? handle.session.detectedOS { items.append(os) }
+        items.append(l(.terminalSize, handle.terminal.cols, handle.terminal.rows))
+        return items
+    }
+
+    @ViewBuilder private func overlay(for state: SessionState) -> some View {
+        switch state {
+        case .connected:
+            EmptyView()
+        case .connecting(let progress):
+            Scrim()
+            ConnectingCard(summary: summary, progress: progress, title: l(.sessionConnectingTitle, summary.name)) {
+                handle.session.disconnect()
+            }
+            .frame(maxHeight: .infinity)
+        case .waitingForUser(let prompt, _):
+            Scrim()
+            SessionPromptCard(prompt: prompt, host: summary, secretRejected: handle.session.secretRejected) {
+                handle.session.answer($0)
+            }
+            .frame(maxHeight: .infinity)
+        case .reconnecting(let attempt, let next):
+            ReconnectingBanner(attempt: attempt, next: next) { handle.session.retryNow() }
+                .padding(.top, 8)
+        case .failed(let failure):
+            Scrim()
+            EndedCard(
+                summary: summary,
+                status: .failed,
+                title: l(.sessionFailedTitle, summary.name),
+                message: l.message(for: failure),
+                primary: (l(.sessionRetry), { handle.session.retry() }),
+                editHost: handle.hostID.map { id in { window.editHost(id) } },
+                close: { window.requestClose(handle.id) }
+            )
+            .frame(maxHeight: .infinity)
+        case .disconnected(let end):
+            Scrim(opacity: 0.35)
+            EndedCard(
+                summary: summary,
+                status: .idle,
+                title: endTitle(end),
+                message: endMessage(end),
+                primary: (l(.sessionReconnect), { handle.session.retry() }),
+                editHost: nil,
+                close: { window.requestClose(handle.id) }
+            )
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func endTitle(_ end: SessionEnd) -> String {
+        switch end {
+        case .exited: l(.sessionExitedTitle, summary.name)
+        case .screenLocked, .disconnected: l(.sessionDisconnectedTitle, summary.name)
+        }
+    }
+
+    private func endMessage(_ end: SessionEnd) -> String {
+        switch end {
+        case .exited(let status): l(.sessionExitedMessage, Int(status))
+        case .screenLocked: l(.sessionDisconnectedLocked)
+        case .disconnected: l(.sessionDisconnectedMessage)
+        }
+    }
+
+    private func refusalText(_ refusal: TerminalRequestRefusal) -> String {
+        switch refusal {
+        case .pasteTooLarge(let maximum):
+            l(.securityRefusedTooLarge, Int64(maximum).formatted(.byteCount(style: .memory).locale(l.locale)))
+        case .approvalPending:
+            l(.securityRefusedPending)
+        }
+    }
+}
+
+/// Dims the terminal under a card so the card reads first.
+private struct Scrim: View {
+    var opacity: Double = 0.55
+    var body: some View {
+        Rectangle()
+            .fill(PrismColorToken.background)
+            .opacity(opacity)
+            .ignoresSafeArea()
+            .allowsHitTesting(true)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Progress of a connection, one row per hop.
+private struct ConnectingCard: View {
+    let summary: HostSummary
+    let progress: ConnectProgress
+    let title: String
+    let onCancel: () -> Void
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HostTile(symbol: summary.symbol, color: summary.color, size: 56)
+                .statusRing(.connecting, tileSize: 56)
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(PrismColorToken.inkPrimary)
+                .padding(.top, 18)
+                .accessibilityAddTraits(.isHeader)
+            if !progress.hops.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(progress.hops.enumerated()), id: \.offset) { index, hop in
+                        hopRow(hop, index: index)
+                        if index < progress.hops.count - 1 {
+                            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: PrismRadius.group, style: .continuous)
+                    shape.fill(PrismColorToken.field).overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
+                }
+                .padding(.top, 14)
+            }
+            Button(action: onCancel) { Text(verbatim: l(.sessionCancel)) }
+                .buttonStyle(.prism(.secondary, fullWidth: true))
+                .keyboardShortcut(.cancelAction)
+                .padding(.top, 18)
+        }
+        .padding(24)
+        .frame(width: 400)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.alert, style: .continuous), level: .sheet, shadow: .float)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func hopRow(_ hop: RouteHop, index: Int) -> some View {
+        let active = progress.activeHop ?? 0
+        let status: ConnectionStatus = index < active ? .connected : (index == active ? .connecting : .idle)
+        let text = index < active ? l(.sessionConnectingHopDone) : (index == active ? l(.sessionConnectingHopActive) : l(.sessionConnectingHopWaiting))
+        let role = index == progress.hops.count - 1 ? l(.sessionConnectingHopTarget) : l(.sessionConnectingHopJump)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: hop.name)
+                    .font(PrismTextStyle.bodyEmphasis.font)
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                Text(verbatim: role + " \u{00B7} " + hop.address)
+                    .font(PrismTextStyle.monoCaption.font)
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            StatusLabel(text, status: status, size: .small)
+        }
+        .frame(height: 44)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A connection that ended or failed, with what the user can do next.
+private struct EndedCard: View {
+    let summary: HostSummary
+    let status: ConnectionStatus
+    let title: String
+    let message: String
+    let primary: (String, () -> Void)
+    let editHost: (() -> Void)?
+    let close: () -> Void
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HostTile(symbol: summary.symbol, color: summary.color, size: 56)
+                .statusRing(status, tileSize: 56)
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(PrismColorToken.inkPrimary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 18)
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: message)
+                .font(PrismTextStyle.callout.font)
+                .foregroundStyle(status == .failed ? PrismColorToken.statusBadText : PrismColorToken.inkSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            VStack(spacing: 8) {
+                Button(action: primary.1) { Text(verbatim: primary.0) }
+                    .buttonStyle(.prism(.primary, fullWidth: true))
+                    .keyboardShortcut(.defaultAction)
+                if let editHost {
+                    Button(action: editHost) { Text(verbatim: l(.sessionEditHost)) }
+                        .buttonStyle(.prism(.secondary, fullWidth: true))
+                }
+                Button(action: close) { Text(verbatim: l(.sessionCloseTab)) }
+                    .buttonStyle(.prism(.secondary, fullWidth: true))
+            }
+            .padding(.top, 18)
+        }
+        .padding(24)
+        .frame(width: 400)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.alert, style: .continuous), level: .sheet, shadow: .float)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Shown over a terminal whose connection was lost while it tries again.
+private struct ReconnectingBanner: View {
+    let attempt: Int
+    let next: Date?
+    let onRetry: () -> Void
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(spacing: 12) {
+                StatusGlyph(status: .connecting, diameter: 10)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: l(.sessionReconnectingAttempt, attempt))
+                        .font(PrismTextStyle.bodyEmphasis.font)
+                        .foregroundStyle(PrismColorToken.inkPrimary)
+                    Text(verbatim: nextText(now: context.date))
+                        .font(PrismTextStyle.caption.font)
+                        .foregroundStyle(PrismColorToken.inkSecondary)
+                }
+                Spacer(minLength: 12)
+                Button(action: onRetry) { Text(verbatim: l(.sessionRetryNow)) }
+                    .buttonStyle(.prism(.secondary, size: .small))
+            }
+            .padding(.horizontal, 16)
+            .frame(width: 420, height: 56)
+            .prismGlass(in: Capsule(), level: .strong, shadow: .float)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func nextText(now: Date) -> String {
+        guard let next, next > now else { return l(.sessionReconnectingNow) }
+        return l(.sessionReconnectingNext, l.countdown(to: next, now: now))
+    }
+}
+
+/// Searches the scrollback of the terminal.
+private struct FindBar: View {
+    @Bindable var handle: SessionHandle
+    @FocusState private var focused: Bool
+    @State private var summary: (index: Int, total: Int) = (0, 0)
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        HStack(spacing: 8) {
+            PrismSearchField(text: $handle.findText, prompt: l(.findPlaceholder), clearLabel: l(.commonClear), focus: $focused)
+                .frame(width: 240)
+                .onSubmit { step(forward: true) }
+            Text(verbatim: countText)
+                .font(PrismTextStyle.monoCaption.font)
+                .foregroundStyle(PrismColorToken.inkTertiary)
+                .frame(minWidth: 64)
+            PrismIconButton(systemImage: "chevron.up", accessibilityLabel: l(.findPrevious), diameter: 26) { step(forward: false) }
+            PrismIconButton(systemImage: "chevron.down", accessibilityLabel: l(.findNext), diameter: 26) { step(forward: true) }
+            Button { close() } label: { Text(verbatim: l(.commonDone)) }
+                .buttonStyle(.prism(.secondary, size: .small))
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(8)
+        .prismGlass(in: Capsule(), level: .strong, shadow: .float)
+        .onAppear { focused = true }
+        .onChange(of: handle.findText) { _, _ in step(forward: true) }
+    }
+
+    private var countText: String {
+        if handle.findText.isEmpty { return "" }
+        if summary.total == 0 { return l(.findNone) }
+        return l(.findCount, summary.index, summary.total)
+    }
+
+    private func step(forward: Bool) {
+        let term = handle.findText
+        guard !term.isEmpty else {
+            handle.terminal.clearSearch()
+            summary = (0, 0)
+            return
+        }
+        _ = forward ? handle.terminal.findNext(term) : handle.terminal.findPrevious(term)
+        summary = handle.terminal.searchMatchSummary(term)
+    }
+
+    private func close() {
+        handle.terminal.clearSearch()
+        handle.isFinding = false
+    }
+}
+
+/// Asks before a paste that can run commands, a clipboard write from the server, or a link.
+private struct SecurityQuestionCard: View {
+    let question: TerminalSecurityQuestion
+    let hostName: String
+    let onAnswer: (Bool) -> Void
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Label {
+                Text(verbatim: title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+            } icon: {
+                Image(systemName: symbol)
+                    .foregroundStyle(PrismColorToken.statusWarnText)
+            }
+            .accessibilityAddTraits(.isHeader)
+            Text(verbatim: message)
+                .font(PrismTextStyle.callout.font)
+                .foregroundStyle(PrismColorToken.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            ScrollView {
+                Text(verbatim: preview)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(10)
+            }
+            .frame(maxHeight: 160)
+            .fixedSize(horizontal: false, vertical: true)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: PrismRadius.group, style: .continuous)
+                shape.fill(PrismColorToken.field).overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
+            }
+            .padding(.top, 12)
+            HStack(spacing: 8) {
+                Spacer()
+                Button { onAnswer(false) } label: { Text(verbatim: l(.securityDeny)) }
+                    .buttonStyle(.prism(.secondary))
+                    .keyboardShortcut(.cancelAction)
+                Button { onAnswer(true) } label: { Text(verbatim: confirm) }
+                    .buttonStyle(.prism(.primary))
+            }
+            .padding(.top, 16)
+        }
+        .padding(22)
+        .frame(width: 460)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.alert, style: .continuous), level: .sheet, shadow: .float)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var title: String {
+        switch question {
+        case .paste: l(.securityPasteTitle)
+        case .clipboardWrite: l(.securityClipboardTitle, hostName)
+        case .link: l(.securityLinkTitle)
+        }
+    }
+
+    private var message: String {
+        switch question {
+        case .paste: l(.securityPasteMessage)
+        case .clipboardWrite: l(.securityClipboardMessage)
+        case .link: l(.securityLinkMessage)
+        }
+    }
+
+    private var confirm: String {
+        switch question {
+        case .paste: l(.securityPasteConfirm)
+        case .clipboardWrite: l(.securityClipboardConfirm)
+        case .link: l(.securityLinkConfirm)
+        }
+    }
+
+    private var symbol: String {
+        switch question {
+        case .paste: "doc.on.clipboard"
+        case .clipboardWrite: "list.clipboard"
+        case .link: "link"
+        }
+    }
+
+    /// Control characters are shown as visible symbols so nothing hides in the preview.
+    private var preview: String {
+        let text: String
+        switch question {
+        case .paste(let value), .clipboardWrite(let value): text = value
+        case .link(let url): text = url.absoluteString
+        }
+        let limited = String(text.prefix(4000))
+        return String(String.UnicodeScalarView(limited.unicodeScalars.map { scalar in
+            switch scalar.value {
+            case 0x0A: scalar
+            case 0x00..<0x20: Unicode.Scalar(0x2400 + scalar.value) ?? scalar
+            case 0x7F: Unicode.Scalar(0x2421) ?? scalar
+            default: scalar
+            }
+        }))
+    }
+}

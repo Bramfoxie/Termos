@@ -1,0 +1,172 @@
+import AppKit
+import Observation
+import SwiftUI
+import TermosDesign
+
+/// Asks before quitting while sessions or forwards are live, then closes them.
+@MainActor
+@Observable
+public final class QuitCoordinator {
+    /// True while the key window shows the quit question.
+    public private(set) var isAsking = false
+    /// How long quitting waits for SSH processes to end.
+    public static let deadline = Duration.seconds(3)
+
+    @ObservationIgnored private weak var environment: AppEnvironment?
+    @ObservationIgnored private var hasWindow: () -> Bool = { NSApp.windows.contains { $0.isVisible && $0.canBecomeMain } }
+
+    init() {}
+
+    func attach(_ environment: AppEnvironment) {
+        self.environment = environment
+    }
+
+    /// The answer to `applicationShouldTerminate`.
+    public func shouldTerminate() -> NSApplication.TerminateReply {
+        guard let environment else { return .terminateNow }
+        if !environment.sessions.hasLiveWork {
+            finish()
+            return .terminateLater
+        }
+        if hasWindow() {
+            isAsking = true
+        } else if runAlert() {
+            finish()
+        } else {
+            NSApp.reply(toApplicationShouldTerminate: false)
+        }
+        return .terminateLater
+    }
+
+    public func confirm() {
+        isAsking = false
+        finish()
+    }
+
+    public func cancel() {
+        isAsking = false
+        NSApp.reply(toApplicationShouldTerminate: false)
+    }
+
+    private func finish() {
+        guard let environment else {
+            NSApp.reply(toApplicationShouldTerminate: true)
+            return
+        }
+        Task {
+            await environment.sessions.shutdown(deadline: Self.deadline)
+            SSHSetup.removeIsolatedState(launch: environment.launch)
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+    }
+
+    private func runAlert() -> Bool {
+        guard let environment else { return true }
+        let l = environment.settings.localizer
+        let alert = NSAlert()
+        alert.messageText = l(.quitTitle)
+        alert.informativeText = l(.quitMessage)
+        alert.addButton(withTitle: l(.quitConfirm))
+        alert.addButton(withTitle: l(.commonCancel))
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+}
+
+/// The application delegate. It creates the environment of the running app, so quitting
+/// can ask about live sessions before any window closes.
+@MainActor
+public final class TermosAppDelegate: NSObject, NSApplicationDelegate {
+    public let environment: AppEnvironment
+
+    public override init() {
+        environment = AppEnvironment.live(launch: LaunchOptions(arguments: CommandLine.arguments))
+        super.init()
+        environment.quit.attach(environment)
+    }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        environment.quit.shouldTerminate()
+    }
+
+    /// Sessions keep running when the last window closes; reopening shows them again.
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+}
+
+/// The quit question over the key window: what will close, and the two answers.
+struct QuitCard: View {
+    let environment: AppEnvironment
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        let sessions = environment.sessions.liveHandles
+        let forwards = environment.sessions.forwards.runningCount
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                BrandMark(size: 44)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: l(.quitTitle))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(PrismColorToken.inkPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(verbatim: l(.quitMessage))
+                        .font(PrismTextStyle.callout.font)
+                        .foregroundStyle(PrismColorToken.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !sessions.isEmpty || forwards > 0 {
+                VStack(spacing: 0) {
+                    ForEach(sessions.prefix(6)) { handle in
+                        let summary = SessionPresentation.summary(handle, library: environment.library)
+                        HStack(spacing: 10) {
+                            HostTile(symbol: summary.symbol, color: summary.color, size: 24)
+                            Text(verbatim: summary.name)
+                                .font(PrismTextStyle.bodyEmphasis.font)
+                                .foregroundStyle(PrismColorToken.inkPrimary)
+                            Spacer()
+                            Text(verbatim: summary.address)
+                                .font(PrismTextStyle.monoCaption.font)
+                                .foregroundStyle(PrismColorToken.inkTertiary)
+                        }
+                        .frame(height: 34)
+                    }
+                    if forwards > 0 {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.left.arrow.right")
+                                .frame(width: 24)
+                                .foregroundStyle(PrismColorToken.accent)
+                            Text(verbatim: l(.quitForwards, forwards))
+                                .font(PrismTextStyle.bodyEmphasis.font)
+                                .foregroundStyle(PrismColorToken.inkPrimary)
+                            Spacer()
+                        }
+                        .frame(height: 34)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: PrismRadius.group, style: .continuous)
+                    shape.fill(PrismColorToken.field).overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
+                }
+                .padding(.top, 14)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button { environment.quit.cancel() } label: { Text(verbatim: l(.commonCancel)) }
+                    .buttonStyle(.prism(.secondary))
+                    .keyboardShortcut(.cancelAction)
+                Button { environment.quit.confirm() } label: { Text(verbatim: l(.quitConfirm)) }
+                    .buttonStyle(.prism(.destructive))
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 18)
+        }
+        .padding(22)
+        .frame(width: 440)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.alert, style: .continuous), level: .sheet, shadow: .float)
+        .accessibilityElement(children: .contain)
+    }
+}

@@ -1,0 +1,169 @@
+import Foundation
+import TermosDesign
+import TermosSession
+import TermosSSH
+import TermosStore
+import TermosTerminal
+import Testing
+
+@testable import TermosApp
+
+@MainActor
+@Suite("Session tabs", .removesDefaultsSuites)
+struct SessionTabTests {
+    @Test func connectOpensATabThatShowsTheFailure() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "api-eu-1")
+        let window = WindowModel(environment: environment)
+        window.actions.connect(.host(host.id))
+        #expect(window.tabs.count == 1)
+        #expect(window.showsTerminal)
+        let handle = try #require(window.activeHandle)
+        #expect(await eventually { handle.session.state == .failed(.ssh(.missingTool(path: "termos-askpass"))) })
+        window.requestClose(handle.id)
+        #expect(window.pendingTabClose == nil)
+        #expect(window.tabs.isEmpty)
+        #expect(!window.showsTerminal)
+    }
+
+    @Test func liveTabsAskBeforeClosing() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "api-eu-1")
+        let window = WindowModel(environment: environment)
+        let first = window.openSession(.host(host.id))
+        let second = window.openSession(.host(host.id))
+        #expect(window.activeSession == second.id)
+        #expect(environment.sessions.hasLiveWork)
+        window.requestClose(second.id)
+        #expect(window.pendingTabClose == second.id)
+        #expect(window.tabs.count == 2)
+        window.confirmTabClose()
+        #expect(window.tabs.map(\.id) == [first.id])
+        #expect(window.activeSession == first.id)
+        await environment.sessions.shutdown(deadline: .seconds(1))
+        #expect(window.tabs.isEmpty)
+    }
+
+    @Test func tabsSwitchCycleAndReorder() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "a")
+        let window = WindowModel(environment: environment)
+        let ids = (0..<3).map { _ in window.openSession(.host(host.id)).id }
+        window.selectTab(at: 0)
+        #expect(window.activeSession == ids[0])
+        window.selectTab(at: 8)
+        #expect(window.activeSession == ids[2])
+        window.cycleTab(by: 1)
+        #expect(window.activeSession == ids[0])
+        window.cycleTab(by: -1)
+        #expect(window.activeSession == ids[2])
+        environment.sessions.reorder(ids[2], before: ids[0])
+        #expect(window.tabs.map(\.id) == [ids[2], ids[0], ids[1]])
+        window.newTab()
+        #expect(window.tabs.count == 4)
+        await environment.sessions.shutdown(deadline: .seconds(1))
+    }
+
+    @Test func tabsOfAClosedWindowMoveToAnother() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "a")
+        let first = WindowModel(environment: environment)
+        let second = WindowModel(environment: environment)
+        environment.sessions.registerWindow(first.id)
+        environment.sessions.registerWindow(second.id)
+        let handle = first.openSession(.host(host.id))
+        environment.sessions.unregisterWindow(first.id)
+        #expect(second.tabs.map(\.id) == [handle.id])
+        environment.sessions.unregisterWindow(second.id)
+        let third = WindowModel(environment: environment)
+        environment.sessions.registerWindow(third.id)
+        #expect(third.tabs.map(\.id) == [handle.id])
+        second.show(handle.id)
+        #expect(second.tabs.map(\.id) == [handle.id])
+        #expect(third.tabs.isEmpty)
+        await environment.sessions.shutdown(deadline: .seconds(1))
+    }
+
+    @Test func settingsAndHostOverridesStyleTerminals() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "a")
+        let window = WindowModel(environment: environment)
+        let handle = window.openSession(.host(host.id))
+        environment.sessions.isDark = false
+        #expect(handle.terminal.appearance.palette.name == "Prism Day")
+        environment.settings.defaultPalette = .night
+        #expect(await eventually { handle.terminal.appearance.palette.name == "Prism Night" })
+        environment.settings.fontSize = 16
+        environment.settings.cursorBlink = false
+        environment.settings.clipboardWritePolicy = .deny
+        #expect(await eventually { handle.terminal.appearance.fontSize == 16 })
+        #expect(handle.terminal.appearance.cursor == .steadyBlock)
+        #expect(handle.terminal.policy.clipboardWrite == .deny)
+        var edit = HostEdit(host)
+        edit.paletteID = TerminalPaletteChoice.day.identifier
+        edit.fontSize = 18
+        _ = try await environment.hosts.update(host.id, edit)
+        await environment.library.reload()
+        #expect(await eventually { handle.terminal.appearance.palette.name == "Prism Day" })
+        #expect(handle.terminal.appearance.fontSize == 18)
+        environment.sessions.zoom(handle.id, by: 2)
+        #expect(handle.terminal.appearance.fontSize == 20)
+        environment.sessions.zoom(handle.id, by: 0)
+        #expect(handle.terminal.appearance.fontSize == 18)
+        await environment.sessions.shutdown(deadline: .seconds(1))
+    }
+
+    @Test func paletteMappingKeepsSixteenLegibleColors() {
+        for (palette, dark) in [(TerminalStyle.night, true), (TerminalStyle.day, false)] {
+            #expect(palette.ansi.count == 16)
+            #expect(palette.isLight == !dark)
+            #expect(Set(palette.ansi).count == 16)
+            #expect(!palette.ansi.contains(palette.background))
+        }
+    }
+
+    @Test func securityBrokerWaitsForTheAnswer() async {
+        let broker = TerminalSecurityBroker()
+        async let allowed = broker.confirmPaste(text: "rm -rf /tmp/x\n")
+        #expect(await eventually { broker.question == .paste("rm -rf /tmp/x\n") })
+        broker.answer(true)
+        #expect(await allowed)
+        #expect(broker.question == nil)
+        async let refused = broker.confirmLinkOpen(url: URL(string: "https://example.com")!)
+        #expect(await eventually { broker.question != nil })
+        broker.answer(false)
+        #expect(await refused == false)
+        broker.terminalRequestRefused(.pasteTooLarge(maximumBytes: 1024))
+        #expect(broker.refusal == .pasteTooLarge(maximumBytes: 1024))
+        broker.dismissRefusal()
+        #expect(broker.refusal == nil)
+    }
+
+    @Test(arguments: [AppLanguage.english, .russian])
+    func errorsAndStatesHaveText(language: AppLanguage) {
+        let l = Localizer(language: language)
+        let endpoint = SSHEndpoint(host: "h", port: 22, username: "u")
+        let errors: [SSHError] = [
+            .connectionRefused(endpoint: endpoint), .timedOut(endpoint: endpoint), .dnsFailure(host: "h"),
+            .authenticationFailed(endpoint: endpoint), .missingTool(path: "x"), .keyLoadFailed(.wrongPassphrase),
+            .agentUnavailable, .hostKeyRejected(endpoint: endpoint), .hostKeyChanged(endpoint: endpoint),
+            .invalidTrustStore, .trustChangedDuringConnect, .execQueueFull, .forwardFailed(.localPortInUse),
+            .sessionFailed, .connectionLost, .cancelled, .unknown(text: "x"),
+        ]
+        for error in errors {
+            #expect(l.message(for: error) != l(.errorUnexpected), "\(error)")
+        }
+        let failures: [SessionFailure] = [.hostNotFound, .jumpLoop, .secretsUnavailable, .reconnectGaveUp(.connectionLost)]
+        for failure in failures {
+            #expect(l.message(for: failure) != l(.errorUnexpected), "\(failure)")
+        }
+        let port = l.message(for: ForwardFailure.rule(id: UUID(), reason: .localPortInUse, port: 5601))
+        #expect(port.contains("5601"))
+        let now = Date()
+        let reconnecting = SessionStatusText(.reconnecting(attempt: 2, nextRetry: now.addingTimeInterval(3)), localizer: l, now: now)
+        #expect(reconnecting.status == .connecting)
+        #expect(reconnecting.text.contains("3"))
+        let active = ForwardStatusText(.active(ports: [UUID(): 40123], since: now), enabled: true, localizer: l)
+        #expect(active.detail?.contains("40123") == true)
+    }
+}

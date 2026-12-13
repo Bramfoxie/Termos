@@ -13,7 +13,7 @@ struct HostContextMenu: View {
     private var environment: AppEnvironment { window.environment }
 
     var body: some View {
-        Button { Task { await window.actions.connect(.host(host.id)) } } label: { Text(verbatim: l(.hostConnect)) }
+        Button { window.actions.connect(.host(host.id)) } label: { Text(verbatim: l(.hostConnect)) }
         Button { window.editHost(host.id) } label: { Text(verbatim: l(.hostEdit)) }
         Button {
             Task { await window.actions.duplicateHost(host, label: l(.hostCopyName, host.label)) }
@@ -63,7 +63,7 @@ struct HostCard: View {
             status: .idle,
             lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l),
             pinLabel: host.isPinned ? l(.hostPinned) : nil,
-            action: { Task { await window.actions.connect(.host(host.id)) } }
+            action: { window.actions.connect(.host(host.id)) }
         )
         .hostInteractions(host: host, window: window, reorderScope: reorderScope)
         .accessibilityHint(Text(verbatim: l(.hostConnectHint)))
@@ -86,7 +86,7 @@ struct HostRow: View {
             status: .idle,
             statusText: l(.statusIdle),
             lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l) ?? l(.hostNeverConnected),
-            action: { Task { await window.actions.connect(.host(host.id)) } }
+            action: { window.actions.connect(.host(host.id)) }
         )
         .hostInteractions(host: host, window: window, reorderScope: reorderScope)
         .accessibilityHint(Text(verbatim: l(.hostConnectHint)))

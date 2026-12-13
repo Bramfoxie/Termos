@@ -148,11 +148,15 @@ struct SidebarView: View {
     }
 
     private var sessionsTrailing: SidebarRow.Trailing {
-        let live = environment.sessions.liveSessions.count
-        return live == 0 ? .none : .live(String(live))
+        let center = environment.sessions
+        let live = center.liveHandles.count
+        if live > 0 { return .live(live.formatted(.number.locale(l.locale))) }
+        return count(center.handles.count)
     }
 
     private var forwardsTrailing: SidebarRow.Trailing {
+        let running = environment.sessions.forwards.states.values.filter { if case .active = $0 { true } else { false } }.count
+        if running > 0 { return .count(l(.forwardsActiveCount, running)) }
         let enabled = library.forwards.filter(\.enabled).count
         return enabled == 0 ? count(library.forwards.count) : .count(l(.forwardsEnabledCount, enabled))
     }

@@ -12,6 +12,9 @@ let package = Package(
         .package(path: "../TermosKit"),
         .package(path: "../TermosStore"),
         .package(path: "../TermosDesign"),
+        .package(path: "../TermosSSH"),
+        .package(path: "../TermosTerminal"),
+        .package(path: "../TermosSession"),
     ],
     targets: [
         .target(
@@ -20,12 +23,20 @@ let package = Package(
                 .product(name: "TermosCore", package: "TermosKit"),
                 .product(name: "TermosStore", package: "TermosStore"),
                 .product(name: "TermosDesign", package: "TermosDesign"),
+                .product(name: "TermosSSH", package: "TermosSSH"),
+                .product(name: "TermosTerminal", package: "TermosTerminal"),
+                .product(name: "TermosSession", package: "TermosSession"),
             ],
             resources: [.process("Resources")]
         ),
         .testTarget(
             name: "TermosAppTests",
-            dependencies: ["TermosApp"]
+            dependencies: [
+                "TermosApp",
+                .product(name: "TermosSSH", package: "TermosSSH"),
+                .product(name: "TermosSession", package: "TermosSession"),
+                .product(name: "TermosTerminal", package: "TermosTerminal"),
+            ]
         ),
     ],
     swiftLanguageModes: [.v6]

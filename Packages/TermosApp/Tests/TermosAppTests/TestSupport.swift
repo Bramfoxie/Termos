@@ -1,4 +1,5 @@
 import Foundation
+import TermosSSH
 import TermosStore
 import Testing
 
@@ -137,16 +138,14 @@ func makeEnvironment(
     authenticator: FakeAuthenticator = FakeAuthenticator(),
     pasteboard: FakePasteboard = FakePasteboard(),
     sleeper: any Sleeper = GateSleeper(),
-    forwardController: any ForwardController = PlaceholderForwardController(),
-    sessions: any SessionLauncher = PlaceholderSessionLauncher()
+    transport: any SSHTransport = UnavailableTransport()
 ) async throws -> AppEnvironment {
     let environment = try AppEnvironment.inMemory(
         defaults: makeDefaults(),
         authenticator: authenticator,
         pasteboard: pasteboard,
         sleeper: sleeper,
-        sessions: sessions,
-        forwardController: forwardController
+        transport: transport
     )
     await environment.start()
     return environment
@@ -218,4 +217,27 @@ func generateKey(passphrase: String = "") throws -> String {
     process.waitUntilExit()
     #expect(process.terminationStatus == 0)
     return try String(contentsOf: directory.appendingPathComponent("key"), encoding: .utf8)
+}
+
+/// A transport whose connections never finish, so sessions stay in the connecting state.
+struct HangingTransport: SSHTransport {
+    func connect(
+        to endpoint: SSHEndpoint,
+        credentials: [SSHCredential],
+        jumpHosts: [SSHJumpHost],
+        promptHandler: @escaping SSHPromptHandler
+    ) async throws -> any SSHConnection {
+        try await Task.sleep(for: .seconds(3600))
+        throw CancellationError()
+    }
+}
+
+/// Polls `condition` on the main actor for up to two seconds.
+@MainActor
+func eventually(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<200 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
 }

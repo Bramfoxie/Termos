@@ -67,7 +67,7 @@ struct QuickConnectView: View {
     private func run(_ action: QuickConnectModel.Action) {
         switch action {
         case .connect(let target):
-            Task { await window.actions.connect(target) }
+            window.actions.connect(target)
         case .saveAsHost(let address):
             window.newHost(address: address)
             model.reset()

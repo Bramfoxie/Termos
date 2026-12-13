@@ -45,11 +45,19 @@ public enum PendingDeletion: Identifiable {
     }
 }
 
-/// The state of one main window: sidebar selection, sheets, confirmations and focus requests.
+/// The state of one main window: sidebar selection, terminal tabs, sheets, confirmations
+/// and focus requests.
 @MainActor
 @Observable
 public final class WindowModel {
+    public let id = UUID()
     public var selection: SidebarItem = .home
+    /// The tab shown in the terminal screen.
+    public var activeSession: UUID?
+    /// True while the window shows the terminal screen instead of the library.
+    public private(set) var showsTerminal = false
+    /// A live tab waiting for confirmation before it closes.
+    public var pendingTabClose: UUID?
     public var sheet: WindowSheet?
     public var forwardEditor: ForwardEditorModel?
     public var pendingDeletion: PendingDeletion?
@@ -66,6 +74,101 @@ public final class WindowModel {
         self.environment = environment
         actions = LibraryActions(environment: environment)
         quickConnect = QuickConnectModel(environment: environment)
+        actions.onConnect = { [weak self] target in self?.openSession(target) }
+    }
+
+    private var center: SessionCenter { environment.sessions }
+
+    /// The tabs of this window in tab order.
+    public var tabs: [SessionHandle] { center.handles(in: id) }
+
+    public var activeHandle: SessionHandle? {
+        guard let activeSession, let handle = center.handle(activeSession), handle.windowID == id else { return nil }
+        return handle
+    }
+
+    /// Opens a session in a new tab and shows it.
+    @discardableResult
+    public func openSession(_ target: SessionTarget) -> SessionHandle {
+        let handle = center.open(target, window: id)
+        show(handle.id)
+        return handle
+    }
+
+    /// Shows a tab of any window in this one.
+    public func show(_ session: UUID) {
+        guard center.handle(session) != nil else { return }
+        center.move(session, to: id)
+        activeSession = session
+        showsTerminal = true
+    }
+
+    public func showLibrary() {
+        showsTerminal = false
+    }
+
+    /// Shows the terminal screen with the last active tab, if there is one.
+    public func showTerminal() {
+        if activeHandle == nil { activeSession = tabs.first?.id }
+        showsTerminal = activeHandle != nil
+    }
+
+    /// A new tab to the host of the active tab.
+    public func newTab() {
+        guard let handle = activeHandle else {
+            focusQuickConnect()
+            return
+        }
+        openSession(handle.target)
+    }
+
+    /// Closes the tab, asking first when its session is live.
+    public func requestClose(_ session: UUID) {
+        guard let handle = center.handle(session) else { return }
+        if handle.session.state.isLive {
+            pendingTabClose = session
+        } else {
+            close(session)
+        }
+    }
+
+    public func confirmTabClose() {
+        guard let session = pendingTabClose else { return }
+        pendingTabClose = nil
+        close(session)
+    }
+
+    private func close(_ session: UUID) {
+        let order = tabs.map(\.id)
+        center.close(session)
+        guard activeSession == session else { return }
+        let index = order.firstIndex(of: session) ?? 0
+        let remaining = order.filter { $0 != session }
+        activeSession = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
+        if activeSession == nil { showsTerminal = false }
+    }
+
+    /// Selects the tab at `index`, counted from zero; the last tab for 8 and beyond, as Cmd 9 does.
+    public func selectTab(at index: Int) {
+        let tabs = tabs
+        guard !tabs.isEmpty else { return }
+        show(tabs[index >= 8 ? tabs.count - 1 : min(index, tabs.count - 1)].id)
+    }
+
+    /// Moves to the next or previous tab, wrapping around.
+    public func cycleTab(by offset: Int) {
+        let tabs = tabs
+        guard !tabs.isEmpty else { return }
+        let current = tabs.firstIndex { $0.id == activeSession } ?? 0
+        show(tabs[(current + offset + tabs.count) % tabs.count].id)
+    }
+
+    /// Drops the active tab when its session ended by itself in another place.
+    public func validateTabs() {
+        if let activeSession, center.handle(activeSession)?.windowID != id {
+            self.activeSession = tabs.first?.id
+        }
+        if showsTerminal, activeHandle == nil { showsTerminal = false }
     }
 
     /// The folder new hosts go into: the selected host folder, if any.
@@ -75,6 +178,7 @@ public final class WindowModel {
     }
 
     public func focusQuickConnect() {
+        showsTerminal = false
         selection = .home
         quickConnectFocusRequest += 1
     }

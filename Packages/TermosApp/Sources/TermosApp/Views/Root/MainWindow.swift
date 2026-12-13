@@ -9,6 +9,7 @@ struct MainWindow: View {
     @State private var didApplyLaunchScreen = false
     @Environment(\.localizer) private var l
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.controlActiveState) private var controlActiveState
 
     init(environment: AppEnvironment) {
         _model = State(initialValue: WindowModel(environment: environment))
@@ -17,6 +18,32 @@ struct MainWindow: View {
     private var environment: AppEnvironment { model.environment }
 
     var body: some View {
+        Group {
+            if model.showsTerminal {
+                TerminalScreen(window: model)
+            } else {
+                library
+            }
+        }
+        .overlay {
+            if environment.quit.isAsking, controlActiveState == .key {
+                ZStack {
+                    Rectangle().fill(.black.opacity(0.18)).ignoresSafeArea()
+                    QuitCard(environment: environment)
+                }
+            }
+        }
+        .tabCloseConfirmation(model: model)
+        .focusedSceneValue(\.windowActions, WindowActions(model: model))
+        .frame(minWidth: 900, minHeight: 600)
+        .background(LaunchWindowSize(size: environment.launch.windowSize))
+        .onAppear { environment.sessions.registerWindow(model.id) }
+        .onDisappear { environment.sessions.unregisterWindow(model.id) }
+        .onChange(of: environment.sessions.handles.map(\.id)) { _, _ in model.validateTabs() }
+        .task { await applyLaunchScreen() }
+    }
+
+    private var library: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(model: model)
         } detail: {
@@ -43,16 +70,12 @@ struct MainWindow: View {
         }
         .deletionConfirmation(model: model)
         .failureAlert(Binding(get: { model.actions.failure }, set: { model.actions.failure = $0 }), localizer: l)
-        .focusedSceneValue(\.windowActions, WindowActions(model: model))
-        .frame(minWidth: 900, minHeight: 600)
-        .background(LaunchWindowSize(size: environment.launch.windowSize))
         .onAppear(perform: restoreSelection)
         .onChange(of: model.selection) { _, selection in
             storedSelection = try? JSONEncoder().encode(selection)
             if selection != .forwards { model.forwardEditor = nil }
         }
         .onChange(of: environment.library.hostFolders) { _, _ in model.validateSelection() }
-        .task { await applyLaunchScreen() }
     }
 
     private var title: String {
@@ -132,9 +155,33 @@ struct DetailView: View {
 }
 
 extension View {
+    /// Asks before a tab with a live session closes.
+    func tabCloseConfirmation(model: WindowModel) -> some View {
+        modifier(TabCloseConfirmation(model: model))
+    }
+
     /// Asks before a host, folder, forward or identity is deleted.
     func deletionConfirmation(model: WindowModel) -> some View {
         modifier(DeletionConfirmation(model: model))
+    }
+}
+
+private struct TabCloseConfirmation: ViewModifier {
+    @Bindable var model: WindowModel
+    @Environment(\.localizer) private var l
+
+    func body(content: Content) -> some View {
+        let name = model.pendingTabClose.flatMap { model.environment.sessions.handle($0) }
+            .map { SessionPresentation.summary($0, library: model.environment.library).name } ?? ""
+        content.alert(
+            Text(verbatim: l(.tabCloseConfirmTitle, name)),
+            isPresented: Binding(get: { model.pendingTabClose != nil }, set: { if !$0 { model.pendingTabClose = nil } })
+        ) {
+            Button(role: .destructive) { model.confirmTabClose() } label: { Text(verbatim: l(.commonClose)) }
+            Button(role: .cancel) { model.pendingTabClose = nil } label: { Text(verbatim: l(.commonCancel)) }
+        } message: {
+            Text(verbatim: l(.tabCloseConfirmMessage))
+        }
     }
 }
 

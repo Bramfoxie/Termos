@@ -2,46 +2,6 @@ import SwiftUI
 import TermosDesign
 import TermosStore
 
-/// Open terminal sessions. Until the session service lands it lists nothing and says so.
-struct SessionsView: View {
-    @Bindable var window: WindowModel
-    @Environment(\.localizer) private var l
-
-    var body: some View {
-        let sessions = window.environment.sessions.liveSessions
-        ServiceScreen(overline: l(.sessionsOverline, sessions.count), title: l(.sidebarSessions), colors: [.green, .teal]) {
-            if sessions.isEmpty {
-                ServiceEmptyCard(
-                    systemImage: "apple.terminal",
-                    title: l(.sessionsEmptyTitle),
-                    message: l(.sessionsEmptyMessage)
-                ) {
-                    Button { window.focusQuickConnect() } label: {
-                        Label { Text(verbatim: l(.sessionsQuickConnect)) } icon: { Image(systemName: "magnifyingglass") }
-                    }
-                    .buttonStyle(.prismPrimary)
-                    Button { window.selection = .allHosts } label: { Text(verbatim: l(.sessionsBrowseHosts)) }
-                        .buttonStyle(.prismSecondary)
-                }
-            } else {
-                GlassList {
-                    ForEach(sessions) { session in
-                        SummaryRow(session.title, detail: session.startedAt.formatted(.relative(presentation: .named).locale(l.locale)), systemImage: "apple.terminal", color: .green) { EmptyView() }
-                    }
-                }
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { window.newHost() } label: {
-                    Label { Text(verbatim: l(.toolbarNewHost)) } icon: { Image(systemName: "plus") }
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-        }
-    }
-}
-
 struct TransfersView: View {
     @Bindable var window: WindowModel
     @Environment(\.localizer) private var l
@@ -139,7 +99,7 @@ struct AIAccessView: View {
     }
 }
 
-private struct ServiceScreen<Content: View>: View {
+struct ServiceScreen<Content: View>: View {
     var overline: String
     var title: String
     var colors: [HostColor]
@@ -160,7 +120,7 @@ private struct ServiceScreen<Content: View>: View {
     }
 }
 
-private struct ServiceEmptyCard<Actions: View>: View {
+struct ServiceEmptyCard<Actions: View>: View {
     var systemImage: String
     var title: String
     var message: String

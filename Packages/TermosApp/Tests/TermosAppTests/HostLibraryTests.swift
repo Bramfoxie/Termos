@@ -217,16 +217,6 @@ struct HostLibraryTests {
         #expect(!home.hasConnectionHistory)
         #expect(home.recentHosts.map(\.id) == [host.id])
     }
-
-    @Test func connectReportsUnavailableSessions() async throws {
-        let sessions = PlaceholderSessionLauncher()
-        let environment = try await makeEnvironment(sessions: sessions)
-        let host = try await addHost(environment, label: "a")
-        let actions = LibraryActions(environment: environment)
-        await actions.connect(.host(host.id))
-        #expect(sessions.requested == [.host(host.id)])
-        #expect(actions.failure?.error as? SessionServiceError == .unavailable)
-    }
 }
 
 @MainActor

@@ -72,14 +72,48 @@ struct WindowActions {
     var newForward: () -> Void
     var quickConnect: () -> Void
     var find: () -> Void
+    var newTab: () -> Void
+    /// Closes the active tab, or the window when the library is shown.
+    var close: () -> Void
+    var selectTab: (Int) -> Void
+    var cycleTab: (Int) -> Void
+    var showHome: () -> Void
+    var showTerminal: () -> Void
+    var zoom: (Double) -> Void
+    var clear: () -> Void
+    var hasTabs: Bool
+    var showsTerminal: Bool
 
     @MainActor
     init(model: WindowModel) {
+        let center = model.environment.sessions
         newHost = { model.newHost() }
         newFolder = { model.newFolder(model.selection == .forwards ? .forwards : .hosts) }
         newForward = { model.newForward() }
         quickConnect = { model.focusQuickConnect() }
-        find = { model.focusSearch() }
+        find = {
+            if model.showsTerminal, let handle = model.activeHandle {
+                handle.isFinding = true
+            } else {
+                model.focusSearch()
+            }
+        }
+        newTab = { model.newTab() }
+        close = {
+            if model.showsTerminal, let id = model.activeSession {
+                model.requestClose(id)
+            } else {
+                NSApp.keyWindow?.performClose(nil)
+            }
+        }
+        selectTab = { model.selectTab(at: $0) }
+        cycleTab = { model.cycleTab(by: $0) }
+        showHome = { model.showLibrary() }
+        showTerminal = { model.showTerminal() }
+        zoom = { step in if let id = model.activeSession { center.zoom(id, by: step) } }
+        clear = { if let id = model.activeSession { center.clear(id) } }
+        hasTabs = !model.tabs.isEmpty
+        showsTerminal = model.showsTerminal
     }
 }
 
@@ -110,11 +144,49 @@ struct TermosCommands: Commands {
                 .keyboardShortcut("k")
                 .disabled(actions == nil)
         }
+        CommandGroup(replacing: .saveItem) {
+            Button(localizer(.menuCloseTab)) { actions?.close() }
+                .keyboardShortcut("w")
+        }
         CommandGroup(after: .pasteboard) {
             Divider()
             Button(localizer(.menuFind)) { actions?.find() }
                 .keyboardShortcut("f")
                 .disabled(actions == nil)
+        }
+        CommandMenu(localizer(.menuTerminal)) {
+            Button(localizer(.menuNewTab)) { actions?.newTab() }
+                .keyboardShortcut("t")
+                .disabled(actions == nil)
+            Divider()
+            Button(localizer(.menuShowHome)) { actions?.showHome() }
+                .keyboardShortcut("0", modifiers: [.command, .option])
+                .disabled(actions?.showsTerminal != true)
+            Button(localizer(.menuNextTab)) { actions?.cycleTab(1) }
+                .keyboardShortcut(.tab, modifiers: .control)
+                .disabled(actions?.hasTabs != true)
+            Button(localizer(.menuPreviousTab)) { actions?.cycleTab(-1) }
+                .keyboardShortcut(.tab, modifiers: [.control, .shift])
+                .disabled(actions?.hasTabs != true)
+            ForEach(1..<10) { number in
+                Button(localizer(.menuSelectTab, number)) { actions?.selectTab(number - 1) }
+                    .keyboardShortcut(KeyEquivalent(Character(String(number))))
+                    .disabled(actions?.hasTabs != true)
+            }
+            Divider()
+            Button(localizer(.menuZoomIn)) { actions?.zoom(1) }
+                .keyboardShortcut("+")
+                .disabled(actions?.showsTerminal != true)
+            Button(localizer(.menuZoomOut)) { actions?.zoom(-1) }
+                .keyboardShortcut("-")
+                .disabled(actions?.showsTerminal != true)
+            Button(localizer(.menuActualSize)) { actions?.zoom(0) }
+                .keyboardShortcut("0")
+                .disabled(actions?.showsTerminal != true)
+            Divider()
+            Button(localizer(.menuClearScreen)) { actions?.clear() }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(actions?.showsTerminal != true)
         }
         SidebarCommands()
         ToolbarCommands()

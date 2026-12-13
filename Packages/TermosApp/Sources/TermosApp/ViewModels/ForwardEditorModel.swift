@@ -181,7 +181,7 @@ public final class ForwardEditorModel: Identifiable {
                     rules: rules, enabled: enabled, autoStart: autoStart, tint: tint
                 ))
             }
-            await environment.forwardController.intentChanged(saved)
+            environment.sessions.forwards.intentChanged(saved)
             await environment.library.reload()
             return saved
         } catch let error as StoreError {

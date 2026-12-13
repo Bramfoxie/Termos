@@ -90,6 +90,3 @@ extension AppError: StoreErrorMessage {
     }
 }
 
-extension SessionServiceError: StoreErrorMessage {
-    var l10n: L10n { .errorSessionsUnavailable }
-}

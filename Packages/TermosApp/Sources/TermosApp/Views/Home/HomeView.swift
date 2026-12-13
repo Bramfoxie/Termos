@@ -82,13 +82,20 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var liveSessions: some View {
-        SectionHeader(l(.homeLiveSessions))
-            .padding(.top, 28)
-            .padding(.bottom, 12)
-        if model.liveSessions.isEmpty {
+        let sessions = model.sessions
+        SectionHeader(
+            l(.homeLiveSessions),
+            actionTitle: sessions.count > 3 ? l(.homeShowAllSessions) : nil,
+            action: sessions.count > 3 ? { window.selection = .sessions } : nil
+        )
+        .padding(.top, 28)
+        .padding(.bottom, 12)
+        if sessions.isEmpty {
             GlassCard(padding: 14) {
                 PanelEmptyState(systemImage: "apple.terminal", title: l(.homeLiveSessionsEmptyTitle), message: l(.homeLiveSessionsEmptyMessage))
             }
+        } else {
+            LiveSessionGrid(window: window, handles: Array(sessions.prefix(3)))
         }
     }
 
@@ -168,7 +175,7 @@ struct HomeView: View {
         let enabled = forwards.filter(\.enabled).count
         return GlassCard {
             VStack(alignment: .leading, spacing: 0) {
-                PanelHeader(l(.sidebarForwards), systemImage: "arrow.left.arrow.right", note: forwards.isEmpty ? nil : l(.forwardsEnabledCount, enabled))
+                PanelHeader(l(.sidebarForwards), systemImage: "arrow.left.arrow.right", note: forwards.isEmpty ? nil : forwardsNote(enabled: enabled))
                     .padding(.bottom, 8)
                 if forwards.isEmpty {
                     PanelEmptyState(systemImage: "arrow.left.arrow.right", title: l(.homeForwardsEmptyTitle), message: l(.homeForwardsEmptyMessage))
@@ -179,15 +186,17 @@ struct HomeView: View {
                 } else {
                     PanelRows {
                         ForEach(forwards.prefix(5)) { forward in
+                            let state = ForwardStatusText(environment.sessions.forwards.state(of: forward.id), enabled: forward.enabled, localizer: l)
                             Button { window.selection = .forwards; window.editForward(forward.id) } label: {
                                 SummaryRow(
                                     forward.name,
-                                    detail: ForwardFormat.route(forward, library: environment.library, localizer: l),
+                                    detail: state.status == .failed ? (state.detail ?? "") : ForwardFormat.route(forward, library: environment.library, localizer: l),
                                     systemImage: forwardSymbol(forward.kind),
                                     color: Presentation.color(tint: forward.tint, id: forward.id)
                                 ) {
-                                    StatusLabel(forward.enabled ? l(.forwardIntentOn) : l(.forwardIntentOff), status: .idle, size: .small)
+                                    StatusLabel(state.text, status: state.status, size: .small)
                                 }
+                                .help(Text(verbatim: state.detail ?? state.text))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -201,6 +210,11 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    private func forwardsNote(enabled: Int) -> String {
+        let active = environment.sessions.forwards.states.values.filter { if case .active = $0 { true } else { false } }.count
+        return active > 0 ? l(.forwardsActiveCount, active) : l(.forwardsEnabledCount, enabled)
     }
 
     private var transfersPanel: some View {
