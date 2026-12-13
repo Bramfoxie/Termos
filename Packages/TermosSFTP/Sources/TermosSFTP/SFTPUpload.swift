@@ -27,6 +27,25 @@ extension SFTPClient {
         return outcome
     }
 
+    /// Removes this source's resume record if the target exists and the staging file is gone.
+    /// Used by callers that recognize a previously published upload without calling `upload` again.
+    @discardableResult
+    public func removeStaleUploadResumeRecord(
+        localURL: URL, to remotePath: some SFTPPathConvertible, resumeIdentity: String
+    ) async throws -> Bool {
+        guard !resumeIdentity.isEmpty else { throw SFTPError.resumeIdentityRequired }
+        let local = try await LocalIO().run {
+            let directory = try LocalDirectory.open(path: localURL.deletingLastPathComponent().path)
+            let name = Data(localURL.lastPathComponent.utf8)
+            return try directory.stat(name, followLinks: true)
+        }
+        let remote = remotePath.sftpPath
+        guard let local, local.isRegularFile, let existing = try await lstatIfPresent(remote) else { return false }
+        return try await removeStaleUploadResumeRecord(
+            key: uploadResumeKey(identity: resumeIdentity, path: remote, local: local), at: remote, existing: existing
+        )
+    }
+
     func uploadFile(
         from directory: LocalDirectory,
         name: Data,
@@ -59,13 +78,19 @@ extension SFTPClient {
         let local = source.1
         defer { try? file.close() }
 
+        let key = identity.map { uploadResumeKey(identity: $0, path: remote, local: local) }
         let existing = try await lstatIfPresent(remote)
         if let existing {
             if existing.isDirectory || (refusesRemoteLinks && existing.isSymbolicLink) {
                 throw SFTPError.typeMismatch(path: remote.string)
             }
             switch options.conflict {
-            case .fail, .resume:
+            case .resume:
+                if let key {
+                    _ = try await removeStaleUploadResumeRecord(key: key, at: remote, existing: existing)
+                }
+                throw SFTPError.conflict(path: remote.string)
+            case .fail:
                 throw SFTPError.conflict(path: remote.string)
             case .skip:
                 return .skipped(.alreadyExists)
@@ -88,12 +113,6 @@ extension SFTPClient {
         let atomic = options.atomic || existing != nil || resuming
         let directoryPath = remote.parent
         let remoteName = remote.lastComponent.bytes
-        let key = identity.map {
-            ResumeKey(
-                identity: $0, path: remote.bytes, size: local.size, modified: clampedProtocolTime(local.modifiedAt),
-                local: "\(local.id.device):\(local.id.inode)"
-            )
-        }
         let partialName = key?.stagingName(for: remoteName) ?? (atomic ? PartialName.random(for: remoteName) : remoteName)
         let target = atomic ? directoryPath.appending(SFTPPath(bytes: partialName)) : remote
         let recordPath = directoryPath.appending(SFTPPath(bytes: ResumeKey.recordName(for: partialName)))
@@ -191,9 +210,34 @@ extension SFTPClient {
             throw error
         }
         if key != nil {
-            await removeQuietly(recordPath)
+            try await bestEffort { try await self.remove(recordPath) }
         }
         return .transferred(bytes: local.size - startOffset, attributeError: attributeError)
+    }
+
+    private func uploadResumeKey(identity: String, path: SFTPPath, local: LocalStat) -> ResumeKey {
+        ResumeKey(
+            identity: identity, path: path.bytes, size: local.size, modified: clampedProtocolTime(local.modifiedAt),
+            local: "\(local.id.device):\(local.id.inode)"
+        )
+    }
+
+    private func removeStaleUploadResumeRecord(
+        key: ResumeKey, at remote: SFTPPath, existing: SFTPAttributes
+    ) async throws -> Bool {
+        guard existing.isRegularFile, existing.size == key.size else { return false }
+        let name = key.stagingName(for: remote.lastComponent.bytes)
+        let partial = remote.parent.appending(SFTPPath(bytes: name))
+        let record = remote.parent.appending(SFTPPath(bytes: ResumeKey.recordName(for: name)))
+        guard resumeRegistry.claim(partial.bytes) else { return false }
+        defer { resumeRegistry.release(partial.bytes) }
+        guard try await lstatIfPresent(record)?.isRegularFile == true,
+              try await lstatIfPresent(partial) == nil else { return false }
+        let limits = try await transferLimits()
+        let chunk = effectiveChunk(SFTPTransferOptions(), limits: limits, writing: false)
+        guard try await remoteBytesMatch(record, key: key, chunk: chunk) else { return false }
+        try await remove(record)
+        return true
     }
 
     /// The server applies its creation mask on OPEN, before FSETSTAT can

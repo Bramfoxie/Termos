@@ -431,6 +431,57 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func aDropAfterRenameLeavesARecordThatRetryRemoves(useCleanupAPI: Bool) async throws {
+        let bytes = patternData(count: 5000)
+        let original = MemoryServer()
+        original.configure {
+            $0.intercept = { request, server in
+                if request.type == SFTPPacketType.remove.rawValue,
+                   request.firstPath?.string.hasSuffix(".sftp-resume.meta") == true,
+                   server.fileData("/up") == bytes {
+                    return .hold
+                }
+                return .handle
+            }
+        }
+        try await withTransfer(original) { client, server, dir in
+            let (local, key) = try writeLocal(dir, bytes)
+            let upload = Task { try await client.upload(localURL: local, to: "/up", options: options()) }
+            await server.waitUntil { $0.heldCount == 1 }
+            server.disconnect()
+            do {
+                _ = try await upload.value
+                Issue.record("The lost connection should reach the caller")
+            } catch {
+                #expect(isFatalTransferError(error))
+            }
+            let staging = key.stagingName(for: Data("up".utf8))
+            let record = "/" + String(decoding: ResumeKey.recordName(for: staging), as: UTF8.self)
+            #expect(server.fileData("/up") == bytes)
+            let expected = try key.record()
+            #expect(server.fileData(record) == expected)
+            let reconnected = MemoryServer()
+            reconnected.configure { $0.nodes = server.nodes }
+            try await withMemoryClient(reconnected) { client, server in
+                if useCleanupAPI {
+                    let removed = try await client.removeStaleUploadResumeRecord(
+                        localURL: local, to: "/up", resumeIdentity: key.identity)
+                    #expect(removed)
+                    let removedAgain = try await client.removeStaleUploadResumeRecord(
+                        localURL: local, to: "/up", resumeIdentity: key.identity)
+                    #expect(!removedAgain)
+                } else {
+                    await expectError(.conflict(path: "/up")) {
+                        try await client.upload(localURL: local, to: "/up", options: options())
+                    }
+                }
+                #expect(server.fileData("/up") == bytes)
+                #expect(server.entry(record) == nil)
+            }
+        }
+    }
+
     @Test func twoUploadsOfOnePartialInOneClientAreRefused() async throws {
         let bytes = patternData(count: size)
         let server = MemoryServer()
