@@ -76,7 +76,7 @@ extension SFTPClient {
         }
         tracker.begin(display)
 
-        let limits = await transferLimits()
+        let limits = try await transferLimits()
         let chunk = effectiveChunk(options, limits: limits, writing: true)
         let depth = options.pipelineDepth
         let resuming = options.conflict == .resume

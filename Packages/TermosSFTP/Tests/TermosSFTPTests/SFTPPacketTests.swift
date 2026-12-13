@@ -230,7 +230,7 @@ import Testing
     }
 
     @Test func oversizedRequestIsRejectedBeforeFraming() {
-        #expect(throws: SFTPError.requestTooLarge(length: 1 + 4 + 4 + 300_000)) {
+        #expect(throws: SFTPError.requestTooLarge(length: 300_000)) {
             try SFTPProtocol.requestPacket(type: .stat, id: 1) {
                 $0.writeBytes(Data(count: 300_000))
             }

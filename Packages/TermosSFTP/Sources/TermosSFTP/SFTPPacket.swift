@@ -156,6 +156,25 @@ struct SFTPReader {
 
 struct SFTPWriter {
     var data = Data()
+    /// Set when a field is larger than a request can be. The field is not
+    /// copied, so a huge caller value is never duplicated before the request
+    /// is refused.
+    private(set) var oversizedLength: Int?
+
+    private mutating func rejects(_ count: Int) -> Bool {
+        guard count > SFTPProtocol.maximumRequestLength else {
+            return false
+        }
+        oversizedLength = max(oversizedLength ?? 0, count)
+        return true
+    }
+
+    mutating func writeRaw(_ bytes: Data) {
+        guard !rejects(bytes.count) else {
+            return
+        }
+        data.append(bytes)
+    }
 
     mutating func writeByte(_ value: UInt8) {
         data.append(value)
@@ -174,11 +193,17 @@ struct SFTPWriter {
     }
 
     mutating func writeBytes(_ bytes: Data) {
+        guard !rejects(bytes.count) else {
+            return
+        }
         writeUInt32(UInt32(bytes.count))
         data.append(bytes)
     }
 
     mutating func writeString(_ value: String) {
+        guard !rejects(value.utf8.count) else {
+            return
+        }
         writeBytes(Data(value.utf8))
     }
 
@@ -262,6 +287,9 @@ enum SFTPProtocol {
         writer.writeByte(type.rawValue)
         writer.writeUInt32(id)
         fill(&writer)
+        if let oversized = writer.oversizedLength {
+            throw SFTPError.requestTooLarge(length: oversized)
+        }
         guard writer.data.count <= maximumRequestLength else {
             throw SFTPError.requestTooLarge(length: writer.data.count)
         }

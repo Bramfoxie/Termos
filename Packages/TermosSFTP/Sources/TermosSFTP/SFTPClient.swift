@@ -55,8 +55,19 @@ public actor SFTPClient {
 
     private var startWaiters: [StartWaiter] = []
     private var nextWaiterID: UInt64 = 0
-    var cachedLimits: SFTPLimits?
-    var limitsRead = false
+    struct LimitsWaiter {
+        let id: UInt64
+        let continuation: CheckedContinuation<SFTPLimits?, Error>
+    }
+
+    enum LimitsState {
+        case unknown
+        case looking([LimitsWaiter])
+        case known(SFTPLimits?)
+    }
+
+    var limitsState = LimitsState.unknown
+    var limitsWaiterCounter: UInt64 = 0
 
     public init(channel: SFTPChannel, configuration: SFTPClientConfiguration = SFTPClientConfiguration()) {
         connection = SFTPConnection(
@@ -297,6 +308,9 @@ public actor SFTPClient {
             if code == .endOfFile {
                 return Data()
             }
+            if code == .ok {
+                throw SFTPError.unexpectedResponse
+            }
             throw SFTPError.serverStatus(code: code, message: message)
         default:
             throw SFTPError.unexpectedResponse
@@ -416,6 +430,9 @@ public actor SFTPClient {
         case .status(_, let code, let message):
             if code == .endOfFile {
                 return nil
+            }
+            if code == .ok {
+                throw SFTPError.unexpectedResponse
             }
             throw SFTPError.serverStatus(code: code, message: message)
         default:

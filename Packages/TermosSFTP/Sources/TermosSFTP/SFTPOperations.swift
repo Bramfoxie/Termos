@@ -30,7 +30,7 @@ extension SFTPClient {
     func extendedRequest(_ name: String, payload: Data, changesTheServer: Bool) async throws -> Data {
         let response = try await exchange(type: .extended, changesTheServer: changesTheServer) { writer in
             writer.writeString(name)
-            writer.data.append(payload)
+            writer.writeRaw(payload)
         }
         switch response {
         case .extendedReply(_, let reply):

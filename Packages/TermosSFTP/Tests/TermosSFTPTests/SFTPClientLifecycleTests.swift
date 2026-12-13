@@ -132,7 +132,7 @@ import Testing
         try await client.start()
         await expectError(.timedOut) { _ = try await client.stat("/") }
         await expectError(.timedOut) { _ = try await client.stat("/again") }
-        #expect(server.channelClosed)
+        await server.waitUntil { $0.channelClosed }
         await client.close()
     }
 

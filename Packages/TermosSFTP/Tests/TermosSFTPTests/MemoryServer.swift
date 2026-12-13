@@ -97,6 +97,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
     private(set) var reads = 0
     private(set) var writeRequests: [(path: SFTPPath, offset: UInt64, count: Int)] = []
     private(set) var requestTypes: [UInt8] = []
+    private(set) var requestLog: [Request] = []
     private var lastBodies: [UInt8: Data] = [:]
     private(set) var channelWrites = 0
     private(set) var maxConcurrentChannelWrites = 0
@@ -442,6 +443,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
         let firstPath = (try? first.readPath()).map { $0 }
         let request = Request(type: packet.type, id: id, body: body, firstPath: firstPath)
         requestTypes.append(packet.type)
+        requestLog.append(request)
         lastBodies[packet.type] = body
         if let intercept {
             switch intercept(request, self) {

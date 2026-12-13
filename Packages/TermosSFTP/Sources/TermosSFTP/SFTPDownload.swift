@@ -85,7 +85,7 @@ extension SFTPClient {
                 break
             }
         }
-        let limits = await transferLimits()
+        let limits = try await transferLimits()
         let chunk = effectiveChunk(options, limits: limits, writing: false)
         let handle = try await open(remote, flags: [.read])
         do {
