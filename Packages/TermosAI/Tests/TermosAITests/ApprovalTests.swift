@@ -468,3 +468,24 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     #expect(result == .revoked)
     #expect(await harness.gate.received.isEmpty)
 }
+
+@Test func recordedApprovalExpiresEvenBeforeItsTimerCallback() async throws {
+    let harness = Harness.make()
+    let (_, session) = await harness.session()
+    let id = try await requestCard(harness, session)
+    await harness.clock.waitForSleepers()
+    await harness.gate.resolve(id, .allowOnce)
+    await eventually { await harness.executor.broker.recordedDecision(for: id) == .allowOnce }
+    harness.clock.advance(by: .seconds(180), wakeSleepers: false)
+    let expired = try await call(harness, "ssh_run", runArguments(session, "uptime", approval: id))
+    #expect(expired.text.contains("expired"))
+    #expect(await harness.app.commands(for: session).isEmpty)
+}
+
+@Test func approvalRejectsAnUnknownIDOnAnAutoRunHost() async throws {
+    let harness = Harness.make()
+    let (_, session) = await harness.session(policy: .autoRun)
+    let result = try await call(harness, "ssh_run", runArguments(session, "uptime", approval: UUID()))
+    #expect(result.isError)
+    #expect(await harness.app.commands(for: session).isEmpty)
+}

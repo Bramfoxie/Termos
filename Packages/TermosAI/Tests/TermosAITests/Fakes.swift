@@ -57,9 +57,10 @@ final class ManualClock: AIClock, Sendable {
     }
 
     /// Moves time forward and wakes every sleeper whose deadline has passed.
-    func advance(by duration: Duration) {
+    func advance(by duration: Duration, wakeSleepers: Bool = true) {
         let due = state.withLock { state -> [Sleeper] in
             state.elapsed += duration
+            guard wakeSleepers else { return [] }
             let due = state.sleepers.filter { $0.deadline <= state.elapsed }
             state.sleepers.removeAll { $0.deadline <= state.elapsed }
             return due
