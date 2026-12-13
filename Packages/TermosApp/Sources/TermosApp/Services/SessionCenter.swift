@@ -122,8 +122,8 @@ public final class SessionCenter {
     public func close(_ id: UUID) {
         guard let handle = handle(id) else { return }
         handle.security.answer(false)
-        engine.close(handle.session)
         handle.terminal.dispose()
+        engine.close(handle.session)
         handles.removeAll { $0 === handle }
     }
 
@@ -184,9 +184,9 @@ public final class SessionCenter {
     public func shutdown(deadline: Duration) async {
         for handle in handles {
             handle.security.answer(false)
+            handle.terminal.dispose()
         }
         await engine.shutdown(deadline: deadline)
-        for handle in handles { handle.terminal.dispose() }
         handles.removeAll()
     }
 
