@@ -32,14 +32,10 @@ struct TerminalScreen: View {
             ZStack(alignment: .top) {
                 palette.background.color
                 if let summary {
-                    // The terminal view is opaque, so the glow fades out before the grid
-                    // starts instead of ending in a visible edge.
+                    // The terminal draws its default background clear, so the glow
+                    // continues behind the first rows of the grid.
                     HostGlow(color: summary.color, intensity: colorScheme == .dark ? 0.55 : 0.8)
                         .frame(height: 260)
-                        .mask(alignment: .top) {
-                            LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom)
-                                .frame(height: TerminalTitleBar.height + TerminalTabContent.topInset)
-                        }
                         .allowsHitTesting(false)
                 }
             }

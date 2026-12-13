@@ -35,7 +35,8 @@ enum TerminalStyle {
     static let night = palette(.night, isDark: true)
     static let day = palette(.day, isDark: false)
 
-    /// Settings with the overrides of `host` applied.
+    /// Settings with the overrides of `host` applied. The default background is clear:
+    /// the tab paints the palette background with the host glow behind the grid.
     @MainActor
     static func appearance(settings: AppSettings, host: HostSnapshot?, isDark: Bool) -> TerminalAppearance {
         let choice = host?.paletteID.flatMap(TerminalPaletteChoice.init(identifier:)) ?? settings.defaultPalette
@@ -45,7 +46,8 @@ enum TerminalStyle {
             fontSize: host?.fontSize ?? settings.fontSize,
             palette: palette(for: choice, isDark: isDark),
             cursor: settings.cursorBlink ? .blinkingBlock : .steadyBlock,
-            padding: 0)
+            padding: 0,
+            backgroundOpacity: 0)
     }
 
     /// The colors of a terminal for `host` as the window around it shows them.

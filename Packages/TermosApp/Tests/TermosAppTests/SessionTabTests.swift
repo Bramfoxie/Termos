@@ -150,6 +150,7 @@ struct SessionTabTests {
         environment.sessions.zoom(handle.id, by: 100)
         #expect(handle.terminal.appearance.fontSize == TerminalAppearance.fontSizeRange.upperBound)
         environment.sessions.zoom(handle.id, by: 0)
+        #expect(handle.terminal.appearance.backgroundOpacity == 0)
         // Zoom done inside the terminal survives a restyle and counts for the menu.
         handle.terminal.appearance.fontSize = 21
         environment.settings.cursorBlink.toggle()
