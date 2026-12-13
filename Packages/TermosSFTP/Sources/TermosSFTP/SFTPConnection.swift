@@ -14,6 +14,7 @@ final class SFTPConnection: @unchecked Sendable {
     private var handshaking = false
     private var tasks: [Task<Void, Never>] = []
     private var shutDown = false
+    private var closing: Task<Void, Never>?
 
     init(
         channel: SFTPChannel,
@@ -109,24 +110,31 @@ final class SFTPConnection: @unchecked Sendable {
 
     /// Ends the connection once: every pending and later request gets the
     /// first error recorded, queued packets are dropped and the channel is
-    /// closed.
+    /// closed. Every caller returns after the channel close has finished.
     func fail(_ error: SFTPError) async {
         let effective = pending.setTerminalIfUnset(error)
         pending.failAll(effective)
-        let (first, running): (Bool, [Task<Void, Never>]) = lock.withLock {
-            let first = !shutDown
+        let (closing, running): (Task<Void, Never>, [Task<Void, Never>]) = lock.withLock {
+            if let closing {
+                return (closing, [])
+            }
+            let created = Task.detached { [channel] in
+                await channel.close()
+            }
+            self.closing = created
             shutDown = true
             let running = tasks
             tasks = []
-            return (first, running)
-        }
-        guard first else {
-            return
+            return (created, running)
         }
         for task in running {
             task.cancel()
         }
-        await channel.close()
+        await closing.value
+    }
+
+    var runningTaskCount: Int {
+        lock.withLock { tasks.count }
     }
 
     /// For a client that is dropped without close: ends the connection in
@@ -139,6 +147,15 @@ final class SFTPConnection: @unchecked Sendable {
 
     private func spawn(_ body: @escaping @Sendable () async -> Void) {
         let task = Task.detached(operation: body)
-        lock.withLock { tasks.append(task) }
+        let late = lock.withLock {
+            if shutDown {
+                return true
+            }
+            tasks.append(task)
+            return false
+        }
+        if late {
+            task.cancel()
+        }
     }
 }

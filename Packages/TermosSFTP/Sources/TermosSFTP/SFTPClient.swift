@@ -48,7 +48,13 @@ public actor SFTPClient {
 
     private let connection: SFTPConnection
     private var phase = Phase.idle
-    private var startWaiters: [CheckedContinuation<Void, Error>] = []
+    private struct StartWaiter {
+        let id: UInt64
+        let continuation: CheckedContinuation<Void, Error>
+    }
+
+    private var startWaiters: [StartWaiter] = []
+    private var nextWaiterID: UInt64 = 0
     var cachedLimits: SFTPLimits?
     var limitsRead = false
 
@@ -67,17 +73,21 @@ public actor SFTPClient {
     /// Exchanges SSH_FXP_INIT and SSH_FXP_VERSION and starts the background
     /// tasks. Concurrent and repeated calls wait for the first one and return
     /// its outcome. After a failure the client is unusable and the channel is
-    /// closed.
+    /// closed, and a client whose connection has ended throws the error that
+    /// ended it.
     public func start() async throws {
         switch phase {
         case .running:
+            if let error = connection.pending.terminalError {
+                throw error
+            }
             return
         case .failed(let error):
             throw error
         case .closed:
             throw SFTPError.closed
         case .starting:
-            try await withCheckedThrowingContinuation { startWaiters.append($0) }
+            try await waitForStart()
             return
         case .idle:
             break
@@ -85,24 +95,56 @@ public actor SFTPClient {
         phase = .starting
         do {
             try await handshake()
+            if case .closed = phase {
+                throw SFTPError.closed
+            }
+            if let error = connection.pending.terminalError {
+                throw error
+            }
             phase = .running
             let waiters = startWaiters
             startWaiters = []
             for waiter in waiters {
-                waiter.resume()
+                waiter.continuation.resume()
             }
         } catch {
             let failure = connection.pending.terminalError
                 ?? (error as? SFTPError) ?? .connectionLost
-            phase = .failed(failure)
+            if case .closed = phase {
+            } else {
+                phase = .failed(failure)
+            }
             await connection.fail(failure)
             let waiters = startWaiters
             startWaiters = []
             for waiter in waiters {
-                waiter.resume(throwing: failure)
+                waiter.continuation.resume(throwing: failure)
             }
             throw (error is CancellationError) ? error : failure
         }
+    }
+
+    private func waitForStart() async throws {
+        nextWaiterID += 1
+        let id = nextWaiterID
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    startWaiters.append(StartWaiter(id: id, continuation: continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelStartWaiter(id) }
+        }
+    }
+
+    private func cancelStartWaiter(_ id: UInt64) {
+        guard let index = startWaiters.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        startWaiters.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 
     public func close() async {
@@ -110,7 +152,7 @@ public actor SFTPClient {
         let waiters = startWaiters
         startWaiters = []
         for waiter in waiters {
-            waiter.resume(throwing: SFTPError.closed)
+            waiter.continuation.resume(throwing: SFTPError.closed)
         }
         await connection.fail(.closed)
     }
@@ -124,6 +166,9 @@ public actor SFTPClient {
             throw SFTPError.connectionLost
         }
         let (version, extensions) = try await readVersion()
+        if let error = connection.pending.terminalError {
+            throw error
+        }
         guard version >= SFTPProtocol.version else {
             throw SFTPError.unsupportedServerVersion(version)
         }
