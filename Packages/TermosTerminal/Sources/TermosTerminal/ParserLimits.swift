@@ -23,6 +23,9 @@ enum ParserLimits {
         }
         options.inlineImages.maximumDecodedBytes = 0
         options.inlineImages.maximumPixelDimension = 0
+        // SwiftTerm 1.99.6 derives indexes 16 to 255 from the theme by default. Programs
+        // that pick fixed indexes expect the xterm cube and gray ramp.
+        options.ansi256PaletteStrategy = .xterm
         return options
     }
 }
