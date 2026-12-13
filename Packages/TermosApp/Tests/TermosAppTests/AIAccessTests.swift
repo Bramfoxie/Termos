@@ -262,8 +262,9 @@ struct AIAccessTests {
 
     @Test func approvalCardsAllowOnceRejectAndAllowForTheSession() async throws {
         let rig = try await AIRig.make()
-        rig.transport.execHandler.set { command in FakeExecStream(stdout: ["ran: \(command)\n"]) }
+        rig.transport.execHandler.set { _ in FakeExecStream(stdout: ["ran\n"]) }
         let host = try await rig.host("web", confirmation: .alwaysConfirm)
+        let scripts = { rig.transport.connections.get().flatMap { $0.streams.get().map(\.stream.input) } }
         let session = try await rig.connect(host)
 
         let first = try await rig.run(session, "uptime")
@@ -276,16 +277,18 @@ struct AIAccessTests {
         rig.approvals.decide(card.id, .allowOnce)
         let allowed = try await rig.run(session, "uptime", approval: card.id.uuidString)
         #expect(!allowed.isError)
-        #expect(allowed.string("output")?.contains("ran: uptime") == true)
+        #expect(allowed.string("output")?.contains("ran") == true)
+        #expect(scripts().last?.contains(" -c 'uptime' </dev/null") == true)
 
         let rejected = try await rig.run(session, "rm -rf /srv/app", deciding: .reject)
         #expect(rejected.isError)
-        #expect(!rig.transport.connections.get().flatMap { $0.streams.get().map(\.command) }.contains { $0.contains("rm -rf") })
+        #expect(!scripts().contains { $0.contains("rm -rf") })
 
         let granted = try await rig.run(session, "ls", deciding: .allowSession)
         #expect(!granted.isError)
         let next = try await rig.run(session, "whoami")
-        #expect(next.string("output")?.contains("ran: whoami") == true)
+        #expect(next.string("output")?.contains("ran") == true)
+        #expect(scripts().last?.contains(" -c 'whoami' </dev/null") == true)
 
         #expect(await eventually { rig.center.activity.entries.contains { $0.detail.contains("rm -rf") && $0.result == .rejected } })
         let entries = rig.center.activity.entries
@@ -382,6 +385,28 @@ struct AIAccessTests {
         #expect(await eventually { rig.approvals.pending.isEmpty })
         let late = try await rig.run(session, "uptime", approval: approval)
         #expect(late.isError)
+        await rig.stop()
+    }
+
+    @Test func takeOverStopsTheCommandOnTheServerAndShowsAnUnconfirmedStop() async throws {
+        let rig = try await AIRig.make()
+        rig.transport.execHandler.set { _ in FakeExecStream(hold: true) }
+        let host = try await rig.host("web")
+        let session = try await rig.connect(host)
+        let watch = try #require(rig.center.sessions.session(session))
+        let connection = try #require(rig.transport.connections.get().last)
+        connection.scriptStatus.set(1)
+        let running = Task { try await rig.run(session, "sleep 600") }
+        try #require(await eventually { watch.isRunning })
+
+        rig.center.sessions.takeOver(session)
+
+        let result = try await running.value
+        #expect(result.isError)
+        #expect(connection.scripts.get().count == 1)
+        #expect(connection.scripts.get().first?.contains("kill -TERM $t") == true)
+        #expect(watch.transcript.last?.outcome == .stopUnconfirmed)
+        #expect(rig.center.activity.entries.contains { $0.action == .command && $0.result == .stopUnconfirmed })
         await rig.stop()
     }
 
@@ -503,30 +528,6 @@ struct AIAccessTests {
         #expect(!AIOperation.mentionsSudo("cat /etc/sudoers.d/x"))
         #expect(!AIOperation.mentionsSudo("ls /usr/bin/sudo"))
         #expect(!AIOperation.mentionsSudo("pseudo"))
-    }
-
-    @Test func commandInputIsClosedEvenWhenSudoDoesNotReadIt() throws {
-        let command = "if IFS= read -r input; then exit 19; fi; exit 7"
-        #expect(try Self.runPrimed(command, validate: "true") == 7)
-    }
-
-    @Test func commandDoesNotRunWhenSudoValidationFails() throws {
-        #expect(try Self.runPrimed("exit 7", validate: "exit 3") == 3)
-        #expect(try Self.runPrimed("echo 'it'\"'\"'s'; exit 7", validate: "true") == 7)
-    }
-
-    private static func runPrimed(_ command: String, validate: String) throws -> Int32 {
-        let process = Process()
-        let pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", AISessionRegistry.primed(command, validate: validate)]
-        process.standardInput = pipe
-        process.standardOutput = FileHandle.nullDevice
-        try pipe.fileHandleForWriting.write(contentsOf: Data("fixture\n".utf8))
-        try pipe.fileHandleForWriting.close()
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus
     }
 
     @Test func savedSudoPasswordRequiresAnExactApprovalOnAutoRunHosts() async throws {
@@ -714,14 +715,15 @@ struct AIAccessTests {
             _ = try await rig.environment.identities.update(identity, IdentityEdit(
                 name: "web login", username: "deploy", kind: .password, secret: .set(.password("new-secret"))))
             let second = try await rig.run(session, "sudo cat /etc/shadow", deciding: .allowOnce)
-            let stdin = rig.transport.connections.get().flatMap { $0.streams.get().map { String(decoding: $0.stream.stdin.get(), as: UTF8.self) } }
+            let stdin = rig.transport.connections.get().flatMap { $0.streams.get().map(\.stream.input) }
             rig.secrets.broken.set(true)
             let broken = try await rig.run(session, "sudo true", deciding: .allowOnce)
             rig.secrets.broken.set(false)
             let firstOutput = first.string("output") ?? ""
             let secondOutput = second.string("output") ?? ""
             return passes(scenario, [
-                "stdin per snapshot": stdin == ["old-secret\n", "new-secret\n"],
+                "stdin per snapshot": stdin.count == 2 && stdin[0].hasSuffix("}\nold-secret\n")
+                    && stdin[1].hasSuffix("}\nnew-secret\n") && !stdin[1].contains("old-secret"),
                 "first redacts old": !firstOutput.contains("old-secret"), "first keeps new": firstOutput.contains("new-secret"),
                 "second redacts new": !secondOutput.contains("new-secret"),
                 "unusable snapshot fails": broken.isError,
@@ -737,9 +739,10 @@ struct AIAccessTests {
             let logged = rig.center.activity.entries.map(\.detail).joined() + (watch?.transcript.map(\.text).joined() ?? "")
             return passes(scenario, [
                 "command has no password": !stream.command.contains("hunter2"),
-                "sudo reads stdin": stream.command.contains("sudo -S -p ''"),
-                "command kept": stream.command.contains("systemctl restart nginx"),
-                "password on stdin": String(decoding: stream.stream.stdin.get(), as: UTF8.self) == "hunter2\n",
+                "sudo reads stdin": stream.stream.input.contains("sudo -S -p ''"),
+                "command kept": stream.stream.input.contains("eval 'sudo systemctl restart nginx' </dev/null"),
+                "password only after the script": stream.stream.input.hasSuffix("\n}\nhunter2\n")
+                    && stream.stream.input.components(separatedBy: "hunter2").count == 2,
                 "result redacted": !result.text.contains("hunter2"), "log redacted": !logged.contains("hunter2"),
             ])
 
@@ -754,7 +757,7 @@ struct AIAccessTests {
             ])
 
         case .generationStop:
-            rig.transport.execHandler.set { command in FakeExecStream(stdout: ["x"], hold: command.contains("sleep")) }
+            rig.transport.execHandler.set { _ in FakeExecStream(stdout: ["x"], hold: true) }
             let host = try await rig.host("web")
             let created = try await rig.environment.forwards.create(NewForward(
                 name: "user", hostID: host.id, kind: .local,
@@ -770,11 +773,13 @@ struct AIAccessTests {
             await rig.center.configurationChanged(enabled: false, port: rig.client.port)
             _ = await running.value
             let released = await eventually { rig.center.sessions.session(session) == nil }
-            let held = rig.transport.connections.get().flatMap { $0.streams.get() }.first { $0.command.contains("sleep 600") }
+            let held = rig.transport.connections.get().flatMap { $0.streams.get() }.first { $0.stream.input.contains("sleep 600") }
+            let stops = rig.transport.connections.get().flatMap { $0.scripts.get() }
             let stillActive: Bool = if case .active = rig.environment.sessions.forwards.state(of: created.id) { true } else { false }
             return passes(scenario, [
                 "user forward active": forwardActive, "command started": started, "owned session released": released,
                 "command cancelled": held?.stream.cancelled.get() == true,
+                "process group stopped on the server": stops.count == 1 && stops[0].contains("kill -TERM $t"),
                 "user forward still active": stillActive,
                 "connection still open": rig.transport.connections.get().contains { $0.alive.get() },
             ])

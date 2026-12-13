@@ -1860,6 +1860,23 @@
         }
       }
     },
+    "agent.resultStopUnconfirmed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "stop not confirmed, may still run on the server"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "остановка не подтверждена, команда может ещё работать на сервере"
+          }
+        }
+      }
+    },
     "agent.serverCannotListen" : {
       "extractionState" : "manual",
       "localizations" : {

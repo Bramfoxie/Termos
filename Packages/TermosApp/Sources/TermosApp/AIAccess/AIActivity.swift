@@ -31,6 +31,8 @@ public struct AIActivityEntry: Identifiable, Equatable, Sendable {
         case rejected
         /// The host's settings changed between approval and the action.
         case stale
+        /// A cancelled command whose stop on the server could not be confirmed, so it may still run.
+        case stopUnconfirmed
         case failed(AIServiceFailure)
     }
 

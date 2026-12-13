@@ -141,6 +141,12 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     /// Answers execStream: output and exit status per command.
     let execHandler = Locked<@Sendable (String) -> FakeExecStream>({ _ in FakeExecStream() })
     let streams = Locked<[(command: String, stream: FakeExecStream)]>([])
+    /// Answers execStream with a stream of any kind in place of execHandler, unrecorded.
+    let rawExecHandler = Locked<(@Sendable (String) throws -> any SSHExecStream)?>(nil)
+    /// Commands run through exec, with their input.
+    let execs = Locked<[(command: String, stdin: String)]>([])
+    /// Exit status of a /bin/sh script run through exec, as the stop of a command.
+    let scriptStatus = Locked<Int32>(0)
     /// Awaited by exec before it answers, as a slow liveness probe.
     let beforeExec = Locked<(@Sendable () async -> Void)?>(nil)
     /// Awaited by addForward after the forward is registered, as a slow transport reply.
@@ -167,6 +173,10 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult {
         if let hook = beforeExec.get() { await hook() }
         guard alive.get() else { throw SSHError.connectionLost }
+        execs.update { $0.append((command, String(decoding: stdin ?? Data(), as: UTF8.self))) }
+        if command == RemoteCommandScript.execLine {
+            return ExecResult(stdout: Data(), stderr: Data(), exitStatus: scriptStatus.get())
+        }
         if command.contains("os-release") {
             return ExecResult(stdout: Data("Fake OS 1.0\n".utf8), stderr: Data(), exitStatus: 0)
         }
@@ -175,7 +185,11 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
 
     func execStream(_ command: String) async throws -> any SSHExecStream {
         guard alive.get() else { throw SSHError.connectionLost }
+        if let raw = rawExecHandler.get() { return try raw(command) }
         let stream = execHandler.get()(command)
+        if command == RemoteCommandScript.execLine, stream.startsShell {
+            stream.report.set(Data("\u{1}termos-pgid \(FakeExecStream.pid) 1\n".utf8))
+        }
         streams.update { $0.append((command, stream)) }
         return stream
     }
@@ -222,8 +236,13 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     }
 }
 
-/// A remote command with scripted output. `hold` keeps it running until `release()`.
+/// A remote command with scripted output. `hold` keeps it running until `release()`. Run as a
+/// supervised command, it first reports `pid` on stderr unless `startsShell` is false, as a host
+/// without /bin/sh.
 final class FakeExecStream: SSHExecStream, @unchecked Sendable {
+    static let pid = 4242
+    let startsShell: Bool
+    let report = Locked<Data?>(nil)
     private let stdout: Locked<[Data]>
     private let stderr: Locked<[Data]>
     let status: Int32
@@ -233,7 +252,8 @@ final class FakeExecStream: SSHExecStream, @unchecked Sendable {
     private let held: Locked<Bool>
     private let waiters = Locked<[CheckedContinuation<Void, Never>]>([])
 
-    init(stdout: [String] = [], stderr: [String] = [], status: Int32 = 0, hold: Bool = false) {
+    init(stdout: [String] = [], stderr: [String] = [], status: Int32 = 0, hold: Bool = false, startsShell: Bool = true) {
+        self.startsShell = startsShell
         self.stdout = Locked(stdout.map { Data($0.utf8) })
         self.stderr = Locked(stderr.map { Data($0.utf8) })
         self.status = status
@@ -260,7 +280,11 @@ final class FakeExecStream: SSHExecStream, @unchecked Sendable {
         return stdout.update { $0.isEmpty ? nil : $0.removeFirst() }
     }
 
+    /// The script a supervised command sent, with any input after it.
+    var input: String { String(decoding: stdin.get(), as: UTF8.self) }
+
     func readStderr() async throws -> Data? {
+        if let report = report.update({ value in defer { value = nil }; return value }) { return report }
         try await waitWhileHeld()
         return stderr.update { $0.isEmpty ? nil : $0.removeFirst() }
     }

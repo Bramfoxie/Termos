@@ -19,6 +19,8 @@ public struct AITranscriptEntry: Identifiable, Equatable, Sendable {
         case running
         case exited(Int)
         case completed(bytes: Int64)
+        /// A cancelled command whose stop on the server could not be confirmed, so it may still run.
+        case stopUnconfirmed
         case failed(AIServiceFailure)
     }
 
@@ -305,22 +307,25 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         let password = secrets.first?.password.flatMap { $0.isEmpty ? nil : $0 }
         let redaction = AIRoutePin.redactionValues(secrets)
         let sink = makeOutput(AICredentialSnapshot(redactionValues: redaction))
-        let usesSudo = password != nil && request.primesSudo
-        let line = usesSudo ? Self.primed(request.command) : request.command
-        let stdin = usesSudo ? password.map { Data(($0 + "\n").utf8) } : nil
+        let sudoPassword = request.primesSudo ? password : nil
         let shown = AIRedaction.redact(request.command, secrets: redaction)
         let entry = watch.begin(.command, text: shown, at: mark.date)
         await watch.feed.push(Self.promptLine(shown))
         let fanout = AIOutputFanout(sink: sink, feed: watch.feed, secrets: redaction)
         let outcome: AIRunOutcome
+        var stopUnconfirmed = false
         do {
             try Task.checkCancellation()
-            let status = try await watch.command.run(line, stdin: stdin) { stream, chunk in
+            let status = try await watch.command.run(request.command, sudoPassword: sudoPassword) { stream, chunk in
                 guard !Task.isCancelled else { return }
                 await fanout.write(chunk, from: stream)
             }
             await fanout.finish()
             outcome = isCurrent(watch, revision: request.revision) ? .finished(exitCode: Int(status)) : .stale
+        } catch CommandFailure.stopUnconfirmed {
+            await fanout.finish()
+            stopUnconfirmed = true
+            outcome = .failed(.cancelled)
         } catch {
             await fanout.finish()
             outcome = .failed(Task.isCancelled ? .cancelled : Self.category(error))
@@ -333,6 +338,10 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             if status != 0 { await watch.feed.push(Self.statusLine(status)) }
             recorder.record(.command, from: mark, hostID: watch.hostID, hostLabel: watch.hostLabel, detail: shown,
                             result: status == 0 ? .succeeded : .exited(status))
+        case .failed where stopUnconfirmed:
+            watch.end(entry, outcome: .stopUnconfirmed, duration: duration)
+            recorder.record(.command, from: mark, hostID: watch.hostID, hostLabel: watch.hostLabel, detail: shown,
+                            result: .stopUnconfirmed)
         case .failed(let failure):
             watch.end(entry, outcome: .failed(failure), duration: duration)
             recorder.record(.command, from: mark, hostID: watch.hostID, hostLabel: watch.hostLabel, detail: shown,
@@ -754,16 +763,14 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         return AISessionInfo(id: watch.id, hostID: watch.hostID, hostLabel: watch.hostLabel, state: state)
     }
 
-    static func primed(_ command: String, validate: String = "command sudo -S -p '' -v") -> String {
-        let quoted = command.replacingOccurrences(of: "'", with: "'\\''")
-        // Sudo can validate without consuming stdin. Close the pipe before evaluating the command.
-        // Keep the same shell PID for sudo configurations that cache by parent process.
-        return "\(validate) 2>/dev/null || exit $?\nexec </dev/null\neval '\(quoted)'\nexit $?"
-    }
-
     static func category(_ error: any Error) -> AIServiceFailure {
         switch error {
         case is CancellationError: return .cancelled
+        case let failure as CommandFailure:
+            switch failure {
+            case .shellUnavailable: return .remoteRejected
+            case .stopUnconfirmed: return .cancelled
+            }
         case let failure as SessionFailure:
             switch failure {
             case .ssh(let error), .reconnectGaveUp(let error): return category(ssh: error)

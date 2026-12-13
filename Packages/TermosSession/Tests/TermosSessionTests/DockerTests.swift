@@ -359,6 +359,61 @@ struct DockerTests {
         await finish(rig)
     }
 
+    func commandSession(_ rig: Rig) async throws -> CommandSession {
+        let command = rig.engine.commandSession(for: .host(Fixture.hostID))
+        let connecting = Task { try await command.connect() }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline, command.state != .connected {
+            if case .waitingForUser(let prompt) = command.state, prompt.isHostKey { command.answer(.trust) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await connecting.value
+        return command
+    }
+
+    func collect(
+        _ session: CommandSession, _ command: String, sudoPassword: String? = nil, validate: String = RemoteCommandScript.sudoValidation
+    ) async throws -> (status: Int32, output: String) {
+        let text = Locked("")
+        let status = try await session.run(command, sudoPassword: sudoPassword, validate: validate) { _, chunk in
+            text.update { $0 += String(decoding: chunk, as: UTF8.self) }
+        }
+        return (status, text.get())
+    }
+
+    @Test("Cancelling a command ends its process group on the server")
+    func commandStopsOnTheServer() async throws {
+        let (rig, _) = try forwardRig()
+        let session = try await commandSession(rig)
+        let marker = "/tmp/termos-stop-\(UUID().uuidString.prefix(8))"
+        let running = Task { try await session.run("sleep 3; touch \(marker)") { _ in } }
+        try await Task.sleep(for: .seconds(1))
+        running.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await running.value }
+        try await Task.sleep(for: .seconds(3))
+        let check = try await collect(session, "test -e \(marker); echo exists=$?; ps -o args | grep -c '[s]leep 3'")
+        #expect(check.output == "exists=1\n0\n")
+        session.close()
+        await finish(rig)
+    }
+
+    @Test("A sudo password reaches validation and never the command")
+    func sudoPasswordStaysOutOfTheCommand() async throws {
+        let (rig, _) = try forwardRig()
+        let session = try await commandSession(rig)
+        let validate = #"{ IFS= read -r x; [ "$x" = 'fixture pass'\''s' ]; }"#
+        let ran = try await collect(session, "cat; echo done", sudoPassword: "fixture pass's", validate: validate)
+        #expect(ran.status == 0)
+        #expect(ran.output == "done\n")
+        let refused = try await collect(session, "echo ran", sudoPassword: "wrong", validate: validate)
+        #expect(refused.status != 0)
+        #expect(!refused.output.contains("ran"))
+        let plain = try await collect(session, "cat; echo $0 >&2")
+        #expect(plain.output == "/bin/sh\n")
+        session.close()
+        await finish(rig)
+    }
+
     @Test("200 MB of output streams with bounded memory")
     func flood() async throws {
         let endpoint = try DockerEnvironment.endpoint("password")

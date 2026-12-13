@@ -1,5 +1,6 @@
 import Foundation
 import TermosSSH
+import TermosSession
 
 final class Locked<Value>: @unchecked Sendable {
     private let lock = NSLock()
@@ -88,6 +89,10 @@ final class FakeAIConnection: SSHConnection, @unchecked Sendable {
     let sftp: FakeSFTPServer
     let execHandler: Locked<@Sendable (String) -> FakeExecStream>
     let streams = Locked<[(command: String, stream: FakeExecStream)]>([])
+    /// Scripts run through exec, as the stop of a command.
+    let scripts = Locked<[String]>([])
+    /// Exit status of those scripts; nonzero leaves a stop unconfirmed.
+    let scriptStatus = Locked<Int32>(0)
     let forwards = Locked<[SSHPortForward]>([])
     let alive = Locked(true)
     let busyPorts: Locked<Set<Int>>
@@ -107,12 +112,17 @@ final class FakeAIConnection: SSHConnection, @unchecked Sendable {
 
     func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult {
         guard alive.get() else { throw SSHError.connectionLost }
-        return ExecResult(stdout: Data(), stderr: Data(), exitStatus: 0)
+        guard command == RemoteCommandScript.execLine else { return ExecResult(stdout: Data(), stderr: Data(), exitStatus: 0) }
+        scripts.update { $0.append(String(decoding: stdin ?? Data(), as: UTF8.self)) }
+        return ExecResult(stdout: Data(), stderr: Data(), exitStatus: scriptStatus.get())
     }
 
     func execStream(_ command: String) async throws -> any SSHExecStream {
         guard alive.get() else { throw SSHError.connectionLost }
         let stream = execHandler.get()(command)
+        if command == RemoteCommandScript.execLine {
+            stream.report.set(Data("\u{1}termos-pgid 4242 1\n".utf8))
+        }
         streams.update { $0.append((command, stream)) }
         return stream
     }
@@ -160,6 +170,8 @@ final class FakeExecStream: SSHExecStream, @unchecked Sendable {
     private let stderr: Locked<[Data]>
     let status: Int32
     let stdin = Locked(Data())
+    /// The first stderr line, read before any hold, as the process report of the command wrapper.
+    let report = Locked<Data?>(nil)
     let inputClosed = Locked(false)
     let cancelled = Locked(false)
     private let held: Locked<Bool>
@@ -222,7 +234,11 @@ final class FakeExecStream: SSHExecStream, @unchecked Sendable {
         return take(stdout)
     }
 
+    /// The wrapper script with any input written after it.
+    var input: String { String(decoding: stdin.get(), as: UTF8.self) }
+
     func readStderr() async throws -> Data? {
+        if let report = report.update({ value in defer { value = nil }; return value }) { return report }
         try await waitWhileHeld()
         await waitForTurn(stdout: false)
         return take(stderr)

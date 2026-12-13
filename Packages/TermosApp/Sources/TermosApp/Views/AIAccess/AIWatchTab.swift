@@ -278,6 +278,7 @@ private struct AIWatchPanel: View {
         case .exited(0): ("0", PrismColorToken.statusOkText)
         case .exited(let code): (String(code), PrismColorToken.statusBadText)
         case .completed(let bytes): (AIPresentation.bytes(bytes, l), PrismColorToken.statusOkText)
+        case .stopUnconfirmed: (l(.agentResultStopUnconfirmed), PrismColorToken.statusBadText)
         case .failed(let failure): (AIPresentation.failure(failure, localizer: l), PrismColorToken.statusBadText)
         }
     }

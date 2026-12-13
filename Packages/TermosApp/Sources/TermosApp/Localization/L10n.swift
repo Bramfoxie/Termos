@@ -104,6 +104,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case agentResultOK = "agent.resultOK"
     case agentResultRejected = "agent.resultRejected"
     case agentResultStale = "agent.resultStale"
+    case agentResultStopUnconfirmed = "agent.resultStopUnconfirmed"
     case agentServerCannotListen = "agent.serverCannotListen"
     case agentServerNote = "agent.serverNote"
     case agentServerPortInUse = "agent.serverPortInUse"

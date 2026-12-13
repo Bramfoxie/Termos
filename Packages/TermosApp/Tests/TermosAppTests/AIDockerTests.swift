@@ -145,6 +145,21 @@ struct AIDockerTests {
         ], deciding: .allowOnce)
         #expect(downloaded.string("content") == "payload from agent\n", "\(downloaded.text)")
 
+        let stopped = "/home/tester/stopped-\(UUID().uuidString.prefix(8))"
+        let long = Task { try await Self.call(client, approvals, "ssh_run", ["session_id": session, "command": "sleep 3; touch \(stopped)"], deciding: .allowOnce) }
+        let watchID = try #require(UUID(uuidString: session))
+        #expect(await eventually { center.sessions.session(watchID)?.isRunning == true })
+        try await Task.sleep(for: .milliseconds(500))
+        center.sessions.takeOver(watchID)
+        #expect(try await long.value.isError)
+        #expect(center.sessions.session(watchID)?.transcript.last?.outcome == .failed(.cancelled))
+        center.sessions.handBack(watchID)
+        try await Task.sleep(for: .seconds(4))
+        let leftover = try await Self.call(client, approvals, "ssh_run", [
+            "session_id": session, "command": "test -e \(stopped); echo exists=$?; ps -o args | grep -c '[s]leep 3'",
+        ], deciding: .allowOnce)
+        #expect(leftover.string("output")?.contains("exists=1\n0") == true, "\(leftover.text)")
+
         let listen = try freeLoopbackPort()
         let forward = try await client.call("create_port_forward", [
             "host_id": host.id.uuidString, "direction": "local_to_remote",

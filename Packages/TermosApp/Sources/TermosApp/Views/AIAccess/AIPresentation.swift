@@ -211,6 +211,7 @@ enum AIPresentation {
         case .notFound: (l(.agentResultNotFound), true)
         case .rejected: (l(.agentResultRejected), true)
         case .stale: (l(.agentResultStale), true)
+        case .stopUnconfirmed: (l(.agentResultStopUnconfirmed), true)
         case .failed(let failure): (self.failure(failure, localizer: l), true)
         }
     }
