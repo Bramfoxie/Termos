@@ -4,6 +4,7 @@ import TermosAI
 import TermosSession
 import TermosSSH
 import TermosStore
+import TermosTerminal
 import Testing
 
 @testable import TermosApp
@@ -329,6 +330,26 @@ struct AIAccessTests {
         #expect(await eventually { rig.center.sessions.sessions.isEmpty && rig.approvals.pending.isEmpty })
         let after = try await rig.run(session, "uptime")
         #expect(after.isError)
+        await rig.stop()
+    }
+
+    @Test func anAgentTerminalFollowsTheAppearanceLikeATab() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web")
+        _ = try await rig.connect(host)
+        let watch = try #require(rig.center.sessions.sessions.first)
+        rig.environment.sessions.isDark = false
+        #expect(watch.terminal.appearance.palette == TerminalStyle.day)
+        rig.environment.sessions.isDark = true
+        #expect(watch.terminal.appearance.palette == TerminalStyle.night)
+        rig.environment.settings.defaultPalette = .day
+        #expect(await eventually { watch.terminal.appearance.palette == TerminalStyle.day })
+        rig.environment.settings.fontSize = 17
+        #expect(await eventually { watch.terminal.appearance.fontSize == 17 })
+        #expect(watch.terminal.policy == AIAccessCenter.watchPolicy)
+        // Notices are colored, not faint: SGR 2 would fade them toward the background.
+        let notice = String(decoding: AISessionRegistry.noticeLine("\u{2191} /tmp/a"), as: UTF8.self)
+        #expect(!notice.contains("\u{1B}[2m"))
         await rig.stop()
     }
 

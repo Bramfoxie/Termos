@@ -80,6 +80,9 @@ public final class AIAccessCenter {
             forwards: forwardRepository, hosts: hosts, engine: sessionCenter.forwards, approvals: approvals,
             defaults: defaults, recorder: recorder,
             changed: { [weak library] in Task { await library?.reload() } })
+        sessionCenter.styledTerminals = { [weak sessions] in
+            sessions?.sessions.map { ($0.hostID, $0.terminal) } ?? []
+        }
         sessions.onRevokeHost = { [weak self] id in self?.revoke(hostID: id) }
         sessions.onSessionEnded = { [weak self] id in self?.revoke(sessionID: id) }
         sessions.onOpened = { [weak self] watch, showsTab in

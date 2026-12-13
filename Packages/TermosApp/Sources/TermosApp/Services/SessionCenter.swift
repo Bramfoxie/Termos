@@ -241,8 +241,17 @@ public final class SessionCenter {
         }
     }
 
+    /// Terminals outside the tabs, such as agent sessions, that follow the same palette and font.
+    @ObservationIgnored var styledTerminals: () -> [(hostID: UUID, terminal: TerminalSession)] = { [] } {
+        didSet { observeStyle() }
+    }
+
     func applyStyle() {
         for handle in handles { apply(to: handle) }
+        for (hostID, terminal) in styledTerminals() {
+            let appearance = TerminalStyle.appearance(settings: settings, host: library.host(hostID), isDark: isDark)
+            if terminal.appearance != appearance { terminal.appearance = appearance }
+        }
     }
 
     private func apply(to handle: SessionHandle) {

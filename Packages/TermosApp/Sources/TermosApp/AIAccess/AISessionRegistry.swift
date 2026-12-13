@@ -654,7 +654,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     }
 
     static func noticeLine(_ text: String) -> Data {
-        Data("\u{1B}[2m\(text)\u{1B}[0m\n".utf8)
+        Data("\u{1B}[36m\(text)\u{1B}[0m\n".utf8)
     }
 }
 
