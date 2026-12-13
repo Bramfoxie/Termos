@@ -51,7 +51,7 @@ public final class ForwardEngine {
     @ObservationIgnored private var runners: [UUID: ForwardRunner] = [:]
     @ObservationIgnored private let context: SessionContext
     /// Forwards stopped by a screen lock, restarted on unlock.
-    @ObservationIgnored private var suspended: [ForwardSnapshot] = []
+    @ObservationIgnored private var suspended: [UUID: ForwardSnapshot]?
 
     init(context: SessionContext) {
         self.context = context
@@ -94,6 +94,12 @@ public final class ForwardEngine {
     /// Restarts running forwards whose stored record changed and stops deleted ones.
     public func sync(_ forwards: [ForwardSnapshot]) {
         let byID = Dictionary(forwards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if let suspended {
+            self.suspended = suspended.compactMapValues { previous in
+                guard let current = byID[previous.id], current.enabled else { return nil }
+                return current
+            }
+        }
         for (id, runner) in runners {
             guard let record = byID[id] else {
                 stop(id)
@@ -116,6 +122,10 @@ public final class ForwardEngine {
     }
 
     public func start(_ forward: ForwardSnapshot) {
+        guard suspended == nil else {
+            if forward.enabled { suspended?[forward.id] = forward }
+            return
+        }
         runners[forward.id]?.stop()
         let runner = ForwardRunner(record: forward, context: context) { [weak self] state in
             self?.states[forward.id] = state
@@ -125,6 +135,11 @@ public final class ForwardEngine {
     }
 
     public func stop(_ id: UUID) {
+        suspended?[id] = nil
+        stopRunner(id)
+    }
+
+    private func stopRunner(_ id: UUID) {
         runners[id]?.stop()
         runners[id] = nil
         states[id] = .inactive
@@ -144,17 +159,20 @@ public final class ForwardEngine {
     }
 
     func suspendAll() {
-        suspended = runners.values.filter { $0.isRunning }.map(\.record)
-        for record in suspended { stop(record.id) }
+        guard suspended == nil else { return }
+        let records = runners.values.filter { $0.isRunning }.map(\.record)
+        suspended = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        for record in records { stopRunner(record.id) }
     }
 
     func resumeSuspended() {
-        let records = suspended
-        suspended = []
-        for record in records { start(record) }
+        let records = suspended ?? [:]
+        suspended = nil
+        for record in records.values { start(record) }
     }
 
     public func stopAll() {
+        suspended = nil
         for id in Array(runners.keys) { stop(id) }
     }
 

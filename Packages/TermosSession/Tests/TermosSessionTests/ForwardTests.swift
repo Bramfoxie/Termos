@@ -8,6 +8,27 @@ import Testing
 struct ForwardTests {
     let clock = TestClock()
 
+    @Test func unlockUsesCurrentForwardIntent() async throws {
+        let transport = FakeTransport()
+        let engine = engine(transport)
+        let removed = Fixture.forward()
+        let kept = Fixture.forward(rules: [ForwardRule(listenPort: 9999, destinationHost: "a", destinationPort: 80)])
+        engine.forwards.start(removed)
+        engine.forwards.start(kept)
+        try #require(await eventually { active(engine, removed.id) != nil && active(engine, kept.id) != nil })
+
+        engine.forwards.suspendAll()
+        let updated = Fixture.forward(
+            id: kept.id, rules: [ForwardRule(listenPort: 10000, destinationHost: "a", destinationPort: 80)])
+        engine.forwards.sync([updated])
+        engine.forwards.resumeSuspended()
+
+        try #require(await eventually { active(engine, kept.id) != nil })
+        #expect(active(engine, kept.id)?.values.first == 10000)
+        #expect(engine.forwards.state(of: removed.id) == .inactive)
+        await engine.shutdown(deadline: .seconds(1))
+    }
+
     func engine(_ transport: FakeTransport) -> SessionEngine {
         SessionEngine(transport: transport, resolver: Fixture.resolver(), clock: clock)
     }
