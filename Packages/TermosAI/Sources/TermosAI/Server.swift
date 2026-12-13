@@ -416,8 +416,8 @@ public final class TermosAIServer: @unchecked Sendable {
             sendError(connection, status: 406, message: "Accept application/json")
             return
         }
-        if let version = head.header("mcp-protocol-version"),
-           !AIRPCDispatcher.supportedVersions.contains(version) {
+        let version = head.header("mcp-protocol-version") ?? AIRPCDispatcher.defaultVersion
+        if !AIRPCDispatcher.supportedVersions.contains(version) {
             sendError(connection, status: 400, message: "Unsupported MCP-Protocol-Version")
             return
         }

@@ -12,7 +12,7 @@ enum AIRPCError: Sendable {
 /// is issued. `notifications/cancelled` and every other notification is acknowledged and ignored.
 struct AIRPCDispatcher: Sendable {
     /// Newest first.
-    static let supportedVersions = ["2025-06-18", "2025-03-26", "2024-11-05"]
+    static let supportedVersions = [latestVersion, defaultVersion]
     static let latestVersion = "2025-06-18"
     /// The version a request is treated as when it carries no MCP-Protocol-Version header.
     static let defaultVersion = "2025-03-26"
@@ -70,7 +70,16 @@ struct AIRPCDispatcher: Sendable {
         guard let method = object["method"] else {
             let hasResult = object["result"] != nil
             let hasError = object["error"] != nil
-            if id != nil, hasResult != hasError { return .response }
+            if id != nil, object["params"] == nil, hasResult != hasError {
+                if hasResult { return .response }
+                if let error = object["error"]?.objectValue,
+                   error["code"]?.integerValue != nil, error["message"]?.stringValue != nil {
+                    return .response
+                }
+            }
+            return .invalid(id: id ?? .null, message: "Invalid Request")
+        }
+        guard object["result"] == nil, object["error"] == nil else {
             return .invalid(id: id ?? .null, message: "Invalid Request")
         }
         guard case .string(let name) = method, !name.isEmpty else {
@@ -79,7 +88,13 @@ struct AIRPCDispatcher: Sendable {
         if object["id"] != nil, id == nil {
             return .invalid(id: .null, message: "id must be a string or an integer")
         }
-        guard let id else { return .notification }
+        guard let id else {
+            guard object["params"] == nil || object["params"]?.objectValue != nil,
+                  validNotification(method: name, params: object["params"]?.objectValue ?? [:]) else {
+                return .invalid(id: .null, message: "Invalid notification params")
+            }
+            return .notification
+        }
         switch object["params"] {
         case nil: return .request(id: id, method: name, params: nil, paramsValid: true)
         case .object(let params)?: return .request(id: id, method: name, params: params, paramsValid: true)
@@ -87,13 +102,37 @@ struct AIRPCDispatcher: Sendable {
         }
     }
 
+    private static func validNotification(method: String, params: [String: AIJSONValue]) -> Bool {
+        guard validMetadata(params["_meta"]) else { return false }
+        switch method {
+        case "ping", "notifications/initialized":
+            return params.keys.allSatisfy { $0 == "_meta" }
+        case "notifications/cancelled":
+            return validID(params["requestId"]) != nil
+                && (params["reason"] == nil || params["reason"]?.stringValue != nil)
+                && params.keys.allSatisfy { ["requestId", "reason", "_meta"].contains($0) }
+        case "initialize", "tools/call", "tools/list":
+            return false
+        default:
+            return true
+        }
+    }
+
+    private static func validMetadata(_ value: AIJSONValue?) -> Bool {
+        value == nil || value?.objectValue != nil
+    }
+
     private func respond(id: AIJSONValue, method: String, params: [String: AIJSONValue]) async -> Data {
+        guard Self.validMetadata(params["_meta"]) else {
+            return Self.failure(id: id, code: AIRPCError.invalidParams, message: "_meta must be an object")
+        }
         switch method {
         case "initialize":
             guard case .string(let requested)? = params["protocolVersion"],
                   case .object? = params["capabilities"],
                   case .object(let client)? = params["clientInfo"],
-                  case .string? = client["name"], case .string? = client["version"] else {
+                  let name = client["name"]?.stringValue, !name.isEmpty,
+                  let version = client["version"]?.stringValue, !version.isEmpty else {
                 return Self.failure(
                     id: id, code: AIRPCError.invalidParams,
                     message: "initialize needs protocolVersion, capabilities and clientInfo with name and version")
@@ -103,9 +142,11 @@ struct AIRPCDispatcher: Sendable {
                 "capabilities": ["tools": ["listChanged": false]],
                 "serverInfo": ["name": "Termos", "version": "1.0"],
             ])
-        case "ping":
-            return Self.success(id: id, result: [:])
-        case "tools/list":
+        case "ping", "tools/list":
+            guard params.keys.allSatisfy({ $0 == "_meta" }) else {
+                return Self.failure(id: id, code: AIRPCError.invalidParams, message: "Unexpected params")
+            }
+            if method == "ping" { return Self.success(id: id, result: [:]) }
             return Self.success(id: id, result: ["tools": .array(AIToolCatalogue.descriptors())])
         case "tools/call":
             guard case .string(let name)? = params["name"] else {

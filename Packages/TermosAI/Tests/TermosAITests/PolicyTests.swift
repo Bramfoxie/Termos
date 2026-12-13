@@ -173,7 +173,7 @@ private func head(_ text: String) -> Data { Data(text.utf8) }
 }
 
 @Test func versionNegotiation() {
-    #expect(AIRPCDispatcher.negotiatedVersion(requested: "2024-11-05") == "2024-11-05")
+    #expect(AIRPCDispatcher.negotiatedVersion(requested: "2024-11-05") == AIRPCDispatcher.latestVersion)
     #expect(AIRPCDispatcher.negotiatedVersion(requested: "2025-03-26") == "2025-03-26")
     #expect(AIRPCDispatcher.negotiatedVersion(requested: "2025-06-18") == "2025-06-18")
     #expect(AIRPCDispatcher.negotiatedVersion(requested: "1999-01-01") == AIRPCDispatcher.latestVersion)

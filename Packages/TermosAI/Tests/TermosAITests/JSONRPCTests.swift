@@ -190,7 +190,7 @@ private let initialize = """
 
 @Test func initializeNegotiatesEverySupportedVersion() async throws {
     let harness = Harness.make()
-    for version in ["2024-11-05", "2025-03-26", "2025-06-18"] {
+    for version in ["2025-03-26", "2025-06-18"] {
         let result = try await resultReply(harness, initialize.replacingOccurrences(of: "VERSION", with: version))
         #expect(result["protocolVersion"] as? String == version)
         #expect((result["serverInfo"] as? [String: Any])?["name"] as? String == "Termos")
@@ -199,7 +199,7 @@ private let initialize = """
 
 @Test func initializeFallsBackToTheLatestVersion() async throws {
     let harness = Harness.make()
-    for version in ["2000-01-01", "", "latest"] {
+    for version in ["2000-01-01", "2024-11-05", "", "latest"] {
         let result = try await resultReply(harness, initialize.replacingOccurrences(of: "VERSION", with: version))
         #expect(result["protocolVersion"] as? String == AIRPCDispatcher.latestVersion)
     }
@@ -243,5 +243,27 @@ private let initialize = """
     for tool in tools {
         #expect(tool["description"] is String)
         #expect((tool["inputSchema"] as? [String: Any])?["type"] as? String == "object")
+    }
+}
+
+@Test func malformedNotificationsAndResponsesDoNotGetAccepted() async throws {
+    let harness = Harness.make()
+    for body in [
+        #"{"jsonrpc":"2.0","method":"ping","params":false}"#,
+        #"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}"#,
+        #"{"jsonrpc":"2.0","method":"notifications/initialized","params":{"_meta":null}}"#,
+        #"{"jsonrpc":"2.0","id":1,"error":{"code":0,"message":false}}"#,
+        #"{"jsonrpc":"2.0","id":1,"method":"ping","result":null}"#,
+    ] {
+        #expect(try await errorReply(harness, body).code == -32600)
+    }
+    #expect(await harness.app.log.isEmpty)
+}
+
+@Test func pingAndCatalogueRejectUnexpectedParameters() async throws {
+    let harness = Harness.make()
+    for method in ["ping", "tools/list"] {
+        let body = #"{"jsonrpc":"2.0","id":1,"method":"\#(method)","params":{"unexpected":false}}"#
+        #expect(try await errorReply(harness, body).code == -32602)
     }
 }
