@@ -239,6 +239,73 @@ struct ForwardTests {
             try await connection.cancelForward(forward)
         }
     }
+
+    @Test("Failed rollback stays visible until the listener is cancelled",
+        arguments: ["retry", "cancel", "close"])
+    func failedRollback(recovery: String) async throws {
+        try await withSite { site, context in
+            let connection = try #require(try await site.connect() as? OpenSSHConnection)
+            try await ForwardScenarios.with(connection) {
+                let port = try TCP.freePorts(1)[0]
+                let forward = SSHPortForward.local(port: port, host: site.serviceHost, hostPort: site.servicePort)
+                let canCancel = LockedBox(false)
+                let didListen = LockedBox(false)
+                let attempts = LockedArray<Bool>()
+                let timeout = SSHError.timedOut(endpoint: context.endpoint)
+                connection.forwards.controlHook = { arguments, run in
+                    if arguments[1] == "forward" {
+                        let result = try await run()
+                        guard result.exitCode == 0 else { return result }
+                        didListen.set(true)
+                        if recovery == "cancel" { try await Task.sleep(for: .seconds(10)) }
+                        throw timeout
+                    }
+                    let permitted = canCancel.get()
+                    attempts.append(permitted)
+                    if !permitted { throw timeout }
+                    return try await run()
+                }
+                if recovery == "cancel" {
+                    let adding = Task { try await connection.addForward(forward) }
+                    defer { adding.cancel() }
+                    let deadline = ContinuousClock.now + .seconds(5)
+                    while !didListen.get(), ContinuousClock.now < deadline {
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                    try #require(didListen.get())
+                    adding.cancel()
+                    await #expect(throws: SSHError.cancelled) { try await adding.value }
+                } else {
+                    await #expect(throws: timeout) { try await connection.addForward(forward) }
+                }
+                #expect(attempts.all.first == false)
+                #expect(try ForwardScenarios.listening(connection, port: port))
+                let pending = try #require(await connection.activeForwards().first)
+                #expect(pending.forward == forward)
+                #expect(pending.port == port)
+                #expect(pending.isPendingCancellation)
+
+                if recovery == "close" {
+                    await connection.close()
+                } else {
+                    if recovery == "cancel" {
+                        await #expect(throws: timeout) { try await connection.cancelForward(forward) }
+                    }
+                    canCancel.set(true)
+                    if recovery == "cancel" {
+                        try await connection.cancelForward(forward)
+                    }
+                    let deadline = ContinuousClock.now + .seconds(5)
+                    while !(await connection.activeForwards()).isEmpty, ContinuousClock.now < deadline {
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                    #expect(attempts.all.contains(true))
+                }
+                #expect(await connection.activeForwards().isEmpty)
+                #expect(await TCP.refuses("127.0.0.1", port))
+            }
+        }
+    }
 }
 
 @Suite struct PortHolderTests {

@@ -4,9 +4,15 @@ import Foundation
 /// another in call order; requests for different forwards run concurrently
 /// up to the gate's capacity.
 final class ForwardRegistry: @unchecked Sendable {
+    typealias ControlHook = @Sendable (
+        [String], @Sendable () async throws -> CompletedProcess
+    ) async throws -> CompletedProcess
+
     let gate = AsyncGate(capacity: 8, maximumWaiting: 1024)
+    var controlHook: ControlHook?
     private let lock = NSLock()
     private var active: [SSHActiveForward] = []
+    private var retries: [SSHPortForward: (id: UUID, task: Task<Void, Never>)] = [:]
     private var tails: [SSHPortForward: (id: UUID, done: Task<Void, Never>)] = [:]
     private var cancellers: [UUID: @Sendable () -> Void] = [:]
     private var closed = false
@@ -25,19 +31,49 @@ final class ForwardRegistry: @unchecked Sendable {
         }
     }
 
+    func retryCancellation(
+        of forward: SSHActiveForward, _ attempt: @escaping @Sendable (UUID) async -> Bool
+    ) {
+        lock.withLock {
+            guard !closed else { return }
+            var pending = forward
+            pending.isPendingCancellation = true
+            active.append(pending)
+            let id = UUID()
+            let task = Task.detached {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                    if await attempt(id) { return }
+                }
+            }
+            retries[forward.forward] = (id, task)
+        }
+    }
+
+    func isPending(_ forward: SSHPortForward, id: UUID) -> Bool {
+        lock.withLock { retries[forward]?.id == id }
+    }
+
     func remove(_ forward: SSHPortForward) {
-        lock.withLock { active.removeAll { $0.forward == forward } }
+        let retry = lock.withLock {
+            active.removeAll { $0.forward == forward }
+            return retries.removeValue(forKey: forward)?.task
+        }
+        retry?.cancel()
     }
 
     /// Forgets every forward and cancels running requests. The master that
     /// held the listeners is stopping, so nothing is cancelled remotely.
     func close() {
-        let pending = lock.withLock {
+        let (pending, retryTasks) = lock.withLock {
             closed = true
             active.removeAll()
-            return Array(cancellers.values)
+            let retryTasks = retries.values.map(\.task)
+            retries.removeAll()
+            return (Array(cancellers.values), retryTasks)
         }
         for cancel in pending { cancel() }
+        for task in retryTasks { task.cancel() }
     }
 
     /// Runs body after every earlier request for key has finished. With
@@ -307,59 +343,86 @@ extension OpenSSHConnection {
             noteDeadMaster()
             throw SSHError.connectionLost
         }
+        var active = SSHActiveForward(forward: forward, port: forward.port)
+        let result: CompletedProcess
         do {
-            let result = try await runControl(["-O", "forward"] + option, deadline: deadline)
-            guard result.exitCode == 0 else {
-                if transportLost() {
-                    noteDeadMaster()
-                    throw SSHError.connectionLost
-                }
-                if forward.isRemote { throw SSHError.forwardFailed(.refusedByServer) }
-                let reason = LocalListeners.bindFailure(forward.bind, port: forward.port)
-                if reason == .localPortInUse {
-                    throw SSHError.localPortInUse(
-                        port: forward.port, holder: LocalListeners.holder(of: forward.bind, port: forward.port))
-                }
-                throw SSHError.forwardFailed(reason)
+            result = try await runControl(["-O", "forward"] + option, deadline: deadline)
+        } catch {
+            await rollBack(active, option: option)
+            throw error
+        }
+        guard result.exitCode == 0 else {
+            if transportLost() {
+                noteDeadMaster()
+                throw SSHError.connectionLost
             }
-            var port = forward.port
+            if forward.isRemote { throw SSHError.forwardFailed(.refusedByServer) }
+            let reason = LocalListeners.bindFailure(forward.bind, port: forward.port)
+            if reason == .localPortInUse {
+                throw SSHError.localPortInUse(
+                    port: forward.port, holder: LocalListeners.holder(of: forward.bind, port: forward.port))
+            }
+            throw SSHError.forwardFailed(reason)
+        }
+        do {
             if forward.isRemote {
-                if port == 0 {
+                if active.port == 0 {
                     // OpenSSH prints the allocated port alone on stdout.
                     let text = String(decoding: result.stdout, as: UTF8.self)
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     guard let allocated = Int(text), (1...65535).contains(allocated) else {
                         throw SSHError.forwardFailed(.notListening)
                     }
-                    port = allocated
+                    active.port = allocated
                 }
             } else {
-                guard let pid = master?.pid, LocalListeners.owns(pid: pid, bind: forward.bind, port: port)
+                guard let pid = master?.pid, LocalListeners.owns(pid: pid, bind: forward.bind, port: active.port)
                 else { throw SSHError.forwardFailed(.notListening) }
                 if case .dynamic = forward {
-                    guard await LocalListeners.accepts(forward.bind, port: port) else {
+                    guard await LocalListeners.accepts(forward.bind, port: active.port) else {
                         throw SSHError.forwardFailed(.notListening)
                     }
                 }
             }
             try Task.checkCancellation()
-            let active = SSHActiveForward(forward: forward, port: port)
             try forwards.insert(active)
             return active
         } catch {
-            await rollBack(option)
+            await rollBack(active, option: option)
             throw error
         }
     }
 
     /// Cancels a forward the master may hold although the request failed,
     /// timed out or was cancelled. Runs outside the caller's cancellation.
-    private func rollBack(_ option: [String]) async {
-        guard !forwards.isClosed, !transportLost() else { return }
-        let deadline = ContinuousClock.now + .seconds(5)
+    private func rollBack(_ active: SSHActiveForward, option: [String]) async {
+        guard !forwards.isClosed else { return }
+        let forward = active.forward
         await Task.detached { [self] in
-            _ = try? await runControl(["-O", "cancel"] + option, deadline: deadline)
+            do {
+                try await confirmCancellation(
+                    forward, option: option, deadline: .now + .seconds(5))
+            } catch {
+                forwards.retryCancellation(of: active) { [weak self] id in
+                    guard let self else { return true }
+                    return await retryCancellation(forward, option: option, id: id)
+                }
+            }
         }.value
+    }
+
+    private func retryCancellation(_ forward: SSHPortForward, option: [String], id: UUID) async -> Bool {
+        do {
+            return try await admitted(checkingCancellationAfter: false) { [self] in
+                try await forwards.ordered(forward, followsCancellation: true) { [self] in
+                    guard forwards.isPending(forward, id: id) else { return true }
+                    try await withdraw(forward, option: option, deadline: .now + .seconds(5))
+                    return true
+                }
+            }
+        } catch {
+            return forwards.isClosed || !forwards.isPending(forward, id: id)
+        }
     }
 
     private func withdraw(_ forward: SSHPortForward, option: [String], deadline: ContinuousClock.Instant)
@@ -368,6 +431,13 @@ extension OpenSSHConnection {
         guard forwards.isActive(forward) else { return }
         try await acquireControl(until: deadline)
         defer { forwards.gate.release() }
+        try await confirmCancellation(forward, option: option, deadline: deadline)
+        forwards.remove(forward)
+    }
+
+    private func confirmCancellation(_ forward: SSHPortForward, option: [String], deadline: ContinuousClock.Instant)
+        async throws
+    {
         guard !transportLost() else {
             noteDeadMaster()
             throw SSHError.connectionLost
@@ -381,16 +451,15 @@ extension OpenSSHConnection {
         // reply text and the listener decide. "port not forwarded" means
         // the master no longer holds it.
         let text = String(decoding: result.stderr, as: UTF8.self)
-        let rejected =
-            result.exitCode != 0
-            || (text.contains("forwarding request failed") && !text.contains("port not forwarded"))
+        let absent = text.contains("port not forwarded")
+            || (!forward.isRemote && text.contains("port not found"))
+        let acknowledged = result.exitCode == 0 && !text.contains("forwarding request failed")
+        guard acknowledged || absent else { throw SSHError.unknown(text: "Forward cancel failed") }
         if !forward.isRemote, let pid = master?.pid,
             LocalListeners.owns(pid: pid, bind: forward.bind, port: forward.port)
         {
             throw SSHError.unknown(text: "Forward still listening")
         }
-        if rejected && forward.isRemote { throw SSHError.unknown(text: "Forward cancel failed") }
-        forwards.remove(forward)
     }
 
     private func acquireControl(until deadline: ContinuousClock.Instant) async throws {
@@ -404,6 +473,17 @@ extension OpenSSHConnection {
     }
 
     private func runControl(_ arguments: [String], deadline: ContinuousClock.Instant) async throws
+        -> CompletedProcess
+    {
+        if let hook = forwards.controlHook {
+            return try await hook(arguments) { [self] in
+                try await launchControl(arguments, deadline: deadline)
+            }
+        }
+        return try await launchControl(arguments, deadline: deadline)
+    }
+
+    private func launchControl(_ arguments: [String], deadline: ContinuousClock.Instant) async throws
         -> CompletedProcess
     {
         guard let lease else { throw SSHError.connectionLost }

@@ -39,8 +39,11 @@ public enum SSHPortForward: Sendable, Hashable {
 public struct SSHActiveForward: Sendable, Hashable {
     public var forward: SSHPortForward
     /// The port that listens: the requested one, or the port the server
-    /// allocated for a remote forward requested with port 0.
+    /// allocated for a remote forward requested with port 0. A pending
+    /// cancellation can have port 0 if the allocation reply was lost.
     public var port: Int
+    /// The establish request failed after the master may have begun listening.
+    public internal(set) var isPendingCancellation = false
 
     public init(forward: SSHPortForward, port: Int) {
         self.forward = forward

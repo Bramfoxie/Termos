@@ -222,7 +222,8 @@ public protocol SSHConnection: Sendable {
     /// at once when the forward is not active or the connection has ended.
     /// Requests for the same forward run in call order.
     func cancelForward(_ forward: SSHPortForward) async throws
-    /// Forwards added and not cancelled, in the order they were added.
+    /// Forwards added and not cancelled, including failed requests whose
+    /// listeners may still exist while cancellation is retried.
     /// Empty once the connection has ended.
     func activeForwards() async -> [SSHActiveForward]
     /// Idempotent. Yields disconnected once, then finishes the state stream.
