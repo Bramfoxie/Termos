@@ -320,7 +320,7 @@ import Testing
         let listings = Counter()
         server.configure {
             $0.intercept = { request, server in
-                guard request.type == SFTPPacketType.readdir.rawValue, listings.increment() >= 3 else {
+                guard request.type == SFTPPacketType.readdir.rawValue, listings.increment() == 3 else {
                     return .handle
                 }
                 return .reply([server.statusPacket(request.id, .permissionDenied)])
@@ -449,6 +449,51 @@ import Testing
                 }
             }
             #expect(try Data(contentsOf: blocker) == Data("x".utf8))
+        }
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct SFTPDownloadTreeStreamingTests {
+    private func largeDirectory(_ count: Int, batch: Int) -> MemoryServer {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/t")
+            for index in 0..<count {
+                $0.setFile("/t/f\(String(format: "%04d", index))", Data("x".utf8))
+            }
+            $0.readdirBatch = batch
+        }
+        return server
+    }
+
+    @Test func entriesAreHandledBeforeTheListingEnds() async throws {
+        let server = largeDirectory(40, batch: 10)
+        let firstFile = Counter()
+        server.configure {
+            $0.intercept = { request, server in
+                if request.type == SFTPPacketType.open.rawValue, firstFile.increment() == 1 {
+                    firstFile.raise(to: 1000 + server.readdirs)
+                }
+                return .handle
+            }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let summary = try await client.downloadDirectory(remotePath: "/t", to: dir.appendingPathComponent("out"))
+            #expect(summary.transferredFiles == 40)
+            #expect(firstFile.maximum == 1001)
+        }
+    }
+
+    @Test func aDirectoryOverTheEntryLimitFailsInsteadOfGrowingWithoutBound() async throws {
+        let server = largeDirectory(30, batch: 10)
+        try await withTransfer(server) { client, server, dir in
+            await expectError(.directoryTooLarge(path: "/t")) {
+                _ = try await client.downloadDirectory(
+                    remotePath: "/t", to: dir.appendingPathComponent("out"),
+                    options: SFTPTransferOptions(maximumEntriesPerDirectory: 20)
+                )
+            }
+            #expect(server.openHandleCount == 0)
         }
     }
 }

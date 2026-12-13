@@ -64,6 +64,10 @@ public struct SFTPTransferOptions: Sendable {
     public let stopOnError: Bool
     /// Directories nested deeper than this fail the entry.
     public let maximumDepth: Int
+    /// A remote directory that lists more entries than this fails with
+    /// directoryTooLarge, so a server that never ends a listing cannot keep
+    /// a recursive transfer busy for ever.
+    public let maximumEntriesPerDirectory: Int
 
     public init(
         pipelineDepth: Int = 64,
@@ -73,7 +77,8 @@ public struct SFTPTransferOptions: Sendable {
         preserveAttributes: Bool = false,
         symlinks: SFTPSymlinkPolicy = .skip,
         stopOnError: Bool = false,
-        maximumDepth: Int = 128
+        maximumDepth: Int = 128,
+        maximumEntriesPerDirectory: Int = 1_000_000
     ) {
         self.pipelineDepth = min(256, max(1, pipelineDepth))
         self.chunkSize = max(1, chunkSize)
@@ -83,6 +88,7 @@ public struct SFTPTransferOptions: Sendable {
         self.symlinks = symlinks
         self.stopOnError = stopOnError
         self.maximumDepth = max(1, maximumDepth)
+        self.maximumEntriesPerDirectory = max(1, maximumEntriesPerDirectory)
     }
 }
 

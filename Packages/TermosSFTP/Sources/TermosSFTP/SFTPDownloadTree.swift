@@ -65,6 +65,10 @@ extension SFTPClient {
         return SFTPPath(bytes: bytes)
     }
 
+    /// Lists the remote directory one server batch at a time, so only one
+    /// batch per level of nesting is in memory. A directory that is being
+    /// changed on the server while it is listed may show an entry twice or
+    /// not at all.
     private func downloadTree(
         remote: SFTPPath,
         into directory: LocalDirectory,
@@ -73,43 +77,48 @@ extension SFTPClient {
         ancestors: [SFTPPath],
         context: TreeContext
     ) async throws {
-        let entries = try await uncheckedEntries(at: remote).enumerated()
-            .sorted {
-                $0.element.name.bytes == $1.element.name.bytes
-                    ? $0.offset < $1.offset : $0.element.name.bytes.lexicographicallyPrecedes($1.element.name.bytes)
-            }
-            .map(\.element)
-        var bytes: UInt64 = 0
-        var files = 0
-        for entry in entries where entry.attributes.isRegularFile {
-            bytes &+= entry.attributes.size ?? 0
-            files += 1
-        }
-        context.tracker.discover(bytes: bytes, files: files)
+        let reader = SFTPDirectoryReader(
+            client: self, path: remote, validatesNames: false,
+            maximumEntries: context.options.maximumEntriesPerDirectory
+        )
         let caseSensitive = directory.isCaseSensitive
         var seen = Set<Data>()
-        for entry in entries {
-            let display = relative.isEmpty ? entry.name.string : relative + "/" + entry.name.string
-            do {
-                guard entry.name.isSingleComponent else {
-                    throw SFTPError.pathEscapesBase(path: remote.string + "/" + entry.name.string)
+        do {
+            while let batch = try await reader.nextBatch() {
+                var bytes: UInt64 = 0
+                var files = 0
+                for entry in batch where entry.attributes.isRegularFile {
+                    bytes &+= entry.attributes.size ?? 0
+                    files += 1
                 }
-                guard seen.insert(foldedLocalName(entry.name.bytes, caseSensitive: caseSensitive)).inserted else {
-                    throw SFTPError.nameCollision(path: display)
-                }
-                try await downloadEntry(
-                    entry, in: remote, into: directory, display: display, depth: depth,
-                    ancestors: ancestors, context: context
-                )
-            } catch {
-                guard !isFatalTransferError(error), let failure = error as? SFTPError else {
-                    throw error
-                }
-                context.tracker.record(SFTPTransferEntry(path: display, result: .failed(failure)))
-                if context.options.stopOnError {
-                    throw error
+                context.tracker.discover(bytes: bytes, files: files)
+                for entry in batch {
+                    let display = relative.isEmpty ? entry.name.string : relative + "/" + entry.name.string
+                    do {
+                        guard entry.name.isSingleComponent else {
+                            throw SFTPError.pathEscapesBase(path: remote.string + "/" + entry.name.string)
+                        }
+                        guard seen.insert(foldedLocalName(entry.name.bytes, caseSensitive: caseSensitive)).inserted else {
+                            throw SFTPError.nameCollision(path: display)
+                        }
+                        try await downloadEntry(
+                            entry, in: remote, into: directory, display: display, depth: depth,
+                            ancestors: ancestors, context: context
+                        )
+                    } catch {
+                        guard !isFatalTransferError(error), let failure = error as? SFTPError else {
+                            throw error
+                        }
+                        context.tracker.record(SFTPTransferEntry(path: display, result: .failed(failure)))
+                        if context.options.stopOnError {
+                            throw error
+                        }
+                    }
                 }
             }
+        } catch {
+            await reader.close()
+            throw error
         }
     }
 
