@@ -567,7 +567,7 @@ struct HostKeyTests {
                 credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: nil)],
                 jumpHosts: [],
                 promptHandler: { prompt in
-                    guard case .passphrase = prompt else { return .decline }
+                    guard case .keyPassphrase = prompt else { return .decline }
                     do {
                         try await KnownHostsStore.publish(
                             [.init(host: host, previous: original, candidate: replacement)], file: store)

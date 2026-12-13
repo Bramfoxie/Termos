@@ -82,7 +82,7 @@ struct SecurityTests {
             to: ctx.endpoint,
             credentials: [.privateKey(pem: ctx.keys.protectedPEM, passphrase: nil)], jumpHosts: []
         ) { prompt in
-            if case .passphrase = prompt {
+            if case .keyPassphrase = prompt {
                 do {
                     try await verifyEnvironment(
                         root: ctx.stateDirectory, executable: "/usr/bin/ssh-add ",
@@ -102,7 +102,7 @@ struct SecurityTests {
             try await makeTransport(ctx).connect(
                 to: ctx.endpoint, credentials: [.none], jumpHosts: []
             ) { prompt in
-                guard case let .password(endpoint) = prompt else { return .decline }
+                guard case let .passwordAttempt(endpoint, _, _) = prompt else { return .decline }
                 do {
                     try await verifyEnvironment(
                         root: ctx.stateDirectory, executable: "/usr/bin/ssh -F ",
@@ -524,10 +524,10 @@ struct SecurityTests {
                 credentials: [.privateKey(pem: keys.protectedPEM, passphrase: nil)])],
             promptHandler: { prompt in
                 prompts.append(prompt)
-                if case .passphrase = prompt { return .value(keys.passphrase) }
+                if case .keyPassphrase = prompt { return .value(keys.passphrase) }
                 return await acceptHostKeys()(prompt)
             })
-        #expect(prompts.all.filter { if case .passphrase = $0 { true } else { false } }.count == 1)
+        #expect(prompts.all.filter { if case .keyPassphrase = $0 { true } else { false } }.count == 1)
         #expect(try await connection.exec("echo routed", stdin: nil).stdoutText == "routed\n")
         let shell = try await connection.openShell(term: "xterm", cols: 80, rows: 24)
         try await shell.write(Data("echo $((6 * 7))x\n".utf8))
@@ -570,7 +570,7 @@ struct SecurityTests {
         }
         #expect(
             seen.all.contains {
-                if case .password(let endpoint) = $0 { return endpoint == ctx.endpoint }
+                if case .passwordAttempt(let endpoint, _, _) = $0 { return endpoint == ctx.endpoint }
                 return false
             })
     }
@@ -595,7 +595,7 @@ struct SecurityTests {
                 ], jumpHosts: [], promptHandler: acceptHostKeys(seen: seen))
         }
         #expect(seen.all.filter {
-            if case .password(let actual) = $0 { return actual == endpoint }
+            if case .passwordAttempt(let actual, _, _) = $0 { return actual == endpoint }
             return false
         }.count == 1)
         #expect(!FileManager.default.fileExists(atPath: state + "/kh"))

@@ -1,4 +1,5 @@
 @testable import TermosSSH
+import CryptoKit
 import Foundation
 import Testing
 import XCTest
@@ -186,7 +187,7 @@ struct KeyAuthTests {
             promptHandler: acceptHostKeys(seen: seen))
         let result = try await connection.exec("echo hello", stdin: nil)
         #expect(result.stdoutText == "hello\n")
-        #expect(!seen.all.contains { if case .passphrase = $0 { return true }; return false })
+        #expect(!seen.all.contains { if case .keyPassphrase = $0 { return true }; return false })
         await connection.close()
     }
 
@@ -198,19 +199,27 @@ struct KeyAuthTests {
         let passphrase = context.keys.passphrase
         let connection = try await makeTransport(context).connect(
             to: context.endpoint,
-            credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: nil)],
+            credentials: [
+                .privateKey(pem: context.keys.ecdsaPEM, passphrase: nil),
+                .privateKey(pem: context.keys.protectedPEM, passphrase: nil),
+            ],
             jumpHosts: [],
             promptHandler: { prompt in
                 seen.append(prompt)
                 switch prompt {
                 case .hostKeyUnknown: return .accept
-                case .passphrase: return .value(passphrase)
+                case .keyPassphrase: return .value(passphrase)
                 default: return .decline
                 }
             })
         let result = try await connection.exec("echo hello", stdin: nil)
         #expect(result.stdoutText == "hello\n")
-        #expect(seen.all.contains { if case .passphrase = $0 { return true }; return false })
+        let expected = publicKeyFingerprint(context.keys.protectedPub)
+        let asked = seen.all.filter {
+            guard case .keyPassphrase(let endpoint, 0, 1, let fingerprint) = $0 else { return false }
+            return endpoint == context.endpoint && fingerprint == expected
+        }
+        #expect(asked.count == 1)
         await connection.close()
     }
 
@@ -245,7 +254,7 @@ struct KeyAuthTests {
                 credentials: [.privateKey(pem: context.keys.protectedPEM, passphrase: nil)],
                 jumpHosts: []
             ) { prompt in
-                if case .passphrase = prompt {
+                if case .keyPassphrase = prompt {
                     calls.append(true)
                     try? await Task.sleep(for: .seconds(5))
                     return .value(context.keys.passphrase)
@@ -308,4 +317,11 @@ struct KeyAuthTests {
                 jumpHosts: [], promptHandler: acceptHostKeys())
         }
     }
+}
+
+/// The SHA256 fingerprint of an OpenSSH public key line, as ssh-keygen -l prints it.
+func publicKeyFingerprint(_ line: String) -> String? {
+    let fields = line.split(separator: " ")
+    guard fields.count >= 2, let blob = Data(base64Encoded: String(fields[1])) else { return nil }
+    return "SHA256:" + Data(SHA256.hash(data: blob)).base64EncodedString().replacingOccurrences(of: "=", with: "")
 }

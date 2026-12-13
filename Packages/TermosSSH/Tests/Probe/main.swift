@@ -22,7 +22,7 @@ let handler: SSHPromptHandler = { prompt in
     switch prompt {
     case .hostKeyUnknown, .hostKeyChanged:
         return .accept
-    case .password:
+    case .passwordAttempt:
         FileHandle.standardOutput.write(Data("waiting\n".utf8))
         try? await Task.sleep(for: .seconds(3600))
         return .decline

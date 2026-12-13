@@ -4,10 +4,11 @@ import Testing
 
 struct PromptClassifierTests {
     let endpoint = SSHEndpoint(host: "server", port: 2022, username: "user")
+    var keyPrompt: KeyPrompt { KeyPrompt(endpoint: endpoint, hop: 1, credential: 2, fingerprint: "SHA256:x") }
+    let passwordText = "user@server's password: "
 
     @Test func scopedPassword() async {
-        let password = PromptPhase.password(endpoint, "stored")
-        let passwordText = "user@server's password: "
+        let password = PromptPhase.password(endpoint, hop: 0, "stored")
         #expect(await password.answer(passwordText, handler: acceptHostKeys()) == "stored")
         for ambiguous in [
             "Password:", "other@server's password: ", "Enter passphrase for (stdin): ",
@@ -18,7 +19,7 @@ struct PromptClassifierTests {
     }
 
     @Test func scopedPassphrase() async {
-        let key = PromptPhase.addKey("stored", KeyLoadState())
+        let key = PromptPhase.addKey("stored", KeyLoadState(), keyPrompt)
         #expect(
             await key.answer("Enter passphrase for (stdin): ", handler: acceptHostKeys()) == "stored")
         #expect(await key.answer("user@server's password: ", handler: acceptHostKeys()) == nil)
@@ -46,12 +47,31 @@ struct PromptClassifierTests {
 
     @Test func passphraseOutcomeIsRecorded() async {
         let declined = KeyLoadState()
-        _ = await PromptPhase.addKey(nil, declined).answer("Enter passphrase for (stdin): ") { _ in .decline }
+        _ = await PromptPhase.addKey(nil, declined, keyPrompt).answer("Enter passphrase for (stdin): ") { _ in .decline }
         #expect(declined.outcome == (answered: false, declined: true))
         let answered = KeyLoadState()
-        _ = await PromptPhase.addKey(nil, answered).answer("Enter passphrase for (stdin): ") { _ in
+        _ = await PromptPhase.addKey(nil, answered, keyPrompt).answer("Enter passphrase for (stdin): ") { _ in
             .value("typed")
         }
         #expect(answered.outcome == (answered: true, declined: false))
+    }
+
+    @Test func passphrasePromptNamesTheKey() async {
+        let reply = await PromptPhase.addKey(nil, KeyLoadState(), keyPrompt).answer(
+            "Enter passphrase for (stdin): "
+        ) { prompt in
+            guard case .keyPassphrase(let actual, 1, 2, "SHA256:x") = prompt, actual == endpoint else {
+                return .decline
+            }
+            return .value("typed")
+        }
+        #expect(reply == "typed")
+    }
+
+    @Test func fingerprintComesFromThePublicHalf() throws {
+        let keys = try SharedKeys.shared.get()
+        #expect(KeyFingerprint.of(pem: keys.protectedPEM) == publicKeyFingerprint(keys.protectedPub))
+        #expect(KeyFingerprint.of(pem: keys.ed25519PEM) == publicKeyFingerprint(keys.ed25519Pub))
+        #expect(KeyFingerprint.of(pem: "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----") == nil)
     }
 }

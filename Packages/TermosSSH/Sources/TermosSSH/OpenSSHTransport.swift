@@ -299,7 +299,7 @@ private struct Hop: Sendable {
 
     func authenticate(_ credentials: [SSHCredential]) async throws -> SupervisedChild {
         let choices = credentials.isEmpty ? [SSHCredential.none] : credentials
-        for credential in choices {
+        for (index, credential) in choices.enumerated() {
             try Task.checkCancellation()
             do {
                 switch credential {
@@ -318,9 +318,10 @@ private struct Hop: Sendable {
                 case .keyboardInteractive:
                     return try await master(method: "keyboard-interactive")
                 case .privateKey(let pem, let passphrase):
-                    return try await privateKey(pem, passphrase: passphrase)
+                    return try await privateKey(pem, passphrase: passphrase, credential: index)
                 case .privateKeyWithAdditionalAuthentication(let pem, let passphrase, let authentication):
-                    return try await privateKey(pem, passphrase: passphrase, additional: authentication)
+                    return try await privateKey(
+                        pem, passphrase: passphrase, additional: authentication, credential: index)
                 }
             } catch SSHError.authenticationFailed {
                 try Task.checkCancellation()
@@ -357,7 +358,7 @@ private struct Hop: Sendable {
     }
 
     private func privateKey(
-        _ pem: String, passphrase: String?, additional: SSHAdditionalAuthentication? = nil
+        _ pem: String, passphrase: String?, additional: SSHAdditionalAuthentication? = nil, credential: Int
     ) async throws -> SupervisedChild {
         let agent = SSHConnectionPaths.agentSocketName(tag: UUID().uuidString.prefix(8).description)
         let service = try await SupervisedChild.launch(
@@ -373,7 +374,9 @@ private struct Hop: Sendable {
                 }
                 try await Task.sleep(for: .milliseconds(10))
             }
-            try await load(pem, passphrase: passphrase, agent: agent)
+            let key = KeyPrompt(
+                endpoint: endpoint, hop: index, credential: credential, fingerprint: KeyFingerprint.of(pem: pem))
+            try await load(pem, passphrase: passphrase, agent: agent, key: key)
             let child = try await publicKey(agent: agent, additional: additional)
             await service.stop()
             return child
@@ -407,9 +410,9 @@ private struct Hop: Sendable {
 
     /// Loads the key into the private agent. Every failure here is local and
     /// typed, so it never advances to the next credential.
-    func load(_ pem: String, passphrase: String?, agent: String) async throws {
+    func load(_ pem: String, passphrase: String?, agent: String, key: KeyPrompt) async throws {
         let state = KeyLoadState()
-        let (server, original) = try channel(.addKey(passphrase, state))
+        let (server, original) = try channel(.addKey(passphrase, state, key))
         var env = original
         env["SSH_AUTH_SOCK"] = agent
         let peer = server
@@ -453,7 +456,7 @@ private struct Hop: Sendable {
         try render(method: method, agent: agent)
         let phase: PromptPhase? =
             switch method.split(separator: ",").last {
-            case "password": .password(endpoint, password)
+            case "password": .password(endpoint, hop: index, password)
             case "keyboard-interactive": .interactive(endpoint, hop: index, ChallengeCounter())
             default: nil
             }

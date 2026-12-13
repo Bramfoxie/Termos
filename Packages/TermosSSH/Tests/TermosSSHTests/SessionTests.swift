@@ -719,7 +719,7 @@ struct SessionTests {
                 jumpHosts: [],
                 promptHandler: { prompt in
                     if case .hostKeyUnknown = prompt { return .accept }
-                    guard case .password(let endpoint) = prompt, endpoint == context.endpoint else {
+                    guard case .passwordAttempt(let endpoint, _, _) = prompt, endpoint == context.endpoint else {
                         return .decline
                     }
                     return await withCheckedContinuation { continuation in

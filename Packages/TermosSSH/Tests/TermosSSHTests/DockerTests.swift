@@ -167,7 +167,7 @@ struct DockerTests {
             ) { prompt in
                 switch prompt {
                 case .hostKeyUnknown: return .accept
-                case .password:
+                case .passwordAttempt:
                     try? await Task.sleep(for: .seconds(2.25))
                     return .value("fixture-pass")
                 default: return .decline
@@ -213,7 +213,7 @@ struct DockerTests {
             let asked = LockedArray<SSHEndpoint>()
             await #expect(throws: SSHError.trustChangedDuringConnect) {
                 try await transport.connect(to: target, credentials: [.none], jumpHosts: []) { prompt in
-                    guard case let .password(endpoint) = prompt else { return .decline }
+                    guard case let .passwordAttempt(endpoint, _, _) = prompt else { return .decline }
                     asked.append(endpoint)
                     do {
                         try await KnownHostsStore.publish(
@@ -314,7 +314,7 @@ struct DockerTests {
                 promptHandler: { prompt in
                     switch prompt {
                     case .hostKeyUnknown: return .accept
-                    case .password(let endpoint):
+                    case .passwordAttempt(let endpoint, _, _):
                         asked.append(endpoint)
                         return .value("second-pass")
                     default: return .decline
@@ -384,7 +384,7 @@ struct DockerTests {
                 promptHandler: { prompt in
                     switch prompt {
                     case .hostKeyUnknown: return .accept
-                    case .password(let endpoint):
+                    case .passwordAttempt(let endpoint, _, _):
                         asked.append(endpoint)
                         return .value(endpoint == target ? "other-pass" : "jump-pass")
                     default: return .decline
@@ -407,7 +407,7 @@ struct DockerTests {
                     promptHandler: { prompt in
                         switch prompt {
                         case .hostKeyUnknown: return .accept
-                        case .password:
+                        case .passwordAttempt:
                             prompted.set(true)
                             try? await Task.sleep(for: .seconds(3600))
                             return .value("fixture-pass")
