@@ -36,7 +36,8 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
     init(configuration: OpenSSHConfiguration, endpoint: SSHEndpoint) {
         self.configuration = configuration
         self.endpoint = endpoint
-        self.execGate = AsyncGate(capacity: configuration.maxConcurrentExecs)
+        self.execGate = AsyncGate(
+            capacity: configuration.maxConcurrentExecs, maximumWaiting: configuration.maxQueuedExecs)
         self.paths = SSHConnectionPaths.make(
             stateDirectory: configuration.stateDirectory, endpoint: endpoint)
         let (stream, continuation) = AsyncStream.makeStream(
@@ -92,10 +93,29 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         guard !command.utf8.contains(0) else {
             throw SSHError.unknown(text: "Invalid command")
         }
-        return try await admitted {
-            try await self.execGate.withSlot {
-                try await self.runExec(command, stdin: stdin, timeout: timeout)
-            }
+        let interval = timeout ?? configuration.execTimeout
+        guard interval.isFinite, interval > 0, interval <= 86400 else {
+            throw SSHError.timedOut(endpoint: endpoint)
+        }
+        let deadline = ContinuousClock.now + .seconds(interval)
+        return try await admitted { [self] in
+            try await acquireExec(until: deadline)
+            defer { execGate.release() }
+            return try await runExec(command, stdin: stdin, deadline: deadline)
+        }
+    }
+
+    func acquireExec(until deadline: ContinuousClock.Instant) async throws {
+        do {
+            try await execGate.acquire(until: deadline)
+        } catch AsyncGate.AdmissionError.full {
+            throw SSHError.execQueueFull
+        } catch AsyncGate.AdmissionError.deadline {
+            throw SSHError.timedOut(endpoint: endpoint)
+        }
+        if ContinuousClock.now >= deadline {
+            execGate.release()
+            throw SSHError.timedOut(endpoint: endpoint)
         }
     }
 
@@ -125,16 +145,11 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         }
     }
 
-    private func runExec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws
+    private func runExec(_ command: String, stdin: Data?, deadline: ContinuousClock.Instant) async throws
         -> ExecResult
     {
         try Task.checkCancellation()
         guard let lease else { throw SSHError.connectionLost }
-        let interval = timeout ?? configuration.execTimeout
-        guard interval.isFinite, interval > 0, interval <= 86400 else {
-            throw SSHError.timedOut(endpoint: endpoint)
-        }
-        let end = ContinuousClock.now + .seconds(interval)
         guard !transportLost() else {
             noteDeadMaster()
             throw SSHError.connectionLost
@@ -146,7 +161,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
             controlSocket: SSHConnectionPaths.controlSocketName, alias: "target", log: log,
             command: command)
-        let seconds = remainingSeconds(until: end)
+        let seconds = remainingSeconds(until: deadline)
         guard seconds > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
         let limit = configuration.execOutputLimit
         let result: CompletedProcess

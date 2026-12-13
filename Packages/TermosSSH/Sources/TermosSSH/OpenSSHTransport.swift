@@ -13,10 +13,10 @@ public struct OpenSSHConfiguration: Sendable {
     public var execOutputLimit: Int
     /// Default deadline for exec when the caller passes no timeout.
     public var execTimeout: TimeInterval
-    /// Execs one connection runs at once. Further execs wait in arrival order;
-    /// their timeout starts when they run, and cancelling one removes it from
-    /// the queue.
+    /// Execs one connection runs at once. Further execs wait in arrival order.
     public var maxConcurrentExecs: Int
+    /// Maximum queued execs per connection. Zero disables queuing.
+    public var maxQueuedExecs: Int
 
     public init(
         sshDirectory: String = "/usr/bin",
@@ -27,7 +27,8 @@ public struct OpenSSHConfiguration: Sendable {
         promptTimeout: TimeInterval = 300,
         execOutputLimit: Int = 64 * 1024 * 1024,
         execTimeout: TimeInterval = 60,
-        maxConcurrentExecs: Int = 8
+        maxConcurrentExecs: Int = 8,
+        maxQueuedExecs: Int = 64
     ) {
         self.sshDirectory = sshDirectory
         self.stateDirectory = stateDirectory
@@ -38,6 +39,7 @@ public struct OpenSSHConfiguration: Sendable {
         self.execOutputLimit = execOutputLimit
         self.execTimeout = execTimeout
         self.maxConcurrentExecs = maxConcurrentExecs
+        self.maxQueuedExecs = maxQueuedExecs
     }
 
     var sshPath: String { sshDirectory + "/ssh" }
@@ -91,6 +93,7 @@ public struct OpenSSHTransport: SSHTransport {
                 }
             }
             guard configuration.execOutputLimit > 0, configuration.maxConcurrentExecs > 0,
+                configuration.maxQueuedExecs >= 0,
                 [configuration.promptTimeout, configuration.masterTimeout, configuration.execTimeout]
                     .allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 86400 })
             else {

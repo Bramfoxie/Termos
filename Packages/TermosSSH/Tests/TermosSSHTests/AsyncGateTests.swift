@@ -15,7 +15,11 @@ struct AsyncGateTests {
         order.set(order.get() + [index])
         gate.release()
       })
-      try await Task.sleep(for: .milliseconds(50))
+      let deadline = ContinuousClock.now + .seconds(5)
+      while gate.waitingCount <= index, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      try #require(gate.waitingCount == index + 1)
     }
     waiters[1].cancel()
     await #expect(throws: CancellationError.self) { try await waiters[1].value }

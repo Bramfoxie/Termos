@@ -465,7 +465,8 @@ struct SessionTests {
             configuration: OpenSSHConfiguration(
                 stateDirectory: context.stateDirectory,
                 askpassPath: context.askpass,
-                maxConcurrentExecs: 1))
+                maxConcurrentExecs: 1,
+                maxQueuedExecs: 2))
         let connection = try await transport.connect(
             to: context.endpoint,
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
@@ -486,18 +487,33 @@ struct SessionTests {
         try #require(exists("held"))
         let cancelled = Task { try await connection.exec(touch("cancelled"), stdin: nil) }
         let queued = Task { try await connection.exec(touch("queued"), stdin: nil) }
-        try await Task.sleep(for: .milliseconds(500))
+        let native = try #require(connection as? OpenSSHConnection)
+        let queuedBy = ContinuousClock.now + .seconds(5)
+        while native.execGate.waitingCount != 2, ContinuousClock.now < queuedBy {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(native.execGate.waitingCount == 2)
+        await #expect(throws: SSHError.execQueueFull) {
+            try await connection.exec(touch("overflow"), stdin: nil)
+        }
         #expect(!exists("queued"))
         cancelled.cancel()
         let start = ContinuousClock.now
         await #expect(throws: SSHError.cancelled) { try await cancelled.value }
         #expect(ContinuousClock.now - start < .seconds(1))
         #expect(!exists("queued"))
+        let expired = try #require(await Self.within(3) {
+            try await connection.exec(touch("expired"), stdin: nil, timeout: 0.1)
+        })
+        #expect(throws: SSHError.timedOut(endpoint: context.endpoint)) { try expired.get() }
+        #expect(!exists("expired"))
         FileManager.default.createFile(atPath: root + "release", contents: nil)
         #expect(try await holder.value.exitStatus == 0)
         #expect(try await queued.value.exitStatus == 0)
         #expect(exists("queued"))
         #expect(!exists("cancelled"))
+        #expect(!exists("overflow"))
+        #expect(!exists("expired"))
         await connection.close()
     }
 

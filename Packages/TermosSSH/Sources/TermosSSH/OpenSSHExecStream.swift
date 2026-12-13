@@ -211,8 +211,9 @@ extension OpenSSHConnection {
         guard !command.utf8.contains(0) else {
             throw SSHError.unknown(text: "Invalid command")
         }
+        let deadline = ContinuousClock.now + .seconds(configuration.execTimeout)
         return try await admitted { [self] in
-            try await execGate.acquire()
+            try await acquireExec(until: deadline)
             do {
                 return try startStream(command)
             } catch {
