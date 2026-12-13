@@ -70,6 +70,10 @@ public final class TerminalSession {
     public private(set) var isRunning = true
     public private(set) var usesMetalRenderer = false
 
+    /// The error from the most recent failed input write, cleared by the next
+    /// write that succeeds. Input after a failure is still sent.
+    public private(set) var inputError: (any Error)?
+    /// Set when the output side ends with a failure.
     public private(set) var transportError: (any Error)?
     private let pump: FeedPump
     private let feedClock: FeedClock
@@ -151,15 +155,20 @@ public final class TerminalSession {
 
         startPipeline()
         inputTask = Task.detached { [weak self, io] in
-            do {
-                for await message in inputStream {
-                    try Task.checkCancellation()
+            var failing = false
+            for await message in inputStream {
+                if Task.isCancelled { return }
+                do {
                     try await message.write(to: io)
+                    if failing {
+                        failing = false
+                        await self?.noteInputRecovered()
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    failing = true
+                    await self?.noteInputError(error)
                 }
-            } catch {
-                guard !Task.isCancelled else { return }
-                input.finish()
-                await self?.noteInputError(error)
             }
         }
     }
@@ -398,7 +407,14 @@ public final class TerminalSession {
     }
 
     private func noteInputError(_ error: any Error) {
-        if !disposed { transportError = error }
+        guard !disposed else { return }
+        inputError = error
+        securityDelegate?.terminalInputFailed(error)
+    }
+
+    private func noteInputRecovered() {
+        guard !disposed else { return }
+        inputError = nil
     }
 
     private func canRequest(_ request: TerminalApprovalRequest) -> Bool {

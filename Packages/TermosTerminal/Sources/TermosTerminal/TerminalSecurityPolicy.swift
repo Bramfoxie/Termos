@@ -108,8 +108,12 @@ public protocol TerminalSecurityDelegate: Sendable {
     func confirmPaste(text: String) async -> Bool
     /// The host can show the reason a paste or approval request was skipped.
     @MainActor func terminalRequestRefused(_ refusal: TerminalRequestRefusal)
+    /// A write of keyboard input or a paste failed. The session keeps accepting
+    /// input and sends later input to the same `TerminalIO`.
+    @MainActor func terminalInputFailed(_ error: any Error)
 }
 
 public extension TerminalSecurityDelegate {
     @MainActor func terminalRequestRefused(_ refusal: TerminalRequestRefusal) {}
+    @MainActor func terminalInputFailed(_ error: any Error) {}
 }
