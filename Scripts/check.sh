@@ -14,4 +14,5 @@ done
 xcodebuild build -scheme Termos -project "$root/Termos.xcodeproj" \
     -derivedDataPath "$root/.agents/cache/DerivedData" \
     -clonedSourcePackagesDirPath "$root/.agents/cache/SourcePackages" \
+    -skipPackagePluginValidation \
     CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO
