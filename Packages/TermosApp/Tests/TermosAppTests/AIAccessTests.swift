@@ -242,6 +242,24 @@ struct AIAccessTests {
         await rig.stop()
     }
 
+    @Test func agentCannotRewriteRoutesOfHiddenDependents() async throws {
+        let rig = try await AIRig.make()
+        let bastion = try await rig.host("bastion", hostname: "10.0.0.1")
+        let jump = try await rig.host("jump", hostname: "10.0.0.2")
+        let hidden = try await rig.host("hidden", hostname: "10.0.0.3", visible: false)
+        try await rig.edit(jump) { $0.jumpHostID = bastion.id }
+        try await rig.edit(hidden) { $0.jumpHostID = jump.id }
+
+        let update = try await rig.client.call("update_host", ["host_id": bastion.id.uuidString, "hostname": "10.0.0.6"])
+        let deletion = try await rig.client.call("delete_host", ["host_id": jump.id.uuidString])
+
+        #expect(update.isError)
+        #expect(deletion.isError)
+        #expect(try await rig.environment.hosts.get(bastion.id).hostname == bastion.hostname)
+        #expect(try await rig.environment.hosts.get(hidden.id).jumpHostID == jump.id)
+        await rig.stop()
+    }
+
     @Test func approvalCardsAllowOnceRejectAndAllowForTheSession() async throws {
         let rig = try await AIRig.make()
         rig.transport.execHandler.set { command in FakeExecStream(stdout: ["ran: \(command)\n"]) }

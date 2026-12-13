@@ -133,6 +133,7 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         // A credential never follows a host to a new endpoint: the identity is detached and
         // the user attaches one again in the app.
         let detaches = edit.changesEndpoint(of: current)
+        if detaches, try hasHiddenDependent(of: id) { return .hostNotFound }
         let username = edit.username ?? (detaches ? current.username : host.usernameOverride)
         let update = HostEdit(
             label: edit.label ?? host.label, hostname: edit.hostname ?? host.hostname, port: edit.port ?? host.port,
@@ -149,8 +150,23 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
 
     @StoreActor private func isolatedDelete(_ id: UUID) throws(AIServiceFailure) -> String? {
         guard let host = try visibleHost(id) else { return nil }
+        guard try !hasHiddenDependent(of: id) else { return nil }
         try Self.store { try hosts.delete(id) }
         return host.label
+    }
+
+    @StoreActor private func hasHiddenDependent(of id: UUID) throws(AIServiceFailure) -> Bool {
+        let all = try Self.store { try hosts.list(folderID: nil) }
+        let byParent = Dictionary(grouping: all, by: \.jumpHostID)
+        var remaining = [id]
+        var visited: Set<UUID> = []
+        while let parent = remaining.popLast(), visited.insert(parent).inserted {
+            for child in byParent[parent] ?? [] {
+                if !child.aiVisible { return true }
+                remaining.append(child.id)
+            }
+        }
+        return false
     }
 
     public func listGroups() async throws(AIServiceFailure) -> [AIGroup] {
