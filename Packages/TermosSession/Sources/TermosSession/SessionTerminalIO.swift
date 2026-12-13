@@ -31,7 +31,9 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
     private var generation = 0
     private var injected: [Data] = []
     private var waiter: CheckedContinuation<Void, Never>?
-    private var interrupt: CheckedContinuation<Void, Never>?
+    private var interrupt: CheckedContinuation<Outcome, Never>?
+    /// The one shell read in flight for a generation, and its result once it completes.
+    private var shellRead: (generation: Int, result: Outcome?)?
     private var reading = false
     private var closed = false
     private var size: (cols: Int, rows: Int)
@@ -73,7 +75,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
             case .wait:
                 await park()
             case .shell(let shell, let current):
-                switch try await race(shell) {
+                switch try await race(shell, generation: current) {
                 case .data(let data):
                     return data
                 case .interrupted:
@@ -90,68 +92,68 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
         }
     }
 
-    /// Reads the shell, but returns early when text is injected or the shell is replaced.
-    /// Data that a cancelled read had already taken from the PTY is queued, never dropped.
-    private func race(_ shell: any SSHShell) async throws -> Outcome {
-        try await withThrowingTaskGroup(of: Outcome.self) { group in
-            group.addTask {
-                do {
-                    guard let data = try await shell.read() else { return .ended }
-                    return .data(data)
-                } catch is CancellationError {
-                    return .interrupted
-                } catch SSHError.cancelled {
-                    return .interrupted
-                } catch {
-                    return .ended
+    /// Waits for the shell's output, but returns early when text is injected or the shell is replaced.
+    /// A pending shell read is never cancelled: the next call picks up its result. Cancelling
+    /// `OpenSSHShell.read()` while the shell closes deadlocks (DescriptorWaiter resumes under the
+    /// lock its cancel handler takes), so the read ends only when the shell yields data or closes.
+    private func race(_ shell: any SSHShell, generation current: Int) async throws -> Outcome {
+        let outcome = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Outcome, Never>) in
+                let (now, start): (Outcome?, Bool) = lock.withLock {
+                    if Task.isCancelled || closed || !injected.isEmpty || generation != current {
+                        return (.interrupted, false)
+                    }
+                    if let pending = shellRead, pending.generation == current {
+                        if let result = pending.result {
+                            shellRead = nil
+                            return (result, false)
+                        }
+                        interrupt = continuation
+                        return (nil, false)
+                    }
+                    shellRead = (current, nil)
+                    interrupt = continuation
+                    return (nil, true)
+                }
+                if let now { continuation.resume(returning: now) }
+                if start {
+                    Task { [weak self] in
+                        let result = await Self.readOnce(shell)
+                        self?.finishRead(result, generation: current)
+                    }
                 }
             }
-            group.addTask { [weak self] in
-                await self?.waitForInterrupt()
-                return .interrupted
-            }
-            let first = try await group.next() ?? .interrupted
-            group.cancelAll()
-            lock.withLock {
-                interrupt?.resume()
-                interrupt = nil
-            }
-            var late: Outcome?
-            while let other = try await group.next() {
-                if case .data = other { late = other }
-                if case .ended = other, case .interrupted = first { late = other }
-            }
-            if Task.isCancelled { throw CancellationError() }
-            switch (first, late) {
-            case (.data(let data), _):
-                return .data(data)
-            case (.interrupted, .data(let data)?):
-                lock.withLock { injected.append(data) }
-                return .interrupted
-            case (.interrupted, .ended?):
-                return .ended
-            default:
-                return first
-            }
+        } onCancel: {
+            wake()
+        }
+        if Task.isCancelled {
+            if case .data(let data) = outcome { lock.withLock { injected.insert(data, at: 0) } }
+            throw CancellationError()
+        }
+        return outcome
+    }
+
+    private static func readOnce(_ shell: any SSHShell) async -> Outcome {
+        do {
+            guard let data = try await shell.read() else { return .ended }
+            return .data(data)
+        } catch {
+            return .ended
         }
     }
 
-    private func waitForInterrupt() async {
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                let resumeNow = lock.withLock {
-                    if Task.isCancelled || closed || !injected.isEmpty { return true }
-                    interrupt = continuation
-                    return false
-                }
-                if resumeNow { continuation.resume() }
+    private func finishRead(_ result: Outcome, generation current: Int) {
+        let continuation: CheckedContinuation<Outcome, Never>? = lock.withLock {
+            guard let pending = shellRead, pending.generation == current else { return nil }
+            guard let waiting = interrupt else {
+                shellRead = (current, result)
+                return nil
             }
-        } onCancel: {
-            lock.withLock {
-                interrupt?.resume()
-                interrupt = nil
-            }
+            interrupt = nil
+            shellRead = nil
+            return waiting
         }
+        continuation?.resume(returning: result)
     }
 
     private func park() async {
@@ -178,7 +180,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
             return (waiter, interrupt)
         }
         parked?.resume()
-        racing?.resume()
+        racing?.resume(returning: .interrupted)
     }
 
     public func write(_ data: Data) async throws {
@@ -206,6 +208,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
             defer {
                 closed = true
                 self.shell = nil
+                shellRead = nil
             }
             return (self.shell, !closed)
         }
@@ -220,6 +223,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
         let (current, previous) = lock.withLock {
             let previous = self.shell
             generation += 1
+            shellRead = nil
             self.shell = closed ? nil : shell
             return (generation, previous)
         }
@@ -235,6 +239,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
             let shell = self.shell
             self.shell = nil
             generation += 1
+            shellRead = nil
             return shell
         }
         wake()

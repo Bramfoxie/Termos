@@ -36,6 +36,7 @@ final class FakeShell: SSHShell, @unchecked Sendable {
     let sizes = Locked<[(Int, Int)]>([])
     let exitCode = Locked<Int32?>(nil)
     let closed = Locked(false)
+    let cancelledReads = Locked(0)
 
     func push(_ text: String) { push(Data(text.utf8)) }
 
@@ -84,6 +85,7 @@ final class FakeShell: SSHShell, @unchecked Sendable {
                         if now { continuation.resume() }
                     }
                 } onCancel: {
+                    cancelledReads.update { $0 += 1 }
                     let waiter = lock.withLock {
                         defer { self.waiter = nil }
                         return self.waiter

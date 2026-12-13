@@ -313,6 +313,23 @@ struct SessionTests {
         let shell = try #require(transport.last?.shells.get().first)
         shell.push("after")
         #expect(try await session.io.read() == Data("after".utf8))
+        #expect(shell.cancelledReads.get() == 0)
+        engine.close(session)
+    }
+
+    @Test("Replacing the shell lets its pending read end with the close")
+    func detachDoesNotCancelRead() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let shell = try #require(transport.last?.shells.get().first)
+        let reader = Task { try await session.io.read() }
+        try await Task.sleep(for: .milliseconds(30))
+        session.io.detach()
+        session.io.inject(Data("marker".utf8))
+        #expect(try await reader.value == Data("marker".utf8))
+        #expect(await eventually { shell.closed.get() })
+        #expect(shell.cancelledReads.get() == 0)
         engine.close(session)
     }
 }
