@@ -220,10 +220,15 @@ public final class AppEnvironment {
     }
 
     private var startTask: Task<Void, Never>?
+    /// Set once the hosts of `--termos-open` were opened, so later windows do not open them again.
+    var openedLaunchHosts = false
 
     private func runStart() async {
         if launch.storeMode == .sample {
             await SampleData.seed(into: self)
+        }
+        if let seedFile = launch.seedFile {
+            await SeedFile.seed(from: seedFile, into: self)
         }
         if secretStatus == .keychain {
             _ = try? await identities.reconcileOrphanSecrets()

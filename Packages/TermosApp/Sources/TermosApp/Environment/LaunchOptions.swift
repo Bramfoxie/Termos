@@ -49,6 +49,8 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
 /// - `--termos-language=en|ru`, `--termos-appearance=light|dark`.
 /// - `--termos-window-size=<width>x<height>`.
 /// - `--termos-quick-connect=<text>`: text typed into quick connect.
+/// - `--termos-seed-file=<path>`: an in-memory store seeded from a JSON file, see `SeedFile`.
+/// - `--termos-open=<label>,<label>`: hosts to open in tabs of the first window.
 public struct LaunchOptions: Sendable, Equatable {
     public enum StoreMode: Sendable, Equatable {
         case persistent
@@ -65,6 +67,8 @@ public struct LaunchOptions: Sendable, Equatable {
     public var appearance: Appearance?
     public var windowSize: CGSize?
     public var quickConnectText: String?
+    public var seedFile: URL?
+    public var openHosts: [String] = []
 
     public init() {}
 
@@ -81,12 +85,17 @@ public struct LaunchOptions: Sendable, Equatable {
             case "--termos-language": language = value.flatMap(AppLanguage.init(rawValue:))
             case "--termos-appearance": appearance = value.flatMap(Appearance.init(rawValue:))
             case "--termos-quick-connect": quickConnectText = value
+            case "--termos-seed-file":
+                if let value, !value.isEmpty { seedFile = URL(fileURLWithPath: value) }
+            case "--termos-open":
+                openHosts = value?.split(separator: ",").map(String.init) ?? []
             case "--termos-window-size":
                 let size = value?.split(separator: "x").compactMap { Double($0) } ?? []
                 if size.count == 2 { windowSize = CGSize(width: size[0], height: size[1]) }
             default: break
             }
         }
+        if seedFile != nil, storeMode == .persistent { storeMode = .temporary }
     }
 
     /// True when the run must not touch the user's store, Keychain or preferences.

@@ -98,9 +98,18 @@ struct MainWindow: View {
 
     /// Opens the screen named by `--termos-screen` once the store has loaded.
     private func applyLaunchScreen() async {
-        guard !didApplyLaunchScreen, let screen = environment.launch.screen else { return }
+        guard !didApplyLaunchScreen else { return }
         didApplyLaunchScreen = true
         await environment.start()
+        if !environment.openedLaunchHosts {
+            environment.openedLaunchHosts = true
+            for label in environment.launch.openHosts {
+                if let host = environment.library.hosts.first(where: { $0.label == label }) {
+                    model.openSession(.host(host.id))
+                }
+            }
+        }
+        guard let screen = environment.launch.screen else { return }
         let library = environment.library
         let sample = library.hosts.first { $0.label == "api-eu-1" } ?? library.hosts.first
         switch screen {
