@@ -173,7 +173,9 @@ struct AIRPCDispatcher: Sendable {
     }
 
     private static func success(id: AIJSONValue, result: AIJSONValue) -> Data {
-        AIJSONValue.object(["jsonrpc": "2.0", "id": id, "result": result]).encoded()
+        let response = AIJSONValue.object(["jsonrpc": "2.0", "id": id, "result": result])
+        return response.encoded(maxBytes: AIToolExecutor.maxResultWireBytes)
+            ?? failure(id: id, code: -32603, message: "Response exceeds the byte limit")
     }
 
     private static func failure(id: AIJSONValue, code: Int, message: String) -> Data {

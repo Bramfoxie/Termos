@@ -84,3 +84,10 @@ private func parse(_ text: String) throws(AIJSONError) -> AIJSONValue {
     let value: AIJSONValue = ["k": ["x": .number("1.5"), "y": "\u{1F600}/\\"], "n": .integer(-3)]
     #expect(try AIJSONParser.parse(value.encoded()) == value)
 }
+
+@Test func encodedByteLimitCountsEscapesAndDelimiters() {
+    let value: AIJSONValue = ["text": .string("\n\u{0000}")]
+    let encoded = value.encoded()
+    #expect(value.encoded(maxBytes: encoded.count - 1) == nil)
+    #expect(value.encoded(maxBytes: encoded.count) == encoded)
+}
