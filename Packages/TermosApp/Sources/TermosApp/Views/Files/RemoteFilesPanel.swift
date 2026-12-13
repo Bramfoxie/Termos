@@ -171,7 +171,7 @@ struct RemoteFilesPanel: View {
                 .frame(maxHeight: .infinity, alignment: .top)
         case .waitingForUser(let prompt):
             ScrollView {
-                SessionPromptCard(prompt: prompt, host: summary, secretRejected: false) { model.files.answer($0) }
+                SessionPromptCard(prompt: prompt, host: summary, secretRejected: false) { model.files.answer($0, to: prompt) }
                     .scaleEffect(0.95)
                     .padding(.vertical, 12)
             }

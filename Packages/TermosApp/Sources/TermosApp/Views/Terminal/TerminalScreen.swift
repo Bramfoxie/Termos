@@ -303,7 +303,7 @@ private struct TerminalTabContent: View {
         case .waitingForUser(let prompt, _):
             Scrim()
             SessionPromptCard(prompt: prompt, host: summary, secretRejected: handle.session.secretRejected) {
-                handle.session.answer($0)
+                handle.session.answer($0, to: prompt)
             }
             .frame(maxHeight: .infinity)
         case .reconnecting(let attempt, let next):

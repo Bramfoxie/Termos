@@ -171,7 +171,14 @@ public final class TransferEngine {
 
     /// Answers the host key or secret prompt an item's connection waits for.
     public func answer(_ answer: PromptAnswer, for id: UUID) {
-        runners[id]?.answer(answer)
+        guard case .waitingForUser(let prompt) = item(id)?.state else { return }
+        self.answer(answer, to: prompt, for: id)
+    }
+
+    /// Answers `shown` if the item still waits for it.
+    public func answer(_ answer: PromptAnswer, to shown: SessionPrompt, for id: UUID) {
+        guard item(id)?.state == .waitingForUser(shown) else { return }
+        runners[id]?.answer(answer, to: shown)
     }
 
     /// Answers a conflict. With `applyToAll` every later conflict of the same batch gets
@@ -415,9 +422,9 @@ final class TransferRunner {
         }
     }
 
-    func answer(_ answer: PromptAnswer) {
+    func answer(_ answer: PromptAnswer, to prompt: SessionPrompt) {
         guard let key else { return }
-        context.pool.answer(answer, key: key)
+        context.pool.answer(answer, to: prompt, key: key)
     }
 
     /// Ends the run and waits for it. With `cleaningUp`, partial files are removed.

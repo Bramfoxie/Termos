@@ -85,6 +85,30 @@ struct SessionTests {
         #expect(transport.connectCount.get() == 1)
     }
 
+    @Test("An answer to an earlier prompt does not answer the next one")
+    func staleAnswerIsDropped() async throws {
+        let firstKey = SSHPrompt.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "SHA256:one")
+        let secondKey = SSHPrompt.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "SHA256:two")
+        transport.enqueue(.prompts([firstKey, secondKey], expected: nil))
+        let engine = engine()
+        let first = engine.open(.host(Fixture.hostID))
+        let second = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { first.prompt != nil && second.prompt != nil })
+        let shown = try #require(second.prompt)
+        first.answer(.trust, to: shown)
+        #expect(await eventually {
+            if case .hostKeyUnknown(_, _, "SHA256:two") = first.prompt, first.prompt == second.prompt { return true }
+            return false
+        })
+        second.answer(.trust, to: shown)
+        engine.pool.answer(.trust, to: shown, key: try #require(first.route?.key))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(first.state != .connected)
+        let current = try #require(first.prompt)
+        first.answer(.trust, to: current)
+        #expect(await eventually { first.state == .connected && second.state == .connected })
+    }
+
     @Test("A rejected host key fails without retrying")
     func rejectedHostKey() async throws {
         transport.enqueue(.prompt(.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "x"), expected: nil))

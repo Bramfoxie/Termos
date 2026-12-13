@@ -312,7 +312,7 @@ private struct ForwardPromptSheet: View {
         Group {
             if case .waitingForUser(let prompt) = engine.state(of: forward.id) {
                 SessionPromptCard(prompt: prompt, host: summary, secretRejected: false) { answer in
-                    engine.answer(answer, for: forward.id)
+                    engine.answer(answer, to: prompt, for: forward.id)
                 }
             } else {
                 Color.clear.frame(width: 1, height: 1).onAppear { dismiss() }

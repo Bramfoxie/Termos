@@ -73,8 +73,8 @@ public final class ConnectionPool {
         entries[key]?.connection
     }
 
-    func answer(_ answer: PromptAnswer, key: RouteKey) {
-        entries[key]?.attempt.answer(answer)
+    func answer(_ answer: PromptAnswer, to prompt: SessionPrompt, key: RouteKey) {
+        entries[key]?.attempt.answer(answer, to: prompt)
     }
 
     func prompt(for key: RouteKey) -> SessionPrompt? {

@@ -243,7 +243,7 @@ struct TransferAttentionOverlay: View {
                     }
                 case .waitingForUser(let prompt):
                     SessionPromptCard(prompt: prompt, host: center.summary(for: item.target), secretRejected: false) { answer in
-                        center.engine.answer(answer, for: item.id)
+                        center.engine.answer(answer, to: prompt, for: item.id)
                     }
                 default:
                     EmptyView()

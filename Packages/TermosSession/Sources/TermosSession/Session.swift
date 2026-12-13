@@ -94,8 +94,15 @@ public final class Session: Identifiable {
         task = Task { [weak self] in await self?.connectFirst() }
     }
 
+    /// Answers the prompt shown now.
     public func answer(_ answer: PromptAnswer) {
-        guard let key else { return }
+        guard let prompt else { return }
+        self.answer(answer, to: prompt)
+    }
+
+    /// Answers `shown` if the session still waits for it; an answer to an earlier prompt is dropped.
+    public func answer(_ answer: PromptAnswer, to shown: SessionPrompt) {
+        guard let key, prompt == shown else { return }
         // Declining a secret ends this session's attempt instead of answering the prompt:
         // the attempt may be shared with other sessions of the route, and a declined
         // keyboard-interactive challenge only moves the server on to the next one.
@@ -105,7 +112,7 @@ public final class Session: Identifiable {
         }
         if answer == .reject { userDeclined = true }
         if answer == .trust, let prompt, let trusted = TrustedKey(prompt) { trustedKeys.insert(trusted) }
-        context.pool.answer(answer, key: key)
+        context.pool.answer(answer, to: shown, key: key)
     }
 
     /// Connects again from a failed or disconnected state, with a fresh retry budget.
@@ -317,7 +324,7 @@ public final class Session: Identifiable {
             guard state != .connected else { return }
             if let prompt {
                 if let trusted = TrustedKey(prompt), trustedKeys.contains(trusted), let key {
-                    context.pool.answer(.trust, key: key)
+                    context.pool.answer(.trust, to: prompt, key: key)
                     return
                 }
                 if !prompt.isHostKey { secretPromptSeen = true }

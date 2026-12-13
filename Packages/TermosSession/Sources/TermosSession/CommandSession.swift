@@ -115,8 +115,14 @@ public final class CommandSession: Identifiable {
 
     /// Answers the prompt shown in `state`.
     public func answer(_ answer: PromptAnswer) {
-        guard let key, case .waitingForUser = state else { return }
-        context.pool.answer(answer, key: key)
+        guard case .waitingForUser(let prompt) = state else { return }
+        self.answer(answer, to: prompt)
+    }
+
+    /// Answers `shown` if the session still waits for it.
+    public func answer(_ answer: PromptAnswer, to shown: SessionPrompt) {
+        guard let key, state == .waitingForUser(shown) else { return }
+        context.pool.answer(answer, to: shown, key: key)
     }
 
     /// Runs `command` and passes standard output and standard error to `output` in arrival

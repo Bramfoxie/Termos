@@ -150,8 +150,16 @@ public final class ForwardEngine {
         start(runner.record)
     }
 
+    /// Answers the prompt the forward waits for now.
     public func answer(_ answer: PromptAnswer, for id: UUID) {
-        runners[id]?.answer(answer)
+        guard case .waitingForUser(let prompt) = state(of: id) else { return }
+        self.answer(answer, to: prompt, for: id)
+    }
+
+    /// Answers `shown` if the forward still waits for it.
+    public func answer(_ answer: PromptAnswer, to shown: SessionPrompt, for id: UUID) {
+        guard state(of: id) == .waitingForUser(shown) else { return }
+        runners[id]?.answer(answer, to: shown)
     }
 
     func retryNow() {
@@ -244,9 +252,9 @@ final class ForwardRunner {
         task = Task { [weak self] in await self?.firstStart() }
     }
 
-    func answer(_ answer: PromptAnswer) {
+    func answer(_ answer: PromptAnswer, to prompt: SessionPrompt) {
         guard let key else { return }
-        context.pool.answer(answer, key: key)
+        context.pool.answer(answer, to: prompt, key: key)
     }
 
     func retryNow() { retrySignal.fire() }

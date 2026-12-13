@@ -62,7 +62,7 @@ struct AIWatchTabContent: View {
                 Text(verbatim: l(.agentPromptNote))
                     .font(PrismTextStyle.callout.font)
                     .foregroundStyle(PrismColorToken.inkSecondary)
-                SessionPromptCard(prompt: prompt, host: summary, secretRejected: false) { watch.command.answer($0) }
+                SessionPromptCard(prompt: prompt, host: summary, secretRejected: false) { watch.command.answer($0, to: prompt) }
             }
             .frame(maxHeight: .infinity)
         case .failed(let failure):

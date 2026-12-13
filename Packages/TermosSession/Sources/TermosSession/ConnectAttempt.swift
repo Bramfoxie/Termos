@@ -71,8 +71,10 @@ final class ConnectAttempt {
         }
     }
 
-    func answer(_ answer: PromptAnswer) {
-        guard let (_, continuation, prompt) = pending else { return }
+    /// Answers the pending prompt only when it is `shown`, so an answer given to an earlier
+    /// question never reaches a later one.
+    func answer(_ answer: PromptAnswer, to shown: SessionPrompt) {
+        guard let (_, continuation, prompt) = pending, prompt == shown else { return }
         pending = nil
         self.prompt = nil
         let response: SSHPromptResponse

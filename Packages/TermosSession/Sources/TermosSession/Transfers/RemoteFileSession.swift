@@ -99,9 +99,16 @@ public final class RemoteFileSession {
         self.context = context
     }
 
+    /// Answers the prompt shown in `state`.
     public func answer(_ answer: PromptAnswer) {
-        guard let key else { return }
-        context.pool.answer(answer, key: key)
+        guard case .waitingForUser(let prompt) = state else { return }
+        self.answer(answer, to: prompt)
+    }
+
+    /// Answers `shown` if the browser still waits for it.
+    public func answer(_ answer: PromptAnswer, to shown: SessionPrompt) {
+        guard let key, state == .waitingForUser(shown) else { return }
+        context.pool.answer(answer, to: shown, key: key)
     }
 
     /// Connects now, so prompts show before the first listing.
