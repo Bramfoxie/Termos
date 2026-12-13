@@ -1,17 +1,11 @@
 import SwiftUI
-import TermosAI
-import TermosCore
-import TermosSFTP
-import TermosSSH
-import TermosStore
-import TermosTerminal
+import TermosApp
 
 @main
-struct TermosApp: App {
+struct TermosMain: App {
+    @State private var environment = AppEnvironment.live(launch: LaunchOptions(arguments: CommandLine.arguments))
+
     var body: some Scene {
-        WindowGroup {
-            Color.clear
-                .frame(minWidth: 900, minHeight: 600)
-        }
+        TermosScenes(environment: environment)
     }
 }
