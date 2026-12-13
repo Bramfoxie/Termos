@@ -1,4 +1,10 @@
 import SwiftUI
+import TermosAI
+import TermosCore
+import TermosSFTP
+import TermosSSH
+import TermosStore
+import TermosTerminal
 
 @main
 struct TermosApp: App {
