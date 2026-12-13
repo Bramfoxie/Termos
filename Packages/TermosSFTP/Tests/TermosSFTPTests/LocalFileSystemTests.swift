@@ -32,6 +32,42 @@ import Testing
         }
     }
 
+    @Test func creationMaskMatchesWhatTheKernelAppliesToNewFiles() async throws {
+        try await withTemporaryDirectory("local-mask") { url in
+            let directory = try LocalDirectory.open(path: url.path)
+            let mask = try directory.creationMask()
+            for (index, requested) in [UInt32(0o666), 0o777, 0o640].enumerated() {
+                let file = try directory.openFile(
+                    name("probe\(index)"), flags: O_RDWR | O_CREAT | O_EXCL, mode: requested
+                )
+                #expect(try file.stat().mode & 0o777 == requested & ~mask)
+            }
+            #expect(try localNames(url).count == 3)
+        }
+    }
+
+    @Test func creationMaskLeavesNothingBehind() async throws {
+        try await withTemporaryDirectory("local-mask-clean") { url in
+            let directory = try LocalDirectory.open(path: url.path)
+            _ = try directory.creationMask()
+            #expect(try localNames(url).isEmpty)
+        }
+    }
+
+    @Test func noSourceFileChangesTheProcessUmask() throws {
+        var sources = URL(fileURLWithPath: #filePath)
+        sources.deleteLastPathComponent()
+        sources.deleteLastPathComponent()
+        sources.deleteLastPathComponent()
+        sources.append(path: "Sources/TermosSFTP")
+        let files = try FileManager.default.contentsOfDirectory(atPath: sources.path).filter { $0.hasSuffix(".swift") }
+        #expect(!files.isEmpty)
+        for file in files {
+            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            #expect(!text.contains("umask("), "\(file) calls umask")
+        }
+    }
+
     @Test func creationRefusesAnExistingNameExclusively() async throws {
         try await withTemporaryDirectory("local-excl") { url in
             let directory = try LocalDirectory.open(path: url.path)

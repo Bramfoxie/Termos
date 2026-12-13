@@ -22,14 +22,6 @@ func localFailure(_ path: String, _ code: Int32 = errno) -> SFTPError {
     .localFailure(path: path, code: code)
 }
 
-/// The process umask, read once. Reading it needs a temporary change that
-/// other threads could see, so it happens a single time at first use.
-let processUmask: UInt32 = {
-    let previous = umask(0o022)
-    umask(previous)
-    return UInt32(previous)
-}()
-
 /// Seconds since the epoch limited to what the protocol can carry.
 func clampedProtocolTime(_ seconds: Int) -> UInt32 {
     UInt32(clamping: max(0, seconds))
@@ -274,6 +266,17 @@ final class LocalDirectory: @unchecked Sendable {
         let current = fcntl(value, F_GETFL)
         _ = fcntl(value, F_SETFL, current & ~O_NONBLOCK)
         return LocalFileHandle(descriptor: value, path: childPath(name))
+    }
+
+    /// The permission bits the process umask removes from new files here.
+    /// A throwaway file created with every bit requested shows them, so the
+    /// umask itself is never touched, which would be visible to other
+    /// threads.
+    func creationMask() throws -> UInt32 {
+        let name = PartialName.random(for: Data("mask".utf8))
+        let file = try openFile(name, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o777)
+        defer { try? unlink(name) }
+        return 0o777 & ~(try file.stat().mode & 0o777)
     }
 
     func rename(from: Data, to: Data, replacing: Bool) throws {

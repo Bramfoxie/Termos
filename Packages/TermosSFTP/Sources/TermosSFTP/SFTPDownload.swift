@@ -25,9 +25,10 @@ extension SFTPClient {
         }
         let parent = localURL.deletingLastPathComponent().path
         let directory = try await prepareDirectory(path: parent)
+        let mask = try await LocalIO().run { try directory.creationMask() }
         let outcome = try await downloadFile(
             remote: remotePath.sftpPath, into: directory, name: name, display: localURL.lastPathComponent,
-            options: options, tracker: tracker
+            options: options, tracker: tracker, mask: mask
         )
         tracker.fileFinished()
         tracker.finishDiscovery()
@@ -53,7 +54,8 @@ extension SFTPClient {
         name: Data,
         display: String,
         options: SFTPTransferOptions,
-        tracker: TransferTracker
+        tracker: TransferTracker,
+        mask: UInt32
     ) async throws -> SFTPTransferOutcome {
         let io = LocalIO()
         let existing = try await io.run { try directory.stat(name) }
@@ -85,7 +87,7 @@ extension SFTPClient {
             let outcome = try await receive(
                 handle: handle, remote: remote, attributes: remoteAttributes, existing: existing,
                 into: directory, name: name, display: display, options: options, chunk: chunk,
-                tracker: tracker, io: io
+                tracker: tracker, io: io, mask: mask
             )
             await closeQuietly(handle)
             return outcome
@@ -106,7 +108,8 @@ extension SFTPClient {
         options: SFTPTransferOptions,
         chunk: Int,
         tracker: TransferTracker,
-        io: LocalIO
+        io: LocalIO,
+        mask: UInt32
     ) async throws -> SFTPTransferOutcome {
         let remoteSize = attributes.size
         let depth = options.pipelineDepth
@@ -196,7 +199,7 @@ extension SFTPClient {
 
         let attributeError = await applyLocalAttributes(
             to: file, from: attributes, preserve: options.preserveAttributes,
-            isNew: createdNew || options.atomic, io: io
+            isNew: createdNew || options.atomic, mask: mask, io: io
         )
         do {
             try await io.run {
@@ -226,16 +229,16 @@ extension SFTPClient {
         from attributes: SFTPAttributes,
         preserve: Bool,
         isNew: Bool,
+        mask: UInt32,
         io: LocalIO
     ) async -> SFTPError? {
-        let umask = processUmask
         var failure: SFTPError?
         if preserve || isNew {
             let mode: UInt32
             if preserve, let permissions = attributes.permissions {
-                mode = permissions & 0o777 & ~umask
+                mode = permissions & 0o777 & ~mask
             } else if let permissions = attributes.permissions {
-                mode = permissions & 0o666 & ~umask
+                mode = permissions & 0o666 & ~mask
             } else {
                 mode = 0o600
             }

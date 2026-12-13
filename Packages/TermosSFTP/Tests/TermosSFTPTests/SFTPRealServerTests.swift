@@ -112,7 +112,7 @@ import Testing
             #expect(try Data(contentsOf: restored.appendingPathComponent("sub/two.txt")) == Data("two".utf8))
             let target = try FileManager.default.destinationOfSymbolicLink(atPath: restored.appendingPathComponent("link").path)
             #expect(target == "one.txt")
-            #expect(try localMode(restored.appendingPathComponent("one.txt")) == 0o640 & ~processUmask)
+            #expect(try localMode(restored.appendingPathComponent("one.txt")) == 0o640 & ~(try localCreationMask(dir)))
             let values = try FileManager.default.attributesOfItem(atPath: restored.appendingPathComponent("one.txt").path)
             #expect((values[.modificationDate] as? Date)?.timeIntervalSince1970 == 1_500_000_000)
         }

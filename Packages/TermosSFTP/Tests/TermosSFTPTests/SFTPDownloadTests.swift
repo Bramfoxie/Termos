@@ -179,7 +179,7 @@ import Testing
             $0.setFile("/odd", Data("a".utf8), mode: 0o4755)
         }
         try await withTransfer(server) { client, _, dir in
-            let umask = processUmask
+            let umask = try localCreationMask(dir)
             for (name, remote) in [("private", 0o600), ("shared", 0o644), ("script", 0o755), ("odd", 0o755)] as [(String, UInt32)] {
                 let plain = dir.appendingPathComponent("plain-\(name)")
                 try await client.download(remotePath: "/\(name)", to: plain)
@@ -415,7 +415,7 @@ import Testing
                 options: SFTPTransferOptions(conflict: .resume, preserveAttributes: true)
             )
             #expect(try Data(contentsOf: target) == bytes)
-            #expect(try localMode(target) == 0o640 & ~processUmask)
+            #expect(try localMode(target) == 0o640 & ~(try localCreationMask(dir)))
             let values = try FileManager.default.attributesOfItem(atPath: target.path)
             #expect((values[.modificationDate] as? Date)?.timeIntervalSince1970 == 1_500_000_000)
         }

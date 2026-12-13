@@ -69,3 +69,7 @@ extension MemoryServer {
         entry(path)?.mode
     }
 }
+
+func localCreationMask(_ directory: URL) throws -> UInt32 {
+    try LocalDirectory.open(path: directory.path).creationMask()
+}

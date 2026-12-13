@@ -365,7 +365,7 @@ import Testing
             )
             #expect(summary.isComplete)
             let sub = out.appendingPathComponent("sub")
-            #expect(try localMode(sub) == 0o555 & ~processUmask)
+            #expect(try localMode(sub) == 0o555 & ~(try localCreationMask(dir)))
             let values = try FileManager.default.attributesOfItem(atPath: sub.path)
             #expect((values[.modificationDate] as? Date)?.timeIntervalSince1970 == 1_400_000_000)
         }

@@ -4,6 +4,7 @@ private struct TreeContext {
     var options: SFTPTransferOptions
     var tracker: TransferTracker
     var io = LocalIO()
+    var mask: UInt32
 }
 
 extension SFTPClient {
@@ -33,7 +34,8 @@ extension SFTPClient {
         } catch SFTPError.localFailure(let path, let code) where code == ENOTDIR || code == EEXIST {
             throw SFTPError.typeMismatch(path: path)
         }
-        let context = TreeContext(options: options, tracker: tracker)
+        let mask = try await LocalIO().run { try directory.creationMask() }
+        let context = TreeContext(options: options, tracker: tracker, mask: mask)
         let real = options.symlinks == .follow ? ((try? await realpath(root)) ?? root) : root
         try await downloadTree(
             remote: root, into: directory, relative: "", depth: 0, ancestors: [real], context: context
@@ -168,7 +170,7 @@ extension SFTPClient {
         }
         let outcome = try await downloadFile(
             remote: child, into: directory, name: entry.name.bytes, display: display,
-            options: context.options, tracker: context.tracker
+            options: context.options, tracker: context.tracker, mask: context.mask
         )
         switch outcome {
         case .transferred(let bytes, _):
@@ -220,7 +222,7 @@ extension SFTPClient {
     private func applyDirectoryAttributes(
         _ attributes: SFTPAttributes, to directory: LocalDirectory, context: TreeContext, preserve: Bool = true
     ) async {
-        let umask = processUmask
+        let umask = context.mask
         let permissions = attributes.permissions.map { $0 & 0o777 & ~umask }
         let modified = preserve ? attributes.modifiedAt : nil
         let accessed = attributes.accessedAt ?? modified
