@@ -33,6 +33,7 @@ struct DockerTests {
 
     private func withState<Value>(
         masterTimeout: TimeInterval = 30,
+        slots: Int = 8,
         _ body: (OpenSSHTransport, String) async throws -> Value
     ) async throws -> Value {
         let askpass = try skipIfMissingAskpass()
@@ -40,7 +41,8 @@ struct DockerTests {
         defer { try? FileManager.default.removeItem(atPath: state) }
         let transport = OpenSSHTransport(
             configuration: OpenSSHConfiguration(
-                stateDirectory: state, askpassPath: askpass, masterTimeout: masterTimeout))
+                stateDirectory: state, askpassPath: askpass, masterTimeout: masterTimeout,
+                maxConcurrentExecs: slots))
         return try await body(transport, state)
     }
 
@@ -58,6 +60,16 @@ struct DockerTests {
             #expect(String(decoding: failed.stderr, as: UTF8.self) == "err\n")
             #expect(failed.exitStatus == 7)
             await connection.close()
+        }
+    }
+
+    @Test("Subsystem channels use the authenticated Docker master")
+    func subsystemChannels() async throws {
+        try await withState(slots: 20) { transport, _ in
+            let connection = try await transport.connect(
+                to: try endpoint("password"), credentials: [.password("fixture-pass")],
+                jumpHosts: [], promptHandler: acceptHostKeys())
+            try await SubsystemTests.exercise(connection)
         }
     }
 

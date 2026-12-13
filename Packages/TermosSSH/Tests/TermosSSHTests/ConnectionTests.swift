@@ -18,12 +18,15 @@ struct ConnectionTestContext: Sendable {
 
 func makeContext(
     authenticationMethods: String = "any",
+    allowTCPForwarding: Bool = true,
+    extraOptions: [String] = [],
     authorize: (SharedKeys.Set) -> [String] = { [$0.ed25519Pub, $0.ecdsaPub, $0.rsaPub] }
 ) throws -> ConnectionTestContext {
     let askpass = try skipIfMissingAskpass()
     let keys = try SharedKeys.shared.get()
     let server = try TestServer(
-        authorizedKeys: authorize(keys), authenticationMethods: authenticationMethods)
+        authorizedKeys: authorize(keys), authenticationMethods: authenticationMethods,
+        allowTCPForwarding: allowTCPForwarding, extraOptions: extraOptions)
     try server.start()
     let stateDirectory = try TestSupport.makeDirectory(named: "state")
     return ConnectionTestContext(

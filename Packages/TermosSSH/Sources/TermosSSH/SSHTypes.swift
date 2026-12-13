@@ -165,6 +165,8 @@ public protocol SSHConnection: Sendable {
     /// command holds an exec slot until it ends. The default exec timeout
     /// limits admission only.
     func execStream(_ command: String) async throws -> any SSHExecStream
+    /// Uses the exec admission deadline. The channel stays open until EOF or close.
+    func openSubsystem(_ name: String) async throws -> any SSHSubsystemChannel
     func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell
     /// Idempotent. Yields disconnected once, then finishes the state stream.
     func close() async
@@ -204,6 +206,15 @@ public protocol SSHExecStream: Sendable {
     /// Ends the command and discards unread output. A published exit status
     /// remains available. Pending I/O and later I/O fail with cancelled.
     func cancel() async
+}
+
+public protocol SSHSubsystemChannel: Sendable {
+    /// Reads at most 64 KiB, with one read in flight. Cancelling a read leaves the channel open.
+    func read() async throws -> Data?
+    /// Concurrent writes run in order. A cancelled write may have written part of its data.
+    func write(_ data: Data) async throws
+    /// Ends the subsystem and fails pending I/O with cancelled.
+    func close() async
 }
 
 public protocol SSHShell: Sendable {

@@ -55,6 +55,7 @@ ListenAddress 0.0.0.0
 PermitRootLogin no
 PerSourcePenalties no
 MaxAuthTries 10
+MaxSessions 32
 AllowTcpForwarding yes
 PubkeyAuthentication $pubkey
 PasswordAuthentication $password

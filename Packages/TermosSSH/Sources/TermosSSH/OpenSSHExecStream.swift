@@ -15,6 +15,7 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     private var exitWaiters: [UUID: CheckedContinuation<Result<Int32, SSHError>, Never>] = [:]
 
     var hasPendingWrite: Bool { lock.withLock { waiters.values.contains { $0.kind == .write } } }
+    var isReadingStdout: Bool { lock.withLock { reading[0] } }
     var hasPendingReadAndStatus: Bool {
         lock.withLock { !exitWaiters.isEmpty && waiters.values.contains { $0.kind == .read } }
     }
@@ -214,11 +215,20 @@ extension OpenSSHConnection {
         guard !command.utf8.contains(0) else {
             throw SSHError.unknown(text: "Invalid command")
         }
+        let log = "x-" + UUID().uuidString + ".log"
+        let argv = SSHCommandBuilder.execArguments(
+            sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
+            controlSocket: SSHConnectionPaths.controlSocketName, alias: "target", log: log,
+            command: command)
+        return try await openStream(arguments: argv, diagnosticsFile: log)
+    }
+
+    func openStream(arguments: [String], diagnosticsFile: String? = nil) async throws -> OpenSSHExecStream {
         let deadline = ContinuousClock.now + .seconds(configuration.execTimeout)
         return try await admitted { [self] in
             try await acquireExec(until: deadline)
             do {
-                return try startStream(command)
+                return try startStream(arguments: arguments, diagnosticsFile: diagnosticsFile)
             } catch {
                 execGate.release()
                 throw error
@@ -226,48 +236,43 @@ extension OpenSSHConnection {
         }
     }
 
-    private func startStream(_ command: String) throws -> OpenSSHExecStream {
+    private func startStream(arguments: [String], diagnosticsFile: String?) throws -> OpenSSHExecStream {
         try Task.checkCancellation()
         guard !transportLost() else {
             noteDeadMaster()
             throw SSHError.connectionLost
         }
         beforeSlaveLaunch?()
-        let log = "x-" + UUID().uuidString + ".log"
-        let logPath = paths.path(log)
-        let argv = SSHCommandBuilder.execArguments(
-            sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
-            controlSocket: SSHConnectionPaths.controlSocketName, alias: "target", log: log,
-            command: command)
+        let logPath = diagnosticsFile.map { paths.path($0) }
         let id = UUID()
         do {
             return try lock.withLock {
                 guard alive && !finished && !closing, let lease else { throw SSHError.connectionLost }
                 let supervision = ChildSupervision(helper: configuration.askpassPath, lease: lease)
                 let process = try SpawnedProcess(
-                    path: supervision.helper, arguments: supervision.arguments(argv),
+                    path: supervision.helper, arguments: supervision.arguments(arguments),
                     environment: baseEnvironment, pipeStdout: true, pipeStderr: true, pipeStdin: true,
                     buffered: true, lease: lease)
                 let stream = OpenSSHExecStream(process: process) { [self] code in
                     defer {
-                        unlink(logPath)
+                        if let logPath { unlink(logPath) }
                         _ = lock.withLock { streams.removeValue(forKey: id) }
                         execGate.release()
                     }
                     if lock.withLock({ lost }) { return .failure(.connectionLost) }
-                    guard code == 255 else { return .success(code) }
+                    guard code == 255 || logPath == nil else { return .success(code) }
                     if transportLost() {
                         noteDeadMaster()
                         return .failure(.connectionLost)
                     }
-                    if Self.hasDiagnostics(logPath) { return .failure(.sessionFailed) }
+                    if let logPath, Self.hasDiagnostics(logPath) { return .failure(.sessionFailed) }
                     return .success(code)
                 }
                 streams[id] = ExecStreamReference(stream)
                 return stream
             }
         } catch {
-            unlink(logPath)
+            if let logPath { unlink(logPath) }
             throw error
         }
     }

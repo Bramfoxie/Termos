@@ -112,6 +112,15 @@ enum SSHCommandBuilder {
         ]
     }
 
+    static func subsystemArguments(
+        sshPath: String, configFile: String, controlSocket: String, alias: String, name: String
+    ) -> [String] {
+        [
+            sshPath, "-F", configFile, "-S", controlSocket, "-o",
+            "ControlMaster=no", "-o", "BatchMode=yes", "-T", "-s", "--", alias, name,
+        ]
+    }
+
     static func shellArguments(
         sshPath: String, configFile: String, controlSocket: String, alias: String
     ) -> [String] {
