@@ -37,6 +37,7 @@ extension SFTPClient {
         tracker: TransferTracker,
         refusesRemoteLinks: Bool = false
     ) async throws -> SFTPTransferOutcome {
+        let identity = try options.requireResumeIdentity()
         let io = LocalIO()
         let source = try await io.run { () -> (LocalFileHandle, LocalStat) in
             if let info = try directory.stat(name, followLinks: followLinks) {
@@ -64,11 +65,11 @@ extension SFTPClient {
                 throw SFTPError.typeMismatch(path: remote.string)
             }
             switch options.conflict {
-            case .fail:
+            case .fail, .resume:
                 throw SFTPError.conflict(path: remote.string)
             case .skip:
                 return .skipped(.alreadyExists)
-            case .overwrite, .resume:
+            case .overwrite:
                 break
             }
         }
@@ -80,52 +81,42 @@ extension SFTPClient {
         let limits = try await transferLimits()
         let chunk = effectiveChunk(options, limits: limits, writing: true)
         let depth = options.pipelineDepth
-        let resuming = options.conflict == .resume
+        let resuming = identity != nil
         // An existing name is never opened for writing: the data is staged
         // under another name and renamed over it, so a link or a file that
         // others hold open is replaced instead of written through.
-        let atomic = options.atomic || (existing != nil && !resuming)
+        let atomic = options.atomic || existing != nil || resuming
         let directoryPath = remote.parent
         let remoteName = remote.lastComponent.bytes
-        let partialName: Data
-        if !atomic {
-            partialName = remoteName
-        } else if resuming {
-            partialName = PartialName.deterministic(
-                for: remoteName, source: remote.bytes, size: local.size, modified: clampedProtocolTime(local.modifiedAt)
+        let key = identity.map {
+            ResumeKey(
+                identity: $0, path: remote.bytes, size: local.size, modified: clampedProtocolTime(local.modifiedAt),
+                local: "\(local.id.device):\(local.id.inode)"
             )
-        } else {
-            partialName = PartialName.random(for: remoteName)
         }
+        let partialName = key?.stagingName(for: remoteName) ?? (atomic ? PartialName.random(for: remoteName) : remoteName)
         let target = atomic ? directoryPath.appending(SFTPPath(bytes: partialName)) : remote
+        let recordPath = directoryPath.appending(SFTPPath(bytes: ResumeKey.recordName(for: partialName)))
+        if key != nil {
+            guard resumeRegistry.claim(target.bytes) else {
+                throw SFTPError.partialInUse(path: remote.string)
+            }
+        }
+        defer {
+            if key != nil {
+                resumeRegistry.release(target.bytes)
+            }
+        }
 
         var startOffset: UInt64 = 0
         var flags: SFTPOpenFlags = [.write, .create, .exclusive]
-        var createdNew = true
-        if resuming, let existing {
-            guard existing.isRegularFile, let size = existing.size else {
-                throw SFTPError.conflict(path: remote.string)
-            }
-            if size == local.size {
-                tracker.advance(bytes: local.size)
-                return .skipped(.alreadyComplete)
-            }
-            guard !atomic, size < local.size else {
-                throw SFTPError.conflict(path: remote.string)
-            }
-            startOffset = Self.resumePoint(size: size, depth: depth, chunk: chunk)
-            flags = [.write]
-            createdNew = false
-        } else if resuming, atomic {
-            if let partial = try await lstatIfPresent(target) {
-                if partial.isRegularFile, let size = partial.size, size <= local.size {
-                    startOffset = Self.resumePoint(size: size, depth: depth, chunk: chunk)
-                    flags = [.write]
-                } else {
-                    try await remove(target)
-                }
-            }
+        if let key {
+            (startOffset, flags) = try await prepareRemotePartial(
+                key: key, target: target, record: recordPath, remote: remote, local: file, size: local.size,
+                depth: depth, chunk: chunk, io: io
+            )
         }
+        let createdNew = !resuming
 
         var openAttributes = SFTPAttributes()
         openAttributes.permissions = local.mode & (options.preserveAttributes ? 0o777 : 0o666)
@@ -173,8 +164,100 @@ extension SFTPClient {
                 }
                 throw error
             }
+            if key != nil {
+                await removeQuietly(recordPath)
+            }
         }
         return .transferred(bytes: local.size - startOffset, attributeError: attributeError)
+    }
+
+    /// Creates the partial's record, or checks the existing one, and decides
+    /// where to continue. A name with no matching record is not ours and is
+    /// left alone. The last megabyte of an existing partial must equal the
+    /// same range of the local file, otherwise it is overwritten from zero.
+    private func prepareRemotePartial(
+        key: ResumeKey,
+        target: SFTPPath,
+        record: SFTPPath,
+        remote: SFTPPath,
+        local: LocalFileHandle,
+        size: UInt64,
+        depth: Int,
+        chunk: Int,
+        io: LocalIO
+    ) async throws -> (UInt64, SFTPOpenFlags) {
+        let partial = try await lstatIfPresent(target)
+        if let existingRecord = try await lstatIfPresent(record) {
+            guard existingRecord.isRegularFile, try await remoteBytesMatch(record, key: key) else {
+                throw SFTPError.conflict(path: remote.string)
+            }
+        } else {
+            guard partial == nil else {
+                throw SFTPError.conflict(path: remote.string)
+            }
+            let handle = try await open(record, flags: [.write, .create, .exclusive])
+            do {
+                try await write(handle, offset: 0, data: key.record())
+                try await closeHandle(handle)
+            } catch {
+                await closeQuietly(handle)
+                await removeQuietly(record)
+                throw error
+            }
+        }
+        guard let partial else {
+            return (0, [.write, .create, .exclusive])
+        }
+        guard partial.isRegularFile else {
+            throw SFTPError.conflict(path: remote.string)
+        }
+        let have = partial.size ?? 0
+        guard have > 0 else {
+            return (0, [.write])
+        }
+        if have <= size, try await remoteTailMatches(target, have: have, local: local, chunk: chunk, io: io) {
+            return (Self.resumePoint(size: have, depth: depth, chunk: chunk), [.write])
+        }
+        return (0, [.write, .truncate])
+    }
+
+    private func remoteBytesMatch(_ path: SFTPPath, key: ResumeKey) async throws -> Bool {
+        let handle = try await open(path, flags: [.read])
+        do {
+            let data = try await read(handle, offset: 0, length: 4096)
+            await closeQuietly(handle)
+            return key.matches(data)
+        } catch {
+            await closeQuietly(handle)
+            throw error
+        }
+    }
+
+    private func remoteTailMatches(
+        _ path: SFTPPath, have: UInt64, local: LocalFileHandle, chunk: Int, io: LocalIO
+    ) async throws -> Bool {
+        let handle = try await open(path, flags: [.read])
+        do {
+            var offset = have - min(have, ResumeKey.verifiedTail)
+            var equal = true
+            while equal, offset < have {
+                let length = Int(min(UInt64(chunk), have - offset))
+                let remote = try await read(handle, offset: offset, length: length)
+                guard !remote.isEmpty else {
+                    equal = false
+                    break
+                }
+                let position = offset
+                let mine = try await io.run { try local.read(offset: position, length: remote.count) }
+                equal = mine == remote
+                offset += UInt64(remote.count)
+            }
+            await closeQuietly(handle)
+            return equal
+        } catch {
+            await closeQuietly(handle)
+            throw error
+        }
     }
 
     static func resumePoint(size: UInt64, depth: Int, chunk: Int) -> UInt64 {

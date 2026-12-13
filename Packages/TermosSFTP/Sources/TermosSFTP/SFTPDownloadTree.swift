@@ -22,6 +22,7 @@ extension SFTPClient {
         progress: AsyncStream<SFTPTransferProgress>.Continuation? = nil,
         onEntry: (@Sendable (SFTPTransferEntry) -> Void)? = nil
     ) async throws -> SFTPTransferSummary {
+        _ = try options.requireResumeIdentity()
         let tracker = TransferTracker(progress: progress, onEntry: onEntry, isTreeTransfer: true)
         defer { tracker.finish() }
         let root = Self.withoutTrailingSlash(remotePath.sftpPath)

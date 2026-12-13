@@ -60,18 +60,22 @@ import Testing
             )
             let target = dir.appendingPathComponent("target.bin")
             let attributes = try await client.stat(remote)
-            let partial = PartialName.deterministic(
-                for: Data("target.bin".utf8), source: Data(remote.utf8), size: 200_000,
-                modified: attributes.modifiedAt ?? 0
+            let key = ResumeKey(
+                identity: "test@local", path: Data(remote.utf8), size: 200_000, modified: attributes.modifiedAt ?? 0
             )
+            let partial = key.stagingName(for: Data("target.bin".utf8))
             try bytes.prefix(80_000).write(
                 to: dir.appendingPathComponent(String(decoding: partial, as: UTF8.self))
             )
+            try key.record().write(
+                to: dir.appendingPathComponent(String(decoding: ResumeKey.recordName(for: partial), as: UTF8.self))
+            )
             try await client.download(
-                remotePath: remote, to: target, options: SFTPTransferOptions(conflict: .resume)
+                remotePath: remote, to: target,
+                options: SFTPTransferOptions(conflict: .resume, resumeIdentity: "test@local")
             )
             #expect(try Data(contentsOf: target) == bytes)
-            let leftovers = try localNames(dir).filter { $0.hasSuffix(".sftp-part") }
+            let leftovers = try localNames(dir).filter { $0.hasSuffix(".sftp-part") || $0.hasSuffix(".sftp-resume") || $0.hasSuffix(".meta") }
             #expect(leftovers.isEmpty)
         }
     }
@@ -82,11 +86,22 @@ import Testing
             let local = dir.appendingPathComponent("source.bin")
             try bytes.write(to: local)
             let remote = remoteChild(dir, "remote.bin")
-            let handle = try await client.open(remote, flags: [.write, .create])
-            try await client.write(handle, offset: 0, data: bytes.prefix(50_000))
-            try await client.closeHandle(handle)
+            let info = try #require(try LocalDirectory.open(path: dir.path).stat(Data("source.bin".utf8)))
+            let key = ResumeKey(
+                identity: "test@local", path: Data(remote.utf8), size: 120_000,
+                modified: clampedProtocolTime(info.modifiedAt), local: "\(info.id.device):\(info.id.inode)"
+            )
+            let partial = key.stagingName(for: Data("remote.bin".utf8))
+            let staging = SFTPPath(remote).parent.appending(SFTPPath(bytes: partial))
+            let record = SFTPPath(remote).parent.appending(SFTPPath(bytes: ResumeKey.recordName(for: partial)))
+            for (path, content) in [(staging, Data(bytes.prefix(50_000))), (record, try key.record())] {
+                let handle = try await client.open(path, flags: [.write, .create])
+                try await client.write(handle, offset: 0, data: content)
+                try await client.closeHandle(handle)
+            }
             try await client.upload(
-                localURL: local, to: remote, options: SFTPTransferOptions(conflict: .resume, atomic: false)
+                localURL: local, to: remote,
+                options: SFTPTransferOptions(conflict: .resume, resumeIdentity: "test@local")
             )
             #expect(try await client.stat(remote).size == 120_000)
             let check = try await client.open(remote, flags: [.read])

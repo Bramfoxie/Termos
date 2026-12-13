@@ -61,7 +61,7 @@ import Testing
             let target = dir.appendingPathComponent("target")
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
             try Data("inner".utf8).write(to: target.appendingPathComponent("inner.txt"))
-            for policy in [SFTPConflictPolicy.fail, .overwrite, .skip, .resume] {
+            for policy in [SFTPConflictPolicy.fail, .overwrite, .skip] {
                 await expectError(.typeMismatch(path: "target")) {
                     try await client.download(
                         remotePath: "/a", to: target, options: SFTPTransferOptions(conflict: policy)
@@ -413,136 +413,6 @@ import Testing
             let remaining = try localNames(dir)
             #expect(remaining.isEmpty)
             #expect(server.openHandleCount == 0)
-        }
-    }
-
-    @Test func resumeContinuesAPartialAndFetchesTheTailAgain() async throws {
-        let bytes = patternData(count: 200_000)
-        let server = makeServer(["/a": bytes])
-        try await withTransfer(server) { client, server, dir in
-            let target = dir.appendingPathComponent("target")
-            let attributes = try await client.stat("/a")
-            let partialName = PartialName.deterministic(
-                for: Data("target".utf8), source: Data("/a".utf8), size: 200_000,
-                modified: attributes.modifiedAt ?? 0
-            )
-            var partial = Data(bytes.prefix(150_000))
-            partial.replaceSubrange(146_000..<150_000, with: Data(count: 4000))
-            try partial.write(to: dir.appendingPathComponent(String(decoding: partialName, as: UTF8.self)))
-            let options = SFTPTransferOptions(pipelineDepth: 4, chunkSize: 1024, conflict: .resume)
-            let outcome = try await client.download(remotePath: "/a", to: target, options: options)
-            #expect(try Data(contentsOf: target) == bytes)
-            #expect(try localNames(dir) == ["target"])
-            guard case .transferred(let moved, _) = outcome else {
-                Issue.record("Expected a transfer")
-                return
-            }
-            #expect(moved == 200_000 - 145_904)
-            #expect(server.openHandleCount == 0)
-        }
-    }
-
-    @Test func resumeOfACompletePartialStillAppliesAttributes() async throws {
-        let bytes = patternData(count: 5000)
-        let server = MemoryServer()
-        server.configure {
-            $0.setFile("/a", bytes, mode: 0o640)
-            $0.nodes["/a"]?.mtime = 1_500_000_000
-        }
-        try await withTransfer(server) { client, _, dir in
-            let partialName = PartialName.deterministic(
-                for: Data("target".utf8), source: Data("/a".utf8), size: 5000, modified: 1_500_000_000
-            )
-            try bytes.write(to: dir.appendingPathComponent(String(decoding: partialName, as: UTF8.self)))
-            let target = dir.appendingPathComponent("target")
-            try await client.download(
-                remotePath: "/a", to: target,
-                options: SFTPTransferOptions(conflict: .resume, preserveAttributes: true)
-            )
-            #expect(try Data(contentsOf: target) == bytes)
-            #expect(try localMode(target) == 0o640 & ~(try localCreationMask(dir)))
-            let values = try FileManager.default.attributesOfItem(atPath: target.path)
-            #expect((values[.modificationDate] as? Date)?.timeIntervalSince1970 == 1_500_000_000)
-        }
-    }
-
-    @Test func resumeDoesNotTrustAPartialOfAnotherFile() async throws {
-        let bytes = patternData(count: 5000)
-        let server = makeServer(["/a": bytes])
-        try await withTransfer(server) { client, _, dir in
-            let stale = PartialName.deterministic(
-                for: Data("target".utf8), source: Data("/a".utf8), size: 4000, modified: 1_600_000_000
-            )
-            try Data(repeating: 0xFF, count: 4000).write(
-                to: dir.appendingPathComponent(String(decoding: stale, as: UTF8.self))
-            )
-            let target = dir.appendingPathComponent("target")
-            try await client.download(
-                remotePath: "/a", to: target, options: SFTPTransferOptions(conflict: .resume)
-            )
-            #expect(try Data(contentsOf: target) == bytes)
-        }
-    }
-
-    @Test func resumeOnAFinishedTargetIsCompleteOrAConflict() async throws {
-        let bytes = patternData(count: 5000)
-        let server = makeServer(["/a": bytes])
-        try await withTransfer(server) { client, _, dir in
-            let target = dir.appendingPathComponent("target")
-            try bytes.write(to: target)
-            let options = SFTPTransferOptions(conflict: .resume)
-            #expect(try await client.download(remotePath: "/a", to: target, options: options) == .skipped(.alreadyComplete))
-            try Data(count: 10).write(to: target)
-            await expectError(.conflict(path: "target")) {
-                try await client.download(remotePath: "/a", to: target, options: options)
-            }
-            #expect(try Data(contentsOf: target) == Data(count: 10))
-        }
-    }
-
-    @Test func resumeWithoutAtomicContinuesAShorterTarget() async throws {
-        let bytes = patternData(count: 50_000)
-        let server = makeServer(["/a": bytes])
-        try await withTransfer(server) { client, _, dir in
-            let target = dir.appendingPathComponent("target")
-            try bytes.prefix(30_000).write(to: target)
-            try await client.download(
-                remotePath: "/a", to: target,
-                options: SFTPTransferOptions(conflict: .resume, atomic: false)
-            )
-            #expect(try Data(contentsOf: target) == bytes)
-            try Data(count: 60_000).write(to: target)
-            await expectError(.conflict(path: "target")) {
-                try await client.download(
-                    remotePath: "/a", to: target,
-                    options: SFTPTransferOptions(conflict: .resume, atomic: false)
-                )
-            }
-        }
-    }
-
-    @Test func aFailedResumeKeepsThePartial() async throws {
-        let bytes = patternData(count: 100_000)
-        let server = makeServer(["/a": bytes])
-        let reads = Counter()
-        server.configure {
-            $0.intercept = { request, server in
-                guard request.type == SFTPPacketType.read.rawValue, reads.increment() > 3 else {
-                    return .handle
-                }
-                return .reply([server.statusPacket(request.id, .failure)])
-            }
-        }
-        try await withTransfer(server) { client, _, dir in
-            await expectServerStatus(.failure) {
-                try await client.download(
-                    remotePath: "/a", to: dir.appendingPathComponent("target"),
-                    options: SFTPTransferOptions(chunkSize: 1024, conflict: .resume)
-                )
-            }
-            let names = try localNames(dir)
-            #expect(names.count == 1)
-            #expect(names[0].hasPrefix(".target.") && names[0].hasSuffix(".sftp-part"))
         }
     }
 

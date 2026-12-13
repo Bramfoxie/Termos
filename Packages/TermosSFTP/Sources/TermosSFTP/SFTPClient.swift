@@ -68,6 +68,7 @@ public actor SFTPClient {
 
     var limitsState = LimitsState.unknown
     var limitsWaiterCounter: UInt64 = 0
+    nonisolated let resumeRegistry = ResumeRegistry()
 
     public init(channel: SFTPChannel, configuration: SFTPClientConfiguration = SFTPClientConfiguration()) {
         connection = SFTPConnection(

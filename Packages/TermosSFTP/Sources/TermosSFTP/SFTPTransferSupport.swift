@@ -158,7 +158,7 @@ extension SFTPClient {
 /// Temporary names for partial transfers. They start with a dot and end in
 /// .sftp-part, with the target name cut so the whole name stays short.
 enum PartialName {
-    static func make(for name: Data, identifier: String) -> Data {
+    static func make(for name: Data, identifier: String, suffix: String = "sftp-part") -> Data {
         var prefix = Data(name.prefix(100))
         if prefix.count < name.count, String(data: name, encoding: .utf8) != nil {
             while String(data: prefix, encoding: .utf8) == nil {
@@ -167,27 +167,11 @@ enum PartialName {
         }
         var result = Data([0x2E])
         result.append(prefix)
-        result.append(Data(".\(identifier).sftp-part".utf8))
+        result.append(Data(".\(identifier).\(suffix)".utf8))
         return result
     }
 
     static func random(for name: Data) -> Data {
         make(for: name, identifier: String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16)))
-    }
-
-    /// Stable for one source, size and modification time, so an interrupted
-    /// transfer finds its partial and another source does not.
-    static func deterministic(for name: Data, source: Data, size: UInt64, modified: UInt32) -> Data {
-        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-        func mix(_ bytes: some Sequence<UInt8>) {
-            for byte in bytes {
-                hash ^= UInt64(byte)
-                hash = hash &* 0x0000_0100_0000_01b3
-            }
-        }
-        mix(source)
-        mix(withUnsafeBytes(of: size.bigEndian, Array.init))
-        mix(withUnsafeBytes(of: modified.bigEndian, Array.init))
-        return make(for: name, identifier: String(hash, radix: 16))
     }
 }

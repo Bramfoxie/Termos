@@ -206,6 +206,19 @@ final class LocalFileHandle: @unchecked Sendable {
         }
     }
 
+    /// Takes an exclusive advisory lock without waiting. False when another
+    /// open file description holds it. The lock lasts until close.
+    func lockExclusively() throws -> Bool {
+        let descriptor = try fd()
+        if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
+            return true
+        }
+        if errno == EWOULDBLOCK {
+            return false
+        }
+        throw localFailure(path)
+    }
+
     func setPermissions(_ mode: UInt32) throws {
         guard fchmod(try fd(), mode_t(mode & 0o7777)) == 0 else {
             throw localFailure(path)

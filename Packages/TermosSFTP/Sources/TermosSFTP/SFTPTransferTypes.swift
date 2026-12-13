@@ -11,10 +11,12 @@ public enum SFTPConflictPolicy: Sendable, Equatable {
     case overwrite
     /// Leave the existing item and report the entry as skipped.
     case skip
-    /// Continue an interrupted transfer. A target of the same size counts as
-    /// complete without comparing content. Any other existing target is a
-    /// conflict, except a shorter file in a transfer that is not atomic,
-    /// which is the partial being continued.
+    /// Continue an interrupted transfer from the partial file this package
+    /// left for the same source. Needs options.resumeIdentity. The partial is
+    /// held exclusively, its last megabyte is compared with the source
+    /// before anything is appended, and a partial that does not match is
+    /// started again from zero. An existing target is a conflict whatever
+    /// its size, because nothing proves that it is the same file.
     case resume
 }
 
@@ -30,7 +32,6 @@ public enum SFTPSymlinkPolicy: Sendable, Equatable {
 
 public enum SFTPSkipReason: Sendable, Equatable {
     case alreadyExists
-    case alreadyComplete
     case symbolicLink
     case specialFile
 }
@@ -68,6 +69,10 @@ public struct SFTPTransferOptions: Sendable {
     /// directoryTooLarge, so a server that never ends a listing cannot keep
     /// a recursive transfer busy for ever.
     public let maximumEntriesPerDirectory: Int
+    /// Names the server and account a resumed source belongs to, for example
+    /// "user@host:22". Required for the resume policy. A partial file is only
+    /// continued for the same identity, path, size and modification time.
+    public let resumeIdentity: String?
 
     public init(
         pipelineDepth: Int = 64,
@@ -78,7 +83,8 @@ public struct SFTPTransferOptions: Sendable {
         symlinks: SFTPSymlinkPolicy = .skip,
         stopOnError: Bool = false,
         maximumDepth: Int = 128,
-        maximumEntriesPerDirectory: Int = 1_000_000
+        maximumEntriesPerDirectory: Int = 1_000_000,
+        resumeIdentity: String? = nil
     ) {
         self.pipelineDepth = min(256, max(1, pipelineDepth))
         self.chunkSize = max(1, chunkSize)
@@ -89,6 +95,7 @@ public struct SFTPTransferOptions: Sendable {
         self.stopOnError = stopOnError
         self.maximumDepth = max(1, maximumDepth)
         self.maximumEntriesPerDirectory = max(1, maximumEntriesPerDirectory)
+        self.resumeIdentity = resumeIdentity
     }
 }
 

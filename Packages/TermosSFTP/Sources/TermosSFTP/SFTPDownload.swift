@@ -71,6 +71,7 @@ extension SFTPClient {
         mask: UInt32,
         created: CreatedInodes? = nil
     ) async throws -> SFTPTransferOutcome {
+        let identity = try options.requireResumeIdentity()
         let io = LocalIO()
         let existing = try await io.run { try directory.stat(name) }
         if let existing {
@@ -81,11 +82,11 @@ extension SFTPClient {
                 throw SFTPError.typeMismatch(path: display)
             }
             switch options.conflict {
-            case .fail:
+            case .fail, .resume:
                 throw SFTPError.conflict(path: display)
             case .skip:
                 return .skipped(.alreadyExists)
-            case .overwrite, .resume:
+            case .overwrite:
                 break
             }
         }
@@ -104,7 +105,7 @@ extension SFTPClient {
             let outcome = try await receive(
                 handle: handle, remote: remote, attributes: remoteAttributes, existing: existing,
                 into: directory, name: name, display: display, options: options, chunk: chunk,
-                tracker: tracker, io: io, mask: mask, created: created
+                tracker: tracker, io: io, mask: mask, created: created, identity: identity
             )
             await closeQuietly(handle)
             return outcome
@@ -127,61 +128,39 @@ extension SFTPClient {
         tracker: TransferTracker,
         io: LocalIO,
         mask: UInt32,
-        created: CreatedInodes?
+        created: CreatedInodes?,
+        identity: String?
     ) async throws -> SFTPTransferOutcome {
         let remoteSize = attributes.size
         let depth = options.pipelineDepth
-        let resuming = options.conflict == .resume
-        let atomic = options.atomic || (existing != nil && !resuming)
-        let partialName: Data
-        if !atomic {
-            partialName = name
-        } else if resuming {
-            partialName = PartialName.deterministic(
-                for: name, source: remote.bytes, size: remoteSize ?? 0, modified: attributes.modifiedAt ?? 0
+        let resuming = identity != nil
+        let atomic = options.atomic || existing != nil || resuming
+        let key = identity.map {
+            ResumeKey(
+                identity: $0, path: remote.bytes, size: remoteSize ?? 0, modified: attributes.modifiedAt ?? 0
             )
-        } else {
-            partialName = PartialName.random(for: name)
         }
+        let partialName = key?.stagingName(for: name) ?? (atomic ? PartialName.random(for: name) : name)
 
         var startOffset: UInt64 = 0
         var createdNew = false
         let file: LocalFileHandle
-        if resuming, let existing {
-            guard existing.isRegularFile, let remoteSize else {
-                throw SFTPError.conflict(path: display)
+        if let key {
+            let opened = try await openResumablePartial(
+                key: key, directory: directory, partialName: partialName, display: display, io: io
+            )
+            file = opened
+            do {
+                startOffset = try await verifiedResumePoint(
+                    file: file, handle: handle, remoteSize: remoteSize, depth: depth, chunk: chunk, io: io
+                )
+            } catch {
+                try? file.close()
+                throw error
             }
-            if existing.size == remoteSize {
-                tracker.advance(bytes: remoteSize)
-                return .skipped(.alreadyComplete)
-            }
-            guard !atomic, existing.size < remoteSize else {
-                throw SFTPError.conflict(path: display)
-            }
-            file = try await io.run { try directory.openFile(name, flags: O_RDWR) }
-            startOffset = Self.resumePoint(size: existing.size, depth: depth, chunk: chunk)
-        } else if resuming, atomic {
-            let partial = try await io.run { try directory.stat(partialName) }
-            if let partial, partial.isRegularFile, let remoteSize, partial.size <= remoteSize {
-                file = try await io.run { try directory.openFile(partialName, flags: O_RDWR) }
-                startOffset = Self.resumePoint(size: partial.size, depth: depth, chunk: chunk)
-            } else {
-                if partial != nil {
-                    try await io.run { try directory.unlink(partialName) }
-                }
-                file = try await io.run {
-                    try directory.openFile(partialName, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o600)
-                }
-                createdNew = true
-            }
-        } else if atomic {
-            file = try await io.run {
-                try directory.openFile(partialName, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o600)
-            }
-            createdNew = true
         } else {
             file = try await io.run {
-                try directory.openFile(name, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o600)
+                try directory.openFile(partialName, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o600)
             }
             createdNew = true
         }
@@ -214,10 +193,8 @@ extension SFTPClient {
             mask: mask, io: io
         )
         do {
-            try await io.run {
-                try file.synchronize()
-                try file.close()
-            }
+            // The partial stays open, and locked, until it has its final name.
+            try await io.run { try file.synchronize() }
             if atomic {
                 try await io.run {
                     if let created, let current = try directory.stat(name), created.contains(current.id) {
@@ -228,6 +205,10 @@ extension SFTPClient {
                     )
                 }
             }
+            try await io.run { try file.close() }
+            if key != nil {
+                try? await io.run { try directory.unlink(ResumeKey.recordName(for: partialName)) }
+            }
             try? await io.run { try directory.synchronize() }
         } catch {
             try? file.close()
@@ -237,6 +218,97 @@ extension SFTPClient {
             throw error
         }
         return .transferred(bytes: written - startOffset, attributeError: attributeError)
+    }
+
+    /// Opens the partial this key names, creating it with its record when
+    /// there is none, and locks it. A file with that name and no matching
+    /// record was not made by this package and is never touched.
+    private func openResumablePartial(
+        key: ResumeKey,
+        directory: LocalDirectory,
+        partialName: Data,
+        display: String,
+        io: LocalIO
+    ) async throws -> LocalFileHandle {
+        try await io.run {
+            let recordName = ResumeKey.recordName(for: partialName)
+            let partial = try directory.stat(partialName)
+            if try directory.stat(recordName) != nil {
+                let record = try directory.openFile(recordName, flags: O_RDONLY)
+                defer { try? record.close() }
+                guard try key.matches(record.read(offset: 0, length: 65_536)) else {
+                    throw SFTPError.conflict(path: display)
+                }
+            } else {
+                guard partial == nil else {
+                    throw SFTPError.conflict(path: display)
+                }
+                let record = try directory.openFile(recordName, flags: O_WRONLY | O_CREAT | O_EXCL)
+                defer { try? record.close() }
+                try record.write(offset: 0, data: key.record())
+                try record.synchronize()
+            }
+            if let partial, !partial.isRegularFile {
+                throw SFTPError.conflict(path: display)
+            }
+            let file = try directory.openFile(
+                partialName, flags: partial == nil ? O_RDWR | O_CREAT | O_EXCL : O_RDWR
+            )
+            do {
+                guard try file.lockExclusively(), try directory.stat(partialName)?.id == file.stat().id else {
+                    throw SFTPError.partialInUse(path: display)
+                }
+            } catch {
+                try? file.close()
+                throw error
+            }
+            return file
+        }
+    }
+
+    /// Where to continue a locked partial. Its last megabyte must equal the
+    /// same range of the source, otherwise it is emptied. The point is moved
+    /// back by one window so that bytes written just before an interruption
+    /// are fetched again.
+    private func verifiedResumePoint(
+        file: LocalFileHandle,
+        handle: SFTPHandle,
+        remoteSize: UInt64?,
+        depth: Int,
+        chunk: Int,
+        io: LocalIO
+    ) async throws -> UInt64 {
+        let size = try await io.run { try file.stat().size }
+        guard size > 0 else {
+            return 0
+        }
+        if let remoteSize, size <= remoteSize, try await tailMatches(
+            file: file, handle: handle, size: size, chunk: chunk, io: io
+        ) {
+            return Self.resumePoint(size: size, depth: depth, chunk: chunk)
+        }
+        try await io.run { try file.truncate(to: 0) }
+        return 0
+    }
+
+    private func tailMatches(
+        file: LocalFileHandle, handle: SFTPHandle, size: UInt64, chunk: Int, io: LocalIO
+    ) async throws -> Bool {
+        var offset = size - min(size, ResumeKey.verifiedTail)
+        while offset < size {
+            let length = Int(min(UInt64(chunk), size - offset))
+            let remote = try await read(handle, offset: offset, length: length)
+            guard !remote.isEmpty else {
+                return false
+            }
+            let position = offset
+            let local = try await io.run { try file.read(offset: position, length: remote.count) }
+            guard local == remote else {
+                return false
+            }
+            offset += UInt64(remote.count)
+        }
+        return true
     }
 
     /// Sets the final mode: the remote mode without the mask, never wider

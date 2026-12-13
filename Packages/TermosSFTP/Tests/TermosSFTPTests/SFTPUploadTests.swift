@@ -108,7 +108,7 @@ import Testing
             )
             #expect(skipped == .skipped(.alreadyExists))
             #expect(server.fileData("/a") == Data("old".utf8))
-            for policy in [SFTPConflictPolicy.fail, .overwrite, .skip, .resume] {
+            for policy in [SFTPConflictPolicy.fail, .overwrite, .skip] {
                 await expectError(.typeMismatch(path: "/d")) {
                     try await client.upload(
                         localURL: local, to: "/d", options: SFTPTransferOptions(conflict: policy)
@@ -264,83 +264,6 @@ import Testing
             await expectCancellation { _ = try await task.value }
             await server.waitUntil { $0.openHandleCount == 0 }
             #expect(remoteTemporaryNames(server).isEmpty)
-            #expect(server.entry("/a") == nil)
-        }
-    }
-
-    @Test func resumeContinuesBehindTheRewoundTail() async throws {
-        let bytes = patternData(count: 200_000)
-        let server = MemoryServer()
-        server.configure { $0.setFile("/a", Data(bytes.prefix(150_000))) }
-        try await withTransfer(server) { client, server, dir in
-            let local = try writeLocal(dir, "source", bytes)
-            let options = SFTPTransferOptions(
-                pipelineDepth: 4, chunkSize: 1024, conflict: .resume, atomic: false
-            )
-            try await client.upload(localURL: local, to: "/a", options: options)
-            #expect(server.fileData("/a") == bytes)
-            let first = server.writeRequests.map(\.offset).min()
-            #expect(first == 150_000 - 4096)
-        }
-    }
-
-    @Test func resumeOnAFinishedRemoteIsCompleteOrAConflict() async throws {
-        let bytes = patternData(count: 5000)
-        let server = MemoryServer()
-        server.configure { $0.setFile("/a", bytes) }
-        try await withTransfer(server) { client, server, dir in
-            let local = try writeLocal(dir, "source", bytes)
-            let options = SFTPTransferOptions(conflict: .resume)
-            let outcome = try await client.upload(localURL: local, to: "/a", options: options)
-            #expect(outcome == .skipped(.alreadyComplete))
-            server.configure { $0.setFile("/a", Data(count: 10)) }
-            await expectError(.conflict(path: "/a")) { try await client.upload(localURL: local, to: "/a", options: options) }
-            #expect(server.fileData("/a") == Data(count: 10))
-        }
-    }
-
-    @Test func resumeFindsItsAtomicPartialAndFinishesIt() async throws {
-        let bytes = patternData(count: 200_000)
-        let server = MemoryServer()
-        try await withTransfer(server) { client, server, dir in
-            let local = try writeLocal(dir, "source", bytes)
-            let modified = clampedProtocolTime(Int(try #require(
-                try FileManager.default.attributesOfItem(atPath: local.path)[.modificationDate] as? Date
-            ).timeIntervalSince1970))
-            let partial = PartialName.deterministic(
-                for: Data("a".utf8), source: Data("/a".utf8), size: 200_000, modified: modified
-            )
-            server.configure {
-                $0.setFile("/" + String(decoding: partial, as: UTF8.self), Data(bytes.prefix(120_000)))
-            }
-            try await client.upload(
-                localURL: local, to: "/a", options: SFTPTransferOptions(conflict: .resume)
-            )
-            #expect(server.fileData("/a") == bytes)
-            #expect(remoteTemporaryNames(server).isEmpty)
-        }
-    }
-
-    @Test func aFailedResumableUploadKeepsItsPartial() async throws {
-        let server = MemoryServer()
-        let writes = Counter()
-        server.configure {
-            $0.intercept = { request, server in
-                guard request.type == SFTPPacketType.write.rawValue, writes.increment() > 2 else {
-                    return .handle
-                }
-                return .reply([server.statusPacket(request.id, .failure)])
-            }
-        }
-        try await withTransfer(server) { client, server, dir in
-            let local = try writeLocal(dir, "source", patternData(count: 100_000))
-            await expectServerStatus(.failure) {
-                try await client.upload(
-                    localURL: local, to: "/a",
-                    options: SFTPTransferOptions(chunkSize: 1024, conflict: .resume)
-                )
-            }
-            #expect(remoteTemporaryNames(server).count == 1)
             #expect(server.entry("/a") == nil)
         }
     }
