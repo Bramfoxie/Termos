@@ -50,20 +50,23 @@ public protocol AIForwardDirectory: Sendable {
     /// Forwards of AI-visible hosts only.
     func listForwards() async throws(AIServiceFailure) -> [AIForward]
 
+    /// A forward that connects must use the server identity and credential rules of connect.
     func createForward(_ draft: AINewForward) async throws(AIServiceFailure) -> AICreateForwardOutcome
 
     /// False for a missing forward and for one whose host is hidden from AI.
     func deleteForward(id: UUID) async throws(AIServiceFailure) -> Bool
 
+    /// A forward that connects must use the server identity and credential rules of connect.
     func setForwardEnabled(id: UUID, enabled: Bool) async throws(AIServiceFailure) -> AIForward?
 }
 
 /// AI sessions only. A session id is created by `connect`, is never reused, and never names a
 /// session the user opened. The service closes a host's sessions when the host is hidden.
 public protocol AISessionService: Sendable {
-    /// Opens a session after checking the host is visible to AI. The user answers host key
-    /// prompts in the app. The service must not offer a stored credential that is bound to a
-    /// different hostname, port or username than the host has now.
+    /// Opens a session after checking the host is visible to AI. Release stored credentials
+    /// only after verifying the server key against the identity trusted for this endpoint
+    /// and account. A changed key fails the operation. The user can update trust in the app
+    /// separately, outside AI requests. First-use trust requires a decision in the app.
     func connect(hostID: UUID, owner: UUID) async -> AIConnectOutcome
 
     /// Nil when the session is closed, missing, or belongs to a host hidden from AI.
@@ -72,9 +75,12 @@ public protocol AISessionService: Sendable {
     /// Runs `request.command` unchanged, only if the session is still visible and its revision
     /// equals `request.revision`, and writes output to `output` as it arrives. A sudo password
     /// is delivered on standard input by the service and never appears in the command or in the
-    /// output sink. The package may call this concurrently for one session; the service must
-    /// serialize or refuse overlapping commands.
-    func run(_ request: AIRunRequest, output: any AIOutputSink) async -> AIRunOutcome
+    /// output sink. Call makeOutput once using the same credential snapshot selected for
+    /// this run, before emitting any output. The package may call this concurrently for one
+    /// session. The service must serialize or refuse overlapping commands.
+    func run(
+        _ request: AIRunRequest, makeOutput: @Sendable (AICredentialSnapshot) -> any AIOutputSink
+    ) async -> AIRunOutcome
 
     /// False when the session is not visible to AI. Pending work on the session is cancelled.
     func disconnect(sessionID: UUID) async -> Bool
@@ -106,10 +112,11 @@ public protocol AIApprovalGate: Sendable {
     func present(_ request: AIApprovalRequest) async -> AIApprovalDecision
 }
 
-/// Supplies the strings that must never reach an AI client for output of a host, such as a sudo
-/// password. The package replaces them in command output while it arrives.
-public protocol AISecretRedactor: Sendable {
-    func secrets(forHost hostID: UUID) async -> [String]
+/// Redaction values from the credentials selected for one operation.
+public struct AICredentialSnapshot: Sendable {
+    public let redactionValues: [String]
+
+    public init(redactionValues: [String]) { self.redactionValues = redactionValues }
 }
 
 /// Returns the current bearer token. Called for every request: it must be fast, thread-safe and
@@ -123,7 +130,6 @@ public struct AIToolDependencies: Sendable {
     public let sessions: any AISessionService
     public let transfers: any AITransferService
     public let approvals: any AIApprovalGate
-    public let redactor: any AISecretRedactor
 
     public init(
         hosts: any AIHostDirectory,
@@ -131,8 +137,7 @@ public struct AIToolDependencies: Sendable {
         forwards: any AIForwardDirectory,
         sessions: any AISessionService,
         transfers: any AITransferService,
-        approvals: any AIApprovalGate,
-        redactor: any AISecretRedactor
+        approvals: any AIApprovalGate
     ) {
         self.hosts = hosts
         self.groups = groups
@@ -140,6 +145,5 @@ public struct AIToolDependencies: Sendable {
         self.sessions = sessions
         self.transfers = transfers
         self.approvals = approvals
-        self.redactor = redactor
     }
 }

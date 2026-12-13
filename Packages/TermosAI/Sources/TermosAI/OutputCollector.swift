@@ -8,6 +8,23 @@ public protocol AIOutputSink: Sendable {
     func write(_ chunk: Data)
 }
 
+final class AIOutputCollection: Sendable {
+    private let limit: Int
+    private let collector = Mutex<AIOutputCollector?>(nil)
+
+    init(limit: Int) { self.limit = limit }
+
+    func makeSink(for snapshot: AICredentialSnapshot) -> any AIOutputSink {
+        let prepared = AIOutputCollector(limit: limit, secrets: snapshot.redactionValues)
+        return collector.withLock {
+            $0 = prepared
+            return prepared
+        }
+    }
+
+    func finish() -> AICollectedOutput? { collector.withLock { $0?.finish() } }
+}
+
 struct AICollectedOutput: Sendable, Equatable {
     var text: String
     var truncated: Bool

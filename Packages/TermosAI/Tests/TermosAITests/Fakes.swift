@@ -169,7 +169,7 @@ struct FakeFailure: Error {}
 /// One actor plays the whole app, so every visibility check and action is one isolated step, as
 /// the protocol contract requires.
 final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISessionService,
-    AITransferService, AISecretRedactor
+    AITransferService
 {
     struct HostEntry {
         var host: AIHost
@@ -437,7 +437,9 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
             policy: entry.host.commandPolicy, revision: entry.revision)
     }
 
-    func run(_ request: AIRunRequest, output: any AIOutputSink) async -> AIRunOutcome {
+    func run(
+        _ request: AIRunRequest, makeOutput: @Sendable (AICredentialSnapshot) -> any AIOutputSink
+    ) async -> AIRunOutcome {
         log.append("run")
         if let runLatch { await runLatch.pass() }
         guard let session = sessions[request.sessionID], let entry = visible(session.hostID) else {
@@ -445,6 +447,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         }
         guard entry.revision == request.revision else { return .stale }
         sessions[request.sessionID]?.commands.append(request.command)
+        let output = makeOutput(AICredentialSnapshot(redactionValues: secrets))
         for chunk in runChunks { output.write(chunk) }
         if let runFailure { return .failed(runFailure) }
         return .finished(exitCode: exitCode)
@@ -518,9 +521,6 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         return .completed(bytes: downloadReportsBytes ?? Int64(downloadContent.count))
     }
 
-    // MARK: Redactor
-
-    func secrets(forHost hostID: UUID) async -> [String] { secrets }
 }
 
 struct Harness: Sendable {
@@ -538,7 +538,7 @@ struct Harness: Sendable {
         let executor = AIToolExecutor(
             dependencies: AIToolDependencies(
                 hosts: app, groups: app, forwards: app, sessions: app, transfers: app,
-                approvals: gate, redactor: app),
+                approvals: gate),
             configuration: configuration, clock: clock)
         return Harness(app: app, gate: gate, clock: clock, executor: executor)
     }
@@ -546,7 +546,7 @@ struct Harness: Sendable {
     var dependencies: AIToolDependencies {
         AIToolDependencies(
             hosts: app, groups: app, forwards: app, sessions: app, transfers: app,
-            approvals: gate, redactor: app)
+            approvals: gate)
     }
 
     /// Opens a session on a new host with the given policy.

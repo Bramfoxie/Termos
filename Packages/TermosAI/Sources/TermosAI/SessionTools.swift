@@ -62,18 +62,16 @@ extension AIToolExecutor {
             operation, authority, approvalID: a.uuid("approval_id"), generation: generation) {
             return response
         }
-        let collector = AIOutputCollector(
-            limit: configuration.maxOutputBytes,
-            secrets: await dependencies.redactor.secrets(forHost: hostID))
+        let collection = AIOutputCollection(limit: configuration.maxOutputBytes)
         let outcome = await dependencies.sessions.run(
             AIRunRequest(sessionID: sessionID, command: command, revision: authority.revision),
-            output: collector)
+            makeOutput: { collection.makeSink(for: $0) })
         switch outcome {
         case .notFound: return Self.notFound("session")
         case .stale: return .failure("The host settings changed. Call again.")
         case .failed(let failure): return Self.failure(failure)
         case .finished(let exitCode):
-            let output = collector.finish()
+            guard let output = collection.finish() else { return Self.failure(.unavailable) }
             let isError = exitCode != 0
             var payload: [String: AIJSONValue] = [
                 "output": .string(output.text), "is_error": .bool(isError),
