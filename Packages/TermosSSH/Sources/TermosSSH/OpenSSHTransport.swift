@@ -289,7 +289,11 @@ private struct Hop: Sendable {
             }.map(String.init) ?? name
         let line = matching ?? (field + " " + key)
         try (line + "\n").write(toFile: file(snapshot), atomically: true, encoding: .utf8)
-        return KnownHostsStore.Update(host: name, previous: priorPins, candidate: line)
+        let update = KnownHostsStore.Update(host: name, previous: priorPins, candidate: line)
+        // A key the user accepted is kept even when authentication fails
+        // later, so the next attempt does not ask about it again.
+        if matching == nil { try await KnownHostsStore.publish([update], file: paths.knownHosts) }
+        return update
     }
 
     func authenticate(_ credentials: [SSHCredential]) async throws -> SupervisedChild {

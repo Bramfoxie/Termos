@@ -52,6 +52,30 @@ struct HostKeyTests {
         #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
     }
 
+    @Test("An accepted key stays trusted when authentication fails")
+    func acceptedKeySurvivesFailedLogin() async throws {
+        let context = try makeContext(authorize: { [$0.ed25519Pub] })
+        defer { context.cleanup() }
+        let first = LockedArray<SSHPrompt>()
+        await #expect(throws: SSHError.authenticationFailed(endpoint: context.endpoint)) {
+            try await makeTransport(context).connect(
+                to: context.endpoint,
+                credentials: [.privateKey(pem: context.keys.ecdsaPEM, passphrase: nil)],
+                jumpHosts: [],
+                promptHandler: acceptHostKeys(seen: first))
+        }
+        #expect(first.all.count == 1)
+        #expect(try nonEmptyLines(context.stateDirectory).count == 1)
+        let second = LockedArray<SSHPrompt>()
+        let connection = try await makeTransport(context).connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [],
+            promptHandler: acceptHostKeys(seen: second))
+        await connection.close()
+        #expect(second.all.isEmpty)
+    }
+
     @Test("Changed host key accept reconnects cleanly")
     func changedAccept() async throws {
         let context = try makeContext()
@@ -256,7 +280,7 @@ struct HostKeyTests {
         #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
     }
 
-    @Test func inaccessibleRoutedTargetDoesNotPromptOrPublish() async throws {
+    @Test func inaccessibleRoutedTargetIsNeitherPromptedNorPinned() async throws {
         let context = try makeContext()
         defer { context.cleanup() }
         let hop = try TestServer(authorizedKeys: [context.keys.ed25519Pub], allowTCPForwarding: false)
@@ -277,7 +301,9 @@ struct HostKeyTests {
             return
         }
         #expect(actual == endpoint)
-        #expect(!FileManager.default.fileExists(atPath: context.stateDirectory + "/kh"))
+        let pins = try KnownHostsStore.readStore(context.stateDirectory + "/kh")
+        #expect(pins.count == 1)
+        #expect(pins.first?.hasPrefix("[127.0.0.1]:\(hop.port) ") == true)
     }
 
     @Test("Concurrent first use converges on one pin")
