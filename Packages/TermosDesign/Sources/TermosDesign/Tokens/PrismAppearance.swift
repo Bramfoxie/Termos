@@ -26,12 +26,19 @@ public struct PrismAppearance: Hashable, Sendable {
 }
 
 extension EnvironmentValues {
-    /// Derived from the color scheme and the system accessibility settings in this environment.
+    /// Replaces the system Increase Contrast setting for Prism tokens below this point.
+    /// The system values are read-only; previews, galleries and tests set this instead.
+    @Entry public var prismIncreasedContrastOverride: Bool? = nil
+
+    /// Replaces the system Reduce Transparency setting for Prism tokens below this point.
+    @Entry public var prismReduceTransparencyOverride: Bool? = nil
+
+    /// Derived from the color scheme and the accessibility settings in this environment.
     public var prismAppearance: PrismAppearance {
         PrismAppearance(
             colorScheme: colorScheme,
-            increasedContrast: colorSchemeContrast == .increased,
-            reduceTransparency: accessibilityReduceTransparency,
+            increasedContrast: prismIncreasedContrastOverride ?? (colorSchemeContrast == .increased),
+            reduceTransparency: prismReduceTransparencyOverride ?? accessibilityReduceTransparency,
             reduceMotion: accessibilityReduceMotion
         )
     }

@@ -53,7 +53,7 @@ struct PrismFocusRing<S: InsettableShape>: ViewModifier {
 struct PrismFocusRingStyle: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
         let accent = PrismColorToken.accent.rgba(in: environment.prismAppearance)
-        return accent.withAlpha(environment.colorSchemeContrast == .increased ? 0.9 : 0.55).resolved
+        return accent.withAlpha(environment.prismAppearance.increasedContrast ? 0.9 : 0.55).resolved
     }
 }
 
