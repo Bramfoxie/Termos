@@ -9,13 +9,46 @@ import TermosStore
 extension Localizer {
     /// The message of an SSH, session or forward failure.
     func message(for error: any DomainError) -> String {
-        message(forKey: error.messageKey)
+        switch error {
+        case let error as SSHError: message(for: error)
+        case SessionFailure.ssh(let error) as SessionFailure: message(for: error)
+        case let failure as ForwardFailure: message(for: failure)
+        default: message(forKey: error.messageKey)
+        }
     }
 
     func message(for failure: ForwardFailure) -> String {
         switch failure {
-        case .rule(_, _, let port): message(forKey: failure.messageKey, port: port)
+        case .rule(_, .localPortInUse, let port, let holder?):
+            self(.sshErrorForwardFailedLocalPortInUseHolder, String(port), holder.processName, String(holder.pid))
+        case .rule(_, _, let port, _): message(forKey: failure.messageKey, port: port)
+        case .connection(.ssh(let error)): message(for: error)
         default: message(forKey: failure.messageKey)
+        }
+    }
+
+    func message(for error: SSHError) -> String {
+        switch error {
+        case .localPortInUse(let port, let holder?):
+            self(.sshErrorForwardFailedLocalPortInUseHolder, String(port), holder.processName, String(holder.pid))
+        case .localPortInUse(let port, nil):
+            self(.sshErrorForwardFailedLocalPortInUse, String(port))
+        case .authenticationMethodsUnsupported(_, let offered) where !offered.isEmpty:
+            self(.sshErrorAuthenticationMethodsUnsupportedOffered, offered.map(methodName).formatted(.list(type: .and).locale(locale)))
+        case .proxyFailed(let jump, let target):
+            self(.sshErrorProxyFailedHosts, jump.host, target.host)
+        default:
+            message(forKey: error.messageKey)
+        }
+    }
+
+    /// A readable name for an SSH authentication method such as publickey.
+    private func methodName(_ method: String) -> String {
+        switch method {
+        case "publickey": self(.sshMethodPublicKey)
+        case "password": self(.sshMethodPassword)
+        case "keyboard-interactive": self(.sshMethodKeyboardInteractive)
+        default: method
         }
     }
 

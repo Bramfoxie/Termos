@@ -327,7 +327,12 @@ struct DockerTests {
         let forward = Fixture.forward(rules: [rule])
         rig.engine.forwards.start(forward)
         #expect(await waitActive(rig.engine, forward.id) == nil)
-        #expect(rig.engine.forwards.state(of: forward.id) == .failed(.rule(id: rule.id, reason: .localPortInUse, port: port)))
+        guard case .failed(.rule(rule.id, .localPortInUse, port, let found)) = rig.engine.forwards.state(of: forward.id) else {
+            Issue.record("state is \(rig.engine.forwards.state(of: forward.id))")
+            await finish(rig)
+            return
+        }
+        #expect(found?.pid == getpid())
         await finish(rig)
     }
 

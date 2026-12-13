@@ -11413,6 +11413,40 @@
         }
       }
     },
+    "ssh.error.authenticationMethodsUnsupported" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server does not accept the sign-in method of this identity."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер не принимает способ входа этой учётной записи."
+          }
+        }
+      }
+    },
+    "ssh.error.authenticationMethodsUnsupported.offered" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server does not accept the sign-in method of this identity. It accepts: %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер не принимает способ входа этой учётной записи. Он принимает: %@."
+          }
+        }
+      }
+    },
     "ssh.error.cancelled" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11426,6 +11460,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Подключение отменено."
+          }
+        }
+      }
+    },
+    "ssh.error.connectionClosed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server closed the connection before sign-in. It may limit connections or block this address."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер закрыл соединение до входа. Возможно, он ограничивает число подключений или блокирует этот адрес."
           }
         }
       }
@@ -11562,6 +11613,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Порт %@ уже занят другой программой на этом Mac."
+          }
+        }
+      }
+    },
+    "ssh.error.forwardFailed.localPortInUse.holder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Port %@ is already used by %@ (PID %@) on this Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Порт %@ уже занят программой %@ (PID %@) на этом Mac."
           }
         }
       }
@@ -11753,6 +11821,57 @@
         }
       }
     },
+    "ssh.error.networkUnreachable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac has no route to the server. Check the network, the VPN, and that the server is up."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "До сервера нет маршрута. Проверьте сеть, VPN и что сервер включён."
+          }
+        }
+      }
+    },
+    "ssh.error.proxyFailed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A jump host could not connect to the next host."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Промежуточный хост не смог подключиться к следующему хосту."
+          }
+        }
+      }
+    },
+    "ssh.error.proxyFailed.hosts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump host %@ could not connect to %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Промежуточный хост %@ не смог подключиться к %@."
+          }
+        }
+      }
+    },
     "ssh.error.sessionFailed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11787,6 +11906,23 @@
         }
       }
     },
+    "ssh.error.tooManyAuthenticationFailures" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server disconnected after too many sign-in attempts. The SSH agent may offer too many keys: choose one key in the identity."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер разорвал соединение после слишком многих попыток входа. Возможно, SSH-агент предлагает слишком много ключей: выберите один ключ в учётной записи."
+          }
+        }
+      }
+    },
     "ssh.error.trustChangedDuringConnect" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11817,6 +11953,57 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Подключение не удалось по неизвестной причине."
+          }
+        }
+      }
+    },
+    "ssh.method.keyboardInteractive" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "one-time code or other questions"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "одноразовый код или другие вопросы"
+          }
+        }
+      }
+    },
+    "ssh.method.password" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "password"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "пароль"
+          }
+        }
+      }
+    },
+    "ssh.method.publicKey" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "key"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ключ"
           }
         }
       }

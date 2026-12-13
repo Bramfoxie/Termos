@@ -6,8 +6,9 @@ import TermosStore
 
 /// Why a forward is not running. Each case has a localization key.
 public enum ForwardFailure: Error, Sendable, Equatable {
-    /// One rule could not listen. `port` is the requested port.
-    case rule(id: UUID, reason: SSHForwardFailure, port: Int)
+    /// One rule could not listen. `port` is the requested port. `holder` is the
+    /// local process that holds the port, when known.
+    case rule(id: UUID, reason: SSHForwardFailure, port: Int, holder: SSHPortHolder? = nil)
     case connection(SessionFailure)
     /// The stored rules could not be read.
     case rulesCorrupt
@@ -15,7 +16,7 @@ public enum ForwardFailure: Error, Sendable, Equatable {
 
     public var messageKey: String {
         switch self {
-        case .rule(_, let reason, _): SSHError.forwardFailed(reason).messageKey
+        case .rule(_, let reason, _, _): SSHError.forwardFailed(reason).messageKey
         case .connection(let failure): failure.messageKey
         case .rulesCorrupt: "forward.error.rulesCorrupt"
         case .noRules: "forward.error.noRules"
@@ -329,8 +330,8 @@ final class ForwardRunner {
                 ports[rule.id] = active.port
             } catch SSHError.forwardFailed(let reason) {
                 throw ForwardFailure.rule(id: rule.id, reason: reason, port: rule.listenPort)
-            } catch SSHError.localPortInUse {
-                throw ForwardFailure.rule(id: rule.id, reason: .localPortInUse, port: rule.listenPort)
+            } catch SSHError.localPortInUse(_, let holder) {
+                throw ForwardFailure.rule(id: rule.id, reason: .localPortInUse, port: rule.listenPort, holder: holder)
             }
             try Task.checkCancellation()
         }

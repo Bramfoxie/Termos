@@ -186,6 +186,12 @@ struct SessionTabTests {
             .agentUnavailable, .hostKeyRejected(endpoint: endpoint), .hostKeyChanged(endpoint: endpoint),
             .invalidTrustStore, .trustChangedDuringConnect, .execQueueFull, .forwardFailed(.localPortInUse),
             .sessionFailed, .connectionLost, .cancelled, .unknown(text: "x"),
+            .connectionClosed(endpoint: endpoint), .networkUnreachable(endpoint: endpoint),
+            .tooManyAuthenticationFailures(endpoint: endpoint),
+            .authenticationMethodsUnsupported(endpoint: endpoint, offered: []),
+            .authenticationMethodsUnsupported(endpoint: endpoint, offered: ["publickey"]),
+            .proxyFailed(jump: endpoint, target: SSHEndpoint(host: "db", username: "u")),
+            .localPortInUse(port: 5601, holder: nil),
         ]
         for error in errors {
             #expect(l.message(for: error) != l(.errorUnexpected), "\(error)")
@@ -196,6 +202,13 @@ struct SessionTabTests {
         }
         let port = l.message(for: ForwardFailure.rule(id: UUID(), reason: .localPortInUse, port: 5601))
         #expect(port.contains("5601"))
+        let holder = SSHPortHolder(pid: 4242, processName: "postgres")
+        let held = l.message(for: ForwardFailure.rule(id: UUID(), reason: .localPortInUse, port: 5601, holder: holder))
+        #expect(held.contains("5601") && held.contains("postgres") && held.contains("4242"))
+        #expect(l.message(for: SSHError.localPortInUse(port: 5601, holder: holder)) == held)
+        #expect(l.message(for: SSHError.localPortInUse(port: 5601, holder: nil)).contains("5601"))
+        #expect(l.message(for: SessionFailure.ssh(.proxyFailed(jump: endpoint, target: SSHEndpoint(host: "db", username: "u")))).contains("db"))
+        #expect(l.message(for: SSHError.authenticationMethodsUnsupported(endpoint: endpoint, offered: ["publickey", "x-custom"])).contains("x-custom"))
         let now = Date()
         let reconnecting = SessionStatusText(.reconnecting(attempt: 2, nextRetry: now.addingTimeInterval(3)), localizer: l, now: now)
         #expect(reconnecting.status == .connecting)
