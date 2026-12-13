@@ -262,52 +262,32 @@ import Testing
         }
     }
 
-    /// True while the descriptor is still the same pipe. A closed number
-    /// that another thread reused is a different pipe.
-    private func isStillOpen(_ fd: Int32, as identity: UInt64) -> Bool {
-        var info = stat()
-        return fstat(fd, &info) == 0 && UInt64(info.st_ino) == identity
-    }
-
-    private func identity(_ fd: Int32) -> UInt64 {
-        var info = stat()
-        fstat(fd, &info)
-        return UInt64(info.st_ino)
-    }
-
-    @Test func aFailedPipeSetupLeavesNoDescriptorOpen() throws {
-        var raw: [(Int32, UInt64)] = []
-        #expect(throws: SFTPError.localFailure(path: "p", code: EMFILE)) {
-            _ = try ProcessEngine.makePipe(
-                "p", move: { _ in
-                    errno = EMFILE
-                    return -1
-                }, observe: { raw = [($0, identity($0)), ($1, identity($1))] }
-            )
-        }
-        #expect(raw.count == 2)
-        for (fd, id) in raw {
-            #expect(!isStillOpen(fd, as: id))
-        }
-        var moved: [(Int32, UInt64)] = []
+    @Test(arguments: [1, 2])
+    func aFailedPipeSetupLeavesNoDescriptorOpen(failingMove: Int) {
+        var opened: [Int32] = []
+        var closed: [Int32] = []
         var calls = 0
         #expect(throws: SFTPError.localFailure(path: "p", code: EMFILE)) {
             _ = try ProcessEngine.makePipe(
                 "p", move: { fd in
                     calls += 1
-                    if calls == 2 {
+                    if calls == failingMove {
                         errno = EMFILE
                         return -1
                     }
                     let copy = fcntl(fd, F_DUPFD_CLOEXEC, 3)
-                    moved.append((copy, identity(copy)))
+                    #expect(copy >= 0)
+                    if copy >= 0 { opened.append(copy) }
                     return copy
+                }, observe: { opened = [$0, $1] }, closeDescriptor: { fd in
+                    closed.append(fd)
+                    let result = close(fd)
+                    #expect(result == 0)
+                    return result
                 }
             )
         }
-        #expect(moved.count == 1)
-        for (fd, id) in moved {
-            #expect(!isStillOpen(fd, as: id))
-        }
+        #expect(opened.count == failingMove + 1)
+        #expect(closed == opened)
     }
 }

@@ -261,7 +261,8 @@ final class ProcessEngine: @unchecked Sendable {
     static func makePipe(
         _ path: String,
         move: (Int32) -> Int32 = { fcntl($0, F_DUPFD_CLOEXEC, 3) },
-        observe: ((Int32, Int32) -> Void)? = nil
+        observe: ((Int32, Int32) -> Void)? = nil,
+        closeDescriptor: (Int32) -> Int32 = close
     ) throws -> (Int32, Int32) {
         var fds: [Int32] = [0, 0]
         guard pipe(&fds) == 0 else {
@@ -281,9 +282,9 @@ final class ProcessEngine: @unchecked Sendable {
             }
             moved.append(high)
         }
-        fds.forEach { close($0) }
+        fds.forEach { _ = closeDescriptor($0) }
         guard failure == 0 else {
-            moved.forEach { close($0) }
+            moved.forEach { _ = closeDescriptor($0) }
             throw SFTPError.localFailure(path: path, code: failure)
         }
         return (moved[0], moved[1])
