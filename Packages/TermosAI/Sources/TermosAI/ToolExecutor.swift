@@ -33,7 +33,7 @@ public final class AIToolExecutor: Sendable {
 
         /// Largest inline transfer in bytes, at most 8 MiB.
         public let maxInlineBytes: Int
-        /// Largest command output in UTF-8 bytes, truncation marker included.
+        /// Largest command output in UTF-8 bytes, subject to the HTTP result budget.
         public let maxOutputBytes: Int
         /// Seconds an approval stays valid, counted from the moment its card is created.
         public let approvalTimeout: TimeInterval
@@ -49,6 +49,10 @@ public final class AIToolExecutor: Sendable {
             self.approvalTimeout = approvalTimeout.isFinite ? min(max(approvalTimeout, 1), 3600) : 180
         }
     }
+
+    static let maxResultWireBytes = 32 * 1024 * 1024
+    // A control byte can take seven bytes in the nested JSON result.
+    static let maxCommandOutputForWire = (maxResultWireBytes - AIHTTPParser.maxBodyBytes - 4096) / 7
 
     let dependencies: AIToolDependencies
     let configuration: Configuration

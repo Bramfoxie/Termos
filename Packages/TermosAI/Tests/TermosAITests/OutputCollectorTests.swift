@@ -90,3 +90,9 @@ private func collect(
     #expect(result.text.utf8.count == 64)
     #expect(result.omittedBytes == 1000 * 4096 - shown)
 }
+
+@Test func truncationCountsTheRemainderAfterARedactedMatch() {
+    let output = collect([String(repeating: "a", count: 62) + "secret" + "tail"], limit: 64, secrets: ["secret"])
+    let payloadBytes = output.text.utf8.count - AIOutputCollector.marker.utf8.count
+    #expect(output.omittedBytes == 62 + "[redacted]".utf8.count + 4 - payloadBytes)
+}

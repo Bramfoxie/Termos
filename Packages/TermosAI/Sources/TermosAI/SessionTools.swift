@@ -62,7 +62,8 @@ extension AIToolExecutor {
             operation, authority, approvalID: a.uuid("approval_id"), generation: generation) {
             return response
         }
-        let collection = AIOutputCollection(limit: configuration.maxOutputBytes)
+        let limit = min(configuration.maxOutputBytes, Self.maxCommandOutputForWire)
+        let collection = AIOutputCollection(limit: limit)
         let outcome = await dependencies.sessions.run(
             AIRunRequest(sessionID: sessionID, command: command, revision: authority.revision),
             makeOutput: { collection.makeSink(for: $0) })

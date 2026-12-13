@@ -59,12 +59,14 @@ final class AIOutputCollector: AIOutputSink, Sendable {
 
     func write(_ chunk: Data) {
         state.withLock { state in
-            guard !state.truncated else {
-                state.omitted += chunk.count
-                return
+            var offset = chunk.startIndex
+            while offset < chunk.endIndex, !state.truncated {
+                let count = min(4096, chunk.endIndex - offset)
+                state.pending.append(contentsOf: chunk[offset..<(offset + count)])
+                offset += count
+                process(&state, final: false)
             }
-            state.pending.append(contentsOf: chunk)
-            process(&state, final: false)
+            state.omitted += chunk.endIndex - offset
         }
     }
 
@@ -109,7 +111,12 @@ final class AIOutputCollector: AIOutputSink, Sendable {
             index += 1
         }
         emit(&state, plain)
-        state.pending = state.truncated ? [] : Array(state.pending[index...])
+        if state.truncated {
+            state.omitted += state.pending.count - index
+            state.pending.removeAll(keepingCapacity: false)
+        } else {
+            state.pending = Array(state.pending[index...])
+        }
     }
 
     private func emit(_ state: inout State, _ bytes: [UInt8]) {
