@@ -16,12 +16,14 @@ final class RawClient: @unchecked Sendable {
         case response(Response)
         case eof
         case reset
+        case failure(Int32)
         case timeout
     }
 
-    enum Ended {
+    enum Ended: Equatable {
         case eof
         case reset
+        case failure(Int32)
         case timeout
         case data
     }
@@ -143,6 +145,7 @@ final class RawClient: @unchecked Sendable {
         case data
         case eof
         case reset
+        case failure(Int32)
         case timeout
     }
 
@@ -150,18 +153,27 @@ final class RawClient: @unchecked Sendable {
         var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         let ready = poll(&descriptor, 1, timeout)
         if ready == 0 { return .timeout }
-        if ready < 0 { return .reset }
+        if ready < 0 { return .failure(errno) }
         var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         let count = chunk.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
         if count > 0 {
             buffer.append(contentsOf: chunk.prefix(count))
             return .data
         }
-        return count == 0 ? .eof : .reset
+        if count == 0 { return .eof }
+        return errno == ECONNRESET ? .reset : .failure(errno)
+    }
+
+    private static func milliseconds(until deadline: ContinuousClock.Instant) -> Int32? {
+        let duration = ContinuousClock.now.duration(to: deadline)
+        guard duration > .zero else { return nil }
+        let parts = duration.components
+        return max(1, Int32(clamping: parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000))
     }
 
     private func blockingReadResponse(_ timeoutMilliseconds: Int32) -> Read {
         let terminator = Data("\r\n\r\n".utf8)
+        let deadline = ContinuousClock.now + .milliseconds(timeoutMilliseconds)
         while true {
             if let range = buffer.range(of: terminator),
                let head = String(data: buffer.prefix(upTo: range.lowerBound), encoding: .utf8) {
@@ -181,10 +193,12 @@ final class RawClient: @unchecked Sendable {
                     return .response(Response(status: status, headers: headers, body: body))
                 }
             }
-            switch fill(timeout: timeoutMilliseconds) {
+            guard let remaining = Self.milliseconds(until: deadline) else { return .timeout }
+            switch fill(timeout: remaining) {
             case .data: continue
             case .eof: return .eof
             case .reset: return .reset
+            case .failure(let code): return .failure(code)
             case .timeout: return .timeout
             }
         }
@@ -192,11 +206,14 @@ final class RawClient: @unchecked Sendable {
 
     private func blockingReadToEnd(_ timeoutMilliseconds: Int32) -> Ended {
         buffer = Data()
+        let deadline = ContinuousClock.now + .milliseconds(timeoutMilliseconds)
         while true {
-            switch fill(timeout: timeoutMilliseconds) {
+            guard let remaining = Self.milliseconds(until: deadline) else { return .timeout }
+            switch fill(timeout: remaining) {
             case .data: buffer = Data()
             case .eof: return .eof
             case .reset: return .reset
+            case .failure(let code): return .failure(code)
             case .timeout: return .timeout
             }
         }
@@ -208,6 +225,7 @@ final class RawClient: @unchecked Sendable {
         case .data: return .data
         case .eof: return .eof
         case .reset: return .reset
+        case .failure(let code): return .failure(code)
         case .timeout: return .timeout
         }
     }
