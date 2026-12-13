@@ -2,6 +2,14 @@ import Foundation
 import TermosStore
 
 extension HostEdit {
+    @StoreActor static func modify(
+        _ id: UUID, in hosts: any HostRepository, _ change: @Sendable (inout HostEdit) -> Void
+    ) throws -> HostSnapshot {
+        var edit = HostEdit(try hosts.get(id))
+        change(&edit)
+        return try hosts.update(id, edit)
+    }
+
     /// An edit that writes `host` back unchanged; callers then change single fields.
     init(_ host: HostSnapshot) {
         self.init(

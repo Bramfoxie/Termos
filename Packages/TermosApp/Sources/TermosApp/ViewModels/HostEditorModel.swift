@@ -40,6 +40,7 @@ public final class HostEditorModel: Identifiable {
     public private(set) var isSaving = false
 
     @ObservationIgnored private let environment: AppEnvironment
+    @ObservationIgnored private var original: HostEdit?
 
     /// A draft for a new host, optionally in `folder` and filled from a quick connect address.
     public init(newIn folder: UUID?, address: QuickConnectAddress? = nil, environment: AppEnvironment) {
@@ -82,6 +83,7 @@ public final class HostEditorModel: Identifiable {
         aiVisible = host.aiVisible
         aiConfirmation = host.aiConfirmation
         aiTab = host.aiTab
+        original = HostEdit(host)
     }
 
     public var library: Library { environment.library }
@@ -151,13 +153,33 @@ public final class HostEditorModel: Identifiable {
                     aiConfirmation: aiConfirmation, aiTab: aiTab
                 ))
             } else {
-                saved = try await environment.hosts.update(hostID, HostEdit(
+                let draft = HostEdit(
                     label: label, hostname: hostname, port: port, folderID: folderID,
                     identityID: identityID, usernameOverride: usernameOverride, jumpHostID: jumpHostID,
                     symbol: storedSymbol, tint: tint, paletteID: palette?.identifier, fontFamily: fontFamily,
                     fontSize: fontSize, startupCommand: startupCommand, aiVisible: aiVisible,
                     aiConfirmation: aiConfirmation, aiTab: aiTab
-                ))
+                )
+                let original = self.original ?? draft
+                saved = try await HostEdit.modify(hostID, in: environment.hosts) { current in
+                    current.label = draft.label != original.label ? draft.label : current.label
+                    current.hostname = draft.hostname != original.hostname ? draft.hostname : current.hostname
+                    current.port = draft.port != original.port ? draft.port : current.port
+                    current.folderID = draft.folderID != original.folderID ? draft.folderID : current.folderID
+                    current.identityID = draft.identityID != original.identityID ? draft.identityID : current.identityID
+                    current.usernameOverride = draft.usernameOverride != original.usernameOverride ? draft.usernameOverride : current.usernameOverride
+                    current.jumpHostID = draft.jumpHostID != original.jumpHostID ? draft.jumpHostID : current.jumpHostID
+                    current.symbol = draft.symbol != original.symbol ? draft.symbol : current.symbol
+                    current.tint = draft.tint != original.tint ? draft.tint : current.tint
+                    current.paletteID = draft.paletteID != original.paletteID ? draft.paletteID : current.paletteID
+                    current.fontFamily = draft.fontFamily != original.fontFamily ? draft.fontFamily : current.fontFamily
+                    current.fontSize = draft.fontSize != original.fontSize ? draft.fontSize : current.fontSize
+                    current.startupCommand = draft.startupCommand != original.startupCommand ? draft.startupCommand : current.startupCommand
+                    current.aiVisible = draft.aiVisible != original.aiVisible ? draft.aiVisible : current.aiVisible
+                    current.aiConfirmation = draft.aiConfirmation != original.aiConfirmation ? draft.aiConfirmation : current.aiConfirmation
+                    current.aiTab = draft.aiTab != original.aiTab ? draft.aiTab : current.aiTab
+                }
+                self.original = draft
             }
             await library.reload()
             return saved

@@ -203,12 +203,9 @@ public final class AIAccessModel {
         await editHost(id) { $0.aiTab = tab }
     }
 
-    private func editHost(_ id: UUID, change: (inout HostEdit) -> Void) async {
-        guard let host = environment.library.host(id) else { return }
-        var edit = HostEdit(host)
-        change(&edit)
+    private func editHost(_ id: UUID, change: @Sendable (inout HostEdit) -> Void) async {
         do {
-            _ = try await environment.hosts.update(id, edit)
+            _ = try await HostEdit.modify(id, in: environment.hosts, change)
             policyError = nil
         } catch {
             policyError = environment.settings.localizer.message(for: error)

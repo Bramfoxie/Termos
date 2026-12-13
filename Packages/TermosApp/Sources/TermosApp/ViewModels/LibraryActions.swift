@@ -38,9 +38,7 @@ public final class LibraryActions {
     public func moveHost(_ id: UUID, toFolder folder: UUID?) async {
         guard let host = library.host(id), host.folderID != folder else { return }
         await perform {
-            var edit = HostEdit(host)
-            edit.folderID = folder
-            _ = try await environment.hosts.update(id, edit)
+            _ = try await HostEdit.modify(id, in: environment.hosts) { $0.folderID = folder }
         }
     }
 

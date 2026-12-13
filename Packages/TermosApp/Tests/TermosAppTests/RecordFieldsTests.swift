@@ -89,6 +89,24 @@ struct RecordFieldsTests {
         #expect(saved.aiTab == .off)
     }
 
+    @Test func savingAStaleHostDraftPreservesCurrentAIPermissions() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await environment.hosts.create(NewHost(
+            label: "before", hostname: "10.0.0.1", aiVisible: true, aiConfirmation: .neverConfirm))
+        let editor = HostEditorModel(editing: host, environment: environment)
+        _ = try await HostEdit.modify(host.id, in: environment.hosts) {
+            $0.aiVisible = false
+            $0.aiConfirmation = .alwaysConfirm
+        }
+
+        editor.label = "after"
+        let saved = try #require(await editor.save())
+
+        #expect(saved.label == "after")
+        #expect(!saved.aiVisible)
+        #expect(saved.aiConfirmation == .alwaysConfirm)
+    }
+
     @Test func hostSymbolRoundTripsThroughTheStore() async throws {
         let environment = try await makeEnvironment()
         let editor = HostEditorModel(newIn: nil, environment: environment)
