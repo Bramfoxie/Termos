@@ -151,14 +151,19 @@ struct SessionTests {
         #expect(clock.sleeps.get() == [ReconnectPolicy.sessions.delay(forAttempt: 1, random: 0)])
     }
 
-    @Test("Declining a password prompt fails without another attempt")
+    @Test("Declining a password prompt ends that session's attempt only")
     func declinedPassword() async throws {
         transport.enqueue(.prompt(.password(endpoint: Fixture.hop.endpoint), expected: "right"))
         let engine = engine()
-        let session = engine.open(.host(Fixture.hostID))
-        #expect(await eventually { session.prompt != nil })
-        session.answer(.reject)
-        #expect(await eventually { session.state == .failed(.ssh(.authenticationFailed(endpoint: Fixture.hop.endpoint))) })
+        let first = engine.open(.host(Fixture.hostID))
+        let second = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { first.prompt != nil && second.prompt != nil })
+        first.answer(.reject)
+        #expect(first.state == .disconnected(.disconnected))
+        #expect(second.prompt != nil)
+        second.answer(.secret("right", save: false))
+        #expect(await eventually { second.state == .connected })
+        #expect(first.state == .disconnected(.disconnected))
         #expect(transport.connectCount.get() == 1)
     }
 

@@ -93,6 +93,13 @@ public final class Session: Identifiable {
 
     public func answer(_ answer: PromptAnswer) {
         guard let key else { return }
+        // Declining a secret ends this session's attempt instead of answering the prompt:
+        // the attempt may be shared with other sessions of the route, and a declined
+        // keyboard-interactive challenge only moves the server on to the next one.
+        if answer == .reject, let prompt, !prompt.isHostKey {
+            disconnect()
+            return
+        }
         if answer == .reject { userDeclined = true }
         if answer == .trust, let prompt, let trusted = TrustedKey(prompt) { trustedKeys.insert(trusted) }
         context.pool.answer(answer, key: key)
