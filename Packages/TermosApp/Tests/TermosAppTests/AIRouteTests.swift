@@ -190,6 +190,29 @@ struct AIRouteTests {
     }
 }
 
+@MainActor
+@Suite("AI quit", .removesDefaultsSuites, .serialized)
+struct AIQuitTests {
+    @Test func agentOnlyWorkAsksBeforeQuit() async throws {
+        let rig = try await AIRig.make()
+        let held = FakeExecStream(hold: true)
+        defer { held.release() }
+        rig.transport.execHandler.set { _ in held }
+        let host = try await rig.host("web")
+        let session = try await rig.connect(host)
+        #expect(!QuitCoordinator.hasLiveWork(rig.environment))
+
+        let running = Task { try await rig.run(session, "sleep 600") }
+        #expect(await eventually { rig.center.sessions.session(session)?.isRunning == true })
+
+        #expect(!rig.environment.sessions.hasLiveWork)
+        #expect(QuitCoordinator.hasLiveWork(rig.environment))
+        held.release()
+        _ = try await running.value
+        await rig.stop()
+    }
+}
+
 /// Polls an async condition until it holds or two seconds pass.
 @MainActor
 func eventuallyAsync(_ condition: @MainActor () async -> Bool) async -> Bool {

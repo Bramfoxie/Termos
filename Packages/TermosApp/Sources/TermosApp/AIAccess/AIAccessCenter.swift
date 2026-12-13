@@ -114,6 +114,11 @@ public final class AIAccessCenter {
 
     public var endpoint: String { "http://127.0.0.1:\(port)/mcp" }
 
+    /// True while an agent command or transfer runs, or an agent request waits for the user.
+    public var hasLiveWork: Bool {
+        sessions.sessions.contains(where: \.isRunning) || !approvals.pending.isEmpty || !sessions.waitingSessions.isEmpty
+    }
+
     /// Starts following the settings and the store, and the server when AI access is on.
     func start() async {
         observe()

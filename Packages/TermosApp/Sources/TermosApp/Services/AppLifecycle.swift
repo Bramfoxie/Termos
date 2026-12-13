@@ -29,7 +29,7 @@ public final class QuitCoordinator {
     /// The answer to `applicationShouldTerminate`.
     public func shouldTerminate() -> NSApplication.TerminateReply {
         guard let environment else { return .terminateNow }
-        if !environment.sessions.hasLiveWork {
+        if !Self.hasLiveWork(environment) {
             finish()
             return .terminateLater
         }
@@ -41,6 +41,11 @@ public final class QuitCoordinator {
             NSApp.reply(toApplicationShouldTerminate: false)
         }
         return .terminateLater
+    }
+
+    /// Terminal sessions, forwards and transfers, and agent commands, transfers and questions.
+    static func hasLiveWork(_ environment: AppEnvironment) -> Bool {
+        environment.sessions.hasLiveWork || environment.aiAccess.hasLiveWork
     }
 
     public func confirm() {
