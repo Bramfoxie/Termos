@@ -1,0 +1,181 @@
+import SwiftUI
+import TermosDesign
+import TermosStore
+
+/// The row list is one focus stop; the arrow keys move the selection as in a source list.
+struct SidebarView: View {
+    @Bindable var model: WindowModel
+    @Environment(\.localizer) private var l
+    @Environment(\.openSettings) private var openSettings
+    @FocusState private var listFocused: Bool
+    @State private var dropTarget: UUID?
+
+    private var environment: AppEnvironment { model.environment }
+    private var library: Library { environment.library }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    row(.home, title: l(.sidebarHome), icon: .symbol("square.grid.2x2"))
+                    row(.sessions, title: l(.sidebarSessions), icon: .symbol("apple.terminal"), trailing: sessionsTrailing)
+                    row(.forwards, title: l(.sidebarForwards), icon: .symbol("arrow.left.arrow.right"), trailing: forwardsTrailing)
+                    row(.transfers, title: l(.sidebarTransfers), icon: .symbol("arrow.up.arrow.down"), trailing: transfersTrailing)
+                    row(.aiAccess, title: l(.sidebarAIAccess), icon: .symbol("sparkles"))
+                    SidebarSectionHeader(l(.sidebarFolders))
+                    row(.allHosts, title: l(.sidebarAllHosts), icon: .symbol("square.stack.3d.up"), trailing: count(library.hosts.count))
+                        .dropDestination(for: LibraryItemReference.self) { items, _ in
+                            return drop(items, onFolder: nil)
+                        }
+                    ForEach(library.hostFolders) { folder in
+                        folderRow(folder)
+                    }
+                    newFolderRow
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+            }
+            .scrollIndicators(.never)
+            .focusable()
+            .focused($listFocused)
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
+            .onKeyPress(.downArrow) { moveSelection(1); return .handled }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(verbatim: l(.sidebarAccessibilityLabel)))
+            footer
+        }
+        .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 320)
+    }
+
+    private var order: [SidebarItem] {
+        [.home, .sessions, .forwards, .transfers, .aiAccess, .allHosts] + library.hostFolders.map { .folder($0.id) }
+    }
+
+    private func moveSelection(_ offset: Int) {
+        let items = order
+        guard let index = items.firstIndex(of: model.selection) else {
+            model.selection = .home
+            return
+        }
+        let next = min(max(index + offset, 0), items.count - 1)
+        model.selection = items[next]
+    }
+
+    private func row(_ item: SidebarItem, title: String, icon: SidebarRow.Icon, trailing: SidebarRow.Trailing = .none) -> some View {
+        SidebarRow(title, icon: icon, trailing: trailing, isSelected: model.selection == item) {
+            model.selection = item
+        }
+        .focusable(false)
+    }
+
+    private func folderRow(_ folder: FolderSnapshot) -> some View {
+        let color = Presentation.folderColor(folder, decorations: environment.decorations)
+        let hostCount = library.hosts(in: folder.id).count
+        return row(.folder(folder.id), title: folder.name, icon: .folder(.system(folder.symbol), color), trailing: count(hostCount))
+            .overlay {
+                if dropTarget == folder.id {
+                    RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous)
+                        .strokeBorder(PrismColorToken.accent, lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .draggable(LibraryItemReference.folder(folder.id))
+            .dropDestination(for: LibraryItemReference.self) { items, _ in
+                drop(items, onFolder: folder.id)
+            } isTargeted: { targeted in
+                dropTarget = targeted ? folder.id : (dropTarget == folder.id ? nil : dropTarget)
+            }
+            .contextMenu {
+                Button { model.editFolder(folder.id) } label: { Text(verbatim: l(.folderEdit)) }
+                Button { model.selection = .folder(folder.id); model.newHost() } label: { Text(verbatim: l(.folderNewHostHere)) }
+                Divider()
+                Button { Task { await model.actions.stepFolder(folder.id, by: -1, kind: .hosts) } } label: { Text(verbatim: l(.commonMoveUp)) }
+                    .disabled(library.hostFolders.first?.id == folder.id)
+                Button { Task { await model.actions.stepFolder(folder.id, by: 1, kind: .hosts) } } label: { Text(verbatim: l(.commonMoveDown)) }
+                    .disabled(library.hostFolders.last?.id == folder.id)
+                Divider()
+                Button(role: .destructive) { model.pendingDeletion = .folder(folder) } label: { Text(verbatim: l(.folderDelete)) }
+            }
+            .accessibilityAction(named: Text(verbatim: l(.folderEdit))) { model.editFolder(folder.id) }
+    }
+
+    private var newFolderRow: some View {
+        Button { model.newFolder(.hosts) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .frame(width: 22, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(PrismColorToken.hairline))
+                Text(verbatim: l(.sidebarNewFolder))
+                    .prismText(.sidebarItem)
+                    .foregroundStyle(PrismColorToken.inkSecondary)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .help(Text(verbatim: l(.sidebarNewFolder)))
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            HStack(spacing: 10) {
+                BrandMark(size: 28)
+                    .accessibilityHidden(true)
+                Text(verbatim: "Termos")
+                    .font(.system(size: 14, weight: .bold))
+                    .tracking(-0.14)
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                Spacer()
+                PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings), style: .toolbar, diameter: 26) {
+                    openSettings()
+                }
+                .help(Text(verbatim: l(.sidebarSettings)))
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private func count(_ value: Int) -> SidebarRow.Trailing {
+        value == 0 ? .none : .count(value.formatted(.number.locale(l.locale)))
+    }
+
+    private var sessionsTrailing: SidebarRow.Trailing {
+        let live = environment.sessions.liveSessions.count
+        return live == 0 ? .none : .live(String(live))
+    }
+
+    private var forwardsTrailing: SidebarRow.Trailing {
+        let enabled = library.forwards.filter(\.enabled).count
+        return enabled == 0 ? count(library.forwards.count) : .count(l(.forwardsEnabledCount, enabled))
+    }
+
+    private var transfersTrailing: SidebarRow.Trailing {
+        count(environment.transfers.transfers.count)
+    }
+
+    private func drop(_ items: [LibraryItemReference], onFolder folder: UUID?) -> Bool {
+        var handled = false
+        for item in items {
+            switch item {
+            case .host(let id):
+                handled = true
+                Task { await model.actions.moveHost(id, toFolder: folder) }
+            case .folder(let id):
+                guard let folder, id != folder else { continue }
+                handled = true
+                Task { await model.actions.moveFolder(id, before: folder, kind: .hosts) }
+            case .forward:
+                continue
+            }
+        }
+        return handled
+    }
+}

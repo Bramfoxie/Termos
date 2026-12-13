@@ -1,0 +1,218 @@
+import SwiftUI
+import TermosDesign
+import TermosStore
+
+struct SettingsWindow: View {
+    let environment: AppEnvironment
+    @State private var pane: SettingsPane
+    @State private var search = ""
+    @Environment(\.localizer) private var l
+
+    init(environment: AppEnvironment) {
+        self.environment = environment
+        _pane = State(initialValue: environment.launch.screen?.settingsPane ?? .general)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 220)
+            ScrollView {
+                Group {
+                    switch pane {
+                    case .general: GeneralSettingsPane(settings: environment.settings)
+                    case .terminal: TerminalSettingsPane(settings: environment.settings)
+                    case .forwarding: ForwardingSettingsPane(environment: environment)
+                    case .aiAccess: AIAccessSettingsPane(environment: environment)
+                    case .security: SecuritySettingsPane(environment: environment)
+                    case .about: AboutSettingsPane()
+                    }
+                }
+                .padding(.horizontal, 32)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .id(pane)
+        }
+        .frame(width: 940, height: 680)
+        .background(WindowBackdrop(colors: [.violet, .teal], intensity: 0.7))
+        .navigationTitle(Text(verbatim: l(pane.title)))
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+    }
+
+    private var visiblePanes: [SettingsPane] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return SettingsPane.allCases }
+        return SettingsPane.allCases.filter { pane in
+            (l(pane.title) + " " + l(pane.keywords)).localizedStandardContains(query)
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            PrismSearchField(text: $search, prompt: l(.settingsSearchPrompt), clearLabel: l(.commonClear))
+                .padding(.bottom, 10)
+            ForEach(visiblePanes) { item in
+                SidebarRow(l(item.title), icon: .symbol(item.systemImage), isSelected: pane == item) {
+                    pane = item
+                }
+            }
+            if visiblePanes.isEmpty {
+                Text(verbatim: l(.settingsSearchEmpty))
+                    .font(PrismTextStyle.caption.font)
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 48)
+        .padding(.bottom, 12)
+        .frame(maxHeight: .infinity)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous), level: .strong)
+        .padding(8)
+        .onSubmit(of: .search) { if let first = visiblePanes.first { pane = first } }
+    }
+}
+
+struct SettingsTitle<Trailing: View>: View {
+    var title: String
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .center) {
+            Text(verbatim: title)
+                .prismText(.title)
+                .foregroundStyle(PrismColorToken.inkPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            trailing
+        }
+        .padding(.bottom, 22)
+    }
+}
+
+extension SettingsTitle where Trailing == EmptyView {
+    init(title: String) {
+        self.init(title: title) { EmptyView() }
+    }
+}
+
+struct SettingsSection<Content: View>: View {
+    var title: String
+    var note: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GroupLabel(title).padding(.bottom, 8)
+            PrismGroup { content }
+            if let note {
+                Text(verbatim: note)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .padding(.bottom, 22)
+    }
+}
+
+struct SettingsHero: View {
+    var systemImage: String
+    var colors: [HostColor]
+    var title: String
+    var message: String
+    /// Each figure is a counted phrase such as "20 secrets"; its first word is drawn large.
+    var figures: [String]
+
+    var body: some View {
+        GlassCard(padding: 22) {
+            HStack(spacing: 20) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 64, height: 64)
+                    .background {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(LinearGradient(colors: colors.map(\.color), startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                    .shadow(color: (colors.first ?? .violet).wash(0.35), radius: 10, y: 4)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: title)
+                        .prismText(.sectionHead)
+                        .foregroundStyle(PrismColorToken.inkPrimary)
+                    Text(verbatim: message)
+                        .font(PrismTextStyle.body.font)
+                        .foregroundStyle(PrismColorToken.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                ForEach(Array(figures.enumerated()), id: \.offset) { _, phrase in
+                    let figure = Self.split(phrase)
+                    HStack(spacing: 20) {
+                        Rectangle().fill(PrismColorToken.hairline).frame(width: 0.5, height: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: figure.value)
+                                .font(.system(size: 22, weight: .bold).monospacedDigit())
+                                .foregroundStyle(PrismColorToken.inkPrimary)
+                            Text(verbatim: figure.label)
+                                .font(PrismTextStyle.caption.font)
+                                .foregroundStyle(PrismColorToken.inkSecondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .padding(.bottom, 24)
+    }
+
+    private static func split(_ phrase: String) -> (value: String, label: String) {
+        guard let space = phrase.firstIndex(of: " ") else { return (phrase, "") }
+        return (String(phrase[..<space]), String(phrase[phrase.index(after: space)...]))
+    }
+}
+
+struct SettingsRow<Control: View>: View {
+    var title: String
+    var subtitle: String?
+    var systemImage: String?
+    @ViewBuilder var control: Control
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: title)
+                    .font(PrismTextStyle.body.font)
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle {
+                    Text(verbatim: subtitle)
+                        .font(PrismTextStyle.caption.font)
+                        .foregroundStyle(PrismColorToken.inkTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            control
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 40)
+        .accessibilityElement(children: .contain)
+    }
+}

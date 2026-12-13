@@ -323,7 +323,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Скопировать"
+            "value" : "Копировать"
           }
         }
       }
@@ -487,7 +487,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open AI Settings"
+            "value" : "Open AI settings"
           }
         },
         "ru" : {
@@ -544,7 +544,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Без подтверждения"
+            "value" : "Без вопросов"
           }
         }
       }
@@ -578,7 +578,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Спрашивать каждый раз"
+            "value" : "Спрашивать"
           }
         }
       }
@@ -613,6 +613,57 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Как в настройках"
+          }
+        }
+      }
+    },
+    "ai.policyShortAutoRun" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto run"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сразу"
+          }
+        }
+      }
+    },
+    "ai.policyShortConfirm" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спросить"
+          }
+        }
+      }
+    },
+    "ai.policyShortDefault" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обычно"
           }
         }
       }
@@ -1772,7 +1823,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete Folder…"
+            "value" : "Delete folder…"
           }
         },
         "ru" : {
@@ -1789,7 +1840,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Edit Folder…"
+            "value" : "Edit folder…"
           }
         },
         "ru" : {
@@ -1946,7 +1997,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Host in Folder"
+            "value" : "New host in folder"
           }
         },
         "ru" : {
@@ -2167,7 +2218,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete Forward…"
+            "value" : "Delete forward…"
           }
         },
         "ru" : {
@@ -2235,7 +2286,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Edit Forward…"
+            "value" : "Edit forward…"
           }
         },
         "ru" : {
@@ -3159,7 +3210,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Forward Folder"
+            "value" : "New forward folder"
           }
         },
         "ru" : {
@@ -3705,7 +3756,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete Host…"
+            "value" : "Delete host…"
           }
         },
         "ru" : {
@@ -3739,7 +3790,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Edit Host…"
+            "value" : "Edit host…"
           }
         },
         "ru" : {
@@ -3756,7 +3807,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Move to Folder"
+            "value" : "Move to folder"
           }
         },
         "ru" : {
@@ -4124,23 +4175,6 @@
         }
       }
     },
-    "hostEditor.follows" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Palette"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Палитра"
-          }
-        }
-      }
-    },
     "hostEditor.font" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4419,7 +4453,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remove Identity"
+            "value" : "Remove identity"
           }
         },
         "ru" : {
@@ -4459,7 +4493,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выполняется после входа, например tmux attach"
+            "value" : "После входа, например tmux attach"
           }
         }
       }
@@ -4545,6 +4579,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Новый хост"
+          }
+        }
+      }
+    },
+    "hostEditor.useDefault" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use default"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "По умолчанию"
           }
         }
       }
@@ -4778,7 +4829,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete Identity…"
+            "value" : "Delete identity…"
           }
         },
         "ru" : {
@@ -4812,7 +4863,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Edit Identity…"
+            "value" : "Edit identity…"
           }
         },
         "ru" : {
@@ -4950,7 +5001,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Identity…"
+            "value" : "New identity…"
           }
         },
         "ru" : {
@@ -5052,7 +5103,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose File…"
+            "value" : "Choose file…"
           }
         },
         "ru" : {
@@ -5245,7 +5296,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Оставьте пустым, чтобы сохранить текущую фразу-пароль"
+            "value" : "Пусто: сохранить текущую фразу-пароль"
           }
         }
       }
@@ -5313,7 +5364,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Оставьте пустым, чтобы сохранить текущий пароль"
+            "value" : "Пусто: сохранить текущий пароль"
           }
         }
       }
@@ -5460,7 +5511,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Folder"
+            "value" : "New folder"
           }
         },
         "ru" : {
@@ -5477,7 +5528,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Forward"
+            "value" : "New forward"
           }
         },
         "ru" : {
@@ -5494,7 +5545,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Host"
+            "value" : "New host"
           }
         },
         "ru" : {
@@ -5511,7 +5562,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Window"
+            "value" : "New window"
           }
         },
         "ru" : {
@@ -5528,7 +5579,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quick Connect"
+            "value" : "Quick connect"
           }
         },
         "ru" : {
@@ -5715,13 +5766,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connect to a host, or type user@address"
+            "value" : "Connect to a host, or type"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Подключитесь к хосту или введите user@адрес"
+            "value" : "Подключитесь к хосту или введите"
           }
         }
       }
@@ -5732,13 +5783,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Search or type user@address"
+            "value" : "Search or type"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Поиск или user@адрес"
+            "value" : "Поиск или"
           }
         }
       }
@@ -6049,6 +6100,23 @@
         }
       }
     },
+    "security.addIdentity" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New identity…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить…"
+          }
+        }
+      }
+    },
     "security.clipboardClear" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6061,7 +6129,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Буфер обмена очищается через"
+            "value" : "Буфер очищается через"
           }
         }
       }
@@ -6335,7 +6403,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Показ и копирование требуют"
+            "value" : "Для показа нужен"
           }
         }
       }
@@ -6346,13 +6414,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch ID or the login password"
+            "value" : "Touch ID or password"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch ID или пароль входа"
+            "value" : "Touch ID или пароль"
           }
         }
       }
@@ -6369,7 +6437,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Показанные секреты скрываются через"
+            "value" : "Секрет скрывается через"
           }
         }
       }

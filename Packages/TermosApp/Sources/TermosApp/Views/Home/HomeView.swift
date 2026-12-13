@@ -1,0 +1,287 @@
+import SwiftUI
+import TermosDesign
+import TermosStore
+
+struct HomeView: View {
+    @Bindable var window: WindowModel
+    @State private var model: HomeViewModel
+    @State private var isEditingPinned = false
+    @State private var width: CGFloat = 1200
+    @Environment(\.localizer) private var l
+    @Environment(\.openSettings) private var openSettings
+
+    init(window: WindowModel) {
+        self.window = window
+        _model = State(initialValue: HomeViewModel(environment: window.environment))
+    }
+
+    private var environment: AppEnvironment { window.environment }
+
+    var body: some View {
+        Group {
+            if model.isFirstLaunch {
+                WelcomeView(window: window)
+            } else {
+                content
+            }
+        }
+        .background(WindowBackdrop(colors: model.isFirstLaunch ? [.coral, .pink, .violet] : model.ambientColors, intensity: model.isFirstLaunch ? 0.7 : 1))
+        .toolbar { toolbar }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            if !model.isFirstLaunch {
+                LayoutPicker(layout: Bindable(environment.settings).homeLayout)
+            }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button { window.newHost() } label: {
+                Label { Text(verbatim: l(.toolbarNewHost)) } icon: { Image(systemName: "plus") }
+                    .labelStyle(.titleAndIcon)
+            }
+            .help(Text(verbatim: l(.toolbarNewHostHelp)))
+        }
+    }
+
+    private var content: some View {
+        ScrollView {
+            let wide = width >= 1060
+            VStack(alignment: .leading, spacing: 0) {
+                StorageWarningBanner().padding(.bottom, 16)
+                if wide {
+                    HStack(alignment: .top, spacing: 24) {
+                        mainColumn
+                        sideColumn.frame(width: 316).padding(.top, 70)
+                    }
+                } else {
+                    mainColumn
+                    sideColumn.padding(.top, 28)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private var mainColumn: some View {
+        TimelineView(.everyMinute) { context in
+            VStack(alignment: .leading, spacing: 0) {
+                ScreenHeader(overline: Presentation.homeDate(context.date, localizer: l), title: l(.homeTitle))
+                QuickConnectView(window: window)
+                    .padding(.top, 18)
+                liveSessions
+                pinned(now: context.date)
+                recent(now: context.date)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var liveSessions: some View {
+        SectionHeader(l(.homeLiveSessions))
+            .padding(.top, 28)
+            .padding(.bottom, 12)
+        if model.liveSessions.isEmpty {
+            GlassCard(padding: 14) {
+                PanelEmptyState(systemImage: "apple.terminal", title: l(.homeLiveSessionsEmptyTitle), message: l(.homeLiveSessionsEmptyMessage))
+            }
+        }
+    }
+
+    @ViewBuilder private func pinned(now: Date) -> some View {
+        let pinned = model.pinnedHosts
+        SectionHeader(
+            l(.homePinned),
+            actionTitle: pinned.isEmpty ? nil : (isEditingPinned ? l(.commonDone) : l(.commonEdit)),
+            action: pinned.isEmpty ? nil : { isEditingPinned.toggle() }
+        )
+        .padding(.top, 28)
+        .padding(.bottom, 12)
+        if pinned.isEmpty {
+            GlassCard(padding: 14) {
+                PanelEmptyState(systemImage: "pin", title: l(.homePinnedEmptyTitle), message: l(.homePinnedEmptyMessage))
+            }
+        } else if environment.settings.homeLayout == .grid {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16)], spacing: 16) {
+                ForEach(pinned) { host in
+                    HostCard(host: host, window: window, now: now)
+                        .overlay(alignment: .topTrailing) { unpinBadge(host) }
+                        .pinnedDrop(host: host, decorations: environment.decorations)
+                }
+            }
+        } else {
+            GlassList {
+                ForEach(pinned) { host in
+                    HostRow(host: host, window: window, now: now)
+                        .overlay(alignment: .trailing) { unpinBadge(host).padding(.trailing, 4) }
+                        .pinnedDrop(host: host, decorations: environment.decorations)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func unpinBadge(_ host: HostSnapshot) -> some View {
+        if isEditingPinned {
+            PrismIconButton(systemImage: "pin.slash", accessibilityLabel: l(.hostUnpinNamed, host.label), diameter: 26) {
+                window.actions.setPinned(false, host: host.id)
+                if model.pinnedHosts.isEmpty { isEditingPinned = false }
+            }
+            .padding(8)
+            .transition(.scale.combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder private func recent(now: Date) -> some View {
+        let recent = model.recentHosts
+        if !recent.isEmpty {
+            SectionHeader(
+                model.hasConnectionHistory ? l(.homeRecent) : l(.homeRecentlyAdded),
+                actionTitle: l(.homeAllHosts),
+                action: { window.selection = .allHosts }
+            )
+            .padding(.top, 28)
+            .padding(.bottom, 12)
+            GlassList {
+                ForEach(recent) { host in
+                    HostRow(host: host, window: window, now: now)
+                }
+            }
+        }
+    }
+
+    private var sideColumn: some View {
+        VStack(spacing: 16) {
+            forwardsPanel
+            transfersPanel
+            aiPanel
+        }
+    }
+
+    private var forwardsPanel: some View {
+        let forwards = model.forwards
+        let enabled = forwards.filter(\.enabled).count
+        return GlassCard {
+            VStack(alignment: .leading, spacing: 0) {
+                PanelHeader(l(.sidebarForwards), systemImage: "arrow.left.arrow.right", note: forwards.isEmpty ? nil : l(.forwardsEnabledCount, enabled))
+                    .padding(.bottom, 8)
+                if forwards.isEmpty {
+                    PanelEmptyState(systemImage: "arrow.left.arrow.right", title: l(.homeForwardsEmptyTitle), message: l(.homeForwardsEmptyMessage))
+                        .padding(.top, 4)
+                    Button { window.newForward() } label: { Text(verbatim: l(.forwardsNew)) }
+                        .buttonStyle(.prism(.secondary, size: .small))
+                        .padding(.top, 12)
+                } else {
+                    PanelRows {
+                        ForEach(forwards.prefix(5)) { forward in
+                            Button { window.selection = .forwards; window.editForward(forward.id) } label: {
+                                SummaryRow(
+                                    forward.name,
+                                    detail: ForwardFormat.route(forward, library: environment.library, localizer: l),
+                                    systemImage: forwardSymbol(forward.kind),
+                                    color: Presentation.color(tint: forward.tint, id: forward.id)
+                                ) {
+                                    StatusLabel(forward.enabled ? l(.forwardIntentOn) : l(.forwardIntentOff), status: .idle, size: .small)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    if forwards.count > 5 {
+                        Button { window.selection = .forwards } label: { Text(verbatim: l(.homeShowAllForwards, forwards.count)) }
+                            .buttonStyle(.prismLink)
+                            .padding(.top, 8)
+                    }
+                }
+            }
+        }
+    }
+
+    private var transfersPanel: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                PanelHeader(l(.sidebarTransfers), systemImage: "arrow.up.arrow.down")
+                PanelEmptyState(systemImage: "tray", title: l(.homeTransfersEmptyTitle), message: l(.homeTransfersEmptyMessage))
+            }
+        }
+    }
+
+    private var aiPanel: some View {
+        let settings = environment.settings
+        return GlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                PanelHeader(l(.sidebarAIAccess), systemImage: "sparkles", note: settings.aiEnabled ? l(.aiAgentsCount, model.agents.count) : nil)
+                if settings.aiEnabled {
+                    PanelEmptyState(systemImage: "sparkles", title: l(.homeAINoAgentsTitle), message: l(.homeAINoAgentsMessage, settings.aiPort))
+                } else {
+                    HStack(alignment: .center, spacing: 10) {
+                        PanelEmptyState(systemImage: "sparkles", title: l(.homeAIOffTitle), message: l(.homeAIOffMessage))
+                        Button { window.selection = .aiAccess } label: { Text(verbatim: l(.commonSetUp)) }
+                            .buttonStyle(.prism(.secondary, size: .small))
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct LayoutPicker: View {
+    @Binding var layout: CollectionLayout
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        Picker(selection: $layout) {
+            Label { Text(verbatim: l(.layoutGrid)) } icon: { Image(systemName: "square.grid.2x2") }
+                .tag(CollectionLayout.grid)
+            Label { Text(verbatim: l(.layoutList)) } icon: { Image(systemName: "list.bullet") }
+                .tag(CollectionLayout.list)
+        } label: {
+            Text(verbatim: l(.layoutLabel))
+        }
+        .pickerStyle(.segmented)
+        .labelStyle(.iconOnly)
+        .help(Text(verbatim: l(.layoutLabel)))
+    }
+}
+
+extension View {
+    /// Lets a pinned host be dragged onto another pinned host to change the pinned order.
+    func pinnedDrop(host: HostSnapshot, decorations: RecordDecorations) -> some View {
+        dropDestination(for: LibraryItemReference.self) { items, _ in
+            var moved = false
+            for case .host(let id) in items where id != host.id && decorations.isPinned(id) {
+                decorations.movePinned(id, before: host.id)
+                moved = true
+            }
+            return moved
+        }
+    }
+}
+
+enum ForwardFormat {
+    /// `localhost:15432 -> 10.0.6.20:5432`, `api-eu-1:8080 -> localhost:4000`, `localhost:1080 dynamic`.
+    /// Pass `namesDynamicKind: false` where the kind is already shown next to the route.
+    @MainActor
+    static func route(_ forward: ForwardSnapshot, library: Library, localizer l: Localizer, namesDynamicKind: Bool = true) -> String {
+        guard let rule = forward.rules.first else { return l(.forwardNoRules) }
+        let more = forward.rules.count > 1 ? " " + l(.forwardMoreRules, forward.rules.count - 1) : ""
+        let bind = displayBind(rule.bindAddress)
+        let destination = "\(rule.destinationHost ?? ""):\(rule.destinationPort.map(String.init) ?? "")"
+        switch forward.kind {
+        case .local:
+            return "\(bind):\(rule.listenPort) \u{2192} \(destination)" + more
+        case .remote:
+            return "\(forward.hostLabel):\(rule.listenPort) \u{2192} \(destination)" + more
+        case .dynamic:
+            return "\(bind):\(rule.listenPort)" + (namesDynamicKind ? " " + l(.forwardDynamicSuffix) : "") + more
+        }
+    }
+
+    static func displayBind(_ address: String) -> String {
+        address == "127.0.0.1" || address == "::1" ? "localhost" : address
+    }
+}
