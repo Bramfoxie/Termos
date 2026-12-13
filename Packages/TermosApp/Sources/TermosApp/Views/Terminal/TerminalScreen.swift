@@ -86,7 +86,7 @@ private struct TerminalTitleBar: View {
                 }
                 if window.activeHandle != nil {
                     PrismIconButton(systemImage: "magnifyingglass", accessibilityLabel: l(.menuFind), style: .toolbar, diameter: 30) {
-                        window.activeHandle?.isFinding = true
+                        window.activeHandle?.showFind()
                     }
                     .help(Text(verbatim: l(.menuFind)))
                 }
@@ -584,7 +584,7 @@ private struct ReconnectingBanner: View {
 }
 
 /// Searches the scrollback of the terminal.
-private struct FindBar: View {
+struct FindBar: View {
     @Bindable var handle: SessionHandle
     @FocusState private var focused: Bool
     @State private var summary: (index: Int, total: Int) = (0, 0)
@@ -607,7 +607,11 @@ private struct FindBar: View {
         }
         .padding(8)
         .prismGlass(in: Capsule(), level: .strong, shadow: .float)
-        .onAppear { focused = true }
+        // The field joins the window after this view appears, and focus set before that
+        // is lost; the next turn of the main queue finds it in place.
+        .onChange(of: handle.findRequest, initial: true) {
+            DispatchQueue.main.async { focused = true }
+        }
         .onChange(of: handle.findText) { _, _ in step(forward: true) }
     }
 

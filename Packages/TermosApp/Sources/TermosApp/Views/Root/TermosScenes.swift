@@ -101,7 +101,7 @@ struct WindowActions {
         quickConnect = { model.focusQuickConnect() }
         find = {
             if model.showsTerminal, let handle = model.activeHandle {
-                handle.isFinding = true
+                handle.showFind()
             } else {
                 model.focusSearch()
             }

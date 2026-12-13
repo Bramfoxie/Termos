@@ -35,6 +35,8 @@ public final class SessionHandle: Identifiable {
     /// The window whose tab strip shows the session.
     public internal(set) var windowID: UUID
     public var isFinding = false
+    /// Counts find requests, so a request while the find bar is open still moves focus to it.
+    public private(set) var findRequest = 0
     public var findText = ""
     /// True while the tab shows its file browser.
     public var showsFiles = false
@@ -60,6 +62,12 @@ public final class SessionHandle: Identifiable {
     }
 
     public var hostID: UUID? { target.hostID }
+
+    /// Opens the find bar and puts keyboard focus in its field.
+    public func showFind() {
+        isFinding = true
+        findRequest += 1
+    }
 }
 
 /// Every open terminal tab of the app, across windows, on one shared engine.

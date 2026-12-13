@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import TermosDesign
 import TermosSession
 import TermosSFTP
@@ -181,6 +183,27 @@ struct SessionTabTests {
         for handle in handles {
             #expect(handle.terminal.dropDelegate === handle.drop)
         }
+        await environment.sessions.shutdown(deadline: .seconds(1))
+    }
+
+    @Test func findPutsKeyboardFocusInTheFieldEveryTime() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "api-eu-1")
+        let handle = WindowModel(environment: environment).openSession(.host(host.id))
+        let window = NSWindow(
+            contentRect: NSRect(x: -20_000, y: -20_000, width: 640, height: 80), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let fieldHasFocus = { (window.firstResponder as? NSText)?.delegate is NSTextField }
+        handle.showFind()
+        window.contentView = NSHostingView(rootView: FindBar(handle: handle).environment(\.localizer, Localizer(language: .english)))
+        #expect(await eventually { fieldHasFocus() })
+        window.makeFirstResponder(nil)
+        #expect(!fieldHasFocus())
+        handle.showFind()
+        #expect(handle.findRequest == 2)
+        #expect(await eventually { fieldHasFocus() })
         await environment.sessions.shutdown(deadline: .seconds(1))
     }
 
