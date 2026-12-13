@@ -475,9 +475,19 @@ final class SupervisedChild: Sendable {
     static func launch(
         helper: String, argv: [String], environment: [String: String], lease: RuntimeLease
     ) async throws -> SupervisedChild {
-        let proc = try SpawnedProcess(
+        let proc = try start(helper: helper, argv: argv, environment: environment, lease: lease)
+        return try await adopt(proc, lease: lease)
+    }
+
+    static func start(
+        helper: String, argv: [String], environment: [String: String], lease: RuntimeLease
+    ) throws -> SpawnedProcess {
+        try SpawnedProcess(
             path: helper, arguments: ["--supervise", String(getpid())] + argv,
             environment: environment, pipeStdout: true, pipeStderr: true, pipeStdin: true, lease: lease)
+    }
+
+    static func adopt(_ proc: SpawnedProcess, lease: RuntimeLease) async throws -> SupervisedChild {
         do {
             let pid = try await proc.reportedPID()
             guard let identity = ProcessIdentity.lookup(pid), identity.parent == proc.pid else {

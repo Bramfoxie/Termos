@@ -123,6 +123,22 @@ enum KnownHostsStore {
         let candidate: String
     }
 
+    static func authorize<T>(_ update: Update, file: String, _ body: () throws -> T) async throws -> T {
+        try await withLock(file: file) {
+            let current = try pins(for: update, in: readStore(file))
+            guard current == [update.candidate] || (current == update.previous && current.count <= 1)
+            else { throw SSHError.trustChangedDuringConnect }
+            return try body()
+        }
+    }
+
+    private static func pins(for update: Update, in lines: [String]) throws -> [String] {
+        let algorithm = fields(update.candidate)[1]
+        return try lines.filter {
+            try matches($0, host: update.host) && fields($0)[1] == algorithm
+        }
+    }
+
     /// Revalidates every pin a route used and installs the changed ones under
     /// the store lock. `accepted` runs under the same lock once all pins still
     /// hold, so a concurrent replacement either precedes the check and fails
@@ -133,10 +149,7 @@ enum KnownHostsStore {
             var lines = try readStore(file)
             var changed = false
             for update in updates {
-                let algorithm = fields(update.candidate)[1]
-                let current = try lines.filter {
-                    try matches($0, host: update.host) && fields($0)[1] == algorithm
-                }
+                let current = try pins(for: update, in: lines)
                 if current == [update.candidate] { continue }
                 guard current == update.previous, current.count <= 1 else {
                     throw SSHError.trustChangedDuringConnect

@@ -86,6 +86,7 @@ enum AskPassFraming {
 
 final class AskPassServer: @unchecked Sendable {
     typealias Responder = @Sendable (String, String) async -> String?
+    typealias Authorization = @Sendable (@Sendable () -> Void) async throws -> Void
 
     private(set) var socketPath: String
     private let lease: RuntimeLease?
@@ -101,9 +102,11 @@ final class AskPassServer: @unchecked Sendable {
     private var promptStarted: ContinuousClock.Instant?
     private var promptDuration: Duration = .zero
     private var timedOut = false
+    private var rejection: SSHError?
     private let done = DispatchGroup()
 
     var promptTimedOut: Bool { lock.withLock { timedOut } }
+    var authorizationFailure: SSHError? { lock.withLock { rejection } }
 
     func promptTime(at now: ContinuousClock.Instant) -> Duration {
         lock.withLock { promptDuration + (promptStarted?.duration(to: now) ?? .zero) }
@@ -119,6 +122,7 @@ final class AskPassServer: @unchecked Sendable {
 
     private let token: String
     private let answerTimeout: DispatchTimeInterval
+    private let authorize: Authorization
     private let lock = NSLock()
     private var running = false
     private var responder: Responder
@@ -129,6 +133,7 @@ final class AskPassServer: @unchecked Sendable {
     init(
         socketPath: String? = nil, lease: RuntimeLease? = nil, interactive: Bool = false, token: String,
         answerTimeout: DispatchTimeInterval,
+        authorize: @escaping Authorization = { $0() },
         responder: @escaping Responder
     ) {
         self.lease = lease
@@ -136,6 +141,7 @@ final class AskPassServer: @unchecked Sendable {
         self.interactive = interactive
         self.token = token
         self.answerTimeout = answerTimeout
+        self.authorize = authorize
         self.responder = responder
     }
 
@@ -291,13 +297,26 @@ final class AskPassServer: @unchecked Sendable {
                 promptStarted = nil
             }
         }
-        let box = AnswerBox()
-        defer { box.close() }
         let semaphore = DispatchSemaphore(value: 0)
-        let task = Task {
+        let authorize = self.authorize
+        let task = Task { [weak self] in
+            defer { semaphore.signal() }
             let value = await answer(request.kind, request.text)
-            if !Task.isCancelled { box.set(value) }
-            semaphore.signal()
+            guard !Task.isCancelled else { return }
+            guard let value, value.utf8.count <= 1023, !value.utf8.contains(0),
+                !value.contains(where: { $0.isNewline })
+            else {
+                self?.deliver(nil, client: client, peer: peer)
+                return
+            }
+            do {
+                try await authorize { [weak self] in self?.deliver(value, client: client, peer: peer) }
+            } catch {
+                self?.lock.withLock {
+                    self?.rejection = error as? SSHError ?? .invalidTrustStore
+                }
+                self?.deliver(nil, client: client, peer: peer)
+            }
         }
         guard lock.withLock({
             guard running else { return false }
@@ -309,25 +328,22 @@ final class AskPassServer: @unchecked Sendable {
         }
         let end = DispatchTime.now() + answerTimeout
         while lock.withLock({ running }), DispatchTime.now() < end {
-            if semaphore.wait(timeout: .now() + .milliseconds(20)) == .success {
-                guard lock.withLock({ running }), peerIsAuthorized(peer) else { break }
-                let answer = box.take()
-                if let answer {
-                    // OpenSSH reads up to 1023 bytes and truncates at a line break.
-                    guard answer.utf8.count <= 1023, !answer.utf8.contains(0),
-                        !answer.contains(where: { $0.isNewline })
-                    else {
-                        writeAll(fd: client, AskPassFraming.formatAnswer(nil))
-                        return
-                    }
-                }
-                writeAll(fd: client, AskPassFraming.formatAnswer(answer))
-                return
-            }
+            if semaphore.wait(timeout: .now() + .milliseconds(20)) == .success { return }
         }
         task.cancel()
         lock.withLock { if running { timedOut = true } }
         stop()
+    }
+
+    private func deliver(_ value: String?, client: Int32, peer: ProcessIdentity) {
+        guard !Task.isCancelled, peerIsAuthorized(peer) else { return }
+        let data = AskPassFraming.formatAnswer(value)
+        lock.withLock {
+            guard running, clientFD == client else { return }
+            data.withUnsafeBytes { bytes in
+                while Darwin.write(client, bytes.baseAddress, bytes.count) < 0, errno == EINTR {}
+            }
+        }
     }
 
     /// A peer that vanished mid-answer reports EPIPE instead of killing us.
@@ -411,46 +427,4 @@ final class AskPassServer: @unchecked Sendable {
         return result > 0 && (pfd.revents & Int16(POLLIN)) != 0
     }
 
-    private func writeAll(fd: Int32, _ data: Data) {
-        var off = 0
-        let bytes = [UInt8](data)
-        let end = ContinuousClock.now + .seconds(5)
-        while off < bytes.count, ContinuousClock.now < end, lock.withLock({ running }) {
-            var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-            guard poll(&descriptor, 1, 50) > 0 else { continue }
-            let count = bytes.withUnsafeBytes {
-                Darwin.write(fd, $0.baseAddress! + off, bytes.count - off)
-            }
-            if count <= 0 {
-                if errno == EINTR { continue }
-                return
-            }
-            off += count
-        }
-    }
-}
-
-private final class AnswerBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var answer: String?
-    private var closed = false
-    func set(_ answer: String?) {
-        lock.withLock {
-            if !closed { self.answer = answer }
-        }
-    }
-
-    func take() -> String? {
-        lock.withLock {
-            defer { answer = nil }
-            return answer
-        }
-    }
-
-    func close() {
-        lock.withLock {
-            closed = true
-            answer = nil
-        }
-    }
 }

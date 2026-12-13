@@ -126,11 +126,13 @@ public struct OpenSSHTransport: SSHTransport {
             for (index, hop) in route.enumerated() {
                 let socket =
                     index == route.count - 1 ? SSHConnectionPaths.controlSocketName : String(index, radix: 10)
-                let attempt = Hop(
+                var attempt = Hop(
                     configuration: configuration, paths: paths, lease: lease, base: base,
                     endpoint: hop.endpoint, index: index, socket: socket, previous: previous,
                     handler: promptHandler)
-                updates.append(try await attempt.discover(store: store))
+                let pin = try await attempt.discover(store: store)
+                attempt.pin = pin
+                updates.append(pin)
                 let master = try await attempt.authenticate(hop.credentials)
                 connection.masters.append(master)
                 previous = socket
@@ -165,6 +167,7 @@ private struct Hop: Sendable {
     let socket: String
     let previous: String?
     let handler: SSHPromptHandler
+    var pin: KnownHostsStore.Update?
 
     var host: String { KnownHostsStore.normalized(endpoint.host) }
     var supervision: ChildSupervision { ChildSupervision(helper: configuration.askpassPath, lease: lease) }
@@ -358,10 +361,13 @@ private struct Hop: Sendable {
     func channel(_ phase: PromptPhase?, interactive: Bool = false) throws -> (
         AskPassServer, [String: String]
     ) {
+        guard let pin else { throw SSHError.invalidTrustStore }
         let token = UUID().uuidString
+        let store = paths.knownHosts
         let server = AskPassServer(
             lease: lease, interactive: interactive, token: token,
-            answerTimeout: .milliseconds(Int(configuration.promptTimeout * 1000))
+            answerTimeout: .milliseconds(Int(configuration.promptTimeout * 1000)),
+            authorize: { send in try await KnownHostsStore.authorize(pin, file: store, send) }
         ) { [handler] _, text in
             await phase?.answer(text, handler: handler)
         }
@@ -395,12 +401,14 @@ private struct Hop: Sendable {
         } catch {
             await server.finish()
             try Task.checkCancellation()
+            if let failure = server.authorizationFailure { throw failure }
             if server.promptTimedOut { throw SSHError.keyLoadFailed(.timedOut) }
             if case SSHError.unknown(let text) = error, text.contains("timed out") {
                 throw SSHError.keyLoadFailed(.timedOut)
             }
             throw SSHError.keyLoadFailed(.agentFailed)
         }
+        if let failure = server.authorizationFailure { throw failure }
         if server.promptTimedOut { throw SSHError.keyLoadFailed(.timedOut) }
         let outcome = state.outcome
         switch result.exitCode {
@@ -430,16 +438,20 @@ private struct Hop: Sendable {
         if let agent { env["SSH_AUTH_SOCK"] = agent }
         var running: SupervisedChild?
         do {
-            let proc = try await SupervisedChild.launch(
-                helper: configuration.askpassPath,
-                argv: SSHCommandBuilder.masterArguments(
-                    sshPath: configuration.sshPath, configFile: config,
-                    controlSocket: socket, alias: "target"), environment: env, lease: lease)
+            guard let pin else { throw SSHError.invalidTrustStore }
+            let argv = SSHCommandBuilder.masterArguments(
+                sshPath: configuration.sshPath, configFile: config, controlSocket: socket, alias: "target")
+            let child = try await KnownHostsStore.authorize(pin, file: paths.knownHosts) {
+                try SupervisedChild.start(
+                    helper: configuration.askpassPath, argv: argv, environment: env, lease: lease)
+            }
+            let proc = try await SupervisedChild.adopt(child, lease: lease)
             running = proc
             server.bindChild(proc.pid, helper: configuration.askpassPath)
             let started = ContinuousClock.now
             while proc.isRunning {
                 try Task.checkCancellation()
+                if let failure = server.authorizationFailure { throw failure }
                 let now = ContinuousClock.now
                 let budget = Duration.seconds(configuration.masterTimeout)
                 let remaining = (budget - started.duration(to: now) + server.promptTime(at: now)).components
@@ -469,6 +481,7 @@ private struct Hop: Sendable {
             }
             await proc.stop()
             running = nil
+            if let failure = server.authorizationFailure { throw failure }
             if server.promptTimedOut { throw SSHError.timedOut(endpoint: endpoint) }
             throw SSHFailureClassifier.classify(
                 exitCode: 255, stderr: proc.stderrText, endpoint: endpoint) ?? SSHError.connectionLost

@@ -81,6 +81,50 @@ struct DockerTests {
         }
     }
 
+    @Test("A replaced pin cannot receive a password")
+    func replacedPinBlocksPassword() async throws {
+        try await withState { transport, state in
+            let target = try endpoint("password")
+            let docker = try variable("TERMOS_DOCKER")
+            let container = try variable("TERMOS_DOCKER_RUN") + "-password"
+            func logins() async throws -> Int {
+                let logs = try await ProcessRunner.run(path: docker, arguments: ["logs", container], timeout: 10)
+                try #require(logs.exitCode == 0)
+                return String(decoding: logs.stdout + logs.stderr, as: UTF8.self)
+                    .split(separator: "\n").filter { $0.contains("Accepted password for tester") }.count
+            }
+            let initial = try await logins()
+            let connection = try await transport.connect(
+                to: target, credentials: [.password("fixture-pass")], jumpHosts: [],
+                promptHandler: acceptHostKeys())
+            await connection.close()
+            let baseline = try await logins()
+            try #require(baseline == initial + 1)
+            let store = state + "/kh"
+            let original = try KnownHostsStore.readStore(store)
+            let line = try #require(original.first)
+            let host = String(KnownHostsStore.fields(line)[0])
+            let publicKey = try String(contentsOfFile: variable("TERMOS_DOCKER_KEY") + ".pub", encoding: .utf8)
+            let replacement = host + " " + publicKey.split(separator: " ").prefix(2).joined(separator: " ")
+            let asked = LockedArray<SSHEndpoint>()
+            await #expect(throws: SSHError.trustChangedDuringConnect) {
+                try await transport.connect(to: target, credentials: [.none], jumpHosts: []) { prompt in
+                    guard case let .password(endpoint) = prompt else { return .decline }
+                    asked.append(endpoint)
+                    do {
+                        try await KnownHostsStore.publish(
+                            [.init(host: host, previous: original, candidate: replacement)], file: store)
+                    } catch {
+                        Issue.record(error)
+                    }
+                    return .value("fixture-pass")
+                }
+            }
+            #expect(asked.all == [target])
+            #expect(try await logins() == baseline)
+        }
+    }
+
     @Test("A wrong password advances to the next one, and all wrong fails")
     func wrongThenRightPassword() async throws {
         try await withState { transport, _ in
