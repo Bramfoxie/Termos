@@ -240,3 +240,31 @@ struct ForwardTests {
         }
     }
 }
+
+@Suite struct PortHolderTests {
+    @Test("A socket shared with a younger process is attributed to its opener")
+    func sharedSocketNamesTheOpener() async throws {
+        let (fd, port) = try TCP.listen()
+        defer { close(fd) }
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        try #require(posix_spawn_file_actions_init(&actions) == 0)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        try #require(posix_spawnattr_init(&attributes) == 0)
+        defer { posix_spawnattr_destroy(&attributes) }
+        try #require(posix_spawn_file_actions_adddup2(&actions, fd, 3) == 0)
+        try #require(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0)
+        var argv: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("30"), nil]
+        defer { for pointer in argv { free(pointer) } }
+        var child: pid_t = 0
+        try #require(posix_spawn(&child, "/bin/sleep", &actions, &attributes, &argv, nil) == 0)
+        let status = ChildStatus(child)
+        defer { _ = status.terminateBlocking() }
+        let end = ContinuousClock.now + .seconds(5)
+        while !LocalListeners.owns(pid: child, bind: .loopback, port: port), ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(LocalListeners.owns(pid: child, bind: .loopback, port: port))
+        #expect(LocalListeners.holder(of: .loopback, port: port)?.pid == getpid())
+    }
+}

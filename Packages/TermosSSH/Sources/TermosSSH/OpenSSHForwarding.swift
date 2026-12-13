@@ -135,7 +135,9 @@ enum LocalListeners {
     /// A process of this user whose listener conflicts with bind and port:
     /// the same address, or else a wildcard on either side within one
     /// family. BSD lets a wildcard and a specific listener share a port, so
-    /// an exact match names the holder more reliably.
+    /// an exact match names the holder more reliably. Among processes that
+    /// share one socket, such as a child between fork and exec, the oldest
+    /// is the one that opened it.
     static func holder(of bind: SSHBindAddress, port: Int) -> SSHPortHolder? {
         guard let wanted = bind.bytes else { return nil }
         let wantedWildcard = wanted.address.allSatisfy { $0 == 0 }
@@ -144,20 +146,24 @@ enum LocalListeners {
         var pids = [pid_t](repeating: 0, count: Int(count) + 64)
         let filled = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
         guard filled > 0 else { return nil }
-        var wildcardHolder: pid_t?
+        var exact: [ProcessIdentity] = []
+        var wildcard: [ProcessIdentity] = []
         for pid in pids.prefix(Int(filled)) where pid > 0 {
             for listener in listeners(of: pid) where listener.port == port {
+                guard let identity = ProcessIdentity.lookup(pid) else { break }
                 if listener.family == wanted.family && listener.address == wanted.address {
-                    return SSHPortHolder(pid: pid, processName: processName(pid))
+                    exact.append(identity)
+                    break
                 }
                 let sameFamily = listener.family == wanted.family
                     || (listener.dualStack && wanted.family == AF_INET)
-                if wildcardHolder == nil, sameFamily, listener.isWildcard || wantedWildcard {
-                    wildcardHolder = pid
-                }
+                if sameFamily, listener.isWildcard || wantedWildcard { wildcard.append(identity) }
             }
         }
-        return wildcardHolder.map { SSHPortHolder(pid: $0, processName: processName($0)) }
+        let oldest = (exact.isEmpty ? wildcard : exact).min {
+            ($0.seconds, $0.micros) < ($1.seconds, $1.micros)
+        }
+        return oldest.map { SSHPortHolder(pid: $0.pid, processName: processName($0.pid)) }
     }
 
     private static func processName(_ pid: pid_t) -> String {
