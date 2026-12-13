@@ -218,10 +218,11 @@ import Testing
         }
     }
 
-    @Test func aConditionThatNeverComesTrueEndsTheWaitAsAFailure() async {
+    @Test(arguments: [Duration.zero, .milliseconds(50)])
+    func aConditionThatNeverComesTrueEndsTheWaitAsAFailure(_ timeout: Duration) async {
         let server = MemoryServer()
         await withKnownIssue {
-            await server.waitUntil(timeout: .milliseconds(50)) { _ in false }
+            await server.waitUntil(timeout: timeout) { _ in false }
         }
         await server.waitUntil { _ in true }
     }

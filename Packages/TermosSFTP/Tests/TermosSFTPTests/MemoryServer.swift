@@ -73,6 +73,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
         var id: UInt64
         var predicate: @Sendable (MemoryServer) -> Bool
         var continuation: CheckedContinuation<Void, Never>
+        var timer: Task<Void, Never>
     }
 
     private var conditionWaiters: [ConditionWaiter] = []
@@ -170,29 +171,28 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
         sourceLocation: SourceLocation = #_sourceLocation,
         _ predicate: @escaping @Sendable (MemoryServer) -> Bool
     ) async {
-        let id: UInt64 = lock.withLock {
-            conditionCounter += 1
-            return conditionCounter
-        }
-        let timer = Task {
-            try? await Task.sleep(for: timeout)
-            guard !Task.isCancelled, let expired = self.expireWaiter(id) else {
-                return
-            }
-            Issue.record("waitUntil timed out after \(timeout)", sourceLocation: sourceLocation)
-            expired.resume()
-        }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             lock.lock()
             if predicate(self) {
                 lock.unlock()
                 continuation.resume()
             } else {
-                conditionWaiters.append(ConditionWaiter(id: id, predicate: predicate, continuation: continuation))
+                conditionCounter += 1
+                let id = conditionCounter
+                let timer = Task {
+                    try? await Task.sleep(for: timeout)
+                    guard !Task.isCancelled, let expired = self.expireWaiter(id) else {
+                        return
+                    }
+                    Issue.record("waitUntil timed out after \(timeout)", sourceLocation: sourceLocation)
+                    expired.resume()
+                }
+                conditionWaiters.append(
+                    ConditionWaiter(id: id, predicate: predicate, continuation: continuation, timer: timer)
+                )
                 lock.unlock()
             }
         }
-        timer.cancel()
     }
 
     private func expireWaiter(_ id: UInt64) -> CheckedContinuation<Void, Never>? {
@@ -208,6 +208,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
         var ready: [CheckedContinuation<Void, Never>] = []
         conditionWaiters.removeAll { waiter in
             if waiter.predicate(self) {
+                waiter.timer.cancel()
                 ready.append(waiter.continuation)
                 return true
             }
