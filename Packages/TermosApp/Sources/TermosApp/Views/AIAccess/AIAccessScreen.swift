@@ -102,15 +102,19 @@ struct AIServerSection: View {
         let settings = model.settings
         let state = model.serverState
         SettingsSection(title: l(.aiServer), note: l(.agentServerNote)) {
-            SettingsRow(title: AIPresentation.serverText(state, enabled: settings.aiEnabled, port: settings.aiPort, localizer: l), systemImage: nil) {
-                EmptyView()
-            }
-            .overlay(alignment: .leading) {
+            HStack(spacing: 12) {
                 StatusGlyph(status: glyph(state), diameter: 9)
-                    .padding(.leading, 15)
+                    .frame(width: 16)
                     .accessibilityHidden(true)
+                Text(verbatim: AIPresentation.serverText(state, enabled: settings.aiEnabled, port: settings.aiPort, localizer: l))
+                    .font(PrismTextStyle.body.font)
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
-            .padding(.leading, 18)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 40)
             SettingsRow(title: l(.agentAddress), systemImage: "link") {
                 Text(verbatim: model.endpoint)
                     .font(PrismTextStyle.monoCaption.font)
@@ -171,7 +175,7 @@ struct AITokenRow: View {
                     Text(verbatim: l(.aiToken))
                         .font(PrismTextStyle.body.font)
                         .foregroundStyle(PrismColorToken.inkPrimary)
-                    Text(verbatim: model.revealedToken ?? l(.aiTokenConcealed))
+                    Text(verbatim: model.revealedToken ?? l((environment?.secretStatus ?? .keychain) == .keychain ? .aiTokenConcealed : .agentTokenInMemory))
                         .font(model.revealedToken == nil ? PrismTextStyle.caption.font : PrismTextStyle.monoCaption.font)
                         .foregroundStyle(model.revealedToken == nil ? PrismColorToken.inkTertiary : PrismColorToken.inkPrimary)
                         .textSelection(.enabled)
@@ -363,7 +367,7 @@ private struct AISessionsSection: View {
             Button { center.sessions.stop(watch.id) } label: { Text(verbatim: l(.agentStopShort)) }
                 .buttonStyle(.prism(.destructive, size: .small))
                 .fixedSize()
-                .accessibilityLabel(Text(verbatim: l(.agentStopTitle, summary.name)))
+                .accessibilityLabel(Text(verbatim: l(.agentStopHost, summary.name)))
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 52)

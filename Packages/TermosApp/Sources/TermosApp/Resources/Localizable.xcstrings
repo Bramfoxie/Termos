@@ -2170,6 +2170,23 @@
         }
       }
     },
+    "agent.stopHost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop the agent session on %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остановить сеанс агента на %@"
+          }
+        }
+      }
+    },
     "agent.stopMessage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2370,6 +2387,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "скопировать токен доступа для ИИ"
+          }
+        }
+      }
+    },
+    "agent.tokenInMemory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kept in memory until Termos quits"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хранится в памяти до выхода из Termos"
           }
         }
       }

@@ -143,20 +143,22 @@ private struct AIWatchPanel: View {
         let policy = host.map { AIPolicy.commandPolicy($0, defaults: environment.aiAccess.defaults) } ?? .confirmEach
         VStack(alignment: .leading, spacing: 0) {
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                HStack(spacing: 12) {
+                let waiting = !environment.aiAccess.approvals.cards(forSession: watch.id).isEmpty
+                HStack(alignment: .top, spacing: 12) {
                     BrandMark(size: 36, glyph: .system("sparkles"))
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: l(.agentSessionTitle))
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(PrismColorToken.inkPrimary)
                         Text(verbatim: l(.agentSessionStarted, l.elapsed(since: watch.startedAt, now: context.date)))
                             .font(PrismTextStyle.caption.font)
                             .foregroundStyle(PrismColorToken.inkTertiary)
+                        StatusLabel(
+                            AIPresentation.stateText(watch, waitingForApproval: waiting, localizer: l),
+                            status: waiting ? .connecting : AIPresentation.status(watch.state), size: .small)
+                            .padding(.top, 2)
                     }
-                    Spacer(minLength: 4)
-                    StatusLabel(
-                        AIPresentation.stateText(watch, waitingForApproval: !environment.aiAccess.approvals.cards(forSession: watch.id).isEmpty, localizer: l),
-                        status: AIPresentation.status(watch.state), size: .small)
+                    Spacer(minLength: 0)
                 }
             }
             .padding(.bottom, 16)
@@ -193,16 +195,9 @@ private struct AIWatchPanel: View {
             .frame(maxHeight: .infinity)
             .background(panelBackground)
             .padding(.top, 8)
-            HStack(spacing: 8) {
-                if watch.isTakenOver {
-                    Button { window.handBack(watch.id) } label: { Text(verbatim: l(.agentHandBack)) }
-                        .buttonStyle(.prism(.secondary, fullWidth: true))
-                } else {
-                    Button { window.takeOver(watch.id) } label: { Text(verbatim: l(.agentTakeOver)) }
-                        .buttonStyle(.prism(.secondary, fullWidth: true))
-                }
-                Button { confirmStop = true } label: { Text(verbatim: l(.agentStop)) }
-                    .buttonStyle(.prism(.destructive, fullWidth: true))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { panelButtons }
+                VStack(spacing: 8) { panelButtons }
             }
             .padding(.top, 14)
         }
@@ -214,6 +209,18 @@ private struct AIWatchPanel: View {
         } message: {
             Text(verbatim: l(.agentStopMessage))
         }
+    }
+
+    @ViewBuilder private var panelButtons: some View {
+        if watch.isTakenOver {
+            Button { window.handBack(watch.id) } label: { Text(verbatim: l(.agentHandBack)).fixedSize() }
+                .buttonStyle(.prism(.secondary, fullWidth: true))
+        } else {
+            Button { window.takeOver(watch.id) } label: { Text(verbatim: l(.agentTakeOver)).fixedSize() }
+                .buttonStyle(.prism(.secondary, fullWidth: true))
+        }
+        Button { confirmStop = true } label: { Text(verbatim: l(.agentStop)).fixedSize() }
+            .buttonStyle(.prism(.destructive, fullWidth: true))
     }
 
     private var panelBackground: some View {
@@ -232,13 +239,16 @@ private struct AIWatchPanel: View {
             Text(verbatim: title)
                 .font(PrismTextStyle.body.font)
                 .foregroundStyle(PrismColorToken.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
             Text(verbatim: value)
                 .font(PrismTextStyle.caption.font.weight(.semibold))
                 .foregroundStyle(positive == true ? PrismColorToken.statusOkText : positive == false ? PrismColorToken.statusBadText : PrismColorToken.inkSecondary)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .lineLimit(1)
-        .frame(height: 36)
+        .padding(.vertical, 6)
+        .frame(minHeight: 36)
         .accessibilityElement(children: .combine)
     }
 

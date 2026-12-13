@@ -414,7 +414,17 @@ struct HostEditorSheet: View {
 
     private var aiGroup: some View {
         PrismGroup {
-            ToggleRow(l(.hostEditorAIVisible), subtitle: l(.hostEditorAIVisibleDetail), systemImage: "sparkles", isOn: $editor.aiVisible)
+            VStack(alignment: .leading, spacing: 0) {
+                ToggleRow(l(.hostEditorAIVisible), systemImage: "sparkles", isOn: $editor.aiVisible)
+                // ToggleRow does not wrap its subtitle, so this text is set below it.
+                Text(verbatim: l(.hostEditorAIVisibleDetail))
+                    .font(PrismTextStyle.caption.font)
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 40)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 10)
+            }
             if editor.aiVisible {
                 VStack(alignment: .leading, spacing: 10) {
                     PrismSegmentedControl(
