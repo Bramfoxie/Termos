@@ -9,10 +9,11 @@ private struct TreeContext {
 
 extension SFTPClient {
     /// Downloads a directory tree below localURL. The server is not trusted:
-    /// each remote name is checked, names that the local volume would merge
-    /// are refused, and every local path is created relative to a directory
-    /// descriptor without following links. A failed entry is recorded in the
-    /// summary and the others go on, unless options.stopOnError is set.
+    /// every local path is created relative to a directory descriptor without
+    /// following links, and a name that resolves to an inode this run created
+    /// earlier is refused, whatever the volume does with case or Unicode form.
+    /// A failed entry is recorded in the summary and the others go on, unless
+    /// options.stopOnError is set.
     @discardableResult
     public func downloadDirectory(
         remotePath: some SFTPPathConvertible,
@@ -81,8 +82,7 @@ extension SFTPClient {
             client: self, path: remote, validatesNames: false,
             maximumEntries: context.options.maximumEntriesPerDirectory
         )
-        let caseSensitive = directory.isCaseSensitive
-        var seen = Set<Data>()
+        let created = CreatedInodes()
         do {
             while let batch = try await reader.nextBatch() {
                 var bytes: UInt64 = 0
@@ -98,12 +98,9 @@ extension SFTPClient {
                         guard entry.name.isSingleComponent else {
                             throw SFTPError.pathEscapesBase(path: remote.string + "/" + entry.name.string)
                         }
-                        guard seen.insert(foldedLocalName(entry.name.bytes, caseSensitive: caseSensitive)).inserted else {
-                            throw SFTPError.nameCollision(path: display)
-                        }
                         try await downloadEntry(
                             entry, in: remote, into: directory, display: display, depth: depth,
-                            ancestors: ancestors, context: context
+                            ancestors: ancestors, created: created, context: context
                         )
                     } catch {
                         guard !isFatalTransferError(error), let failure = error as? SFTPError else {
@@ -129,6 +126,7 @@ extension SFTPClient {
         display: String,
         depth: Int,
         ancestors: [SFTPPath],
+        created: CreatedInodes,
         context: TreeContext
     ) async throws {
         let child = remoteDirectory.appending(entry.name)
@@ -143,7 +141,9 @@ extension SFTPClient {
             case .skip:
                 context.tracker.record(SFTPTransferEntry(path: display, result: .skipped(.symbolicLink)))
             case .recreate:
-                try await recreateLink(child, in: directory, name: entry.name.bytes, display: display, context: context)
+                try await recreateLink(
+                    child, in: directory, name: entry.name.bytes, display: display, created: created, context: context
+                )
             case .follow:
                 let resolved = try await stat(child)
                 if resolved.isDirectory {
@@ -153,10 +153,13 @@ extension SFTPClient {
                     }
                     try await descend(
                         child, attributes: resolved, in: directory, name: entry.name.bytes, display: display,
-                        depth: depth, ancestors: ancestors + [real], context: context
+                        depth: depth, ancestors: ancestors + [real], created: created, context: context
                     )
                 } else if resolved.isRegularFile {
-                    try await downloadOne(child, size: resolved.size ?? 0, in: directory, entry: entry, display: display, context: context)
+                    try await downloadOne(
+                        child, size: resolved.size ?? 0, in: directory, entry: entry, display: display,
+                        created: created, context: context
+                    )
                 } else {
                     context.tracker.record(SFTPTransferEntry(path: display, result: .skipped(.specialFile)))
                 }
@@ -165,10 +168,13 @@ extension SFTPClient {
             let real = options.symlinks == .follow ? ancestors[ancestors.count - 1].appending(entry.name) : child
             try await descend(
                 child, attributes: attributes, in: directory, name: entry.name.bytes, display: display,
-                depth: depth, ancestors: ancestors + [real], context: context
+                depth: depth, ancestors: ancestors + [real], created: created, context: context
             )
         case .regularFile:
-            try await downloadOne(child, size: attributes.size ?? 0, in: directory, entry: entry, display: display, context: context)
+            try await downloadOne(
+                child, size: attributes.size ?? 0, in: directory, entry: entry, display: display,
+                created: created, context: context
+            )
         default:
             context.tracker.record(SFTPTransferEntry(path: display, result: .skipped(.specialFile)))
         }
@@ -180,6 +186,7 @@ extension SFTPClient {
         in directory: LocalDirectory,
         entry: SFTPEntry,
         display: String,
+        created: CreatedInodes,
         context: TreeContext
     ) async throws {
         context.tracker.fileStart(size: size)
@@ -189,7 +196,7 @@ extension SFTPClient {
         }
         let outcome = try await downloadFile(
             remote: child, into: directory, name: entry.name.bytes, display: display,
-            options: context.options, tracker: context.tracker, mask: context.mask
+            options: context.options, tracker: context.tracker, mask: context.mask, created: created
         )
         switch outcome {
         case .transferred(let bytes, _):
@@ -207,6 +214,7 @@ extension SFTPClient {
         display: String,
         depth: Int,
         ancestors: [SFTPPath],
+        created siblings: CreatedInodes,
         context: TreeContext
     ) async throws {
         guard depth + 1 <= context.options.maximumDepth else {
@@ -214,14 +222,23 @@ extension SFTPClient {
         }
         let io = context.io
         let created = try await io.run { () -> Bool in
-            guard let existing = try directory.stat(name) else {
+            do {
                 try directory.makeDirectory(name, mode: 0o700)
-                return true
+            } catch let error as SFTPError {
+                guard case .localFailure(_, let code) = error, code == EEXIST else { throw error }
+                guard let existing = try directory.stat(name) else { throw error }
+                if siblings.contains(existing.id) {
+                    throw SFTPError.nameCollision(path: display)
+                }
+                guard existing.isDirectory else {
+                    throw SFTPError.typeMismatch(path: display)
+                }
+                return false
             }
-            guard existing.isDirectory else {
-                throw SFTPError.typeMismatch(path: display)
+            if let made = try directory.stat(name) {
+                siblings.insert(made.id)
             }
-            return false
+            return true
         }
         if created {
             context.tracker.directoryCreated()
@@ -259,12 +276,16 @@ extension SFTPClient {
         in directory: LocalDirectory,
         name: Data,
         display: String,
+        created: CreatedInodes,
         context: TreeContext
     ) async throws {
         let target = try await readlink(child)
         let policy = context.options.conflict
         let outcome = try await context.io.run { () -> SFTPEntryResult in
             if let existing = try directory.stat(name) {
+                if created.contains(existing.id) {
+                    throw SFTPError.nameCollision(path: display)
+                }
                 if existing.isDirectory {
                     throw SFTPError.typeMismatch(path: display)
                 }
@@ -280,7 +301,13 @@ extension SFTPClient {
             let staging = PartialName.random(for: name)
             try directory.makeSymlink(staging, target: target.bytes)
             do {
+                if let current = try directory.stat(name), created.contains(current.id) {
+                    throw SFTPError.nameCollision(path: display)
+                }
                 try directory.rename(from: staging, to: name, replacing: policy == .overwrite || policy == .resume)
+                if let made = try directory.stat(name) {
+                    created.insert(made.id)
+                }
             } catch {
                 try? directory.unlink(staging)
                 throw error

@@ -85,31 +85,90 @@ import Testing
         }
     }
 
-    @Test func namesThatTheVolumeWouldMergeAreRefused() async throws {
+    private func aliases(_ dir: URL, _ first: String, _ second: String) throws -> Bool {
+        let probe = dir.appendingPathComponent("alias-probe", isDirectory: true)
+        try FileManager.default.createDirectory(at: probe, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: probe) }
+        FileManager.default.createFile(atPath: probe.appendingPathComponent(first).path, contents: nil)
+        return FileManager.default.fileExists(atPath: probe.appendingPathComponent(second).path)
+    }
+
+    @Test func namesThatTheVolumeMergesAreRefusedWhateverTheVolumeIs() async throws {
         let server = MemoryServer()
         server.configure {
             $0.setDirectory("/t")
             $0.listingOverrides["/t"] = [
-                MemoryServer.ListedEntry(name: "caf\u{E9}", attributes: SFTPAttributes(size: 0, permissions: 0o100644)),
-                MemoryServer.ListedEntry(name: "cafe\u{301}", attributes: SFTPAttributes(size: 0, permissions: 0o100644)),
-                MemoryServer.ListedEntry(name: "File", attributes: SFTPAttributes(size: 0, permissions: 0o100644)),
-                MemoryServer.ListedEntry(name: "file", attributes: SFTPAttributes(size: 0, permissions: 0o100644)),
+                entry("caf\u{E9}", 0o100644), entry("cafe\u{301}", 0o100644),
+                entry("File", 0o100644), entry("file", 0o100644),
+                entry("\u{3C3}", 0o100644), entry("\u{3C2}", 0o100644),
             ]
-            $0.setFile("/t/caf\u{E9}", Data())
-            $0.setFile("/t/cafe\u{301}", Data())
-            $0.setFile("/t/File", Data())
-            $0.setFile("/t/file", Data())
+            for name in ["caf\u{E9}", "cafe\u{301}", "File", "file", "\u{3C3}", "\u{3C2}"] {
+                $0.setFile("/t/" + name, Data())
+            }
         }
         try await withTransfer(server) { client, _, dir in
+            let merged = [("caf\u{E9}", "cafe\u{301}"), ("File", "file"), ("\u{3C3}", "\u{3C2}")]
+                .filter { (try? aliases(dir, $0.0, $0.1)) == true }.count
             let out = dir.appendingPathComponent("out")
             let summary = try await client.downloadDirectory(remotePath: "/t", to: out)
-            let caseSensitive = try LocalDirectory.open(path: dir.path).isCaseSensitive
-            let failed = Set(summary.failed.map(\.path))
-            #expect(failed.contains("cafe\u{301}") || failed.contains("caf\u{E9}"))
-            #expect(failed.count == (caseSensitive ? 1 : 2))
-            #expect(summary.transferredFiles == (caseSensitive ? 3 : 2))
+            #expect(summary.failedCount == merged)
+            #expect(summary.transferredFiles == 6 - merged)
             #expect(summary.failed.allSatisfy { if case .failed(.nameCollision) = $0.result { true } else { false } })
+            #expect(try localNames(out).count == 6 - merged)
         }
+    }
+
+    @Test func directoriesThatTheVolumeMergesAreRefusedWhateverTheVolumeIs() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/t")
+            $0.setDirectory("/t/\u{3C3}")
+            $0.setFile("/t/\u{3C3}/one", Data("1".utf8))
+            $0.setDirectory("/t/\u{3C2}")
+            $0.setFile("/t/\u{3C2}/two", Data("2".utf8))
+            $0.listingOverrides["/t"] = [entry("\u{3C3}", 0o040755), entry("\u{3C2}", 0o040755)]
+        }
+        try await withTransfer(server) { client, _, dir in
+            let merged = try aliases(dir, "\u{3C3}", "\u{3C2}")
+            let out = dir.appendingPathComponent("out")
+            let summary = try await client.downloadDirectory(remotePath: "/t", to: out)
+            #expect(summary.failedCount == (merged ? 1 : 0))
+            #expect(try localNames(out).count == (merged ? 1 : 2))
+        }
+    }
+
+    private func hardLinkInjection(_ conflict: SFTPConflictPolicy) async throws -> (SFTPTransferSummary, String) {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/t")
+            $0.setFile("/t/first", Data("first".utf8))
+            $0.setFile("/t/second", Data("second".utf8))
+            $0.listingOverrides["/t"] = [entry("first", 0o100644, size: 5), entry("second", 0o100644, size: 6)]
+        }
+        var result: (SFTPTransferSummary, String)?
+        try await withTransfer(server) { client, _, dir in
+            let out = dir.appendingPathComponent("out")
+            let first = out.appendingPathComponent("first").path
+            let second = out.appendingPathComponent("second").path
+            let summary = try await client.downloadDirectory(
+                remotePath: "/t", to: out, options: SFTPTransferOptions(conflict: conflict),
+                onEntry: { entry in
+                    if entry.path == "first" {
+                        _ = link(first, second)
+                    }
+                }
+            )
+            result = (summary, String(decoding: (try? Data(contentsOf: URL(fileURLWithPath: first))) ?? Data(), as: UTF8.self))
+        }
+        return try #require(result)
+    }
+
+    @Test(arguments: [SFTPConflictPolicy.fail, .skip, .overwrite])
+    func aNameThatResolvesToAnEarlierFileOfTheRunIsACollision(_ conflict: SFTPConflictPolicy) async throws {
+        let (summary, firstContents) = try await hardLinkInjection(conflict)
+        #expect(summary.failedCount == 1)
+        #expect(summary.failed.allSatisfy { if case .failed(.nameCollision) = $0.result { true } else { false } })
+        #expect(firstContents == "first")
     }
 
     @Test func hostileNamesFailTheirEntryAndNothingElse() async throws {

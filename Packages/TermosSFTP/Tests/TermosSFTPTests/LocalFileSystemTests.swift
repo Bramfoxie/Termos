@@ -146,14 +146,17 @@ import Testing
         }
     }
 
-    @Test func foldedNamesMergeWhatTheVolumeMerges() {
-        let composed = name("caf\u{E9}")
-        let decomposed = name("cafe\u{301}")
-        #expect(foldedLocalName(composed, caseSensitive: true) == foldedLocalName(decomposed, caseSensitive: true))
-        #expect(foldedLocalName(name("File"), caseSensitive: true) != foldedLocalName(name("file"), caseSensitive: true))
-        #expect(foldedLocalName(name("File"), caseSensitive: false) == foldedLocalName(name("file"), caseSensitive: false))
-        let invalid = Data([0x63, 0xE9])
-        #expect(foldedLocalName(invalid, caseSensitive: false) == invalid)
+    @Test func createdInodesIdentifyTheSameFileUnderEveryName() async throws {
+        try await withTemporaryDirectory("local-inodes") { url in
+            let directory = try LocalDirectory.open(path: url.path)
+            let created = CreatedInodes()
+            let file = try directory.openFile(name("a"), flags: O_RDWR | O_CREAT | O_EXCL)
+            created.insert(try file.stat().id)
+            #expect(link(url.appendingPathComponent("a").path, url.appendingPathComponent("b").path) == 0)
+            let other = try directory.openFile(name("c"), flags: O_RDWR | O_CREAT | O_EXCL)
+            #expect(try directory.stat(name("b")).map { created.contains($0.id) } == true)
+            #expect(created.contains(try other.stat().id) == false)
+        }
     }
 
     @Test func permissionsAndTimesAreApplied() async throws {

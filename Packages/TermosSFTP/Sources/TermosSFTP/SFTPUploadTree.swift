@@ -1,15 +1,5 @@
 import Foundation
 
-private struct FileID: Hashable, Sendable {
-    var device: UInt64
-    var inode: UInt64
-
-    init(_ info: LocalStat) {
-        device = info.device
-        inode = info.inode
-    }
-}
-
 private struct TreeContext {
     var options: SFTPTransferOptions
     var tracker: TransferTracker
@@ -46,7 +36,7 @@ extension SFTPClient {
             tracker.directoryCreated()
         }
         try await uploadTree(
-            from: directory, to: root, relative: "", depth: 0, ancestors: [FileID(info)], context: context
+            from: directory, to: root, relative: "", depth: 0, ancestors: [info.id], context: context
         )
         if options.preserveAttributes {
             await applyRemoteDirectoryAttributes(info, to: root)
@@ -88,7 +78,7 @@ extension SFTPClient {
         to remote: SFTPPath,
         relative: String,
         depth: Int,
-        ancestors: [FileID],
+        ancestors: [LocalFileID],
         context: TreeContext
     ) async throws {
         let io = context.io
@@ -138,7 +128,7 @@ extension SFTPClient {
         to remoteDirectory: SFTPPath,
         display: String,
         depth: Int,
-        ancestors: [FileID],
+        ancestors: [LocalFileID],
         context: TreeContext
     ) async throws {
         let io = context.io
@@ -164,7 +154,7 @@ extension SFTPClient {
                     throw localFailure(display, ENOENT)
                 }
                 if resolved.isDirectory {
-                    guard !ancestors.contains(FileID(resolved)) else {
+                    guard !ancestors.contains(resolved.id) else {
                         throw SFTPError.symlinkLoop(path: display)
                     }
                     try await uploadSubdirectory(
@@ -215,7 +205,7 @@ extension SFTPClient {
         to child: SFTPPath,
         display: String,
         depth: Int,
-        ancestors: [FileID],
+        ancestors: [LocalFileID],
         followLink: Bool,
         context: TreeContext
     ) async throws {
@@ -228,7 +218,7 @@ extension SFTPClient {
         }
         try await uploadTree(
             from: local, to: child, relative: display, depth: depth + 1,
-            ancestors: ancestors + [FileID(info)], context: context
+            ancestors: ancestors + [info.id], context: context
         )
         if context.options.preserveAttributes {
             await applyRemoteDirectoryAttributes(info, to: child)

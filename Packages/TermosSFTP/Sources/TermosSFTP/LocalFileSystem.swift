@@ -27,6 +27,28 @@ func clampedProtocolTime(_ seconds: Int) -> UInt32 {
     UInt32(clamping: max(0, seconds))
 }
 
+/// Identity of a file on this machine.
+struct LocalFileID: Hashable, Sendable {
+    var device: UInt64
+    var inode: UInt64
+}
+
+/// The files and directories one pass of a transfer created in a directory.
+/// A name that a later entry resolves to one of them is a collision, whatever
+/// the volume's rules about case and Unicode make of the two names.
+final class CreatedInodes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var identities = Set<LocalFileID>()
+
+    func insert(_ id: LocalFileID) {
+        _ = lock.withLock { identities.insert(id) }
+    }
+
+    func contains(_ id: LocalFileID) -> Bool {
+        lock.withLock { identities.contains(id) }
+    }
+}
+
 struct LocalStat: Sendable {
     var mode: UInt32
     var size: UInt64
@@ -43,6 +65,8 @@ struct LocalStat: Sendable {
         device = UInt64(bitPattern: Int64(info.st_dev))
         inode = UInt64(info.st_ino)
     }
+
+    var id: LocalFileID { LocalFileID(device: device, inode: inode) }
 
     var isDirectory: Bool { mode & UInt32(S_IFMT) == UInt32(S_IFDIR) }
     var isRegularFile: Bool { mode & UInt32(S_IFMT) == UInt32(S_IFREG) }
@@ -277,10 +301,6 @@ final class LocalDirectory: @unchecked Sendable {
         return LocalStat(info)
     }
 
-    var isCaseSensitive: Bool {
-        fpathconf(descriptor, _PC_CASE_SENSITIVE) != 0
-    }
-
     /// Opens a file below this directory. Create and truncate flags are the
     /// caller's. A link in the last component is refused unless followLinks.
     func openFile(
@@ -445,18 +465,4 @@ final class LocalNameReader: @unchecked Sendable {
             }
         }
     }
-}
-
-/// A name key that treats names the local volume would merge as equal:
-/// canonically equivalent Unicode, and different case on a volume that
-/// ignores case.
-func foldedLocalName(_ name: Data, caseSensitive: Bool) -> Data {
-    guard let text = String(data: name, encoding: .utf8) else {
-        return name
-    }
-    var folded = text.precomposedStringWithCanonicalMapping
-    if !caseSensitive {
-        folded = folded.lowercased().precomposedStringWithCanonicalMapping
-    }
-    return Data(folded.utf8)
 }

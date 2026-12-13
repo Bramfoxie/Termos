@@ -68,11 +68,15 @@ extension SFTPClient {
         display: String,
         options: SFTPTransferOptions,
         tracker: TransferTracker,
-        mask: UInt32
+        mask: UInt32,
+        created: CreatedInodes? = nil
     ) async throws -> SFTPTransferOutcome {
         let io = LocalIO()
         let existing = try await io.run { try directory.stat(name) }
         if let existing {
+            if created?.contains(existing.id) == true {
+                throw SFTPError.nameCollision(path: display)
+            }
             if !existing.isRegularFile, !existing.isSymbolicLink {
                 throw SFTPError.typeMismatch(path: display)
             }
@@ -100,7 +104,7 @@ extension SFTPClient {
             let outcome = try await receive(
                 handle: handle, remote: remote, attributes: remoteAttributes, existing: existing,
                 into: directory, name: name, display: display, options: options, chunk: chunk,
-                tracker: tracker, io: io, mask: mask
+                tracker: tracker, io: io, mask: mask, created: created
             )
             await closeQuietly(handle)
             return outcome
@@ -122,7 +126,8 @@ extension SFTPClient {
         chunk: Int,
         tracker: TransferTracker,
         io: LocalIO,
-        mask: UInt32
+        mask: UInt32,
+        created: CreatedInodes?
     ) async throws -> SFTPTransferOutcome {
         let remoteSize = attributes.size
         let depth = options.pipelineDepth
@@ -182,6 +187,9 @@ extension SFTPClient {
         }
 
         let keepsPartial = resuming
+        if let created {
+            created.insert(try await io.run { try file.stat().id })
+        }
         let written: UInt64
         do {
             tracker.advance(bytes: startOffset)
@@ -212,6 +220,9 @@ extension SFTPClient {
             }
             if atomic {
                 try await io.run {
+                    if let created, let current = try directory.stat(name), created.contains(current.id) {
+                        throw SFTPError.nameCollision(path: display)
+                    }
                     try directory.rename(
                         from: partialName, to: name, replacing: options.conflict == .overwrite
                     )
