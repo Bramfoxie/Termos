@@ -368,10 +368,13 @@ struct FakeResolver: RouteResolving {
 /// A resolver whose routes a test can change, as a host edit does.
 final class MutableResolver: RouteResolving, @unchecked Sendable {
     let routes: Locked<[ConnectTarget: ConnectionRoute]>
+    /// Awaited before a route is returned, as a slow store.
+    let beforeRoute = Locked<(@Sendable () async -> Void)?>(nil)
 
     init(_ routes: [ConnectTarget: ConnectionRoute]) { self.routes = Locked(routes) }
 
     func route(for target: ConnectTarget) async throws -> ConnectionRoute {
+        if let hook = beforeRoute.get() { await hook() }
         guard let route = routes.get()[target] else { throw SessionFailure.hostNotFound }
         return route
     }

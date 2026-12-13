@@ -124,6 +124,35 @@ struct TransferTests {
         await engine.shutdown(deadline: .seconds(2))
     }
 
+    @Test func fileBrowserClosedWhileOpeningKeepsNoConnection() async throws {
+        let transport = FakeTransport()
+        transport.sftp.set(FakeSFTPServer())
+        let resolver = MutableResolver([Self.target: Fixture.route])
+        let engine = SessionEngine(transport: transport, resolver: resolver, clock: TestClock(), transferPolicy: Self.fast)
+        let terminal = engine.open(Self.target)
+        try #require(await wait { terminal.state == .connected })
+        let entered = Locked(false)
+        let released = Locked(false)
+        let gate = Task { while !released.get() { try? await Task.sleep(for: .milliseconds(5)) } }
+        resolver.beforeRoute.set {
+            entered.set(true)
+            await gate.value
+        }
+        let browser = engine.transfers.fileSession(for: Self.target)
+        let opening = Task { await browser.connect() }
+        try #require(await wait { entered.get() })
+
+        browser.close()
+        released.set(true)
+        await opening.value
+        engine.close(terminal)
+
+        #expect(await wait { transport.last?.closed.get() == true })
+        #expect(transport.last?.subsystems.get().isEmpty == true)
+        #expect(browser.state == .idle)
+        await engine.shutdown(deadline: .seconds(2))
+    }
+
     @Test func uploadsAFile() async throws {
         try await withRig { rig in
             let data = pattern(300_000)

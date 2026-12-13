@@ -232,12 +232,16 @@ public final class RemoteFileSession {
         defer { opening = nil }
         do {
             let client = try await task.value
+            guard !closed else {
+                Task { await client.close() }
+                throw SFTPError.closed
+            }
             self.client = client
             state = .ready
             return client
         } catch {
             let failure = TransferRunner.failure(error)
-            if !(error is CancellationError) { state = .failed(failure) }
+            if !closed, !(error is CancellationError) { state = .failed(failure) }
             throw failure
         }
     }
@@ -250,6 +254,8 @@ public final class RemoteFileSession {
         } catch {
             throw TransferFailure.connection(sessionFailure(error))
         }
+        // close() released the lease it knew of; an opening that resumes after it takes none.
+        guard !closed else { throw CancellationError() }
         if let key, key != route.key { context.pool.release(user: user, key: key) }
         key = route.key
         state = .connecting(ConnectProgress(hops: route.hops))
@@ -260,6 +266,10 @@ public final class RemoteFileSession {
             }
         } catch {
             throw TransferFailure.connection(sessionFailure(error))
+        }
+        guard !closed else {
+            context.pool.release(user: user, key: route.key)
+            throw CancellationError()
         }
         let client: SFTPClient
         do {
@@ -272,6 +282,11 @@ public final class RemoteFileSession {
             if error is CancellationError { throw error }
             if context.pool.connection(for: route.key) != nil { throw TransferFailure.sftpUnavailable }
             throw TransferFailure.sftp(.connectionLost)
+        }
+        guard !closed else {
+            await client.close()
+            context.pool.release(user: user, key: route.key)
+            throw CancellationError()
         }
         if home == nil { home = try? await client.realpath(".") }
         return client
