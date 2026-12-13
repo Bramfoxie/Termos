@@ -9,6 +9,12 @@ import TermosCore
 /// detector; the session itself never decodes bytes.
 public typealias TerminalByteTap = @Sendable (Data) -> Void
 
+public enum TerminalZoomAction: Sendable {
+    case zoomIn
+    case zoomOut
+    case reset
+}
+
 /// Owns one SwiftTerm terminal and its pipeline for one `TerminalIO`.
 ///
 /// The session creates its view, pumps output through a frame paced queue,
@@ -46,6 +52,23 @@ public final class TerminalSession {
     }
     @ObservationIgnored private var configuredFontSize: CGFloat
     @ObservationIgnored private var zooming = false
+
+    /// Font points relative to the last font size set through `appearance`.
+    public var currentZoom: CGFloat {
+        get { appearance.fontSize - configuredFontSize }
+        set {
+            guard !disposed, !newValue.isNaN else { return }
+            let range = TerminalAppearance.fontSizeRange
+            let size = min(max(configuredFontSize + newValue, range.lowerBound), range.upperBound)
+            guard size != appearance.fontSize else { return }
+            zooming = true
+            defer { zooming = false }
+            appearance.fontSize = size
+        }
+    }
+
+    /// The host handles shortcut and menu requests when this callback is set.
+    public var onZoomRequest: ((TerminalZoomAction) -> Void)?
     public var policy: TerminalSecurityPolicy
     public var securityDelegate: (any TerminalSecurityDelegate)? {
         didSet { approval?.cancel() }
@@ -143,7 +166,9 @@ public final class TerminalSession {
             self?.onDropURLs?(urls)
         }
         view.fontSizeHandler = { [weak self] delta in
-            self?.adjustFontSize(delta: delta)
+            if delta == 0 { self?.resetZoom() }
+            else if delta > 0 { self?.zoomIn() }
+            else { self?.zoomOut() }
         }
         view.didMoveToWindowHandler = { [weak self, weak view] in
             guard let self, let view else { return }
@@ -347,6 +372,7 @@ public final class TerminalSession {
         approval = nil
         securityDelegate = nil
         onUpdate = nil
+        onZoomRequest = nil
         onDropURLs = nil
         byteTap = nil
         stop()
@@ -414,18 +440,23 @@ public final class TerminalSession {
         }
     }
 
-    private func adjustFontSize(delta: CGFloat) {
-        var next = appearance
-        if delta == 0 {
-            next.fontSize = configuredFontSize
-        } else {
-            next.fontSize = min(
-                max(next.fontSize + delta, TerminalAppearance.fontSizeRange.lowerBound),
-                TerminalAppearance.fontSizeRange.upperBound)
+    public func zoomIn() { requestZoom(.zoomIn) }
+
+    public func zoomOut() { requestZoom(.zoomOut) }
+
+    public func resetZoom() { requestZoom(.reset) }
+
+    private func requestZoom(_ action: TerminalZoomAction) {
+        guard !disposed else { return }
+        if let onZoomRequest {
+            onZoomRequest(action)
+            return
         }
-        zooming = true
-        defer { zooming = false }
-        appearance = next
+        switch action {
+        case .zoomIn: currentZoom += 1
+        case .zoomOut: currentZoom -= 1
+        case .reset: currentZoom = 0
+        }
     }
 
     /// Sends the captured UTF-8 bytes, framed only when bracketed paste is active.

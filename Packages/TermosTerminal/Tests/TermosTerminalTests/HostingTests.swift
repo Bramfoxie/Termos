@@ -83,6 +83,39 @@ import Testing
         #expect(!session.hasUnseenOutput)
     }
 
+    @Test func theHostCanShareZoomAcrossShortcutsAndMenuCommands() throws {
+        let session = TerminalSession(io: ScriptIO(), appearance: TerminalAppearance(fontSize: 16))
+        defer { session.dispose() }
+        let wrapper = TerminalView(session: session, wantsFocus: false)
+        let coordinator = wrapper.makeCoordinator()
+        defer { coordinator.detach() }
+        let box = PaddedContainer(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
+        wrapper.bind(box, coordinator: coordinator)
+        var zoom: CGFloat = 0
+        session.onZoomRequest = { [weak session] action in
+            switch action {
+            case .zoomIn: zoom += 1
+            case .zoomOut: zoom -= 1
+            case .reset: zoom = 0
+            }
+            session?.currentZoom = zoom
+        }
+        session.zoomIn()
+        session.zoomIn()
+        session.zoomOut()
+        #expect(zoom == 1)
+        #expect(session.currentZoom == 1)
+        #expect(session.appearance.fontSize == 17)
+
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+            characters: "0", charactersIgnoringModifiers: "0", isARepeat: false, keyCode: 29))
+        #expect(coordinator.route(event, responder: session.terminalView))
+        #expect(zoom == 0)
+        #expect(session.currentZoom == 0)
+        #expect(session.appearance.fontSize == 16)
+    }
+
     @Test func focusFollowsTheWindowBecomingKey() async throws {
         let session = TerminalSession(io: ScriptIO())
         defer { session.dispose() }
