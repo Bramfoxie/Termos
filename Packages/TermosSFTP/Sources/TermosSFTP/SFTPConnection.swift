@@ -28,12 +28,6 @@ final class SFTPConnection: @unchecked Sendable {
         self.stallTimeout = stallTimeout
     }
 
-    /// Queues a packet. Packets leave in queue order, one channel write at a
-    /// time. False once the connection has ended.
-    func send(_ packet: Data, id: UInt32) -> Bool {
-        pending.enqueue(id: id, packet: packet)
-    }
-
     /// Notes server traffic. Only the handshake relies on it: after that each
     /// request and each channel write has its own deadline.
     func touch() {

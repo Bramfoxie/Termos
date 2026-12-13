@@ -489,30 +489,19 @@ public actor SFTPClient {
 
     nonisolated private static func lateHandleCloser(
         on connection: SFTPConnection, removing path: SFTPPath?
-    ) -> @Sendable (SFTPResponse) -> Void {
-        { response in
-            guard case .handle(_, let handle) = response else {
-                return
-            }
-            Task.detached {
-                await SFTPClient.closeLate(handle, on: connection)
-                if let path {
-                    _ = try? await exchange(
-                        on: connection, type: .remove, cancellable: false, returnsHandle: false,
-                        removesLateFile: nil, changesTheServer: true
-                    ) { $0.writePath(path) }
-                }
+    ) -> @Sendable (SFTPHandle) async -> Void {
+        { handle in
+            _ = try? await exchange(
+                on: connection, type: .close, cancellable: false, returnsHandle: false,
+                removesLateFile: nil, changesTheServer: false, usesHeldPermit: true
+            ) { $0.writeHandle(handle) }
+            if let path {
+                _ = try? await exchange(
+                    on: connection, type: .remove, cancellable: false, returnsHandle: false,
+                    removesLateFile: nil, changesTheServer: true, usesHeldPermit: true
+                ) { $0.writePath(path) }
             }
         }
-    }
-
-    nonisolated private static func closeLate(
-        _ handle: SFTPHandle, on connection: SFTPConnection
-    ) async {
-        _ = try? await exchange(
-            on: connection, type: .close, cancellable: false, returnsHandle: false,
-            removesLateFile: nil, changesTheServer: false
-        ) { $0.writeHandle(handle) }
     }
 
     nonisolated private static func exchange(
@@ -522,40 +511,54 @@ public actor SFTPClient {
         returnsHandle: Bool,
         removesLateFile: SFTPPath?,
         changesTheServer: Bool,
+        usesHeldPermit: Bool = false,
         fill: (inout SFTPWriter) -> Void
     ) async throws -> SFTPResponse {
-        if cancellable {
-            try Task.checkCancellation()
-            try await connection.limiter.acquire()
-        } else {
-            await connection.limiter.acquireIgnoringCancellation()
-        }
         let limiter = connection.limiter
+        let release: (@Sendable () -> Void)?
+        if usesHeldPermit {
+            release = nil
+        } else if cancellable {
+            try Task.checkCancellation()
+            try await limiter.acquire()
+            release = { limiter.release() }
+        } else {
+            await limiter.acquireIgnoringCancellation()
+            release = { limiter.release() }
+        }
+        let pending = connection.pending
         let claim: (id: UInt32, slot: ExchangeSlot)
         do {
-            claim = try connection.pending.claim(
+            claim = try pending.claim(
                 mutating: changesTheServer,
-                onLateReply: returnsHandle ? lateHandleCloser(on: connection, removing: removesLateFile) : nil,
-                release: { limiter.release() }
+                onLateHandle: returnsHandle ? lateHandleCloser(on: connection, removing: removesLateFile) : nil,
+                release: release
             )
         } catch {
-            limiter.release()
+            release?()
             throw error
         }
         let packet: Data
         do {
             packet = try SFTPProtocol.requestPacket(type: type, id: claim.id, fill: fill)
         } catch {
-            connection.pending.abandon(id: claim.id)
+            pending.abandon(id: claim.id)
             throw error
         }
-        guard connection.send(packet, id: claim.id) else {
-            connection.pending.abandon(id: claim.id)
-            throw connection.pending.terminalError ?? SFTPError.connectionLost
+        let send: @Sendable () async throws -> SFTPResponse = {
+            try await withCheckedThrowingContinuation { continuation in
+                claim.slot.setWaiter(continuation)
+                pending.enqueue(id: claim.id, slot: claim.slot, packet: packet)
+            }
         }
-        return try await claim.slot.wait(
-            id: claim.id, table: connection.pending, cancellable: cancellable
-        )
+        guard cancellable else {
+            return try await send()
+        }
+        return try await withTaskCancellationHandler {
+            try await send()
+        } onCancel: {
+            pending.cancel(id: claim.id, slot: claim.slot)
+        }
     }
 
     nonisolated func checked(_ response: SFTPResponse) throws {

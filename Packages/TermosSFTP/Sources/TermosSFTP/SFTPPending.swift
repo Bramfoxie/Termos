@@ -4,8 +4,8 @@ import Foundation
 /// of their packets that the single writer drains. One lock covers both, so
 /// a cancelled request is either removed from the queue before it starts or
 /// is known to have started. Every slot holds one permit of the connection's
-/// limiter until it leaves the table, or until its bytes have left the
-/// queue for a request whose caller gave up.
+/// limiter until its reply arrives or the connection ends. Late handle
+/// cleanup inherits the original permit.
 final class PendingTable: @unchecked Sendable {
     private let lock = NSLock()
     private var nextID: UInt32
@@ -45,7 +45,7 @@ final class PendingTable: @unchecked Sendable {
     /// slot is finished, wherever that happens.
     func claim(
         mutating: Bool = false,
-        onLateReply: (@Sendable (SFTPResponse) -> Void)? = nil,
+        onLateHandle: (@Sendable (SFTPHandle) async -> Void)? = nil,
         release: (@Sendable () -> Void)? = nil
     ) throws -> (id: UInt32, slot: ExchangeSlot) {
         lock.lock()
@@ -63,7 +63,7 @@ final class PendingTable: @unchecked Sendable {
         }
         let id = nextID
         nextID &+= 1
-        let slot = ExchangeSlot(mutating: mutating, onLateReply: onLateReply, release: release)
+        let slot = ExchangeSlot(mutating: mutating, onLateHandle: onLateHandle, release: release)
         slots[id] = slot
         return (id, slot)
     }
@@ -77,12 +77,11 @@ final class PendingTable: @unchecked Sendable {
         slot?.finish()
     }
 
-    /// Queues the packet for the writer. False once the table has failed.
-    func enqueue(id: UInt32, packet: Data) -> Bool {
+    func enqueue(id: UInt32, slot: ExchangeSlot, packet: Data) {
         lock.lock()
-        guard terminal == nil, let slot = slots[id] else {
+        guard terminal == nil, slots[id] === slot else {
             lock.unlock()
-            return false
+            return
         }
         slot.packet = packet
         queue.append(id)
@@ -93,7 +92,6 @@ final class PendingTable: @unchecked Sendable {
         } else {
             lock.unlock()
         }
-        return true
     }
 
     private func takeNextLocked() -> (id: UInt32, packet: Data)? {
@@ -138,13 +136,7 @@ final class PendingTable: @unchecked Sendable {
         }
         slot.phase = .sent
         slot.sentAt = ContinuousClock.now
-        var finished: ExchangeSlot?
-        if slot.isAbandoned, !slot.keepsLateReply {
-            slots.removeValue(forKey: id)
-            finished = slot
-        }
         lock.unlock()
-        finished?.finish()
     }
 
     /// True when the packet being written, or a request that was sent, has
@@ -160,43 +152,23 @@ final class PendingTable: @unchecked Sendable {
         }
     }
 
-    /// The caller gave up. A request that never started is withdrawn. One
-    /// that started stays in the table until its bytes are out, and a
-    /// request that creates a handle until its reply has been closed.
-    /// A mutating request that may have reached the server tells its caller
-    /// so.
-    func cancel(id: UInt32) {
+    func cancel(id: UInt32, slot: ExchangeSlot) {
         lock.lock()
-        guard let slot = slots[id] else {
+        guard slots[id] === slot else {
             lock.unlock()
             return
         }
-        var error: Error = CancellationError()
-        var finished: ExchangeSlot?
-        switch slot.phase {
-        case .queued:
+        let queued = slot.phase == .queued
+        if queued {
             queue.removeAll { $0 == id }
             slots.removeValue(forKey: id)
-            finished = slot
-        case .writing:
-            slot.isAbandoned = true
-            if slot.mutating {
-                error = SFTPError.cancelledAfterSend
-            }
-        case .sent:
-            if slot.mutating {
-                error = SFTPError.cancelledAfterSend
-            }
-            if slot.keepsLateReply {
-                slot.isAbandoned = true
-            } else {
-                slots.removeValue(forKey: id)
-                finished = slot
-            }
         }
+        let error: Error = !queued && slot.mutating ? SFTPError.cancelledAfterSend : CancellationError()
+        slot.cancel(with: error)
         lock.unlock()
-        slot.complete(.failure(error))
-        finished?.finish()
+        if queued {
+            slot.finish()
+        }
     }
 
     func deliver(type: UInt8, payload: Data) {
@@ -209,12 +181,12 @@ final class PendingTable: @unchecked Sendable {
             | (UInt32(payload[base + 2]) << 8)
             | UInt32(payload[base + 3])
         lock.lock()
-        let slot = slots.removeValue(forKey: id)
-        lock.unlock()
-        guard let slot else {
+        guard let slot = slots[id], slot.phase != .queued else {
+            lock.unlock()
             return
         }
-        slot.finish()
+        slots.removeValue(forKey: id)
+        lock.unlock()
         slot.complete(
             Result { try SFTPProtocol.decodeResponse(type: type, payload: payload) }
         )
@@ -230,7 +202,6 @@ final class PendingTable: @unchecked Sendable {
         lock.unlock()
         waiting?.resume(returning: nil)
         for slot in taken.values {
-            slot.finish()
             slot.complete(.failure(error))
         }
     }
@@ -254,31 +225,26 @@ final class ExchangeSlot: @unchecked Sendable {
         case sent
     }
 
-    // Phase, packet, sentAt and isAbandoned belong to the table's lock.
+    // Phase, packet and sentAt belong to the table's lock.
     var phase = Phase.queued
     var packet: Data?
     var sentAt: ContinuousClock.Instant?
-    var isAbandoned = false
     let mutating: Bool
 
     private let lock = NSLock()
     private var waiter: CheckedContinuation<SFTPResponse, Error>?
     private var result: Result<SFTPResponse, Error>?
-    private var onLateReply: (@Sendable (SFTPResponse) -> Void)?
+    private let onLateHandle: (@Sendable (SFTPHandle) async -> Void)?
     private var release: (@Sendable () -> Void)?
 
     init(
         mutating: Bool = false,
-        onLateReply: (@Sendable (SFTPResponse) -> Void)? = nil,
+        onLateHandle: (@Sendable (SFTPHandle) async -> Void)? = nil,
         release: (@Sendable () -> Void)? = nil
     ) {
         self.mutating = mutating
-        self.onLateReply = onLateReply
+        self.onLateHandle = onLateHandle
         self.release = release
-    }
-
-    var keepsLateReply: Bool {
-        lock.withLock { onLateReply != nil }
     }
 
     /// Returns the permit. Safe to call more than once.
@@ -305,43 +271,32 @@ final class ExchangeSlot: @unchecked Sendable {
     func complete(_ newResult: Result<SFTPResponse, Error>) {
         lock.lock()
         guard result == nil else {
-            // The caller left before the reply came.
-            let late = onLateReply
-            onLateReply = nil
             lock.unlock()
-            if let late, case .success(let response) = newResult {
-                late(response)
+            if let onLateHandle, case .success(.handle(_, let handle)) = newResult {
+                Task.detached {
+                    await onLateHandle(handle)
+                    self.finish()
+                }
+            } else {
+                finish()
             }
             return
         }
         result = newResult
-        if case .failure(let error) = newResult, error is CancellationError {
-            // Keep the handler for the reply that is still on its way.
-        } else {
-            onLateReply = nil
-        }
         let waiter = self.waiter
         self.waiter = nil
         lock.unlock()
+        finish()
         waiter?.resume(with: newResult)
     }
 
-    /// With cancellable false the wait ends only with a reply or a failure
-    /// of the connection.
-    func wait(id: UInt32, table: PendingTable, cancellable: Bool = true) async throws
-        -> SFTPResponse
-    {
-        guard cancellable else {
-            return try await withCheckedThrowingContinuation { continuation in
-                self.setWaiter(continuation)
-            }
+    func cancel(with error: Error) {
+        let waiter = lock.withLock {
+            result = .failure(error)
+            let waiter = self.waiter
+            self.waiter = nil
+            return waiter
         }
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                self.setWaiter(continuation)
-            }
-        } onCancel: {
-            table.cancel(id: id)
-        }
+        waiter?.resume(throwing: error)
     }
 }

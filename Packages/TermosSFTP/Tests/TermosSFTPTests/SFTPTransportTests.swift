@@ -74,6 +74,65 @@ import Testing
         }
     }
 
+    @Test func cancellationDuringEncodingWithdrawsThePacket() async throws {
+        try await withMemoryClient { client, server in
+            let task = Task {
+                try await client.exchange(type: .remove) { writer in
+                    writer.writePath(SFTPPath("/f"))
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+            await expectCancellation { _ = try await task.value }
+            _ = try await client.stat("/")
+            #expect(count(server, .remove) == 0)
+        }
+    }
+
+    @Test func aCancelledSentRequestKeepsItsPermitUntilReply() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.intercept = { request, _ in request.firstPath == "/held" ? .hold : .handle }
+        }
+        try await withMemoryClient(server, configuration: SFTPClientConfiguration(maximumOutstandingRequests: 1)) {
+            client, server in
+            let held = Task { try await client.stat("/held") }
+            await server.waitUntil { $0.heldCount == 1 }
+            held.cancel()
+            await expectCancellation { _ = try await held.value }
+            #expect(client.transportBacklog.outstanding == 1)
+            server.releaseHeld()
+            _ = try await client.stat("/")
+            #expect(client.transportBacklog.outstanding == 0)
+        }
+    }
+
+    @Test func lateHandleCleanupReusesThePermitBeforeWaitingRequests() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setFile("/f", Data())
+            $0.intercept = { request, _ in request.type == SFTPPacketType.open.rawValue ? .hold : .handle }
+        }
+        try await withMemoryClient(server, configuration: SFTPClientConfiguration(maximumOutstandingRequests: 1)) {
+            client, server in
+            let open = Task { try await client.open("/f", flags: [.read]) }
+            await server.waitUntil { $0.heldCount == 1 }
+            open.cancel()
+            await expectCancellation { _ = try await open.value }
+            let next = Task { try await client.stat("/") }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while client.transportBacklog.waiting == 0, ContinuousClock.now < deadline {
+                await Task.yield()
+            }
+            try #require(client.transportBacklog.waiting == 1)
+            server.configure { $0.intercept = nil }
+            server.releaseHeld()
+            _ = try await next.value
+            #expect(server.requestTypes.suffix(3) == [
+                SFTPPacketType.open.rawValue, SFTPPacketType.close.rawValue, SFTPPacketType.stat.rawValue,
+            ])
+        }
+    }
+
     @Test func cancelledHandleRequestsStayCountedUntilTheServerAnswers() async throws {
         let server = MemoryServer()
         server.configure {
