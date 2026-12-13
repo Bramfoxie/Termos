@@ -13,6 +13,9 @@ struct InputsPage: View {
                 StatesRow(title: "with value", states: [.normal, .hover, .focused, .disabled], spacing: 18) { _ in
                     PrismTextField("Address", text: .constant("10.0.4.12"), monospaced: true, labelWidth: 64).frame(width: 250)
                 }
+                StatesRow(title: "secure", states: [.normal, .hover, .focused, .disabled], spacing: 18) { _ in
+                    PrismTextField("Password", text: .constant("correct horse"), labelWidth: 64, isSecure: true).frame(width: 250)
+                }
                 HStack(alignment: .top, spacing: 18) {
                     PrismTextField("Name", text: .constant(""), prompt: "api-eu-1", labelWidth: 64).frame(width: 250)
                     PrismTextField("Port", text: .constant("70000"), error: "Port must be between 1 and 65535", monospaced: true, labelWidth: 64).frame(width: 250)

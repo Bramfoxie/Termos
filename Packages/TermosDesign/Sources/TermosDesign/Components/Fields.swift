@@ -44,7 +44,8 @@ extension View {
 ///
 /// With `labelWidth` the label sits on the leading side, as in form groups; with `nil` it sits
 /// above the field. The error replaces nothing: it appears under the field and is announced as
-/// part of the field's accessibility value.
+/// part of the field's accessibility value. A secure field draws its text as dots and keeps it
+/// out of the accessibility value.
 public struct PrismTextField: View {
     var label: String?
     @Binding var text: String
@@ -52,6 +53,7 @@ public struct PrismTextField: View {
     var error: String?
     var monospaced: Bool
     var labelWidth: CGFloat?
+    var isSecure: Bool
 
     @FocusState private var isFocused: Bool
     @State private var isHovering = false
@@ -63,7 +65,8 @@ public struct PrismTextField: View {
         prompt: String? = nil,
         error: String? = nil,
         monospaced: Bool = false,
-        labelWidth: CGFloat? = 96
+        labelWidth: CGFloat? = 96,
+        isSecure: Bool = false
     ) {
         self.label = label
         self._text = text
@@ -71,6 +74,7 @@ public struct PrismTextField: View {
         self.error = error
         self.monospaced = monospaced
         self.labelWidth = labelWidth
+        self.isSecure = isSecure
     }
 
     public var body: some View {
@@ -102,9 +106,15 @@ public struct PrismTextField: View {
     private var fieldView: some View {
         let shape = RoundedRectangle(cornerRadius: PrismRadius.field, style: .continuous)
         let focused = isFocused || forced == .focused
+        let placeholder = Text(verbatim: prompt ?? "").foregroundStyle(PrismColorToken.inkTertiary)
+        let value = isSecure ? (error ?? "") : (error.map { "\(text), \($0)" } ?? text)
         return VStack(alignment: .leading, spacing: 5) {
-            TextField(text: $text, prompt: Text(verbatim: prompt ?? "").foregroundStyle(PrismColorToken.inkTertiary)) {
-                Text(verbatim: label ?? prompt ?? "")
+            Group {
+                if isSecure {
+                    SecureField(text: $text, prompt: placeholder) { Text(verbatim: label ?? prompt ?? "") }
+                } else {
+                    TextField(text: $text, prompt: placeholder) { Text(verbatim: label ?? prompt ?? "") }
+                }
             }
             .textFieldStyle(.plain)
             .font(monospaced ? .system(size: 12.5, design: .monospaced) : PrismTextStyle.body.font)
@@ -115,7 +125,7 @@ public struct PrismTextField: View {
             .fieldChrome(shape, focused: focused, hovered: isHovering || forced == .hover, error: error != nil)
             .onHover { isHovering = $0 }
             .focusEffectDisabled()
-            .accessibilityValue(Text(verbatim: error.map { "\(text), \($0)" } ?? text))
+            .accessibilityValue(Text(verbatim: value))
             if let error {
                 HStack(spacing: 6) {
                     StatusGlyph(status: .failed, diameter: 8)

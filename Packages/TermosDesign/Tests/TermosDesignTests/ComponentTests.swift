@@ -78,6 +78,7 @@ private func components(selected: Bool) -> [(String, AnyView)] {
     add("ToggleRow", ToggleRow("Keep alive", isOn: .constant(selected)))
     add("MenuRow", MenuRow("Connect", systemImage: "bolt", shortcut: "\u{21A9}", isChecked: selected) {})
     add("PrismTextField", PrismTextField("Port", text: .constant("70000"), error: "Out of range").frame(width: 300))
+    add("PrismTextField secure", PrismTextField("Password", text: .constant("secret"), error: "Rejected", isSecure: true).frame(width: 300))
     add("SecretField", SecretField("Password", value: .constant("secret"), isRevealed: selected, labels: secretLabels, onToggleReveal: {}, onCopy: {}).frame(width: 360))
     add("ColorSwatchPicker", ColorSwatchPicker(selection: .constant(.coral)) { $0.rawValue })
     add("SymbolPickerGrid", SymbolPickerGrid(selection: .constant(.bolt), tint: .coral) { _ in "Symbol" })
