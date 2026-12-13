@@ -9,6 +9,7 @@ import Foundation
 /// fields make readStore throw SSHError.invalidTrustStore.
 enum KnownHostsStore {
     static let failure = SSHError.invalidTrustStore
+    static let byteLimit = 8 * 1024 * 1024
 
     static func normalized(_ host: String) -> String {
         let bare =
@@ -58,8 +59,10 @@ enum KnownHostsStore {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-            info.st_uid == geteuid(), info.st_nlink == 1, info.st_size <= 8 * 1024 * 1024,
-            let data = try? (FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()),
+            info.st_uid == geteuid(), info.st_nlink == 1, info.st_size <= byteLimit,
+            let data = try? (FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+                .read(upToCount: byteLimit + 1) ?? Data()),
+            data.count <= byteLimit,
             let text = String(data: data, encoding: .utf8), !text.utf8.contains(0)
         else { throw failure }
         let lines = text.split(separator: "\n").map(String.init)
@@ -148,6 +151,11 @@ enum KnownHostsStore {
     }
 
     private static func install(_ lines: [String], file: String) throws {
+        var remaining = byteLimit
+        for line in lines {
+            guard line.utf8.count < remaining else { throw failure }
+            remaining -= line.utf8.count + 1
+        }
         let tmp = file + "." + UUID().uuidString
         let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw failure }
