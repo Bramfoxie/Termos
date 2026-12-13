@@ -1,0 +1,329 @@
+import Foundation
+import TermosSSH
+import TermosStore
+@testable import TermosSession
+
+final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) { self.value = value }
+
+    func get() -> Value { lock.withLock { value } }
+    func set(_ newValue: Value) { lock.withLock { value = newValue } }
+    @discardableResult
+    func update<T>(_ body: (inout Value) -> T) -> T { lock.withLock { body(&value) } }
+}
+
+/// What one connect call does.
+enum ConnectScript: Sendable {
+    case succeed
+    case fail(SSHError)
+    /// Asks the prompt handler first. Host key prompts fail the connect unless accepted;
+    /// a password prompt succeeds only with `expected`.
+    case prompt(SSHPrompt, expected: String?)
+}
+
+final class FakeShell: SSHShell, @unchecked Sendable {
+    private let lock = NSLock()
+    private var chunks: [Data] = []
+    private var ended = false
+    private var waiter: CheckedContinuation<Void, Never>?
+    private(set) var written = Locked<Data>(Data())
+    let reads = Locked(0)
+    let sizes = Locked<[(Int, Int)]>([])
+    let exitCode = Locked<Int32?>(nil)
+    let closed = Locked(false)
+
+    func push(_ text: String) { push(Data(text.utf8)) }
+
+    func push(_ data: Data) {
+        let waiter = lock.withLock {
+            chunks.append(data)
+            defer { self.waiter = nil }
+            return self.waiter
+        }
+        waiter?.resume()
+    }
+
+    /// Ends output, as the remote shell exiting with `status`.
+    func exit(_ status: Int32) {
+        exitCode.set(status)
+        let waiter = lock.withLock {
+            ended = true
+            defer { self.waiter = nil }
+            return self.waiter
+        }
+        waiter?.resume()
+    }
+
+    func read() async throws -> Data? {
+        while true {
+            try Task.checkCancellation()
+            enum Step { case data(Data), end, wait }
+            let step: Step = lock.withLock {
+                if !chunks.isEmpty {
+                    reads.update { $0 += 1 }
+                    return .data(chunks.removeFirst())
+                }
+                return ended ? .end : .wait
+            }
+            switch step {
+            case .data(let data): return data
+            case .end: return nil
+            case .wait:
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        let now = lock.withLock {
+                            if !chunks.isEmpty || ended || Task.isCancelled { return true }
+                            waiter = continuation
+                            return false
+                        }
+                        if now { continuation.resume() }
+                    }
+                } onCancel: {
+                    let waiter = lock.withLock {
+                        defer { self.waiter = nil }
+                        return self.waiter
+                    }
+                    waiter?.resume()
+                }
+            }
+        }
+    }
+
+    func write(_ data: Data) async throws {
+        guard !closed.get() else { throw SSHError.unknown(text: "Shell closed") }
+        written.update { $0.append(data) }
+    }
+
+    func resize(cols: Int, rows: Int) async throws {
+        sizes.update { $0.append((cols, rows)) }
+    }
+
+    func close() async {
+        closed.set(true)
+        if exitCode.get() == nil { exit(255) }
+    }
+
+    func waitForExit() async -> Int32 {
+        while exitCode.get() == nil {
+            if Task.isCancelled { return -1 }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return exitCode.get() ?? -1
+    }
+
+    var writtenText: String { String(decoding: written.get(), as: UTF8.self) }
+}
+
+final class FakeConnection: SSHConnection, @unchecked Sendable {
+    let state: AsyncStream<SSHConnectionState>
+    private let continuation: AsyncStream<SSHConnectionState>.Continuation
+    let shells = Locked<[FakeShell]>([])
+    let forwards = Locked<[SSHPortForward]>([])
+    let cancelled = Locked<[SSHPortForward]>([])
+    let closed = Locked(false)
+    let alive = Locked(true)
+    /// Ports that fail with localPortInUse.
+    let busyPorts: Set<Int>
+    let endpoint: SSHEndpoint
+
+    init(endpoint: SSHEndpoint, busyPorts: Set<Int>) {
+        self.endpoint = endpoint
+        self.busyPorts = busyPorts
+        (state, continuation) = AsyncStream.makeStream(of: SSHConnectionState.self)
+        continuation.yield(.connecting)
+        continuation.yield(.connected)
+    }
+
+    /// Drops the transport, as when the server goes away.
+    func lose() {
+        alive.set(false)
+        continuation.yield(.disconnected(.lost(.connectionLost)))
+        continuation.finish()
+        for shell in shells.get() { shell.exit(255) }
+    }
+
+    func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult {
+        guard alive.get() else { throw SSHError.connectionLost }
+        if command.contains("os-release") {
+            return ExecResult(stdout: Data("Fake OS 1.0\n".utf8), stderr: Data(), exitStatus: 0)
+        }
+        return ExecResult(stdout: Data(), stderr: Data(), exitStatus: 0)
+    }
+
+    func openSubsystem(_ name: String) async throws -> any SSHSubsystemChannel {
+        throw SSHError.sessionFailed
+    }
+
+    func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell {
+        guard alive.get() else { throw SSHError.connectionLost }
+        let shell = FakeShell()
+        shells.update { $0.append(shell) }
+        return shell
+    }
+
+    func addForward(_ forward: SSHPortForward) async throws -> SSHActiveForward {
+        guard alive.get() else { throw SSHError.connectionLost }
+        if busyPorts.contains(forward.port) { throw SSHError.forwardFailed(.localPortInUse) }
+        forwards.update { $0.append(forward) }
+        return SSHActiveForward(forward: forward, port: forward.port == 0 ? 40123 : forward.port)
+    }
+
+    func cancelForward(_ forward: SSHPortForward) async throws {
+        cancelled.update { $0.append(forward) }
+    }
+
+    func activeForwards() async -> [SSHActiveForward] { [] }
+
+    func close() async {
+        guard !closed.get() else { return }
+        closed.set(true)
+        alive.set(false)
+        continuation.yield(.disconnected(.closed))
+        continuation.finish()
+        for shell in shells.get() where shell.exitCode.get() == nil { shell.exit(255) }
+    }
+}
+
+final class FakeTransport: SSHTransport, @unchecked Sendable {
+    let scripts = Locked<[ConnectScript]>([])
+    let connections = Locked<[FakeConnection]>([])
+    let connectCount = Locked(0)
+    let credentialsSeen = Locked<[[SSHCredential]]>([])
+    let busyPorts: Set<Int>
+    /// Holds connects until released, to test joining an attempt in flight.
+    let gate = Locked<CheckedContinuation<Void, Never>?>(nil)
+    let holdConnects = Locked(false)
+
+    init(busyPorts: Set<Int> = []) {
+        self.busyPorts = busyPorts
+    }
+
+    func enqueue(_ script: ConnectScript...) { scripts.update { $0.append(contentsOf: script) } }
+
+    var last: FakeConnection? { connections.get().last }
+
+    func releaseHeldConnect() {
+        holdConnects.set(false)
+        gate.update { continuation in
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
+    func connect(
+        to endpoint: SSHEndpoint, credentials: [SSHCredential], jumpHosts: [SSHJumpHost],
+        promptHandler: @escaping SSHPromptHandler
+    ) async throws -> any SSHConnection {
+        connectCount.update { $0 += 1 }
+        credentialsSeen.update { $0.append(credentials) }
+        if holdConnects.get() {
+            await withCheckedContinuation { continuation in gate.set(continuation) }
+        }
+        let script = scripts.update { $0.isEmpty ? ConnectScript.succeed : $0.removeFirst() }
+        switch script {
+        case .succeed:
+            break
+        case .fail(let error):
+            throw error
+        case .prompt(let prompt, let expected):
+            let response = await promptHandler(prompt)
+            try Task.checkCancellation()
+            switch prompt {
+            case .hostKeyUnknown:
+                guard case .accept = response else { throw SSHError.hostKeyRejected(endpoint: endpoint) }
+            case .hostKeyChanged:
+                guard case .accept = response else { throw SSHError.hostKeyChanged(endpoint: endpoint) }
+            default:
+                guard case .value(let value) = response, value == expected else {
+                    throw SSHError.authenticationFailed(endpoint: endpoint)
+                }
+            }
+        }
+        let connection = FakeConnection(endpoint: endpoint, busyPorts: busyPorts)
+        connections.update { $0.append(connection) }
+        return connection
+    }
+}
+
+struct FakeResolver: RouteResolving {
+    var routes: [ConnectTarget: ConnectionRoute]
+
+    init(_ routes: [ConnectTarget: ConnectionRoute]) { self.routes = routes }
+
+    func route(for target: ConnectTarget) async throws -> ConnectionRoute {
+        guard let route = routes[target] else { throw SessionFailure.hostNotFound }
+        return route
+    }
+
+    func credentials(for hop: RouteHop) async throws -> [SSHCredential] { [.none] }
+}
+
+final class FakeSaver: SecretSaving, @unchecked Sendable {
+    let saved = Locked<[(TypedSecret, UUID)]>([])
+    func save(_ secret: TypedSecret, identity: UUID) async throws {
+        saved.update { $0.append((secret, identity)) }
+    }
+}
+
+/// Sleeps return at once and are recorded, so reconnect loops run without real waits.
+final class TestClock: EngineClock, @unchecked Sendable {
+    let sleeps = Locked<[Duration]>([])
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let offset = Locked<TimeInterval>(0)
+    var now: Date { start.addingTimeInterval(offset.get()) }
+    func sleep(for duration: Duration) async throws {
+        sleeps.update { $0.append(duration) }
+        try Task.checkCancellation()
+        await Task.yield()
+    }
+    func random() -> Double { 0 }
+    func advance(_ seconds: TimeInterval) { offset.update { $0 += seconds } }
+}
+
+@MainActor
+final class FakeEvents: SystemEventSource {
+    var handler: (@MainActor (SystemEvent) -> Void)?
+    func start(_ handler: @escaping @MainActor (SystemEvent) -> Void) { self.handler = handler }
+    func stop() { handler = nil }
+    func send(_ event: SystemEvent) { handler?(event) }
+}
+
+enum Fixture {
+    static let hostID = UUID()
+    static let otherHostID = UUID()
+    static let identityID = UUID()
+
+    static let hop = RouteHop(
+        name: "api-eu-1", endpoint: SSHEndpoint(host: "10.0.4.12", port: 22, username: "deploy"),
+        hostID: hostID, identityID: identityID, identityKind: .password)
+    static let route = ConnectionRoute(hops: [hop])
+
+    static func resolver() -> FakeResolver {
+        FakeResolver([.host(hostID): route])
+    }
+
+    static func forward(
+        id: UUID = UUID(), kind: ForwardKind = .local, rules: [ForwardRule]? = nil, enabled: Bool = true,
+        autoStart: AutoStartPolicy = .followGlobal
+    ) -> ForwardSnapshot {
+        ForwardSnapshot(
+            id: id, name: "Postgres", kind: kind,
+            rules: rules ?? [ForwardRule(bindAddress: "127.0.0.1", listenPort: 15432, destinationHost: "db", destinationPort: 5432)],
+            hostID: hostID, hostLabel: "api-eu-1", folderID: nil, folderName: nil, enabled: enabled,
+            autoStart: autoStart, tint: nil, sortIndex: 0, createdAt: Date(), lastConnectedAt: nil)
+    }
+}
+
+/// Polls `condition` on the main actor until it holds or two seconds pass.
+@MainActor
+func eventually(_ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(2)
+    while ContinuousClock.now < deadline {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return condition()
+}

@@ -1,0 +1,259 @@
+import Foundation
+import TermosSSH
+import Testing
+@testable import TermosSession
+
+@MainActor
+struct SessionTests {
+    let transport = FakeTransport()
+    let clock = TestClock()
+    let saver = FakeSaver()
+
+    func engine(resolver: FakeResolver = Fixture.resolver()) -> SessionEngine {
+        SessionEngine(transport: transport, resolver: resolver, saver: saver, clock: clock)
+    }
+
+    @Test("A session connects, shows shell output and sends input")
+    func connects() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let shell = try #require(transport.last?.shells.get().first)
+        shell.push("hello\r\n")
+        let chunk = try await session.io.read()
+        #expect(chunk == Data("hello\r\n".utf8))
+        try await session.io.write(Data("ls\n".utf8))
+        #expect(shell.writtenText == "ls\n")
+        #expect(session.title == "api-eu-1")
+        #expect(session.connectedAt == clock.now)
+        engine.close(session)
+        #expect(await eventually { self.transport.last?.closed.get() == true })
+    }
+
+    @Test("Reads pull from the shell only when the terminal asks")
+    func backpressure() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let shell = try #require(transport.last?.shells.get().first)
+        for index in 0..<5 { shell.push("chunk \(index)") }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(shell.reads.get() == 0)
+        _ = try await session.io.read()
+        _ = try await session.io.read()
+        #expect(shell.reads.get() == 2)
+        engine.close(session)
+    }
+
+    @Test("Two sessions and a forward on one route share one connection")
+    func sharing() async throws {
+        let engine = engine()
+        let first = engine.open(.host(Fixture.hostID))
+        let second = engine.open(.host(Fixture.hostID))
+        engine.forwards.start(Fixture.forward())
+        #expect(await eventually { first.state == .connected && second.state == .connected })
+        #expect(await eventually {
+            if case .active = engine.forwards.states.values.first { return true }
+            return false
+        })
+        #expect(transport.connectCount.get() == 1)
+        #expect(transport.last?.shells.get().count == 2)
+        engine.close(first)
+        engine.close(second)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(transport.last?.closed.get() == false)
+        engine.forwards.stopAll()
+        #expect(await eventually { self.transport.last?.closed.get() == true })
+    }
+
+    @Test("Sessions joining a connect in flight see the same prompt")
+    func joinedPrompt() async throws {
+        let prompt = SSHPrompt.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "SHA256:abc")
+        transport.enqueue(.prompt(prompt, expected: nil))
+        let engine = engine()
+        let first = engine.open(.host(Fixture.hostID))
+        let second = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { first.prompt != nil && second.prompt != nil })
+        guard case .hostKeyUnknown(let hop, let type, let fingerprint) = first.prompt else {
+            Issue.record("expected a host key prompt")
+            return
+        }
+        #expect(hop == Fixture.hop && type == "ED25519" && fingerprint == "SHA256:abc")
+        second.answer(.trust)
+        #expect(await eventually { first.state == .connected && second.state == .connected })
+        #expect(transport.connectCount.get() == 1)
+    }
+
+    @Test("A rejected host key fails without retrying")
+    func rejectedHostKey() async throws {
+        transport.enqueue(.prompt(.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "x"), expected: nil))
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.prompt != nil })
+        session.answer(.reject)
+        #expect(await eventually { session.state == .failed(.ssh(.hostKeyRejected(endpoint: Fixture.hop.endpoint))) })
+        #expect(transport.connectCount.get() == 1)
+    }
+
+    @Test("A typed password is saved only after the connection succeeds")
+    func savesPassword() async throws {
+        let prompt = SSHPrompt.password(endpoint: Fixture.hop.endpoint)
+        transport.enqueue(.prompt(prompt, expected: "right"), .prompt(prompt, expected: "right"))
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.prompt == .password(hop: Fixture.hop, canSave: true) })
+        session.answer(.secret("wrong", save: true))
+        #expect(await eventually {
+            if case .failed(.ssh(.authenticationFailed)) = session.state { return true }
+            return false
+        })
+        #expect(saver.saved.get().isEmpty)
+        session.retry()
+        #expect(await eventually { session.prompt != nil })
+        session.answer(.secret("right", save: true))
+        #expect(await eventually { session.state == .connected })
+        #expect(await eventually { self.saver.saved.get().count == 1 })
+        #expect(saver.saved.get().first?.0 == .password("right"))
+        #expect(saver.saved.get().first?.1 == Fixture.identityID)
+    }
+
+    @Test("A lost connection reconnects in the same terminal and prints markers")
+    func reconnects() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let io = session.io
+        let firstConnection = try #require(transport.last)
+        firstConnection.lose()
+        #expect(await eventually { session.state == .connected && self.transport.connectCount.get() == 2 })
+        #expect(session.io === io)
+        #expect(session.reconnectCount == 1)
+        let lost = String(decoding: try #require(try await io.read()), as: UTF8.self)
+        let back = String(decoding: try #require(try await io.read()), as: UTF8.self)
+        #expect(lost.contains("Connection lost"))
+        #expect(back.contains("Reconnected"))
+        let shell = try #require(transport.last?.shells.get().first)
+        try await io.write(Data("x".utf8))
+        #expect(shell.writtenText == "x")
+        #expect(clock.sleeps.get() == [ReconnectPolicy.sessions.delay(forAttempt: 1, random: 0)])
+    }
+
+    @Test("Reconnection stops at an authentication failure")
+    func reconnectStopsOnAuth() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        transport.enqueue(.fail(.authenticationFailed(endpoint: Fixture.hop.endpoint)))
+        transport.last?.lose()
+        #expect(await eventually { session.state == .failed(.ssh(.authenticationFailed(endpoint: Fixture.hop.endpoint))) })
+        #expect(transport.connectCount.get() == 2)
+    }
+
+    @Test("Reconnection gives up after the last attempt")
+    func reconnectGivesUp() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let refused = SSHError.connectionRefused(endpoint: Fixture.hop.endpoint)
+        for _ in 0..<ReconnectPolicy.sessions.maxAttempts { transport.enqueue(.fail(refused)) }
+        transport.last?.lose()
+        #expect(await eventually { session.state == .failed(.reconnectGaveUp(refused)) })
+        #expect(transport.connectCount.get() == 1 + ReconnectPolicy.sessions.maxAttempts)
+        let delays = clock.sleeps.get()
+        #expect(delays.count == ReconnectPolicy.sessions.maxAttempts)
+        #expect(delays == delays.sorted())
+        #expect(delays.last == ReconnectPolicy.sessions.cap)
+    }
+
+    @Test("A host key prompt during reconnection waits for the user")
+    func reconnectNeverTrustsAlone() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let changed = SSHPrompt.hostKeyChanged(endpoint: Fixture.hop.endpoint, keyType: "ED25519", oldFingerprint: "old", newFingerprint: "new")
+        transport.enqueue(.prompt(changed, expected: nil))
+        transport.last?.lose()
+        #expect(await eventually {
+            if case .waitingForUser(.hostKeyChanged, _) = session.state { return true }
+            return false
+        })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(transport.connectCount.get() == 2)
+        session.answer(.reject)
+        #expect(await eventually { session.state == .failed(.ssh(.hostKeyChanged(endpoint: Fixture.hop.endpoint))) })
+    }
+
+    @Test("A clean exit ends the session; status 0 finishes the tab")
+    func cleanExit() async throws {
+        let engine = engine()
+        var finished: [UUID] = []
+        engine.onSessionFinished = { finished.append($0.id) }
+        let first = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { first.state == .connected })
+        let reader = Task { while (try? await first.io.read()) != nil {} }
+        defer { reader.cancel() }
+        transport.last?.shells.get().first?.exit(0)
+        #expect(await eventually { finished == [first.id] })
+        #expect(first.state == .disconnected(.exited(status: 0)))
+        #expect(engine.sessions.isEmpty)
+
+        let second = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { second.state == .connected })
+        let reader2 = Task { while (try? await second.io.read()) != nil {} }
+        defer { reader2.cancel() }
+        transport.last?.shells.get().last?.exit(3)
+        #expect(await eventually { second.state == .disconnected(.exited(status: 3)) })
+        #expect(engine.sessions.count == 1)
+    }
+
+    @Test("Screen lock disconnects sessions and stops forwards when enabled")
+    func screenLock() async throws {
+        let engine = engine()
+        let events = FakeEvents()
+        engine.disconnectsOnLock = { true }
+        engine.observe(events)
+        let session = engine.open(.host(Fixture.hostID))
+        let forward = Fixture.forward()
+        engine.forwards.start(forward)
+        #expect(await eventually { session.state == .connected && engine.forwards.state(of: forward.id).isRunning })
+        #expect(await eventually {
+            if case .active = engine.forwards.state(of: forward.id) { return true }
+            return false
+        })
+        events.send(.screenLocked)
+        #expect(session.state == .disconnected(.screenLocked))
+        #expect(engine.forwards.state(of: forward.id) == .inactive)
+        events.send(.screenUnlocked)
+        #expect(await eventually {
+            if case .active = engine.forwards.state(of: forward.id) { return true }
+            return false
+        })
+        session.retry()
+        #expect(await eventually { session.state == .connected })
+        await engine.shutdown(deadline: .seconds(1))
+        #expect(transport.connections.get().allSatisfy { $0.closed.get() })
+    }
+
+    @Test("A deleted host fails with hostNotFound")
+    func missingHost() async throws {
+        let engine = engine(resolver: FakeResolver([:]))
+        let session = engine.open(.host(UUID()))
+        #expect(await eventually { session.state == .failed(.hostNotFound) })
+    }
+
+    @Test("Clear and markers are delivered while a shell read waits")
+    func injectionInterruptsRead() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let reader = Task { try await session.io.read() }
+        try await Task.sleep(for: .milliseconds(30))
+        session.io.inject(Data("marker".utf8))
+        let value = try await reader.value
+        #expect(value == Data("marker".utf8))
+        let shell = try #require(transport.last?.shells.get().first)
+        shell.push("after")
+        #expect(try await session.io.read() == Data("after".utf8))
+        engine.close(session)
+    }
+}

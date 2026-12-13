@@ -1,0 +1,318 @@
+import Foundation
+import Observation
+import TermosCore
+import TermosSSH
+import TermosStore
+
+/// One terminal tab: a shell on a shared connection, its state and its reconnection.
+///
+/// The terminal attaches to `io` once and keeps it for the life of the tab. New shells
+/// after a loss or a retry are swapped in behind it.
+@MainActor
+@Observable
+public final class Session: Identifiable {
+    public let id: UUID
+    public let target: ConnectTarget
+    public private(set) var state: SessionState
+    public private(set) var route: ConnectionRoute?
+    public let openedAt: Date
+    /// When the current shell started, nil while no shell runs.
+    public private(set) var connectedAt: Date?
+    /// The remote OS name, when detected after the first connect.
+    public private(set) var detectedOS: String?
+    /// Shells started in this tab after the first one.
+    public private(set) var reconnectCount = 0
+    public let io: SessionTerminalIO
+
+    @ObservationIgnored private let context: SessionContext
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var key: RouteKey?
+    @ObservationIgnored private var backoff: BackoffCounter
+    @ObservationIgnored private var shellGeneration: Int?
+    @ObservationIgnored private var shell: (any SSHShell)?
+    @ObservationIgnored private var hadShell = false
+    @ObservationIgnored private var reconnecting = false
+    @ObservationIgnored private var lastLoss: SSHError = .connectionLost
+    @ObservationIgnored private let retrySignal = RetrySignal()
+    @ObservationIgnored private var closed = false
+    @ObservationIgnored private let log = AppLog(category: .ssh)
+    /// Called after the remote shell exited with status 0 or the terminal closed the IO.
+    @ObservationIgnored var onFinished: ((Session) -> Void)?
+
+    init(target: ConnectTarget, context: SessionContext, id: UUID = UUID()) {
+        self.id = id
+        self.target = target
+        self.context = context
+        openedAt = context.clock.now
+        state = .connecting(ConnectProgress(hops: []))
+        backoff = BackoffCounter(policy: context.sessionPolicy)
+        io = SessionTerminalIO()
+        io.onShellEnded = { [weak self] generation in
+            Task { @MainActor in self?.shellEnded(generation) }
+        }
+        io.onClosed = { [weak self] in
+            Task { @MainActor in self?.terminalClosed() }
+        }
+    }
+
+    public var hostID: UUID? {
+        if case .host(let id) = target { return id }
+        return nil
+    }
+
+    /// The host label, or the address for a quick connect target.
+    public var title: String {
+        if let route { return route.target.name }
+        switch target {
+        case .address(let host, _, _): return host
+        case .host: return ""
+        }
+    }
+
+    /// The current prompt, if the session waits for the user.
+    public var prompt: SessionPrompt? {
+        if case .waitingForUser(let prompt, _) = state { return prompt }
+        return nil
+    }
+
+    func start() {
+        guard task == nil, !closed else { return }
+        task = Task { [weak self] in await self?.connectFirst() }
+    }
+
+    public func answer(_ answer: PromptAnswer) {
+        guard let key else { return }
+        context.pool.answer(answer, key: key)
+    }
+
+    /// Connects again from a failed or disconnected state, with a fresh retry budget.
+    public func retry() {
+        guard !closed, !state.isLive else { return }
+        backoff.reset()
+        task?.cancel()
+        task = Task { [weak self] in await self?.connectFirst() }
+    }
+
+    /// Skips the wait before the next reconnect attempt.
+    public func retryNow() {
+        retrySignal.fire()
+    }
+
+    /// Ends the shell and keeps the tab, for example when the screen locks.
+    public func disconnect(_ end: SessionEnd = .disconnected) {
+        guard !closed, state.isLive else { return }
+        task?.cancel()
+        task = nil
+        if hadShell, shellGeneration != nil {
+            io.inject(SessionMessages.line(context.messages.disconnected(context.clock.now)))
+        }
+        endShell()
+        state = .disconnected(end)
+    }
+
+    /// Ends the session for good. The terminal should be disposed by its owner.
+    public func close() {
+        guard !closed else { return }
+        closed = true
+        task?.cancel()
+        task = nil
+        endShell()
+        io.close()
+        if state.isLive { state = .disconnected(.disconnected) }
+    }
+
+    private func endShell() {
+        shellGeneration = nil
+        shell = nil
+        connectedAt = nil
+        io.detach()
+        releaseConnection()
+    }
+
+    private func releaseConnection() {
+        if let key { context.pool.release(user: id, key: key) }
+    }
+
+    private func connectFirst() async {
+        reconnecting = false
+        state = .connecting(ConnectProgress(hops: route?.hops ?? []))
+        do {
+            try await connectOnce()
+        } catch {
+            guard !Task.isCancelled, !closed else { return }
+            releaseConnection()
+            state = .failed(sessionFailure(error))
+        }
+    }
+
+    private func reconnectLoop() async {
+        reconnecting = true
+        while !Task.isCancelled, !closed {
+            guard let attempt = backoff.next() else {
+                state = .failed(.reconnectGaveUp(lastLoss))
+                return
+            }
+            let delay = context.sessionPolicy.delay(forAttempt: attempt, random: context.clock.random())
+            state = .reconnecting(attempt: attempt, nextRetry: context.clock.now.addingTimeInterval(delay.seconds))
+            await retrySignal.pause(delay, clock: context.clock)
+            guard !Task.isCancelled, !closed else { return }
+            state = .reconnecting(attempt: attempt, nextRetry: nil)
+            do {
+                try await connectOnce()
+                return
+            } catch {
+                guard !Task.isCancelled, !closed else { return }
+                releaseConnection()
+                let failure = sessionFailure(error)
+                guard let ssh = failure.sshError, ReconnectPolicy.isRetryable(ssh) else {
+                    state = .failed(failure)
+                    return
+                }
+                lastLoss = ssh
+            }
+        }
+    }
+
+    private func connectOnce() async throws {
+        let route = try await context.resolver.route(for: target)
+        try Task.checkCancellation()
+        if let key, key != route.key { context.pool.release(user: id, key: key) }
+        self.route = route
+        key = route.key
+        if !reconnecting { state = .connecting(ConnectProgress(hops: route.hops)) }
+        let connection = try await context.pool.acquire(route, user: id) { [weak self] event in
+            self?.poolEvent(event)
+        }
+        try Task.checkCancellation()
+        let size = io.gridSize
+        let shell = try await connection.openShell(
+            term: context.terminalType, cols: max(size.cols, 1), rows: max(size.rows, 1))
+        guard !Task.isCancelled, !closed else {
+            await shell.close()
+            throw CancellationError()
+        }
+        if hadShell {
+            reconnectCount += 1
+            io.inject(SessionMessages.line(context.messages.reconnected(context.clock.now)))
+        }
+        hadShell = true
+        shellGeneration = io.attach(shell)
+        self.shell = shell
+        connectedAt = context.clock.now
+        reconnecting = false
+        state = .connected
+        afterConnect(connection: connection, shell: shell)
+    }
+
+    private func afterConnect(connection: any SSHConnection, shell: any SSHShell) {
+        guard let hostID, let hosts = context.hosts else { return }
+        let detect = detectedOS == nil
+        Task { [weak self, log] in
+            do {
+                let host = try await hosts.get(hostID)
+                let command = host.startupCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !command.isEmpty {
+                    try? await shell.write(Data((command + "\n").utf8))
+                }
+                _ = try await hosts.markConnected(hostID)
+            } catch {
+                log.logger.error("Recording the connection failed: \(String(describing: error), privacy: .public)")
+            }
+            guard detect else { return }
+            if let os = await OSDetection.detect(on: connection) {
+                await MainActor.run { self?.detectedOS = os }
+                _ = try? await hosts.recordDetectedOS(os, for: hostID)
+            }
+        }
+    }
+
+    private func poolEvent(_ event: PoolEvent) {
+        switch event {
+        case .progress(let progress, let prompt):
+            guard state != .connected else { return }
+            if let prompt {
+                state = .waitingForUser(prompt, progress)
+            } else if reconnecting {
+                state = .reconnecting(attempt: backoff.attempt, nextRetry: nil)
+            } else {
+                state = .connecting(progress)
+            }
+        case .lost(let error):
+            guard state == .connected else { return }
+            lost(error)
+        }
+    }
+
+    private func lost(_ error: SSHError) {
+        lastLoss = error
+        backoff.noteLoss(connectedSince: connectedAt, now: context.clock.now)
+        shellGeneration = nil
+        shell = nil
+        connectedAt = nil
+        io.detach()
+        io.inject(SessionMessages.line(context.messages.connectionLost(context.clock.now)))
+        task?.cancel()
+        task = Task { [weak self] in await self?.reconnectLoop() }
+    }
+
+    private func shellEnded(_ generation: Int) {
+        guard generation == shellGeneration, state == .connected, let key else { return }
+        guard let shell else {
+            finishExited(status: 0)
+            return
+        }
+        Task { [weak self] in
+            let status = await Self.exitStatus(of: shell)
+            guard let self else { return }
+            guard self.shellGeneration == generation, self.state == .connected else { return }
+            if status == 255 || status < 0 {
+                let alive = await self.probe(key)
+                guard self.shellGeneration == generation, self.state == .connected else { return }
+                if !alive {
+                    self.context.pool.invalidate(key)
+                    if self.state == .connected { self.lost(.connectionLost) }
+                    return
+                }
+            }
+            self.finishExited(status: status)
+        }
+    }
+
+    private static func exitStatus(of shell: any SSHShell) async -> Int32 {
+        await withTaskGroup(of: Int32?.self) { group in
+            group.addTask { await shell.waitForExit() }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(3))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? -1
+        }
+    }
+
+    private func probe(_ key: RouteKey) async -> Bool {
+        guard let connection = context.pool.connection(for: key) else { return false }
+        let result = try? await connection.exec("true", stdin: nil, timeout: 5)
+        return result?.exitStatus == 0
+    }
+
+    private func finishExited(status: Int32) {
+        endShell()
+        state = .disconnected(.exited(status: status))
+        if status == 0 { onFinished?(self) }
+    }
+
+    private func terminalClosed() {
+        guard !closed else { return }
+        close()
+        onFinished?(self)
+    }
+}
+
+extension Duration {
+    var seconds: TimeInterval {
+        let parts = components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
+    }
+}
