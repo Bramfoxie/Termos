@@ -205,7 +205,11 @@ struct SecurityTests {
                 to: ctx.endpoint, credentials: [.none], jumpHosts: [],
                 promptHandler: { _ in .value("yes") }, onProgress: { states.append($0) })
         }
-        #expect(states.all == [.connecting, .authenticating, .disconnected(.lost(rejection))])
+        #expect(states.all == [
+            .connecting, .authenticating,
+            .authenticatingHop(SSHHopProgress(index: 0, count: 1, endpoint: ctx.endpoint)),
+            .disconnected(.lost(rejection)),
+        ])
         #expect(!FileManager.default.fileExists(atPath: ctx.stateDirectory + "/kh"))
     }
 

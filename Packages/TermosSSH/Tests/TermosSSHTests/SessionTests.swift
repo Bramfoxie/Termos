@@ -667,8 +667,11 @@ struct SessionTests {
             configuration: OpenSSHConfiguration(
                 stateDirectory: stateDirectory, askpassPath: askpass))
         let seen = LockedArray<SSHPrompt>()
+        let progress = LockedArray<SSHConnectionState>()
+        let jumpEndpoint = SSHEndpoint(host: "127.0.0.1", port: hop.port, username: username)
+        let targetEndpoint = SSHEndpoint(host: "127.0.0.1", port: target.port, username: username)
         let connection = try await transport.connect(
-            to: SSHEndpoint(host: "127.0.0.1", port: target.port, username: username),
+            to: targetEndpoint,
             credentials: [.privateKey(pem: keys.protectedPEM, passphrase: keys.passphrase)],
             jumpHosts: [
                 SSHJumpHost(
@@ -680,7 +683,12 @@ struct SessionTests {
                 if case .hostKeyUnknown = prompt { return .accept }
                 if case .hostKeyChanged = prompt { return .accept }
                 return .decline
-            })
+            }, onProgress: { progress.append($0) })
+        #expect(progress.all == [
+            .connecting, .authenticating,
+            .authenticatingHop(SSHHopProgress(index: 0, count: 2, endpoint: jumpEndpoint)),
+            .authenticatingHop(SSHHopProgress(index: 1, count: 2, endpoint: targetEndpoint)), .connected,
+        ])
         let result = try await connection.exec("echo jump-ok", stdin: nil)
         #expect(result.stdoutText == "jump-ok\n")
         let hops = seen.all.compactMap { prompt -> Int? in

@@ -144,6 +144,7 @@ public struct OpenSSHTransport: SSHTransport {
             var previous: String?
             emit(.authenticating)
             for (index, hop) in route.enumerated() {
+                emit(.authenticatingHop(SSHHopProgress(index: index, count: route.count, endpoint: hop.endpoint)))
                 let socket =
                     index == route.count - 1 ? SSHConnectionPaths.controlSocketName : String(index, radix: 10)
                 var attempt = Hop(

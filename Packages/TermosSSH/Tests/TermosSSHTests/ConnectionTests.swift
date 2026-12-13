@@ -133,8 +133,11 @@ struct KeyAuthTests {
             credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
             jumpHosts: [],
             promptHandler: acceptHostKeys())
-        let states = await collectStates(connection, count: 3)
-        #expect(states == [.connecting, .authenticating, .connected])
+        let states = await collectStates(connection, count: 4)
+        #expect(states == [
+            .connecting, .authenticating,
+            .authenticatingHop(SSHHopProgress(index: 0, count: 1, endpoint: context.endpoint)), .connected,
+        ])
         let result = try await connection.exec("echo hello", stdin: nil)
         #expect(result.stdoutText == "hello\n")
         #expect(result.exitStatus == 0)
