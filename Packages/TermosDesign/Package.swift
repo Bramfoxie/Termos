@@ -18,6 +18,10 @@ let package = Package(
             name: "termos-design-gallery",
             dependencies: ["TermosDesignGallery"]
         ),
+        .testTarget(
+            name: "TermosDesignTests",
+            dependencies: ["TermosDesign", "TermosDesignGallery"]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )
