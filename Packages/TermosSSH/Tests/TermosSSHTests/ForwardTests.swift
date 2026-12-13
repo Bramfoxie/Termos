@@ -2,6 +2,50 @@
 import Foundation
 import Testing
 
+@Suite struct ForwardRegistryTests {
+    @Test func ordersRequestsWithinPerForwardAndConnectionLimits() async throws {
+        let forwards = ForwardRegistry(maximumPerForward: 2, maximumRequests: 3)
+        let blocked = Latch()
+        defer { blocked.open() }
+        let first = SSHPortForward.dynamic(port: 10001)
+        let second = SSHPortForward.dynamic(port: 10002)
+        let third = SSHPortForward.dynamic(port: 10003)
+        @Sendable func enqueue(_ forward: SSHPortForward) -> Task<Void, any Error> {
+            Task {
+                try await forwards.ordered(forward, followsCancellation: true) {
+                    await blocked.wait()
+                }
+            }
+        }
+        func waitForRequests(_ count: Int, for forward: SSHPortForward) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while forwards.requestCount(for: forward) < count, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(forwards.requestCount(for: forward) == count)
+        }
+        func requireFull(_ forward: SSHPortForward) async throws {
+            let result = try #require(await SessionTests.within(2) {
+                try await forwards.ordered(forward, followsCancellation: true) {
+                    await blocked.wait()
+                }
+            })
+            #expect(throws: SSHError.execQueueFull) { try result.get() }
+        }
+        let firstRequests = [enqueue(first), enqueue(first)]
+        try await waitForRequests(2, for: first)
+        try await requireFull(first)
+        let secondRequest = enqueue(second)
+        try await waitForRequests(1, for: second)
+        try await requireFull(third)
+        blocked.open()
+        for task in firstRequests + [secondRequest] { try await task.value }
+        #expect(forwards.requestCount(for: first) == 0)
+        #expect(forwards.requestCount(for: second) == 0)
+        try await forwards.ordered(first, followsCancellation: true) {}
+    }
+}
+
 @Suite("SSH port forwarding")
 struct ForwardTests {
     /// A local sshd whose echo service is on this Mac's loopback.

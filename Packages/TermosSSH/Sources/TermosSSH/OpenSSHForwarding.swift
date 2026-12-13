@@ -15,7 +15,19 @@ final class ForwardRegistry: @unchecked Sendable {
     private var retries: [SSHPortForward: (id: UUID, task: Task<Void, Never>)] = [:]
     private var tails: [SSHPortForward: (id: UUID, done: Task<Void, Never>)] = [:]
     private var cancellers: [UUID: @Sendable () -> Void] = [:]
+    private var requestCounts: [SSHPortForward: Int] = [:]
+    private let maximumPerForward: Int
+    private let maximumRequests: Int
     private var closed = false
+
+    init(maximumPerForward: Int = 64, maximumRequests: Int = 1024) {
+        self.maximumPerForward = maximumPerForward
+        self.maximumRequests = maximumRequests
+    }
+
+    func requestCount(for forward: SSHPortForward) -> Int {
+        lock.withLock { requestCounts[forward, default: 0] }
+    }
 
     var isClosed: Bool { lock.withLock { closed } }
     var snapshot: [SSHActiveForward] { lock.withLock { active } }
@@ -86,6 +98,11 @@ final class ForwardRegistry: @unchecked Sendable {
         let id = UUID()
         let task = try lock.withLock { () throws -> Task<Value, any Error> in
             guard !closed else { throw SSHError.connectionLost }
+            let count = requestCounts[key, default: 0]
+            guard count < maximumPerForward, cancellers.count < maximumRequests else {
+                throw SSHError.execQueueFull
+            }
+            requestCounts[key] = count + 1
             let previous = tails[key]?.done
             let task = Task<Value, any Error> {
                 await previous?.value
@@ -99,6 +116,8 @@ final class ForwardRegistry: @unchecked Sendable {
         defer {
             lock.withLock {
                 cancellers[id] = nil
+                let remaining = requestCounts[key, default: 1] - 1
+                requestCounts[key] = remaining == 0 ? nil : remaining
                 if tails[key]?.id == id { tails[key] = nil }
             }
         }

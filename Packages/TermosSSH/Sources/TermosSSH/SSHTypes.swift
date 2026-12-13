@@ -220,7 +220,8 @@ public protocol SSHConnection: Sendable {
     func addForward(_ forward: SSHPortForward) async throws -> SSHActiveForward
     /// Stops listening. Connections already accepted stay open. Returns
     /// at once when the forward is not active or the connection has ended.
-    /// Requests for the same forward run in call order.
+    /// Requests for the same forward run in call order. Throws execQueueFull
+    /// when too many requests are pending.
     func cancelForward(_ forward: SSHPortForward) async throws
     /// Forwards added and not cancelled, including failed requests whose
     /// listeners may still exist while cancellation is retried.
