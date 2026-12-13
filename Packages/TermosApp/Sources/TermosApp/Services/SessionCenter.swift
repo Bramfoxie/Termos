@@ -40,6 +40,8 @@ public final class SessionHandle: Identifiable {
     public var showsFiles = false
     /// The file browser, made the first time the tab shows it.
     var files: RemoteBrowserModel?
+    /// Finder items hovering over the terminal; the terminal holds it weakly.
+    let drop = TerminalDropTarget()
     /// Points added to the font size by zoom. The menu and the terminal's own Command-plus
     /// and Command-minus both change this one value, so a restyle keeps it.
     public internal(set) var zoom: Double = 0

@@ -172,24 +172,29 @@ private struct TerminalTabContent: View {
             }
         }
         .animation(.smooth(duration: 0.2), value: handle.showsFiles)
-        .onAppear { handle.terminal.onDropURLs = { urls in upload(urls) } }
+        .onAppear {
+            handle.drop.onDrop = { urls in upload(urls) }
+            handle.terminal.dropDelegate = handle.drop
+        }
     }
 
     /// Finder items dropped on the terminal go to the shell's working directory, or with
     /// Option held to the folder open in the file browser.
+    private func destination(usesBrowserFolder: Bool) -> (path: SFTPPath, isBrowserFolder: Bool) {
+        if usesBrowserFolder, let browserPath = handle.files?.path { return (browserPath, true) }
+        if let current = handle.terminal.currentDirectory { return (SFTPPath(current), false) }
+        return (handle.files?.files.home ?? ".", false)
+    }
+
+    private static func display(_ path: SFTPPath) -> String {
+        path.string == "." ? "~" : path.string
+    }
+
     private func upload(_ urls: [URL]) {
         guard let center = environment?.transfers, !urls.isEmpty else { return }
-        let browserPath = handle.files?.path
-        let directory: SFTPPath
-        if NSEvent.modifierFlags.contains(.option), let browserPath {
-            directory = browserPath
-        } else if let current = handle.terminal.currentDirectory {
-            directory = SFTPPath(current)
-        } else {
-            directory = handle.files?.files.home ?? "."
-        }
+        let directory = destination(usesBrowserFolder: NSEvent.modifierFlags.contains(.option)).path
         center.upload(urls, to: directory, on: handle.target)
-        let notice = DropNotice(count: urls.count, directory: directory.string == "." ? "~" : directory.string)
+        let notice = DropNotice(count: urls.count, directory: Self.display(directory))
         dropNotice = notice
         Task {
             try? await Task.sleep(for: .seconds(3))
@@ -233,6 +238,13 @@ private struct TerminalTabContent: View {
                 SecurityQuestionCard(question: question, hostName: summary.name) { handle.security.answer($0) }
                     .frame(maxHeight: .infinity)
             }
+            if let hover = handle.drop.hover {
+                let target = destination(usesBrowserFolder: hover.usesBrowserFolder)
+                TerminalDropOverlay(
+                    hover: hover, summary: summary, directory: Self.display(target.path),
+                    isBrowserFolder: target.isBrowserFolder, canUseBrowserFolder: handle.files?.path != nil)
+                    .transition(.opacity)
+            }
             if let dropNotice {
                 DropNoticeCard(notice: dropNotice, summary: summary)
                     .frame(maxHeight: .infinity)
@@ -241,6 +253,7 @@ private struct TerminalTabContent: View {
             }
         }
         .animation(.smooth(duration: 0.2), value: dropNotice)
+        .animation(.smooth(duration: 0.15), value: handle.drop.hover)
         .overlay(alignment: .bottom) {
             TerminalStatusPill(items: statusItems)
                 .padding(.bottom, 12)

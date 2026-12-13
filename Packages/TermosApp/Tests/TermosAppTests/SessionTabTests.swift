@@ -250,3 +250,38 @@ struct SessionTabTests {
         #expect(local.detail == nil)
     }
 }
+
+@MainActor
+@Suite("Terminal drops")
+struct TerminalDropTests {
+    @Test func hoverFollowsTheDragAndTheOptionKey() {
+        let target = TerminalDropTarget()
+        var option = false
+        target.optionIsHeld = { option }
+        let urls = [URL(fileURLWithPath: "/tmp/a"), URL(fileURLWithPath: "/tmp/b")]
+        #expect(target.terminalDragEntered(urls) == .copy)
+        #expect(target.hover == TerminalDropTarget.Hover(count: 2, usesBrowserFolder: false))
+        option = true
+        _ = target.terminalDragUpdated(urls)
+        #expect(target.hover?.usesBrowserFolder == true)
+        target.terminalDragExited()
+        #expect(target.hover == nil)
+    }
+
+    @Test func dropHandsTheItemsOverOnce() {
+        let target = TerminalDropTarget()
+        var dropped: [[URL]] = []
+        target.onDrop = { dropped.append($0) }
+        let urls = [URL(fileURLWithPath: "/tmp/a")]
+        _ = target.terminalDragEntered(urls)
+        #expect(target.terminalPerformDrop(urls))
+        #expect(dropped == [urls])
+        #expect(target.hover == nil)
+        #expect(!target.terminalPerformDrop([]))
+        target.accepts = { false }
+        #expect(target.terminalDragEntered(urls) == [])
+        #expect(target.hover == nil)
+        #expect(!target.terminalPerformDrop(urls))
+        #expect(dropped.count == 1)
+    }
+}
