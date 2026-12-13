@@ -124,14 +124,15 @@ enum SSHStaleSweep {
             let prefix = ".pending-"
             let final = name.hasPrefix(prefix) ? String(name.dropFirst(prefix.count)) : name
             guard final.wholeMatch(of: /c-[A-Za-z0-9_-]{16}/) != nil else { continue }
-            let directory = stateDirectory + "/" + name
+            let directory = (stateDirectory as NSString).appendingPathComponent(name)
+            let published = (stateDirectory as NSString).appendingPathComponent(final)
             guard SSHRuntimeValidation.isPrivate(directory) else { continue }
             let fd = open(directory + "/owner", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             guard fd >= 0 else { continue }
             defer { close(fd) }
             guard flock(fd, LOCK_EX | LOCK_NB) == 0,
                 let (record, info) = readMarker(LeaseRecord.self, fd: fd),
-                record.version == 1, record.directory == stateDirectory + "/" + final,
+                record.version == 1, record.directory == published, info.st_mode & 0o7777 == 0o600,
                 record.inode == info.st_ino, record.owner.isProvenGone,
                 let files = try? FileManager.default.contentsOfDirectory(atPath: directory),
                 files.filter({ $0.hasPrefix("child-") }).allSatisfy({ file in
