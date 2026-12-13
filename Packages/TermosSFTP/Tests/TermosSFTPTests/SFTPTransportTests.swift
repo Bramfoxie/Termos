@@ -38,6 +38,24 @@ import Testing
         }
     }
 
+    @Test func aRequestFromAnAlreadyCancelledTaskNeverReachesTheWire() async throws {
+        let server = MemoryServer()
+        server.configure { $0.setFile("/f", Data()) }
+        try await withMemoryClient(server) { client, server in
+            let task = Task {
+                while !Task.isCancelled {
+                    await Task.yield()
+                }
+                try await client.remove("/f")
+            }
+            task.cancel()
+            await expectCancellation { try await task.value }
+            _ = try await client.stat("/")
+            #expect(count(server, .remove) == 0)
+            #expect(server.entry("/f") != nil)
+        }
+    }
+
     @Test func aCancelledRequestKeepsItsPermitUntilItsBytesAreOut() async throws {
         let server = MemoryServer()
         try await withMemoryClient(server, configuration: SFTPClientConfiguration(maximumOutstandingRequests: 1)) {
