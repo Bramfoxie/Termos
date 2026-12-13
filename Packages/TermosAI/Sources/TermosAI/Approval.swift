@@ -155,7 +155,6 @@ actor AIApprovalBroker {
         var decision: AIApprovalDecision?
         var claimed = false
         var waiter: Waiter?
-        var gateTask: Task<Void, Never>?
         var timer: Task<Void, Never>?
     }
 
@@ -169,6 +168,7 @@ actor AIApprovalBroker {
     private let clock: any AIClock
     private let timeout: Duration
     private var entries: [UUID: Entry] = [:]
+    private var presentations: [UUID: Task<Void, Never>] = [:]
     private var byOperation: [AIOperation: UUID] = [:]
     private var grants: [UUID: Grant] = [:]
     private var grantSequence = 0
@@ -235,17 +235,18 @@ actor AIApprovalBroker {
     func shutdown() async {
         closed = true
         publicationGate.invalidate(generation: generation, closed: true)
-        let presentations = entries.values.compactMap(\.gateTask)
+        let activePresentations = Array(presentations.values)
         for id in Array(entries.keys) { discard(id, wake: .revoked) }
         grants.removeAll()
-        for task in presentations { await task.value }
+        for task in activePresentations { await task.value }
     }
 
     private func present(_ operation: AIOperation, revision: UInt64, hostLabel: String) -> AIApprovalOutcome {
         let pendingForSession = entries.values.filter {
             $0.request.operation.sessionID == operation.sessionID
         }.count
-        guard entries.count < Self.maxPending, pendingForSession < Self.maxPendingPerSession else {
+        guard entries.count < Self.maxPending, presentations.count < Self.maxPending,
+              pendingForSession < Self.maxPendingPerSession else {
             return .tooManyPending
         }
         let deadline = clock.monotonicTime() + timeout
@@ -257,13 +258,16 @@ actor AIApprovalBroker {
             presentedAt: now, expiresAt: now.addingTimeInterval(seconds))
         let id = request.id
         var entry = Entry(request: request, revision: revision, deadline: deadline)
-        entry.gateTask = Task { [gate] in
-            let decision = await gate.present(request)
-            self.decided(id, decision)
+        presentations[id] = Task { [weak self, gate] in
+            if !Task.isCancelled {
+                let decision = await gate.present(request)
+                self?.decided(id, decision)
+            }
+            self?.presentations.removeValue(forKey: id)
         }
-        entry.timer = Task { [clock] in
+        entry.timer = Task { [weak self, clock] in
             do { try await clock.sleep(until: deadline) } catch { return }
-            self.expire(id)
+            self?.expire(id)
         }
         entries[id] = entry
         byOperation[operation] = id
@@ -348,7 +352,7 @@ actor AIApprovalBroker {
         guard let entry = entries.removeValue(forKey: id) else { return }
         byOperation[entry.request.operation] = nil
         entry.timer?.cancel()
-        entry.gateTask?.cancel()
+        presentations[id]?.cancel()
     }
 
     private static func outcome(of decision: AIApprovalDecision) -> AIApprovalOutcome {
