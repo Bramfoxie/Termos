@@ -104,7 +104,16 @@ extension SFTPClient {
                 }
                 let backup = remote.parent.appending(SFTPPath(bytes: PartialName.random(for: remote.lastComponent.bytes)))
                 try Task.checkCancellation()
-                try await renameWithoutReplacing(remote, to: backup, cancellable: false)
+                do {
+                    try await renameWithoutReplacing(remote, to: backup, cancellable: false)
+                } catch let refusal as SFTPError {
+                    switch refusal {
+                    case .serverStatus, .requestTooLarge, .notStarted:
+                        throw refusal
+                    default:
+                        throw SFTPError.replacementRecoveryRequired(backup: backup)
+                    }
+                }
                 do {
                     try await renameWithoutReplacing(temporary, to: remote, cancellable: false)
                 } catch {

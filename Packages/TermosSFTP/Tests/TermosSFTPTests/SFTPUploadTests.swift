@@ -93,6 +93,30 @@ import Testing
         }
     }
 
+    @Test func aLostBackupRenameReplyStillReportsWhereTheOldFileMoved() async throws {
+        let server = MemoryServer()
+        let old = Data("old".utf8)
+        server.configure {
+            $0.extensions = [:]
+            $0.setFile("/a", old)
+            $0.intercept = { request, _ in
+                request.type == SFTPPacketType.rename.rawValue && request.firstPath == "/a"
+                    ? .handleWithoutReply : .handle
+            }
+        }
+        try await withTransfer(server, configuration: SFTPClientConfiguration(stallTimeout: .milliseconds(200))) {
+            client, server, dir in
+            let local = try writeLocal(dir, "source", Data("new".utf8))
+            do {
+                try await client.upload(localURL: local, to: "/a", options: SFTPTransferOptions(conflict: .overwrite))
+                Issue.record("Expected recovery to be required")
+            } catch SFTPError.replacementRecoveryRequired(let backup) {
+                #expect(server.fileData(backup.string) == old)
+                #expect(server.entry("/a") == nil)
+            }
+        }
+    }
+
     @Test func conflictPoliciesDecideWhatHappensToAnExistingRemoteFile() async throws {
         let server = MemoryServer()
         server.configure {

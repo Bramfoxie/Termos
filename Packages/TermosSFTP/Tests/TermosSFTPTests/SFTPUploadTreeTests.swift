@@ -116,6 +116,42 @@ import Testing
         }
     }
 
+    @Test(arguments: [true, false])
+    func failedSymlinkReplacementReportsTheBackup(_ loseBackupReply: Bool) async throws {
+        let server = MemoryServer()
+        let renames = Counter()
+        let old = Data("old".utf8)
+        server.configure {
+            $0.extensions = [:]
+            $0.setDirectory("/tree")
+            $0.setFile("/tree/link", old)
+            $0.intercept = { request, server in
+                guard request.type == SFTPPacketType.rename.rawValue else { return .handle }
+                if renames.increment() == 1 {
+                    return loseBackupReply ? .handleWithoutReply : .handle
+                }
+                return .reply([server.statusPacket(request.id, .permissionDenied)])
+            }
+        }
+        try await withTransfer(server, configuration: SFTPClientConfiguration(stallTimeout: .milliseconds(200))) {
+            client, server, dir in
+            try FileManager.default.createSymbolicLink(
+                atPath: dir.appendingPathComponent("link").path, withDestinationPath: "target"
+            )
+            do {
+                _ = try await client.uploadDirectory(
+                    localURL: dir, to: "/tree",
+                    options: SFTPTransferOptions(conflict: .overwrite, symlinks: .recreate, stopOnError: true)
+                )
+                Issue.record("Expected recovery to be required")
+            } catch SFTPError.replacementRecoveryRequired(let backup) {
+                #expect(server.fileData(backup.string) == old)
+                #expect(server.entry("/tree/link") == nil)
+                #expect(renames.value == (loseBackupReply ? 1 : 3))
+            }
+        }
+    }
+
     @Test func aRemoteLinkWhereADirectoryIsExpectedIsNotFollowed() async throws {
         let server = MemoryServer()
         server.configure {

@@ -38,6 +38,7 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
 
     enum Reaction {
         case handle
+        case handleWithoutReply
         case drop
         case hold
         case reply([Data])
@@ -484,6 +485,11 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
             switch intercept(request, self) {
             case .handle:
                 break
+            case .handleWithoutReply:
+                let saved = outbound
+                respond(to: request)
+                outbound = saved
+                return
             case .drop:
                 return
             case .hold:
