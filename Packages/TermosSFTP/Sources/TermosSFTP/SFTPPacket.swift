@@ -33,7 +33,7 @@ enum SFTPPacketType: UInt8, Sendable {
     /// request counts unless its caller knows better.
     var changesTheServer: Bool {
         switch self {
-        case .remove, .mkdir, .rmdir, .rename, .symlink, .setstat, .fsetstat, .extended:
+        case .write, .remove, .mkdir, .rmdir, .rename, .symlink, .setstat, .fsetstat, .extended:
             return true
         default:
             return false

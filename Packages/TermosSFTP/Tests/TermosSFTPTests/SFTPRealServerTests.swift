@@ -52,7 +52,11 @@ import Testing
                 break
             }
             task.cancel()
-            await expectCancellation { _ = try await task.value }
+            do {
+                _ = try await task.value
+                Issue.record("Expected the upload to be cancelled")
+            } catch is CancellationError {
+            } catch SFTPError.cancelledAfterSend {}
             let leftovers = try localNames(remoteDirectory)
             #expect(leftovers.isEmpty)
             let attributes = try await client.stat(source.path)

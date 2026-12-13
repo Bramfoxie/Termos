@@ -329,7 +329,7 @@ import Testing
             let task = Task { try await client.uploadDirectory(localURL: source, to: "/r") }
             await server.waitUntil { $0.heldCount > 0 }
             task.cancel()
-            await expectCancellation { _ = try await task.value }
+            await expectError(.cancelledAfterSend) { _ = try await task.value }
             await server.waitUntil { $0.openHandleCount == 0 }
             #expect(remoteTemporaryNames(server).isEmpty)
         }

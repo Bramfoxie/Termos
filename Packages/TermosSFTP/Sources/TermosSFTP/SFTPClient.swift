@@ -260,7 +260,8 @@ public actor SFTPClient {
         flags: SFTPOpenFlags,
         attributes: SFTPAttributes = SFTPAttributes()
     ) async throws -> SFTPHandle {
-        let response = try await exchange(type: .open, returnsHandle: true) { writer in
+        let mutating = !flags.intersection([.write, .append, .create, .truncate]).isEmpty
+        let response = try await exchange(type: .open, returnsHandle: true, changesTheServer: mutating) { writer in
             writer.writePath(path.sftpPath)
             writer.writeUInt32(flags.rawValue)
             writer.writeAttributes(attributes)
@@ -479,7 +480,9 @@ public actor SFTPClient {
         _ path: SFTPPath, flags: SFTPOpenFlags, attributes: SFTPAttributes
     ) async throws -> SFTPHandle {
         precondition(flags.contains(.create) && flags.contains(.exclusive))
-        let response = try await exchange(type: .open, returnsHandle: true, removesLateFile: path) { writer in
+        let response = try await exchange(
+            type: .open, returnsHandle: true, removesLateFile: path, changesTheServer: true
+        ) { writer in
             writer.writePath(path)
             writer.writeUInt32(flags.rawValue)
             writer.writeAttributes(attributes)

@@ -342,7 +342,7 @@ import Testing
                 try await client.upload(localURL: local, to: "/up", options: options())
             }
             first.cancel()
-            await expectCancellation { _ = try await first.value }
+            await expectError(.cancelledAfterSend) { _ = try await first.value }
         }
     }
 }

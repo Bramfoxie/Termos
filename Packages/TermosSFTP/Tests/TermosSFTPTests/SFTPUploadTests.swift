@@ -158,7 +158,7 @@ import Testing
             }
             await server.waitUntil { $0.heldCount > 0 }
             task.cancel()
-            await expectCancellation { _ = try await task.value }
+            await expectError(.cancelledAfterSend) { _ = try await task.value }
             #expect(server.entry("/a") == nil)
             server.configure { $0.intercept = nil }
             server.releaseHeld()
@@ -325,10 +325,12 @@ import Testing
         }
         try await withTransfer(server) { client, server, dir in
             let local = try writeLocal(dir, "source", patternData(count: 200_000))
-            let task = Task { try await client.upload(localURL: local, to: "/a") }
+            let task = Task {
+                try await client.upload(localURL: local, to: "/a", options: SFTPTransferOptions(pipelineDepth: 1))
+            }
             await server.waitUntil { $0.heldCount > 0 }
             task.cancel()
-            await expectCancellation { _ = try await task.value }
+            await expectError(.cancelledAfterSend) { _ = try await task.value }
             await server.waitUntil { $0.openHandleCount == 0 }
             #expect(remoteTemporaryNames(server).isEmpty)
             #expect(server.entry("/a") == nil)
