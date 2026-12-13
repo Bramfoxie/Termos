@@ -437,7 +437,7 @@ final class LocalNameReader: @unchecked Sendable {
 
     init(directoryDescriptor: Int32, path: String) throws {
         self.path = path
-        let copy = dup(directoryDescriptor)
+        let copy = fcntl(directoryDescriptor, F_DUPFD_CLOEXEC, 0)
         guard copy >= 0 else {
             throw localFailure(path)
         }

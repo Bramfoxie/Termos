@@ -102,6 +102,15 @@ import Testing
         }
     }
 
+    @Test func directoryStreamDuplicationSetsCloseOnExecAtomically() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/TermosSFTP/LocalFileSystem.swift")
+        let source = try String(contentsOf: sources, encoding: .utf8)
+        #expect(source.contains("fcntl(directoryDescriptor, F_DUPFD_CLOEXEC, 0)"))
+        #expect(!source.contains("dup(directoryDescriptor)"))
+    }
+
     @Test func linksInTheLastComponentAreNotFollowed() async throws {
         try await withTemporaryDirectory("local-links") { url in
             let outside = url.appendingPathComponent("outside")
