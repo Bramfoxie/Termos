@@ -230,3 +230,10 @@ private final class Scratch {
     }
     #expect(scratch.entries.isEmpty)
 }
+
+@Test func inlineSourceAcceptsAnIntMaxReadAfterOffsetAdvances() async throws {
+    let source = AIMemorySource(Data([1, 2]))
+    #expect(try await source.read(maxLength: 1) == Data([1]))
+    #expect(try await source.read(maxLength: .max) == Data([2]))
+    #expect(try await source.read(maxLength: .max).isEmpty)
+}

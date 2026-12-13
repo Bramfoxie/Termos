@@ -378,7 +378,7 @@ final class AIMemorySource: AIByteSource, Sendable {
 
     func read(maxLength: Int) async throws(AIServiceFailure) -> Data {
         offset.withLock { offset in
-            let end = min(bytes.count, offset + max(maxLength, 1))
+            let end = offset + min(bytes.count - offset, max(maxLength, 0))
             defer { offset = end }
             return Data(bytes[offset..<end])
         }
