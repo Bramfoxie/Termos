@@ -66,7 +66,7 @@ struct AIWatchTabContent: View {
             }
             .frame(maxHeight: .infinity)
         case .failed(let failure):
-            Scrim(opacity: 0.35)
+            Scrim(strength: .soft)
             VStack(spacing: 8) {
                 Text(verbatim: l(.agentFailedTitle, summary.name))
                     .font(.system(size: 15, weight: .bold))

@@ -34,7 +34,7 @@ struct MainWindow: View {
         .overlay {
             if environment.quit.askingWindow == model.id {
                 ZStack {
-                    Rectangle().fill(.black.opacity(0.18)).ignoresSafeArea()
+                    Scrim()
                     QuitCard(environment: environment)
                 }
             }

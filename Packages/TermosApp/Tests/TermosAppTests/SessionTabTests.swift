@@ -207,6 +207,23 @@ struct SessionTabTests {
         await environment.sessions.shutdown(deadline: .seconds(1))
     }
 
+    /// Terminal text seen through the scrim of a dark card is no louder than through the scrim
+    /// of a light one, and both stay well under the 4.5:1 of the card's own text.
+    @Test func theScrimQuietsTerminalTextUnderACard() {
+        func dimmedContrast(isDark: Bool, strength: Scrim.Strength) -> Double {
+            let appearance: PrismAppearance = isDark ? .dark : .light
+            let scrim = PrismColorToken.background.rgba(in: appearance).withAlpha(Scrim.opacity(strength, isDark: isDark))
+            let behind = scrim.composited(over: PrismColorToken.terminalBackground.rgba(in: appearance))
+            let text = scrim.composited(over: PrismColorToken.terminalForeground.rgba(in: appearance))
+            return text.contrastRatio(with: behind)
+        }
+        let light = dimmedContrast(isDark: false, strength: .modal)
+        let dark = dimmedContrast(isDark: true, strength: .modal)
+        #expect(dark <= light, "dark \(dark), light \(light)")
+        #expect(light < 3)
+        #expect(dimmedContrast(isDark: true, strength: .soft) <= dimmedContrast(isDark: false, strength: .soft) * 1.5)
+    }
+
     @Test func failedInputNoticeReturnsAfterDismissal() {
         let broker = TerminalSecurityBroker()
         #expect(!broker.inputFailureDismissed)

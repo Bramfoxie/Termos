@@ -233,7 +233,7 @@ struct TransferAttentionOverlay: View {
             return true
         }) {
             ZStack {
-                Rectangle().fill(.black.opacity(0.18)).ignoresSafeArea()
+                Scrim()
                 switch item.state {
                 case .conflict(let conflict):
                     TransferConflictCard(conflict: conflict, item: item, host: center.summary(for: item.target)) { resolution, all in
