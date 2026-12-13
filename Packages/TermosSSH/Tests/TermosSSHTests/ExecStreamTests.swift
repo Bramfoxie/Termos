@@ -92,10 +92,12 @@ struct ExecStreamTests {
         let native = try #require(stream as? OpenSSHExecStream)
         let writer = Task { try await stream.write(Data(count: 16 * 1024 * 1024)) }
         let deadline = ContinuousClock.now + .seconds(5)
-        while !native.hasPendingWrite, ContinuousClock.now < deadline {
+        var observedWait = native.hasPendingWrite
+        while !observedWait, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
+            observedWait = native.hasPendingWrite
         }
-        try #require(native.hasPendingWrite)
+        try #require(observedWait)
         await stream.closeInput()
         await #expect(throws: SSHError.unknown(text: "Exec input closed")) { try await writer.value }
         await stream.cancel()
