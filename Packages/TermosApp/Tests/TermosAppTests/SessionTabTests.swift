@@ -163,6 +163,15 @@ struct SessionTabTests {
         await environment.sessions.shutdown(deadline: .seconds(1))
     }
 
+    @Test func failedInputNoticeReturnsAfterDismissal() {
+        let broker = TerminalSecurityBroker()
+        #expect(!broker.inputFailureDismissed)
+        broker.dismissInputFailure()
+        #expect(broker.inputFailureDismissed)
+        broker.terminalInputFailed(SSHError.connectionLost)
+        #expect(!broker.inputFailureDismissed)
+    }
+
     @Test func paletteMappingKeepsSixteenLegibleColors() {
         for (palette, dark) in [(TerminalStyle.night, true), (TerminalStyle.day, false)] {
             #expect(palette.ansi.count == 16)

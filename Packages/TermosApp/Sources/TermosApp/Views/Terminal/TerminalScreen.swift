@@ -1,4 +1,5 @@
 import SwiftUI
+import TermosCore
 import TermosDesign
 import TermosSession
 import TermosSFTP
@@ -212,6 +213,12 @@ private struct TerminalTabContent: View {
                     }
                     .frame(maxWidth: 560)
                 }
+                if session.state == .connected, let error = handle.terminal.inputError, !handle.security.inputFailureDismissed {
+                    Banner(.warning, title: l(.terminalInputFailed, inputErrorText(error)), dismissLabel: l(.securityDismiss)) {
+                        handle.security.dismissInputFailure()
+                    }
+                    .frame(maxWidth: 560)
+                }
                 if handle.isFinding {
                     HStack {
                         Spacer()
@@ -307,6 +314,11 @@ private struct TerminalTabContent: View {
         case .screenLocked: l(.sessionDisconnectedLocked)
         case .disconnected: l(.sessionDisconnectedMessage)
         }
+    }
+
+    private func inputErrorText(_ error: any Error) -> String {
+        if let error = error as? any DomainError { return l.message(for: error) }
+        return l(.errorUnexpected)
     }
 
     private func refusalText(_ refusal: TerminalRequestRefusal) -> String {

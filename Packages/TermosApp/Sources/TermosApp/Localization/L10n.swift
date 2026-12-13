@@ -729,6 +729,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case tabHome = "tab.home"
     case tabNew = "tab.new"
     case tabOverflow = "tab.overflow"
+    case terminalInputFailed = "terminal.inputFailed"
     case terminalSize = "terminal.size"
     case terminalStatusLabel = "terminal.statusLabel"
     case terminalUnseenOutput = "terminal.unseenOutput"

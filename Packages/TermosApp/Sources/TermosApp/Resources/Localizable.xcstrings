@@ -13385,6 +13385,23 @@
         }
       }
     },
+    "terminal.inputFailed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Typing could not be sent to the server. %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось отправить ввод на сервер. %@"
+          }
+        }
+      }
+    },
     "terminal.size" : {
       "extractionState" : "manual",
       "localizations" : {

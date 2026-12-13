@@ -18,6 +18,9 @@ public final class TerminalSecurityBroker: TerminalSecurityDelegate {
     public private(set) var question: TerminalSecurityQuestion?
     /// The last request the terminal refused by itself, shown until dismissed.
     public private(set) var refusal: TerminalRequestRefusal?
+    /// True once the user dismissed the notice of a failed input write. The next
+    /// failure shows it again.
+    public private(set) var inputFailureDismissed = false
     @ObservationIgnored private var waiter: CheckedContinuation<Bool, Never>?
 
     public init() {}
@@ -36,6 +39,14 @@ public final class TerminalSecurityBroker: TerminalSecurityDelegate {
 
     public func terminalRequestRefused(_ refusal: TerminalRequestRefusal) {
         self.refusal = refusal
+    }
+
+    public func terminalInputFailed(_ error: any Error) {
+        inputFailureDismissed = false
+    }
+
+    public func dismissInputFailure() {
+        inputFailureDismissed = true
     }
 
     public func answer(_ allowed: Bool) {
