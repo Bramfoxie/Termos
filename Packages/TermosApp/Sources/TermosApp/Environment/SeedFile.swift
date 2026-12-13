@@ -129,11 +129,15 @@ struct SeedFile: Decodable {
             case "dynamic": .dynamic
             default: .local
             }
-            _ = try await environment.forwards.create(NewForward(
-                name: forward.name, hostID: hostID, kind: kind,
-                rules: [ForwardRule(bindAddress: forward.bind ?? "127.0.0.1", listenPort: forward.listenPort,
-                                    destinationHost: forward.destinationHost, destinationPort: forward.destinationPort)],
-                enabled: forward.enabled ?? false, tint: tint(forward.color)))
+            do {
+                _ = try await environment.forwards.create(NewForward(
+                    name: forward.name, hostID: hostID, kind: kind,
+                    rules: [ForwardRule(bindAddress: forward.bind ?? "127.0.0.1", listenPort: forward.listenPort,
+                                        destinationHost: forward.destinationHost, destinationPort: forward.destinationPort)],
+                    enabled: forward.enabled ?? false, tint: tint(forward.color)))
+            } catch {
+                AppLog(category: .app).logger.error("The seed forward \(forward.name, privacy: .public) was skipped: \(String(describing: error), privacy: .public)")
+            }
         }
     }
 }
