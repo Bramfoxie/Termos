@@ -93,8 +93,11 @@ public struct AIOperation: Sendable, Hashable {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// True when sudo is run as a command: at the start or after a separator, a pipe or an
+    /// opening parenthesis. A command that only names sudo, such as `grep sudo auth.log`, is
+    /// not primed, because failed sudo validation would keep it from running.
     public static func mentionsSudo(_ command: String) -> Bool {
-        command.range(of: #"(^|[^\w/.-])sudo([^\w.-]|$)"#, options: .regularExpression) != nil
+        command.range(of: #"(^|[;&|(`\n])[ \t]*sudo([ \t\n;&|)`]|$)"#, options: .regularExpression) != nil
     }
 
     var requiresIndividualApproval: Bool { touchesLocalFile || primesSudo }

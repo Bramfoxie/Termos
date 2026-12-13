@@ -522,12 +522,18 @@ struct AIAccessTests {
         #expect(AIPresentation.visible("ls -la\n\tpwd") == "ls -la\n\tpwd")
     }
 
-    @Test func sudoIsRecognizedAsAWordOnly() {
+    @Test func sudoIsRecognizedOnlyWhereItRunsAsACommand() {
         #expect(AIOperation.mentionsSudo("sudo systemctl restart nginx"))
         #expect(AIOperation.mentionsSudo("cd /srv && sudo -n true"))
         #expect(!AIOperation.mentionsSudo("cat /etc/sudoers.d/x"))
         #expect(!AIOperation.mentionsSudo("ls /usr/bin/sudo"))
         #expect(!AIOperation.mentionsSudo("pseudo"))
+        #expect(AIOperation.mentionsSudo("ls; sudo id"))
+        #expect(AIOperation.mentionsSudo("echo x | sudo tee /etc/motd"))
+        #expect(AIOperation.mentionsSudo("(sudo id)"))
+        #expect(AIOperation.mentionsSudo("  sudo\n"))
+        #expect(!AIOperation.mentionsSudo("echo sudo"))
+        #expect(!AIOperation.mentionsSudo("grep sudo /var/log/auth.log"))
     }
 
     @Test func savedSudoPasswordRequiresAnExactApprovalOnAutoRunHosts() async throws {
