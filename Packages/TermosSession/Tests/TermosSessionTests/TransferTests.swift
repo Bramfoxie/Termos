@@ -534,6 +534,37 @@ struct TransferTests {
         }
     }
 
+    @Test func historyDropsTheOldestFinishedItemsFirstAndKeepsPausedOnes() async throws {
+        try await withRig { rig in
+            rig.transfers.historyLimit = 2
+            rig.transfers.maximumConcurrentTransfers = 1
+            rig.server.setDirectory("/srv/locked")
+            rig.server.readOnly = ["/srv/locked"]
+            let source = try rig.scratch.file("a.txt", Data("a".utf8))
+            @MainActor func upload(to directory: SFTPPath) async throws -> TransferItem {
+                let item = try #require(rig.transfers.upload([source], to: directory, on: Self.target, policy: .overwrite).first)
+                _ = await settled(item)
+                return item
+            }
+            let paused = try #require(rig.transfers.upload([source], to: "/home/tester", on: Self.target).first)
+            rig.transfers.pause(paused.id)
+            #expect(await wait { paused.state == .paused })
+
+            let failed = try await upload(to: "/srv/locked")
+            let first = try await upload(to: "/home/tester")
+            let second = try await upload(to: "/home/tester")
+            let third = try await upload(to: "/home/tester")
+            #expect(rig.transfers.items.map(\.id) == [paused.id, failed.id, third.id])
+            #expect(rig.transfers.item(first.id) == nil && rig.transfers.item(second.id) == nil)
+
+            let laterFailure = try await upload(to: "/srv/locked")
+            #expect(rig.transfers.items.map(\.id) == [paused.id, failed.id, laterFailure.id])
+            let lastFailure = try await upload(to: "/srv/locked")
+            #expect(rig.transfers.items.map(\.id) == [paused.id, laterFailure.id, lastFailure.id])
+            #expect(paused.state == .paused)
+        }
+    }
+
     @Test func entriesThatFailAreCountedAndTheRestGoesOn() async throws {
         try await withRig { rig in
             rig.server.setDirectory("/home/tester/tree")

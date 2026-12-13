@@ -36,6 +36,8 @@ public final class TransferItem: Identifiable {
     public internal(set) var reconnectCount = 0
 
     @ObservationIgnored let memory = TransferMemory()
+    /// Order in which items settled, for trimming the history oldest first.
+    @ObservationIgnored var settledSequence: UInt64 = 0
 
     init(
         id: UUID = UUID(), batchID: UUID, target: ConnectTarget, direction: TransferDirection, localURL: URL,

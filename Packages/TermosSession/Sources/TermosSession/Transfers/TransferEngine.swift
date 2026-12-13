@@ -20,6 +20,10 @@ public final class TransferEngine {
     @ObservationIgnored public var filesInParallel = 4
     /// Called when an item finished, failed or was cancelled.
     @ObservationIgnored public var onItemSettled: ((TransferItem) -> Void)?
+    /// Settled items kept in `items`. Past it the oldest finished or cancelled items leave
+    /// first, then the oldest failed ones. Paused and active items always stay.
+    @ObservationIgnored var historyLimit = 200
+    @ObservationIgnored private var settledCount: UInt64 = 0
 
     @ObservationIgnored let context: SessionContext
     @ObservationIgnored private var runners: [UUID: TransferRunner] = [:]
@@ -292,8 +296,32 @@ public final class TransferEngine {
         if state.isSettled {
             item.finishedAt = context.clock.now
             item.bytesPerSecond = nil
+            settledCount += 1
+            item.settledSequence = settledCount
             onItemSettled?(item)
+            trimHistory()
         }
+    }
+
+    private func trimHistory() {
+        let settled = items.filter { $0.state.isSettled && runners[$0.id] == nil }
+        let excess = settled.count - historyLimit
+        guard excess > 0 else { return }
+        let dropped = settled
+            .sorted { (Self.isFailed($0) ? 1 : 0, $0.settledSequence) < (Self.isFailed($1) ? 1 : 0, $1.settledSequence) }
+            .prefix(excess)
+        for item in dropped {
+            let partials = item.memory.openPartials
+            item.memory.forgetPartials()
+            if !partials.isEmpty { cleanUpLater(partials, item: item) }
+        }
+        let ids = Set(dropped.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+    }
+
+    private static func isFailed(_ item: TransferItem) -> Bool {
+        if case .failed = item.state { return true }
+        return false
     }
 
     private func stop(_ runner: TransferRunner, as state: TransferState) async {
