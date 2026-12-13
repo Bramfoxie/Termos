@@ -189,12 +189,23 @@ struct RemoteFileTable: NSViewRepresentable {
                 let size = entry.kind == .file ? entry.size.map { Int64(clamping: $0).formatted(.byteCount(style: .file).locale(parent?.locale ?? .current)) } : nil
                 cell.set(text: size ?? "\u{2013}", symbol: nil, secondary: true, monospaced: true, alignment: .right)
             case .modified:
-                let date = entry.modified.map { $0.formatted(Date.FormatStyle(date: .numeric, time: .shortened).locale(parent?.locale ?? .current)) }
+                let date = entry.modified.map { Self.shortDate($0, locale: parent?.locale ?? .current) }
                 cell.set(text: date ?? "", symbol: nil, secondary: true, monospaced: true)
+                cell.toolTip = entry.modified.map { $0.formatted(Date.FormatStyle(date: .long, time: .standard).locale(parent?.locale ?? .current)) }
             case .permissions:
                 cell.set(text: entry.permissionText, symbol: nil, secondary: true, monospaced: true)
             }
             return cell
+        }
+
+        /// "Dec 13 08:10" this year, "Dec 13, 2025" before: fits the narrow column.
+        static func shortDate(_ date: Date, locale: Locale, now: Date = .now) -> String {
+            guard Calendar.current.isDate(date, equalTo: now, toGranularity: .year) else {
+                return date.formatted(Date.FormatStyle().month(.abbreviated).day().year().locale(locale))
+            }
+            let day = date.formatted(Date.FormatStyle().month(.abbreviated).day().locale(locale))
+            let time = date.formatted(Date.FormatStyle().hour(.twoDigits(amPM: .omitted)).minute().locale(locale))
+            return day + " " + time
         }
 
         static func symbol(for entry: RemoteEntry) -> String {
