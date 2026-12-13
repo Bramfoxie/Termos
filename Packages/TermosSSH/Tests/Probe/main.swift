@@ -45,6 +45,19 @@ let connection = try? await transport.connect(
     promptHandler: handler)
 if established, let connection {
     let shell = try await connection.openShell(term: "xterm", cols: 80, rows: 24)
+    let typing = Task {
+        for _ in 0..<30 {
+            try await shell.write(Data("echo marker-$((6*7))-shell\n".utf8))
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+    var transcript = Data()
+    while let chunk = try await shell.read() {
+        transcript.append(chunk)
+        if String(decoding: transcript, as: UTF8.self).contains("marker-42-shell") { break }
+    }
+    typing.cancel()
+    guard String(decoding: transcript, as: UTF8.self).contains("marker-42-shell") else { exit(3) }
     let stream = try await connection.execStream("printf ready; cat")
     if try await stream.readStdout() == Data("ready".utf8) {
         FileHandle.standardOutput.write(Data("waiting\n".utf8))

@@ -430,9 +430,13 @@ enum ProcessRunner {
                                 outputLimit: outputLimit, buffered: true, lease: supervision?.lease)
                             started?(proc.pid)
                             do {
-                                return try proc.communicate(stdin ?? Data(), deadline: deadline) {
+                                let result = try proc.communicate(stdin ?? Data(), deadline: deadline) {
                                     flag.value
                                 }
+                                guard proc.child.terminateBlocking() != nil else {
+                                    throw SSHError.unknown(text: "Process group did not exit")
+                                }
+                                return result
                             } catch {
                                 _ = proc.child.terminateBlocking()
                                 throw flag.value ? SSHError.cancelled : error
