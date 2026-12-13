@@ -25,7 +25,7 @@ struct MainWindow: View {
             }
         }
         .overlay {
-            if environment.quit.isAsking, controlActiveState == .key {
+            if environment.quit.askingWindow == model.id {
                 ZStack {
                     Rectangle().fill(.black.opacity(0.18)).ignoresSafeArea()
                     QuitCard(environment: environment)
@@ -36,6 +36,9 @@ struct MainWindow: View {
         .focusedSceneValue(\.windowActions, WindowActions(model: model))
         .frame(minWidth: 900, minHeight: 600)
         .background(LaunchWindowSize(size: environment.launch.windowSize))
+        .onChange(of: controlActiveState, initial: true) { _, state in
+            if state == .key { environment.quit.lastKeyWindow = model.id }
+        }
         .onAppear { environment.sessions.registerWindow(model.id) }
         .onDisappear { environment.sessions.unregisterWindow(model.id) }
         .onChange(of: environment.sessions.handles.map(\.id)) { _, _ in model.validateTabs() }

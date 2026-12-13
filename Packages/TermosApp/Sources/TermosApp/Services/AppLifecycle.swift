@@ -7,13 +7,18 @@ import TermosDesign
 @MainActor
 @Observable
 public final class QuitCoordinator {
-    /// True while the key window shows the quit question.
-    public private(set) var isAsking = false
+    /// True while a window shows the quit question.
+    public var isAsking: Bool { askingWindow != nil }
+    /// The one window that shows the quit question.
+    public private(set) var askingWindow: UUID?
+    /// The main window that was key last. The question goes there, so it still appears
+    /// when quitting from the Dock or while the Settings window is key.
+    @ObservationIgnored public var lastKeyWindow: UUID?
     /// How long quitting waits for SSH processes to end.
     public static let deadline = Duration.seconds(3)
 
     @ObservationIgnored private weak var environment: AppEnvironment?
-    @ObservationIgnored private var hasWindow: () -> Bool = { NSApp.windows.contains { $0.isVisible && $0.canBecomeMain } }
+    @ObservationIgnored var hasWindow: () -> Bool = { NSApp.windows.contains { $0.isVisible && $0.canBecomeMain } }
 
     init() {}
 
@@ -28,8 +33,8 @@ public final class QuitCoordinator {
             finish()
             return .terminateLater
         }
-        if hasWindow() {
-            isAsking = true
+        if hasWindow(), let window = presentingWindow(environment) {
+            askingWindow = window
         } else if runAlert() {
             finish()
         } else {
@@ -39,13 +44,19 @@ public final class QuitCoordinator {
     }
 
     public func confirm() {
-        isAsking = false
+        askingWindow = nil
         finish()
     }
 
     public func cancel() {
-        isAsking = false
+        askingWindow = nil
         NSApp.reply(toApplicationShouldTerminate: false)
+    }
+
+    private func presentingWindow(_ environment: AppEnvironment) -> UUID? {
+        let windows = environment.sessions.windowIDs
+        if let lastKeyWindow, windows.contains(lastKeyWindow) { return lastKeyWindow }
+        return windows.first
     }
 
     private func finish() {

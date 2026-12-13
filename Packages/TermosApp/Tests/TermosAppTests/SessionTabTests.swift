@@ -44,6 +44,28 @@ struct SessionTabTests {
         #expect(window.tabs.isEmpty)
     }
 
+    @Test func quitAsksInTheWindowThatWasKeyLast() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "api-eu-1")
+        let first = WindowModel(environment: environment)
+        let second = WindowModel(environment: environment)
+        environment.sessions.registerWindow(first.id)
+        environment.sessions.registerWindow(second.id)
+        first.openSession(.host(host.id))
+        let quit = QuitCoordinator()
+        quit.attach(environment)
+        quit.hasWindow = { true }
+        #expect(quit.shouldTerminate() == .terminateLater)
+        #expect(quit.askingWindow == first.id)
+        quit.lastKeyWindow = second.id
+        _ = quit.shouldTerminate()
+        #expect(quit.askingWindow == second.id)
+        environment.sessions.unregisterWindow(second.id)
+        _ = quit.shouldTerminate()
+        #expect(quit.askingWindow == first.id)
+        await environment.sessions.shutdown(deadline: .seconds(1))
+    }
+
     @Test func tabsSwitchCycleAndReorder() async throws {
         let environment = try await makeEnvironment(transport: HangingTransport())
         let host = try await addHost(environment, label: "a")

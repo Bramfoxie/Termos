@@ -145,6 +145,9 @@ public final class SessionCenter {
 
     /// A window opened. It takes the tabs no open window shows, such as after the last
     /// window closed while sessions kept running.
+    /// The open main windows, oldest first.
+    public var windowIDs: [UUID] { windows }
+
     public func registerWindow(_ id: UUID) {
         guard !windows.contains(id) else { return }
         windows.append(id)
