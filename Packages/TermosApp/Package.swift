@@ -15,6 +15,7 @@ let package = Package(
         .package(path: "../TermosSSH"),
         .package(path: "../TermosTerminal"),
         .package(path: "../TermosSession"),
+        .package(path: "../TermosSFTP"),
     ],
     targets: [
         .target(
@@ -26,6 +27,7 @@ let package = Package(
                 .product(name: "TermosSSH", package: "TermosSSH"),
                 .product(name: "TermosTerminal", package: "TermosTerminal"),
                 .product(name: "TermosSession", package: "TermosSession"),
+                .product(name: "TermosSFTP", package: "TermosSFTP"),
             ],
             resources: [.process("Resources")]
         ),

@@ -1,6 +1,7 @@
 import SwiftUI
 import TermosDesign
 import TermosSession
+import TermosSFTP
 import TermosStore
 import TermosTerminal
 
@@ -81,12 +82,62 @@ private struct TerminalTitleBar: View {
                     window.showLibrary()
                 }
                 .help(Text(verbatim: l(.sidebarForwards)))
+                TransfersButton(window: window)
+                if let handle = window.activeHandle {
+                    PrismIconButton(systemImage: "sidebar.right", accessibilityLabel: l(.filesToggle), style: .toolbar, diameter: 30) {
+                        handle.showsFiles.toggle()
+                    }
+                    .background {
+                        if handle.showsFiles {
+                            Circle().fill(PrismColorToken.accent.opacity(0.16)).accessibilityHidden(true)
+                        }
+                    }
+                    .help(Text(verbatim: l(.filesToggleHelp)))
+                    .accessibilityValue(Text(verbatim: handle.showsFiles ? l(.filesShown) : ""))
+                }
             }
         }
         .padding(.leading, 84)
         .padding(.trailing, 16)
         .frame(height: Self.height)
         .background(WindowDragArea())
+    }
+}
+
+/// Opens the transfers popover; shows how many transfers run.
+private struct TransfersButton: View {
+    let window: WindowModel
+    @State private var showsPopover = false
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        let center = window.environment.transfers
+        let active = center.activeCount
+        PrismIconButton(systemImage: "arrow.up.arrow.down", accessibilityLabel: l(.sidebarTransfers), style: .toolbar, diameter: 30) {
+            showsPopover.toggle()
+        }
+        .overlay(alignment: .topTrailing) {
+            if active > 0 {
+                Text(verbatim: active.formatted(.number.locale(l.locale)))
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 15, minHeight: 15)
+                    .background(Capsule().fill(PrismColorToken.accent))
+                    .offset(x: 4, y: -3)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .help(Text(verbatim: l(.sidebarTransfers)))
+        .accessibilityValue(Text(verbatim: active > 0 ? l(.transfersOverline, active) : ""))
+        .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
+            TransfersPopover(center: center) {
+                showsPopover = false
+                window.selection = .transfers
+                window.showLibrary()
+            }
+        }
     }
 }
 
@@ -109,9 +160,49 @@ private struct TerminalTabContent: View {
     let summary: HostSummary
     @Environment(\.localizer) private var l
 
+    @State private var dropNotice: DropNotice?
+    @Environment(\.appEnvironment) private var environment
+
     var body: some View {
+        HStack(spacing: 0) {
+            terminal
+            if handle.showsFiles, let center = environment?.transfers {
+                RemoteFilesPanel(handle: handle, model: center.browser(for: handle), summary: summary, center: center)
+                    .padding(.top, 8)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.2), value: handle.showsFiles)
+        .onAppear { handle.terminal.onDropURLs = { urls in upload(urls) } }
+    }
+
+    /// Finder items dropped on the terminal go to the shell's working directory, or with
+    /// Option held to the folder open in the file browser.
+    private func upload(_ urls: [URL]) {
+        guard let center = environment?.transfers, !urls.isEmpty else { return }
+        let browserPath = handle.files?.path
+        let directory: SFTPPath
+        if NSEvent.modifierFlags.contains(.option), let browserPath {
+            directory = browserPath
+        } else if let current = handle.terminal.currentDirectory {
+            directory = SFTPPath(current)
+        } else {
+            directory = handle.files?.files.home ?? "."
+        }
+        center.upload(urls, to: directory, on: handle.target)
+        let notice = DropNotice(count: urls.count, directory: directory.string == "." ? "~" : directory.string)
+        dropNotice = notice
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if dropNotice == notice { dropNotice = nil }
+        }
+    }
+
+    private var terminal: some View {
         let session = handle.session
-        ZStack(alignment: .top) {
+        return ZStack(alignment: .top) {
             TerminalView(session: handle.terminal, wantsFocus: session.prompt == nil && handle.security.question == nil && !handle.isFinding)
                 .padding(.horizontal, 28)
                 .padding(.top, Self.topInset)
@@ -139,7 +230,14 @@ private struct TerminalTabContent: View {
                 SecurityQuestionCard(question: question, hostName: summary.name) { handle.security.answer($0) }
                     .frame(maxHeight: .infinity)
             }
+            if let dropNotice {
+                DropNoticeCard(notice: dropNotice, summary: summary)
+                    .frame(maxHeight: .infinity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .allowsHitTesting(false)
+            }
         }
+        .animation(.smooth(duration: 0.2), value: dropNotice)
         .overlay(alignment: .bottom) {
             TerminalStatusPill(items: statusItems)
                 .padding(.bottom, 12)
@@ -222,6 +320,51 @@ private struct TerminalTabContent: View {
         case .approvalPending:
             l(.securityRefusedPending)
         }
+    }
+}
+
+struct DropNotice: Equatable {
+    let id = UUID()
+    var count: Int
+    var directory: String
+}
+
+/// Confirms where dropped files are uploading, in the style of the drop target.
+private struct DropNoticeCard: View {
+    let notice: DropNotice
+    let summary: HostSummary
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        HStack(spacing: 16) {
+            HostTile(symbol: .system("arrow.up"), color: summary.color, size: 52)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: l(.filesDropUploading, notice.count, summary.name))
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                Label {
+                    Text(verbatim: notice.directory)
+                        .font(PrismTextStyle.monoCaption.font)
+                        .foregroundStyle(PrismColorToken.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                } icon: {
+                    Image(systemName: "folder").foregroundStyle(PrismColorToken.inkTertiary)
+                }
+            }
+            Spacer(minLength: 12)
+            Text(verbatim: l(.filesDropOptionHint))
+                .font(PrismTextStyle.caption.font)
+                .foregroundStyle(PrismColorToken.inkTertiary)
+                .frame(width: 130, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
+        .frame(width: 520)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.alert, style: .continuous), level: .sheet, shadow: .float)
+        .accessibilityElement(children: .combine)
     }
 }
 

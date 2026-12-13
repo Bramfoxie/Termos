@@ -1,0 +1,144 @@
+import Foundation
+import TermosSession
+import TermosSFTP
+import TermosSSH
+import Testing
+
+@testable import TermosApp
+
+@MainActor
+@Suite("Transfers", .removesDefaultsSuites)
+struct TransferTests {
+    static func file(_ name: String) throws -> (url: URL, directory: URL) {
+        let directory = try workspaceTempDirectory()
+        let url = directory.appendingPathComponent(name)
+        try Data("hello".utf8).write(to: url)
+        return (url, directory)
+    }
+
+    @Test func aFailedUploadIsGroupedByHostAndNotifiedInTheBackground() async throws {
+        let notifier = SilentTransferNotifier()
+        notifier.appIsActive = false
+        let environment = try await makeEnvironment(notifier: notifier)
+        let host = try await addHost(environment, label: "db-primary")
+        let (url, directory) = try Self.file("report.pdf")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let center = environment.transfers
+
+        let item = try #require(center.upload([url], to: "/var/backups", on: .host(host.id)).first)
+        #expect(notifier.prepareCount == 1)
+        #expect(await eventually { item.state.isSettled })
+        guard case .failed(.connection(.ssh(.missingTool))) = item.state else {
+            Issue.record("unexpected state \(item.state)")
+            return
+        }
+        #expect(center.settledCount == 1)
+        #expect(center.lastSettled === item)
+        #expect(notifier.posted.count == 1)
+        #expect(notifier.posted.first?.title == "Transfer of report.pdf failed")
+        #expect(notifier.posted.first?.body.hasPrefix("db-primary: ") == true)
+
+        let groups = center.groups
+        #expect(groups.count == 1)
+        #expect(groups.first?.summary.name == "db-primary")
+        #expect(groups.first?.summary.color == Presentation.color(tint: host.tint, id: host.id))
+        #expect(groups.first?.items.map(\.id) == [item.id])
+        #expect(!center.hasFinished)
+        center.engine.clearFinished()
+        #expect(center.items.count == 1, "failed items stay until removed")
+    }
+
+    @Test func nothingIsPostedWhileTheAppIsActive() async throws {
+        let notifier = SilentTransferNotifier()
+        let environment = try await makeEnvironment(notifier: notifier)
+        let host = try await addHost(environment, label: "api")
+        let (url, directory) = try Self.file("a.txt")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let item = try #require(environment.transfers.upload([url], to: "/tmp", on: .host(host.id)).first)
+        #expect(await eventually { item.state.isSettled })
+        #expect(notifier.posted.isEmpty)
+    }
+
+    @Test func activeTransfersCountAsLiveWorkAndQuitListsThem() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "api")
+        let (url, directory) = try Self.file("big.iso")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let item = try #require(environment.transfers.upload([url], to: "/tmp", on: .host(host.id)).first)
+        #expect(await eventually { if case .connecting = item.state { true } else { false } })
+        #expect(environment.transfers.activeCount == 1)
+        #expect(environment.sessions.hasLiveWork)
+        let text = TransferRowText(item, hostName: "api", localizer: Localizer(language: .russian), now: .now)
+        #expect(text.detail.hasPrefix("Подключение"))
+        await environment.sessions.shutdown(deadline: .seconds(2))
+        #expect(item.state == .cancelled)
+        #expect(environment.transfers.activeCount == 0)
+    }
+
+    @Test func failureTextExistsInBothLanguages() {
+        let errors: [SFTPError] = [
+            .serverStatus(code: .noSuchFile, message: ""), .serverStatus(code: .permissionDenied, message: ""),
+            .serverStatus(code: .failure, message: ""), .serverStatus(code: .unknown(99), message: ""),
+            .serverStatus(code: .operationUnsupported, message: ""), .badMessage, .unexpectedResponse,
+            .packetTooLarge(length: 1), .connectionLost, .closed, .unsupportedExtension("x"), .unsupportedServerVersion(6),
+            .pathEscapesBase(path: ""), .directoryTooDeep(path: ""), .typeMismatch(path: ""), .unexpectedEndOfFile,
+            .requestTooLarge(length: 1), .notStarted, .localFailure(path: "", code: EIO), .timedOut, .conflict(path: ""),
+            .unsupportedFileType(path: ""), .nameCollision(path: ""), .symlinkLoop(path: ""), .malformedEntry(name: ""),
+            .replacementRecoveryRequired(backup: "/b"), .cancelledAfterSend, .directoryTooLarge(path: ""),
+            .sizeMismatch(path: "", expected: 1, actual: 2), .resumeIdentityRequired, .partialInUse(path: ""),
+        ]
+        for language in [AppLanguage.english, .russian] {
+            let l = Localizer(language: language)
+            for error in errors {
+                #expect(L10n(rawValue: error.messageKey) != nil, "\(error.messageKey)")
+                #expect(l.message(for: error) != l(.errorUnexpected), "\(error)")
+            }
+            let failures: [TransferFailure] = [
+                .sftpUnavailable, .sftp(.timedOut), .reconnectGaveUp(.connectionLost),
+                .entries(failed: 3, first: .serverStatus(code: .permissionDenied, message: ""), path: "a/b"),
+                .connection(.hostNotFound),
+            ]
+            for failure in failures {
+                #expect(l.message(for: failure) != l(.errorUnexpected), "\(failure)")
+            }
+        }
+        let l = Localizer(language: .english)
+        #expect(l.message(for: .localFailure(path: "", code: EACCES)) == l(.transferErrorLocalPermission))
+        #expect(l.message(for: .localFailure(path: "", code: ENOSPC)) == l(.transferErrorLocalFull))
+        #expect(l.message(for: TransferFailure.entries(failed: 3, first: .timedOut, path: "a/b")).contains("a/b"))
+    }
+
+    @Test func sortingKeepsFoldersFirst() {
+        let entries = [
+            RemoteEntry(path: "/a.txt", name: "a.txt", kind: .file, size: 300),
+            RemoteEntry(path: "/b", name: "b", kind: .directory),
+            RemoteEntry(path: "/C.log", name: "C.log", kind: .file, size: 10),
+            RemoteEntry(path: "/link", name: "link", kind: .symlink, linksToDirectory: true),
+            RemoteEntry(path: "/file10", name: "file10", kind: .file, size: 20),
+            RemoteEntry(path: "/file9", name: "file9", kind: .file, size: 20),
+        ]
+        #expect(RemoteSort().sorted(entries).map(\.name) == ["b", "link", "a.txt", "C.log", "file9", "file10"])
+        #expect(RemoteSort(column: .size, ascending: false).sorted(entries).map(\.name) == ["b", "link", "a.txt", "file9", "file10", "C.log"])
+    }
+
+    @Test func newNamesAreSingleComponents() {
+        #expect(RemoteBrowserModel.child(named: " logs ", in: "/var") == "/var/logs")
+        #expect(RemoteBrowserModel.child(named: "a/b", in: "/var") == nil)
+        #expect(RemoteBrowserModel.child(named: "..", in: "/var") == nil)
+        #expect(RemoteBrowserModel.child(named: "", in: "/var") == nil)
+        #expect(RemoteBrowserModel.child(named: "Новая папка", in: "/") == "/Новая папка")
+    }
+
+    @Test func aTabMakesOneBrowserAndClosesItWithTheTab() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "api")
+        let window = WindowModel(environment: environment)
+        let handle = window.openSession(.host(host.id))
+        let browser = environment.transfers.browser(for: handle)
+        #expect(environment.transfers.browser(for: handle) === browser)
+        #expect(browser.target == .host(host.id))
+        window.requestClose(handle.id)
+        window.confirmTabClose()
+        #expect(browser.files.state == .idle)
+    }
+}

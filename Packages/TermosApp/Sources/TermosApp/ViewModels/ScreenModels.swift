@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import TermosDesign
+import TermosSession
 import TermosStore
 
 /// What home shows: pinned and recent hosts, and the side panels.
@@ -38,7 +39,7 @@ public final class HomeViewModel {
 
     /// Open sessions of every window.
     public var sessions: [SessionHandle] { environment.sessions.handles }
-    public var transfers: [TransferSummary] { environment.transfers.transfers }
+    public var transfers: [TransferItem] { environment.transfers.items }
     public var agents: [ConnectedAgent] { environment.aiAccess.agents }
     public var forwards: [ForwardSnapshot] { library.forwards }
 

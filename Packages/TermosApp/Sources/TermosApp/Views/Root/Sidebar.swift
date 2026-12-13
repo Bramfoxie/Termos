@@ -167,7 +167,8 @@ struct SidebarView: View {
     }
 
     private var transfersTrailing: SidebarRow.Trailing {
-        count(environment.transfers.transfers.count)
+        let active = environment.transfers.activeCount
+        return active > 0 ? .live(active.formatted(.number.locale(l.locale))) : .none
     }
 
     private func drop(_ items: [LibraryItemReference], onFolder folder: UUID?) -> Bool {

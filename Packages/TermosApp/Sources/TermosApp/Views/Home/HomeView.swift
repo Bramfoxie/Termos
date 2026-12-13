@@ -219,10 +219,33 @@ struct HomeView: View {
     }
 
     private var transfersPanel: some View {
-        GlassCard {
+        let center = environment.transfers
+        let items = Array(model.transfers.reversed().prefix(4))
+        return GlassCard {
             VStack(alignment: .leading, spacing: 12) {
-                PanelHeader(l(.sidebarTransfers), systemImage: "arrow.up.arrow.down")
-                PanelEmptyState(systemImage: "tray", title: l(.homeTransfersEmptyTitle), message: l(.homeTransfersEmptyMessage))
+                PanelHeader(l(.sidebarTransfers), systemImage: "arrow.up.arrow.down", note: center.activeCount > 0 ? l(.transfersOverline, center.activeCount) : nil)
+                if items.isEmpty {
+                    PanelEmptyState(systemImage: "tray", title: l(.homeTransfersEmptyTitle), message: l(.homeTransfersEmptyMessage))
+                } else {
+                    PanelRows {
+                        ForEach(items) { item in
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                let summary = center.summary(for: item.target)
+                                let text = TransferRowText(item, hostName: summary.name, localizer: l, now: context.date)
+                                TransferRow(
+                                    fileName: item.destinationName, direction: item.direction == .upload ? .upload : .download,
+                                    color: summary.color, progress: item.progress.fraction, state: text.state, detail: text.detail,
+                                    trailingNote: item.progress.fraction.map { $0.formatted(.percent.precision(.fractionLength(0)).locale(l.locale)) },
+                                    style: .compact, fileSystemImage: item.isDirectory ? "folder" : "doc")
+                                    .padding(.vertical, 6)
+                            }
+                        }
+                    }
+                    if model.transfers.count > items.count {
+                        Button { window.selection = .transfers } label: { Text(verbatim: l(.transfersShowAll, model.transfers.count)) }
+                            .buttonStyle(.prismLink)
+                    }
+                }
             }
         }
     }

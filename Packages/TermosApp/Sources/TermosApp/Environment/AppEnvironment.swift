@@ -47,7 +47,8 @@ public final class AppEnvironment {
     /// Terminal tabs and forwards of every window, on one SSH engine.
     public let sessions: SessionCenter
     public let quit = QuitCoordinator()
-    public let transfers: any TransferController
+    /// Uploads and downloads of every window, on the same SSH engine.
+    public let transfers: TransferCenter
     public let aiAccess: any AIAccessController
     public let aiTokens: AITokenStore
     public let authenticator: any OwnerAuthenticator
@@ -69,7 +70,7 @@ public final class AppEnvironment {
         defaults: UserDefaults,
         transport: any SSHTransport = UnavailableTransport(),
         sshStateDirectory: URL? = nil,
-        transfers: any TransferController = PlaceholderTransferController(),
+        notifier: any TransferNotifier = SilentTransferNotifier(),
         aiAccess: any AIAccessController = PlaceholderAIAccessController(),
         authenticator: any OwnerAuthenticator = DeviceOwnerAuthenticator(),
         pasteboard: any Pasteboard = SystemPasteboard(),
@@ -95,7 +96,7 @@ public final class AppEnvironment {
             messages: SessionMarkers.messages(settings.localizer))
         sessions = SessionCenter(engine: engine, settings: settings, library: library)
         self.sshStateDirectory = sshStateDirectory
-        self.transfers = transfers
+        transfers = TransferCenter(engine: engine.transfers, library: library, settings: settings, notifier: notifier)
         self.aiAccess = aiAccess
         aiTokens = AITokenStore(store: tokenStore)
         self.authenticator = authenticator
@@ -112,7 +113,8 @@ public final class AppEnvironment {
         authenticator: any OwnerAuthenticator = DeviceOwnerAuthenticator(),
         pasteboard: any Pasteboard = SystemPasteboard(),
         sleeper: any Sleeper = TaskSleeper(),
-        transport: any SSHTransport = UnavailableTransport()
+        transport: any SSHTransport = UnavailableTransport(),
+        notifier: any TransferNotifier = SilentTransferNotifier()
     ) throws -> AppEnvironment {
         AppEnvironment(
             container: try makeStoreContainer(inMemory: true),
@@ -122,6 +124,7 @@ public final class AppEnvironment {
             recordStatus: .temporary,
             defaults: defaults,
             transport: transport,
+            notifier: notifier,
             authenticator: authenticator,
             pasteboard: pasteboard,
             sleeper: sleeper
@@ -200,6 +203,7 @@ public final class AppEnvironment {
             defaults: defaults,
             transport: ssh.transport,
             sshStateDirectory: ssh.stateDirectory,
+            notifier: SystemTransferNotifier(),
             launch: launch
         )
         environment.sessions.engine.observe(MacSystemEvents())

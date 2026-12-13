@@ -138,14 +138,16 @@ func makeEnvironment(
     authenticator: FakeAuthenticator = FakeAuthenticator(),
     pasteboard: FakePasteboard = FakePasteboard(),
     sleeper: any Sleeper = GateSleeper(),
-    transport: any SSHTransport = UnavailableTransport()
+    transport: any SSHTransport = UnavailableTransport(),
+    notifier: any TransferNotifier = SilentTransferNotifier()
 ) async throws -> AppEnvironment {
     let environment = try AppEnvironment.inMemory(
         defaults: makeDefaults(),
         authenticator: authenticator,
         pasteboard: pasteboard,
         sleeper: sleeper,
-        transport: transport
+        transport: transport,
+        notifier: notifier
     )
     await environment.start()
     return environment

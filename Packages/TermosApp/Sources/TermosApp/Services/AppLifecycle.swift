@@ -113,6 +113,7 @@ struct QuitCard: View {
     var body: some View {
         let sessions = environment.sessions.liveHandles
         let forwards = environment.sessions.forwards.runningCount
+        let transfers = environment.transfers.activeCount
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 BrandMark(size: 44)
@@ -128,7 +129,7 @@ struct QuitCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if !sessions.isEmpty || forwards > 0 {
+            if !sessions.isEmpty || forwards > 0 || transfers > 0 {
                 VStack(spacing: 0) {
                     ForEach(sessions.prefix(6)) { handle in
                         let summary = SessionPresentation.summary(handle, library: environment.library)
@@ -150,6 +151,18 @@ struct QuitCard: View {
                                 .frame(width: 24)
                                 .foregroundStyle(PrismColorToken.accent)
                             Text(verbatim: l(.quitForwards, forwards))
+                                .font(PrismTextStyle.bodyEmphasis.font)
+                                .foregroundStyle(PrismColorToken.inkPrimary)
+                            Spacer()
+                        }
+                        .frame(height: 34)
+                    }
+                    if transfers > 0 {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .frame(width: 24)
+                                .foregroundStyle(PrismColorToken.accent)
+                            Text(verbatim: l(.quitTransfers, transfers))
                                 .font(PrismTextStyle.bodyEmphasis.font)
                                 .foregroundStyle(PrismColorToken.inkPrimary)
                             Spacer()

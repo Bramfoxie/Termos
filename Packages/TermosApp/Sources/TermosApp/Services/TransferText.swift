@@ -1,0 +1,107 @@
+import Darwin
+import Foundation
+import TermosCore
+import TermosDesign
+import TermosSession
+import TermosSFTP
+
+extension Localizer {
+    func message(for failure: TransferFailure) -> String {
+        switch failure {
+        case .connection(let failure): message(for: failure as any DomainError)
+        case .sftpUnavailable: self(.transferErrorSftpUnavailable)
+        case .sftp(let error): message(for: error)
+        case .entries(let failed, let first, let path): self(.transferErrorEntries, failed, path, message(for: first))
+        case .reconnectGaveUp(let error): self(.transferErrorReconnectGaveUp, message(for: error))
+        }
+    }
+
+    func message(for error: SFTPError) -> String {
+        if case .localFailure(_, let code) = error {
+            switch code {
+            case EACCES, EPERM, EROFS: return self(.transferErrorLocalPermission)
+            case ENOSPC, EDQUOT: return self(.transferErrorLocalFull)
+            default: break
+            }
+        }
+        return message(for: error as any DomainError)
+    }
+
+    func bytes(_ count: UInt64) -> String {
+        Int64(clamping: count).formatted(.byteCount(style: .file).locale(locale))
+    }
+
+    /// "1 h 4 min" or "12 s", at most two units.
+    func duration(_ seconds: TimeInterval) -> String {
+        let whole = max(1, Int(seconds.rounded(.up)))
+        return Duration.seconds(whole).formatted(
+            .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2).locale(locale))
+    }
+}
+
+/// How one transfer is drawn in rows, the popover and notifications.
+@MainActor
+struct TransferRowText {
+    var state: TransferRow.State
+    var detail: String
+    var trailingNote: String?
+
+    init(_ item: TransferItem, hostName: String?, localizer l: Localizer, now: Date) {
+        let progress = item.progress
+        let amount: String = {
+            guard let total = progress.totalBytes else { return l.bytes(progress.completedBytes) }
+            return l(.transferBytesOf, l.bytes(progress.completedBytes), l.bytes(total))
+        }()
+        var parts: [String] = []
+        trailingNote = nil
+        switch item.state {
+        case .running:
+            state = .running
+            parts.append(amount)
+            if item.isDirectory, let files = progress.totalFiles { parts.append(l(.transferFilesOf, progress.completedFiles, files)) }
+            if let hostName, !hostName.isEmpty { parts.append(hostName) }
+            if let speed = item.bytesPerSecond, speed > 0 { parts.append(l(.transferSpeed, l.bytes(UInt64(speed)))) }
+            if let left = item.remainingSeconds { parts.append(l(.transferTimeLeft, l.duration(left))) }
+        case .paused:
+            state = .paused
+            parts.append(amount)
+            if let hostName, !hostName.isEmpty { parts.append(hostName) }
+            trailingNote = l(.transferStatePaused)
+        case .finished(let outcome):
+            state = .finished
+            parts.append(l.bytes(outcome.transferredBytes))
+            if item.isDirectory { parts.append(l(.transferFilesCount, outcome.transferredFiles)) }
+            if outcome.skippedFiles > 0 { parts.append(l(.transferSkippedCount, outcome.skippedFiles)) }
+            if let hostName, !hostName.isEmpty {
+                parts.append(item.direction == .upload ? l(.transferToHost, hostName) : l(.transferFromHost, hostName))
+            }
+            if let finished = item.finishedAt, let ago = Presentation.lastSeen(finished, now: now, localizer: l) { parts.append(ago) }
+        case .failed(let failure):
+            state = .failed(l.message(for: failure))
+            trailingNote = progress.completedBytes > 0 ? amount : hostName
+        case .cancelled:
+            state = .failed(l(.transferStateCancelled))
+            trailingNote = hostName
+        default:
+            state = .running
+            parts.append(Self.waitingText(item.state, localizer: l, now: now))
+            if progress.completedBytes > 0 { parts.append(amount) }
+            if let hostName, !hostName.isEmpty { parts.append(hostName) }
+        }
+        detail = parts.joined(separator: " \u{00B7} ")
+    }
+
+    static func waitingText(_ state: TransferState, localizer l: Localizer, now: Date) -> String {
+        switch state {
+        case .queued: return l(.transferStateQueued)
+        case .connecting: return l(.transferStateConnecting)
+        case .waitingForUser: return l(.transferStateWaiting)
+        case .preparing: return l(.transferStatePreparing)
+        case .conflict: return l(.transferStateConflict)
+        case .reconnecting(_, let next):
+            if let next, next > now { return l(.transferStateReconnectingIn, l.countdown(to: next, now: now)) }
+            return l(.transferStateReconnecting)
+        default: return ""
+        }
+    }
+}

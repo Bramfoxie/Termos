@@ -85,6 +85,8 @@ struct WindowActions {
     var showsTerminal: Bool
     var showsSidebar: Bool
     var toggleSidebar: () -> Void
+    var toggleFiles: () -> Void
+    var showTransfers: () -> Void
 
     @MainActor
     init(model: WindowModel) {
@@ -118,6 +120,11 @@ struct WindowActions {
         showsTerminal = model.showsTerminal
         showsSidebar = model.showsSidebar
         toggleSidebar = { model.showsSidebar.toggle() }
+        toggleFiles = { model.activeHandle?.showsFiles.toggle() }
+        showTransfers = {
+            model.selection = .transfers
+            model.showLibrary()
+        }
     }
 }
 
@@ -187,6 +194,13 @@ struct TermosCommands: Commands {
             Button(localizer(.menuActualSize)) { actions?.zoom(0) }
                 .keyboardShortcut("0")
                 .disabled(actions?.showsTerminal != true)
+            Divider()
+            Button(localizer(.menuFiles)) { actions?.toggleFiles() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(actions?.showsTerminal != true)
+            Button(localizer(.menuTransfers)) { actions?.showTransfers() }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(actions == nil)
             Divider()
             Button(localizer(.menuClearScreen)) { actions?.clear() }
                 .keyboardShortcut("k", modifiers: [.command, .shift])

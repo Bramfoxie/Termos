@@ -25,6 +25,11 @@ struct MainWindow: View {
             }
         }
         .overlay {
+            if showsTransferQuestions {
+                TransferAttentionOverlay(center: environment.transfers)
+            }
+        }
+        .overlay {
             if environment.quit.askingWindow == model.id {
                 ZStack {
                     Rectangle().fill(.black.opacity(0.18)).ignoresSafeArea()
@@ -43,6 +48,14 @@ struct MainWindow: View {
         .onDisappear { environment.sessions.unregisterWindow(model.id) }
         .onChange(of: environment.sessions.handles.map(\.id)) { _, _ in model.validateTabs() }
         .task { await applyLaunchScreen() }
+    }
+
+    /// Transfer questions belong to no window; the one that was key last asks them.
+    private var showsTransferQuestions: Bool {
+        guard !environment.transfers.attention.isEmpty else { return false }
+        let windows = environment.sessions.windowIDs
+        guard let last = environment.quit.lastKeyWindow, windows.contains(last) else { return windows.first == model.id || windows.isEmpty }
+        return last == model.id
     }
 
     private var library: some View {

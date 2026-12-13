@@ -36,6 +36,10 @@ public final class SessionHandle: Identifiable {
     public internal(set) var windowID: UUID
     public var isFinding = false
     public var findText = ""
+    /// True while the tab shows its file browser.
+    public var showsFiles = false
+    /// The file browser, made the first time the tab shows it.
+    var files: RemoteBrowserModel?
     /// Points added to the font size by zoom.
     public internal(set) var zoom: Double = 0
     @ObservationIgnored var scrollback: Int
@@ -121,6 +125,7 @@ public final class SessionCenter {
     /// Ends the session and removes its tab.
     public func close(_ id: UUID) {
         guard let handle = handle(id) else { return }
+        handle.files?.close()
         handle.security.answer(false)
         handle.terminal.dispose()
         engine.close(handle.session)
@@ -192,6 +197,7 @@ public final class SessionCenter {
 
     private func finished(_ session: Session) {
         guard let handle = handles.first(where: { $0.session === session }) else { return }
+        handle.files?.close()
         handle.security.answer(false)
         handle.terminal.dispose()
         handles.removeAll { $0 === handle }

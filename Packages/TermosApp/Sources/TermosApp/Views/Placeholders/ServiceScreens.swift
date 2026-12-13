@@ -2,30 +2,6 @@ import SwiftUI
 import TermosDesign
 import TermosStore
 
-struct TransfersView: View {
-    @Bindable var window: WindowModel
-    @Environment(\.localizer) private var l
-
-    var body: some View {
-        let transfers = window.environment.transfers.transfers
-        ServiceScreen(overline: l(.transfersOverline, transfers.count), title: l(.sidebarTransfers), colors: [.blue, .indigo]) {
-            if transfers.isEmpty {
-                ServiceEmptyCard(
-                    systemImage: "arrow.up.arrow.down",
-                    title: l(.transfersEmptyTitle),
-                    message: l(.transfersEmptyMessage)
-                ) { EmptyView() }
-            } else {
-                GlassList {
-                    ForEach(transfers) { transfer in
-                        SummaryRow(transfer.fileName, detail: transfer.progress.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "", systemImage: transfer.direction == .upload ? "arrow.up" : "arrow.down", color: .blue) { EmptyView() }
-                    }
-                }
-            }
-        }
-    }
-}
-
 struct AIAccessView: View {
     @Bindable var window: WindowModel
     @Environment(\.localizer) private var l
