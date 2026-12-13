@@ -216,7 +216,8 @@ public final class AIToolExecutor: Sendable {
     private func moveHost(_ a: AIArguments) async -> AIToolResult {
         guard let id = a.uuid("host_id") else { return .failure("host_id is required") }
         do throws(AIServiceFailure) {
-            return edit(try await dependencies.hosts.moveHost(id: id, group: Self.groupChange(a)))
+            let group = a.has("group_id") ? Self.groupChange(a) : .ungroup
+            return edit(try await dependencies.hosts.moveHost(id: id, group: group))
         } catch {
             return Self.failure(error)
         }

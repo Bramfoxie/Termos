@@ -1,5 +1,8 @@
 import Foundation
 
+/// Forward directions use canonical names and require a host. Local transfers require an
+/// absolute path and downloads require an existing parent directory. Unknown tools return
+/// invalid params. Host edits accept an OS label and failed connects report a failure category.
 enum AIToolCatalogue {
     static let hardInlineBytes = AIToolExecutor.Configuration.hardInlineBytes
     static let maxForwardRules = 64
@@ -56,10 +59,10 @@ enum AIToolCatalogue {
             properties: [uuid("host_id", "Host UUID")]),
         AIToolSchema(
             name: "move_host",
-            description: "Move a host into a group, or ungroup it with an empty group_id.",
+            description: "Move a host into a group, or ungroup it by omitting group_id or passing an empty string.",
             properties: [
                 uuid("host_id", "Host UUID"),
-                AIProperty(name: "group_id", description: "Group UUID, empty to ungroup", kind: .optionalUUID, required: true),
+                AIProperty(name: "group_id", description: "Group UUID, absent or empty to ungroup", kind: .optionalUUID),
             ]),
         AIToolSchema(
             name: "list_groups",

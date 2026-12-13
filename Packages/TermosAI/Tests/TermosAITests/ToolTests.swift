@@ -103,11 +103,12 @@ import Testing
     #expect(cleared["group_id"] is NSNull)
 }
 
-@Test func moveHostRequiresAGroupArgument() async throws {
+@Test func moveHostWithoutAGroupUngroupsTheHost() async throws {
     let harness = Harness.make()
-    let host = await harness.app.addHost()
-    let outcome = try await callOutcome(harness, "move_host", ["host_id": host.id.uuidString])
-    #expect(outcome == .invalidParams("'group_id' is required"))
+    let group = await harness.app.addGroup()
+    let host = await harness.app.addHost(group: group.id)
+    let moved = try object(try await call(harness, "move_host", ["host_id": host.id.uuidString]))
+    #expect(moved["group_id"] is NSNull)
 }
 
 @Test func groupListCountsVisibleHostsOnly() async throws {
