@@ -41,6 +41,10 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
 /// Values use the `--name=value` form. AppKit treats a separate argument that does not start
 /// with a dash as a document to open, and then shows no window at launch.
 ///
+/// A release build reads only `--termos-language`, `--termos-appearance` and
+/// `--termos-window-size`. Every other option injects data or relaxes a check, and exists only
+/// in a debug build.
+///
 /// - `--termos-sample-data`: an in-memory store seeded with sample hosts.
 /// - `--termos-temporary-store`: an empty in-memory store.
 /// - `--termos-store-directory=<path>`: a persistent store and preferences in `path` instead of
@@ -98,39 +102,64 @@ public struct LaunchOptions: Sendable, Equatable {
         }
     }
 
+    /// The build a parse is for. Only a debug build reads the development options.
+    public enum BuildConfiguration: Sendable {
+        case debug
+        case release
+
+        public static var current: BuildConfiguration {
+            #if DEBUG
+            .debug
+            #else
+            .release
+            #endif
+        }
+    }
+
     public init() {}
 
     public init(arguments: [String]) {
+        self.init(arguments: arguments, configuration: .current)
+    }
+
+    public init(arguments: [String], configuration: BuildConfiguration) {
         for argument in arguments {
             let parts = argument.split(separator: "=", maxSplits: 1).map(String.init)
             let value = parts.count == 2 ? parts[1] : nil
             switch parts.first {
-            case "--termos-sample-data": storeMode = .sample
-            case "--termos-temporary-store": storeMode = .temporary
-            case "--termos-store-directory":
-                if let value, !value.isEmpty { storeMode = .directory(URL(fileURLWithPath: value, isDirectory: true)) }
-            case "--termos-screen": screen = value.flatMap(LaunchScreen.init(rawValue:))
             case "--termos-language": language = value.flatMap(AppLanguage.init(rawValue:))
             case "--termos-appearance": appearance = value.flatMap(Appearance.init(rawValue:))
-            case "--termos-quick-connect": quickConnectText = value
-            case "--termos-seed-file":
-                if let value, !value.isEmpty { seedFile = URL(fileURLWithPath: value) }
-            case "--termos-open":
-                openHosts = value?.split(separator: ",").map(String.init) ?? []
-            case "--termos-files": showsFiles = true
-            case "--termos-upload":
-                if let transfer = LaunchTransfer(value, isUpload: true) { transfers.append(transfer) }
-            case "--termos-download":
-                if let transfer = LaunchTransfer(value, isUpload: false) { transfers.append(transfer) }
-            case "--termos-ai-port": aiPort = value.flatMap(Int.init)
-            case "--termos-ai-token": aiToken = value
             case "--termos-window-size":
                 let size = value?.split(separator: "x").compactMap { Double($0) } ?? []
                 if size.count == 2 { windowSize = CGSize(width: size[0], height: size[1]) }
-            default: break
+            default:
+                if configuration == .debug { readDevelopmentOption(parts.first, value) }
             }
         }
         if seedFile != nil, !isIsolated { storeMode = .temporary }
+    }
+
+    private mutating func readDevelopmentOption(_ name: String?, _ value: String?) {
+        switch name {
+        case "--termos-sample-data": storeMode = .sample
+        case "--termos-temporary-store": storeMode = .temporary
+        case "--termos-store-directory":
+            if let value, !value.isEmpty { storeMode = .directory(URL(fileURLWithPath: value, isDirectory: true)) }
+        case "--termos-screen": screen = value.flatMap(LaunchScreen.init(rawValue:))
+        case "--termos-quick-connect": quickConnectText = value
+        case "--termos-seed-file":
+            if let value, !value.isEmpty { seedFile = URL(fileURLWithPath: value) }
+        case "--termos-open":
+            openHosts = value?.split(separator: ",").map(String.init) ?? []
+        case "--termos-files": showsFiles = true
+        case "--termos-upload":
+            if let transfer = LaunchTransfer(value, isUpload: true) { transfers.append(transfer) }
+        case "--termos-download":
+            if let transfer = LaunchTransfer(value, isUpload: false) { transfers.append(transfer) }
+        case "--termos-ai-port": aiPort = value.flatMap(Int.init)
+        case "--termos-ai-token": aiToken = value
+        default: break
+        }
     }
 
     /// True when the run must not touch the user's store, Keychain or preferences.

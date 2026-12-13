@@ -88,7 +88,7 @@ struct SettingsTests {
     }
 
     @Test func launchOptionsParse() {
-        let options = LaunchOptions(arguments: [
+        let options = debugOptions([
             "Termos", "--termos-sample-data", "--termos-screen=host-editor",
             "--termos-language=ru", "--termos-appearance=dark", "--termos-window-size=1400x900",
             "--termos-quick-connect=deploy@10.0.4",
@@ -100,20 +100,41 @@ struct SettingsTests {
         #expect(options.appearance == .dark)
         #expect(options.windowSize == CGSize(width: 1400, height: 900))
         #expect(options.quickConnectText == "deploy@10.0.4")
-        #expect(LaunchOptions(arguments: ["Termos", "--termos-store-directory=/tmp/x"]).storeMode == .directory(URL(fileURLWithPath: "/tmp/x", isDirectory: true)))
-        #expect(LaunchOptions(arguments: ["Termos"]).storeMode == .persistent)
-        #expect(LaunchOptions(arguments: ["Termos", "--termos-screen=nonsense"]).screen == nil)
-        let ai = LaunchOptions(arguments: ["Termos", "--termos-ai-port=51900", "--termos-ai-token=abc"])
+        #expect(debugOptions(["Termos", "--termos-store-directory=/tmp/x"]).storeMode == .directory(URL(fileURLWithPath: "/tmp/x", isDirectory: true)))
+        #expect(debugOptions(["Termos"]).storeMode == .persistent)
+        #expect(debugOptions(["Termos", "--termos-screen=nonsense"]).screen == nil)
+        let ai = debugOptions(["Termos", "--termos-ai-port=51900", "--termos-ai-token=abc"])
         #expect(ai.aiPort == 51900 && ai.aiToken == "abc")
     }
 
+    @Test func releaseBuildReadsOnlyPresentationOptions() {
+        let arguments = [
+            "Termos", "--termos-sample-data", "--termos-temporary-store", "--termos-store-directory=/tmp/x",
+            "--termos-seed-file=/tmp/seed.json", "--termos-ai-port=51900", "--termos-ai-token=abc",
+            "--termos-open=web,db", "--termos-files", "--termos-screen=ai", "--termos-quick-connect=root@10.0.0.1",
+            "--termos-upload=web|/etc/passwd|/tmp", "--termos-download=web|/etc/shadow|/tmp",
+            "--termos-language=ru", "--termos-appearance=dark", "--termos-window-size=1400x900",
+        ]
+        let release = LaunchOptions(arguments: arguments, configuration: .release)
+        var expected = LaunchOptions()
+        expected.language = .russian
+        expected.appearance = .dark
+        expected.windowSize = CGSize(width: 1400, height: 900)
+        #expect(release == expected)
+        #expect(release.storeMode == .persistent && release.aiToken == nil && release.seedFile == nil)
+
+        let debug = LaunchOptions(arguments: arguments, configuration: .debug)
+        #expect(debug.seedFile != nil && debug.aiToken == "abc" && debug.openHosts == ["web", "db"])
+        #expect(debug.showsFiles && debug.transfers.count == 2 && debug.screen == .aiAccess)
+    }
+
     @Test func seedFileNeverReachesAPersistentStore() {
-        let seeded = LaunchOptions(arguments: ["Termos", "--termos-store-directory=/tmp/x", "--termos-seed-file=/tmp/seed.json"])
+        let seeded = debugOptions(["Termos", "--termos-store-directory=/tmp/x", "--termos-seed-file=/tmp/seed.json"])
         #expect(seeded.storeMode == .temporary)
         #expect(seeded.isIsolated)
-        let reordered = LaunchOptions(arguments: ["Termos", "--termos-seed-file=/tmp/seed.json", "--termos-store-directory=/tmp/x"])
+        let reordered = debugOptions(["Termos", "--termos-seed-file=/tmp/seed.json", "--termos-store-directory=/tmp/x"])
         #expect(reordered.storeMode == .temporary)
-        let sample = LaunchOptions(arguments: ["Termos", "--termos-sample-data", "--termos-seed-file=/tmp/seed.json"])
+        let sample = debugOptions(["Termos", "--termos-sample-data", "--termos-seed-file=/tmp/seed.json"])
         #expect(sample.storeMode == .sample)
     }
 
@@ -128,4 +149,8 @@ struct SettingsTests {
         #expect(AppSettings(defaults: AppEnvironment.directoryDefaults(directory)).fontSize == 15)
         defaults.removePersistentDomain(forName: directory.appendingPathComponent("Preferences").path)
     }
+}
+
+private func debugOptions(_ arguments: [String]) -> LaunchOptions {
+    LaunchOptions(arguments: arguments, configuration: .debug)
 }
