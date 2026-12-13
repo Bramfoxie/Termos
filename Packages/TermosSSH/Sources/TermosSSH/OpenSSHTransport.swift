@@ -461,11 +461,10 @@ private struct Hop: Sendable {
             guard let pin else { throw SSHError.invalidTrustStore }
             let argv = SSHCommandBuilder.masterArguments(
                 sshPath: configuration.sshPath, configFile: config, controlSocket: socket, alias: "target")
-            let child = try await KnownHostsStore.authorize(pin, file: paths.knownHosts) {
-                try SupervisedChild.start(
+            let proc = try await KnownHostsStore.authorize(pin, file: paths.knownHosts) {
+                try await SupervisedChild.launch(
                     helper: configuration.askpassPath, argv: argv, environment: env, lease: lease)
             }
-            let proc = try await SupervisedChild.adopt(child, lease: lease)
             running = proc
             server.bindChild(proc.pid, helper: configuration.askpassPath)
             let started = ContinuousClock.now

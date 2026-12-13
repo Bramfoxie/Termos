@@ -29,7 +29,7 @@ enum KnownHostsStore {
         return port == 22 ? bare : "[\(bare)]:\(port)"
     }
 
-    static func withLock<T>(file: String, _ body: () throws -> T) async throws -> T {
+    static func withLock<T>(file: String, _ body: () async throws -> T) async throws -> T {
         let path = file + ".lock"
         let fd = open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw failure }
@@ -47,7 +47,7 @@ enum KnownHostsStore {
         guard lstat(path, &current) == 0, current.st_dev == info.st_dev, current.st_ino == info.st_ino
         else { throw failure }
         try Task.checkCancellation()
-        return try body()
+        return try await body()
     }
 
     static func readStore(_ file: String) throws -> [String] {
@@ -129,12 +129,12 @@ enum KnownHostsStore {
         let candidate: String
     }
 
-    static func authorize<T>(_ update: Update, file: String, _ body: () throws -> T) async throws -> T {
+    static func authorize<T>(_ update: Update, file: String, _ body: () async throws -> T) async throws -> T {
         try await withLock(file: file) {
             let current = try pins(for: update, in: readStore(file))
             guard current == [update.candidate] || (current == update.previous && current.count <= 1)
             else { throw SSHError.trustChangedDuringConnect }
-            return try body()
+            return try await body()
         }
     }
 
