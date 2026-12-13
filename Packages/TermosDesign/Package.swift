@@ -5,10 +5,19 @@ let package = Package(
     name: "TermosDesign",
     platforms: [.macOS(.v26)],
     products: [
-        .library(name: "TermosDesign", targets: ["TermosDesign"])
+        .library(name: "TermosDesign", targets: ["TermosDesign"]),
+        .executable(name: "termos-design-gallery", targets: ["termos-design-gallery"]),
     ],
     targets: [
-        .target(name: "TermosDesign")
+        .target(name: "TermosDesign"),
+        .target(
+            name: "TermosDesignGallery",
+            dependencies: ["TermosDesign"]
+        ),
+        .executableTarget(
+            name: "termos-design-gallery",
+            dependencies: ["TermosDesignGallery"]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )
