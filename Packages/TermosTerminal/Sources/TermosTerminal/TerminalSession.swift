@@ -243,8 +243,29 @@ public final class TerminalSession {
         let opacity = min(max(appearance.backgroundOpacity, 0), 1)
         terminalView.nativeBackgroundColor = colors.background.withAlphaComponent(opacity)
         terminalView.caretColor = colors.cursor
-        terminalView.selectedTextBackgroundColor = colors.selection
+        terminalView.highlightsAllSearchMatches = true
+        terminalView.searchMatchBackgroundColor = NSColor(hex: appearance.palette.searchMatch)
+        terminalView.searchMatchForegroundColor = NSColor(hex: appearance.palette.searchMatchText)
+        applySelectionColors()
         terminalView.setCursorStyle(appearance.cursor.swiftTermStyle)
+    }
+
+    /// True between a find step and `clearSearch`.
+    private var searching = false
+
+    /// SwiftTerm draws the current find match as the selection, so the selection takes the
+    /// match colors while a search runs. Its default selection text is black, which
+    /// disappears on a dark selection.
+    private func applySelectionColors() {
+        let palette = appearance.palette
+        terminalView.selectedTextBackgroundColor = NSColor(hex: searching ? palette.currentMatch : palette.selection)
+        terminalView.selectedTextForegroundColor = NSColor(hex: searching ? palette.currentMatchText : palette.selectionText)
+    }
+
+    private func setSearching(_ value: Bool) {
+        guard searching != value else { return }
+        searching = value
+        applySelectionColors()
     }
 
     /// At 200 columns and 25 rows, the highest peak RSS measured by the
@@ -332,13 +353,15 @@ public final class TerminalSession {
     /// Selects the next match for `term` in scrollback.
     @discardableResult
     public func findNext(_ term: String) -> Bool {
-        terminalView.findNext(term)
+        setSearching(true)
+        return terminalView.findNext(term)
     }
 
     /// Selects the previous match for `term` in scrollback.
     @discardableResult
     public func findPrevious(_ term: String) -> Bool {
-        terminalView.findPrevious(term)
+        setSearching(true)
+        return terminalView.findPrevious(term)
     }
 
     /// Position of the current match among all matches for `term`.
@@ -349,6 +372,7 @@ public final class TerminalSession {
     /// Clears the current search and its highlights.
     public func clearSearch() {
         terminalView.clearSearch()
+        setSearching(false)
     }
 
     /// Stops the pipeline and ends the IO. Queued bytes are dropped;

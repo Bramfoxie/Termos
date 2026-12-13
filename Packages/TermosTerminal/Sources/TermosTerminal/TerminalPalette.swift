@@ -40,6 +40,53 @@ public struct TerminalPalette: Sendable, Equatable, Hashable, Identifiable {
         NSColor(hex: background).isLight
     }
 
+    /// Text on the selection: the palette's text color when it reads well there.
+    public var selectionText: TerminalHexColor { Self.readable(foreground, on: selection) }
+
+    /// The match a find step moved to: dark text on amber, or on orange in a light palette,
+    /// so it stands out from the background, the other matches and a selection.
+    public var currentMatch: TerminalHexColor { isLight ? 0xE8890C : 0xF5A524 }
+    public var currentMatchText: TerminalHexColor { Self.darkText }
+
+    /// The other matches of a search: a yellow tint on light palettes, a dim amber on dark.
+    public var searchMatch: TerminalHexColor {
+        isLight ? Self.mix(0xFFD84A, into: background, amount: 0.6)
+            : Self.mix(0xF5A524, into: background, amount: 0.32)
+    }
+    public var searchMatchText: TerminalHexColor { Self.readable(foreground, on: searchMatch) }
+
+    private static let darkText: TerminalHexColor = 0x17151E
+    private static let lightText: TerminalHexColor = 0xF4F2F8
+
+    /// `preferred` when it reaches the WCAG AA ratio on `background`, otherwise whichever
+    /// of near black and near white reads better there.
+    static func readable(_ preferred: TerminalHexColor, on background: TerminalHexColor) -> TerminalHexColor {
+        if contrast(preferred, background) >= 4.5 { return preferred }
+        return contrast(darkText, background) >= contrast(lightText, background) ? darkText : lightText
+    }
+
+    /// WCAG contrast ratio of two sRGB colors.
+    static func contrast(_ a: TerminalHexColor, _ b: TerminalHexColor) -> Double {
+        func luminance(_ color: TerminalHexColor) -> Double {
+            func linear(_ shift: TerminalHexColor) -> Double {
+                let value = Double((color >> shift) & 0xFF) / 255
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+        }
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    static func mix(_ color: TerminalHexColor, into base: TerminalHexColor, amount: Double) -> TerminalHexColor {
+        func channel(_ shift: TerminalHexColor) -> TerminalHexColor {
+            let a = Double((color >> shift) & 0xFF)
+            let b = Double((base >> shift) & 0xFF)
+            return TerminalHexColor((b + (a - b) * amount).rounded()) << shift
+        }
+        return channel(16) | channel(8) | channel(0)
+    }
+
     public var swiftUIColors: (foreground: Color, background: Color, cursor: Color, selection: Color) {
         let fg: Color = Color(hex: foreground)
         let bg: Color = Color(hex: background)
