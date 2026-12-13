@@ -82,4 +82,40 @@ import Testing
         session.setViewVisible(true)
         #expect(!session.hasUnseenOutput)
     }
+
+    @Test func focusFollowsTheWindowBecomingKey() async throws {
+        let session = TerminalSession(io: ScriptIO())
+        defer { session.dispose() }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: true)
+        let box = PaddedContainer(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let wrapper = TerminalView(session: session, wantsFocus: true)
+        let coordinator = wrapper.makeCoordinator()
+        defer { coordinator.detach() }
+        var requests = 0
+        box.requestFocus = { _ in requests += 1 }
+        wrapper.bind(box, coordinator: coordinator)
+        let afterBind = requests
+
+        window.contentView = box
+        #expect(requests == afterBind + 1)
+
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        for _ in 0..<1000 where requests != afterBind + 2 {
+            await withCheckedContinuation { reply in DispatchQueue.main.async { reply.resume() } }
+        }
+        #expect(requests == afterBind + 2)
+
+        box.wantsFocus = false
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        await withCheckedContinuation { reply in DispatchQueue.main.async { reply.resume() } }
+        #expect(requests == afterBind + 2)
+
+        box.wantsFocus = true
+        window.contentView = NSView()
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        await withCheckedContinuation { reply in DispatchQueue.main.async { reply.resume() } }
+        #expect(requests == afterBind + 2)
+    }
 }

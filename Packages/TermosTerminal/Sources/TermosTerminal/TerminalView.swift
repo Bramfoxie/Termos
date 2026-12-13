@@ -152,6 +152,32 @@ final class PaddedContainer: NSView {
         subviews.first
     }
 
+    nonisolated(unsafe) private var keyObserver: (any NSObjectProtocol)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let keyObserver {
+            NotificationCenter.default.removeObserver(keyObserver)
+            self.keyObserver = nil
+        }
+        guard let window else { return }
+        keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.focusIfWanted() }
+        }
+        focusIfWanted()
+    }
+
+    deinit {
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+    }
+
+    func focusIfWanted() {
+        guard wantsFocus, let terminal = hostedView as? TermosTerminalView else { return }
+        requestFocus(terminal)
+    }
+
     override func layout() {
         super.layout()
         if let terminal = subviews.first {
