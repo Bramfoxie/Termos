@@ -16,6 +16,23 @@ private struct LegacyPayload: Encodable {
 @MainActor
 @Suite("Record fields", .removesDefaultsSuites)
 struct RecordFieldsTests {
+    @Test func fallbackStartupPreservesSecretsAndLegacyPreferences() async throws {
+        let defaults = makeDefaults()
+        let reference = UUID()
+        let secrets = OldSecrets(reference: reference)
+        let environment = AppEnvironment(
+            container: try makeStoreContainer(inMemory: true), secretStore: secrets,
+            tokenStore: InMemorySecretStore(), secretStatus: .keychain, recordStatus: .openFailed,
+            defaults: defaults)
+        let payload = try JSONEncoder().encode(LegacyPayload(pinnedHosts: [UUID()]))
+        defaults.set(payload, forKey: LegacyDecorationsMigration.key)
+
+        await environment.start()
+
+        #expect(try secrets.load(reference) == "fixture")
+        #expect(defaults.data(forKey: LegacyDecorationsMigration.key) == payload)
+    }
+
     @Test func everyColorIsSelectableAndKeepsItsName() throws {
         #expect(Presentation.selectableColors == HostColor.allCases)
         #expect(Presentation.selectableColors.count == 10)
@@ -180,6 +197,20 @@ struct RecordFieldsTests {
         await environment.library.reload()
         #expect(defaults.object(forKey: LegacyDecorationsMigration.key) == nil)
     }
+}
+
+private struct OldSecrets: SecretStore {
+    let storage: InMemorySecretStore
+
+    init(reference: UUID) {
+        storage = InMemorySecretStore([reference: "fixture"])
+    }
+
+    func save(_ secret: String, ref: UUID) throws -> UUID { try storage.save(secret, ref: ref) }
+    func load(_ ref: UUID) throws -> String? { try storage.load(ref) }
+    func delete(_ ref: UUID) throws { try storage.delete(ref) }
+    func listReferences() throws -> Set<UUID> { try storage.listReferences() }
+    func creationDate(of ref: UUID) throws -> Date? { .distantPast }
 }
 
 /// Delegates to `base` except that pinning fails, as a store that cannot be written would.

@@ -259,10 +259,12 @@ public final class AppEnvironment {
         if let seedFile = launch.seedFile {
             await SeedFile.seed(from: seedFile, into: self)
         }
-        if secretStatus == .keychain {
-            _ = try? await identities.reconcileOrphanSecrets()
+        if recordStatus != .openFailed {
+            if secretStatus == .keychain, case .persistent = recordStatus {
+                _ = try? await identities.reconcileOrphanSecrets()
+            }
+            await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
         }
-        await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
         await library.reload()
         sessions.startForwards(restoreAtLaunch: settings.restoreForwardsAtLaunch)
         if launch.isIsolated, let port = launch.aiPort {
