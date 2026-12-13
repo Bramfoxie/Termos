@@ -635,6 +635,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case sessionErrorHostNotFound = "session.error.hostNotFound"
     case sessionErrorJumpLoop = "session.error.jumpLoop"
     case sessionErrorReconnectGaveUp = "session.error.reconnectGaveUp"
+    case sessionErrorSecretAccessDenied = "session.error.secretAccessDenied"
     case sessionErrorSecretsUnavailable = "session.error.secretsUnavailable"
     case sessionExitedMessage = "session.exited.message"
     case sessionExitedTitle = "session.exited.title"

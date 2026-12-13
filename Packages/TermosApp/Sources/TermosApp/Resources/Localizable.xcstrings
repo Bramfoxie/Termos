@@ -11823,6 +11823,23 @@
         }
       }
     },
+    "session.error.secretAccessDenied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS did not allow Termos to read the saved password or key. Choose Retry and allow access when macOS asks."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS не разрешила Termos прочитать сохранённый пароль или ключ. Нажмите «Повторить» и разрешите доступ, когда macOS спросит."
+          }
+        }
+      }
+    },
     "session.error.secretsUnavailable" : {
       "extractionState" : "manual",
       "localizations" : {

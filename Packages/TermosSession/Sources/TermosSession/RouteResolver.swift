@@ -98,6 +98,10 @@ public struct StoreRouteResolver: RouteResolving {
             secrets = try hosts.connectionSecrets(for: hostID)
         } catch StoreError.recordNotFound {
             throw SessionFailure.hostNotFound
+        } catch StoreError.secretAccessDenied {
+            throw SessionFailure.secretAccessDenied
+        } catch let failure as SessionFailure {
+            throw failure
         } catch {
             throw SessionFailure.secretsUnavailable
         }

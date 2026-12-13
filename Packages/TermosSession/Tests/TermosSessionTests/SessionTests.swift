@@ -512,6 +512,23 @@ struct HostRecordTests {
         }
     }
 
+    @Test func deniedSecretReadIsToldApartFromAnUnreadableOne() async throws {
+        let container = try makeStoreContainer(inMemory: true)
+        let secrets = DenyingSecretStore()
+        let hosts = LiveHostRepository(container: container, secretStore: secrets)
+        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
+        let identity = try await identities.create(
+            NewIdentity(name: "Login", username: "deploy", kind: .password, secret: .password("one")))
+        let host = try await hosts.create(NewHost(label: "host", hostname: "10.0.0.1", identityID: identity.id))
+        let resolver = StoreRouteResolver(hosts: hosts, identities: identities)
+        let route = try await resolver.route(for: .host(host.id))
+        secrets.denies.set(true)
+
+        await #expect(throws: SessionFailure.secretAccessDenied) {
+            _ = try await resolver.credentials(for: route.target)
+        }
+    }
+
     @Test("A connection stores its time and the detected OS and reports both")
     func recordsConnection() async throws {
         let container = try makeStoreContainer(inMemory: true)
@@ -528,4 +545,22 @@ struct HostRecordTests {
         #expect(session.detectedOS == "Fake OS 1.0")
         engine.close(session)
     }
+}
+
+/// Holds secrets in memory and refuses reads while `denies` is set, as a login Keychain whose
+/// access prompt was declined.
+final class DenyingSecretStore: SecretStore, @unchecked Sendable {
+    let denies = Locked(false)
+    private let base = InMemorySecretStore()
+
+    func save(_ secret: String, ref: UUID) throws -> UUID { try base.save(secret, ref: ref) }
+
+    func load(_ ref: UUID) throws -> String? {
+        if denies.get() { throw StoreError.secretAccessDenied }
+        return try base.load(ref)
+    }
+
+    func delete(_ ref: UUID) throws { try base.delete(ref) }
+    func listReferences() throws -> Set<UUID> { try base.listReferences() }
+    func creationDate(of ref: UUID) throws -> Date? { try base.creationDate(of: ref) }
 }

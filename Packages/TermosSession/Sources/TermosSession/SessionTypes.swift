@@ -138,6 +138,8 @@ public enum SessionFailure: Error, Sendable, Equatable {
     case jumpLoop
     /// The store or Keychain failed while reading a secret.
     case secretsUnavailable
+    /// macOS did not allow Termos to read a saved secret. A retry asks again.
+    case secretAccessDenied
     /// Reconnection stopped after the last allowed attempt.
     case reconnectGaveUp(SSHError)
 
@@ -162,6 +164,7 @@ extension SessionFailure: DomainError {
         case .hostNotFound: "session.hostNotFound"
         case .jumpLoop: "session.jumpLoop"
         case .secretsUnavailable: "session.secretsUnavailable"
+        case .secretAccessDenied: "session.secretAccessDenied"
         case .reconnectGaveUp: "session.reconnectGaveUp"
         }
     }
@@ -172,6 +175,7 @@ extension SessionFailure: DomainError {
         case .hostNotFound: "session.error.hostNotFound"
         case .jumpLoop: "session.error.jumpLoop"
         case .secretsUnavailable: "session.error.secretsUnavailable"
+        case .secretAccessDenied: "session.error.secretAccessDenied"
         case .reconnectGaveUp: "session.error.reconnectGaveUp"
         }
     }

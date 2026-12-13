@@ -328,7 +328,7 @@ struct SessionTabTests {
         for error in errors {
             #expect(l.message(for: error) != l(.errorUnexpected), "\(error)")
         }
-        let failures: [SessionFailure] = [.hostNotFound, .jumpLoop, .secretsUnavailable, .reconnectGaveUp(.connectionLost)]
+        let failures: [SessionFailure] = [.hostNotFound, .jumpLoop, .secretsUnavailable, .secretAccessDenied, .reconnectGaveUp(.connectionLost)]
         for failure in failures {
             #expect(l.message(for: failure) != l(.errorUnexpected), "\(failure)")
         }

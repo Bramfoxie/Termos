@@ -767,7 +767,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         case let failure as SessionFailure:
             switch failure {
             case .ssh(let error), .reconnectGaveUp(let error): return category(ssh: error)
-            case .hostNotFound, .jumpLoop, .secretsUnavailable: return .unavailable
+            case .hostNotFound, .jumpLoop, .secretsUnavailable, .secretAccessDenied: return .unavailable
             }
         case let error as SSHError: return category(ssh: error)
         case let error as SFTPError:
