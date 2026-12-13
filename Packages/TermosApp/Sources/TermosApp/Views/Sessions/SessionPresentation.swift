@@ -32,14 +32,15 @@ enum SessionPresentation {
             osName: handle.session.detectedOS)
     }
 
-    /// The running command and the time connected, or the state while not connected.
+    /// The time connected and the running command, or the state while not connected.
+    /// The time comes first so a long title truncates instead of it.
     static func subtitle(_ handle: SessionHandle, summary: HostSummary, now: Date, localizer l: Localizer) -> String {
         let session = handle.session
         guard session.state == .connected, let since = session.connectedAt else {
             return SessionStatusText(session.state, localizer: l, now: now).text
         }
         let title = handle.terminal.title.trimmingCharacters(in: .whitespaces)
-        return (title.isEmpty ? summary.address : title) + " \u{00B7} " + l.elapsed(since: since, now: now)
+        return l.elapsed(since: since, now: now) + " \u{00B7} " + (title.isEmpty ? summary.address : title)
     }
 
     static func tab(_ handle: SessionHandle, library: Library, localizer l: Localizer, now: Date) -> TabItem<UUID> {
