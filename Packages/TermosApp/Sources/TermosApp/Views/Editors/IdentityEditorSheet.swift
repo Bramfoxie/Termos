@@ -98,6 +98,25 @@ struct IdentityEditorSheet: View {
 
     private var passwordSection: some View {
         VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: $editor.asksEveryTime) {
+                Text(verbatim: l(.identityEditorAskEveryTime)).font(PrismTextStyle.callout.font)
+            }
+            .toggleStyle(.checkbox)
+            .padding(.bottom, 4)
+            if editor.asksEveryTime {
+                Text(verbatim: l(.identityEditorAskEveryTimeNote))
+                    .font(PrismTextStyle.caption.font)
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                passwordField
+            }
+            if let error = editor.error(.password) { errorLine(l(error)) }
+        }
+    }
+
+    private var passwordField: some View {
+        VStack(alignment: .leading, spacing: 6) {
             PrismGroup {
                 HStack(spacing: 12) {
                     Image(systemName: "lock")
@@ -113,7 +132,6 @@ struct IdentityEditorSheet: View {
                 .padding(.horizontal, 12)
                 .frame(height: 40)
             }
-            if let error = editor.error(.password) { errorLine(l(error)) }
         }
     }
 

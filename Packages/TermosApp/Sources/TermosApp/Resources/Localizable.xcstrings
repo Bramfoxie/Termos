@@ -6469,6 +6469,40 @@
         }
       }
     },
+    "identityEditor.askEveryTime" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask for the password every time"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спрашивать пароль при каждом подключении"
+          }
+        }
+      }
+    },
+    "identityEditor.askEveryTimeNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termos keeps no password for this identity. Each connection asks for it, and the prompt can save it."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termos не хранит пароль этой учётной записи. Он спрашивается при каждом подключении, и его можно сохранить из запроса."
+          }
+        }
+      }
+    },
     "identityEditor.details" : {
       "extractionState" : "manual",
       "localizations" : {

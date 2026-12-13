@@ -337,6 +337,8 @@ public enum L10n: String, CaseIterable, Sendable {
     case identityKindPassword = "identity.kindPassword"
     case identityNew = "identity.new"
     case identityEditorAgentNote = "identityEditor.agentNote"
+    case identityEditorAskEveryTime = "identityEditor.askEveryTime"
+    case identityEditorAskEveryTimeNote = "identityEditor.askEveryTimeNote"
     case identityEditorDetails = "identityEditor.details"
     case identityEditorEditTitle = "identityEditor.editTitle"
     case identityEditorKeyCheck = "identityEditor.keyCheck"

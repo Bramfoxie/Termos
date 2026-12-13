@@ -28,6 +28,8 @@ public final class IdentityEditorModel: Identifiable {
     public var kind: IdentityKind = .key
     /// A new password. Empty while editing keeps the saved one.
     public var password = "" { didSet { clearError(.password) } }
+    /// A password identity that keeps no password: every connection asks for it.
+    public var asksEveryTime = false { didSet { clearError(.password) } }
     /// The private key text of a newly imported key.
     public private(set) var keyText = ""
     public private(set) var keyState: KeyImportState = .empty
@@ -55,6 +57,7 @@ public final class IdentityEditorModel: Identifiable {
         name = identity.name
         username = identity.username
         kind = identity.kind
+        asksEveryTime = identity.kind == .password && !identity.hasSecret
     }
 
     public var isNew: Bool { original == nil }
@@ -165,7 +168,7 @@ public final class IdentityEditorModel: Identifiable {
         do { try StoreValidation.username(username) } catch { found[.username] = .invalidUsername }
         switch kind {
         case .password:
-            if password.isEmpty && !hasSavedSecret { found[.password] = .secretRequired }
+            if !asksEveryTime && password.isEmpty && !hasSavedSecret { found[.password] = .secretRequired }
         case .key:
             switch keyState {
             case .importing: found[.key] = .keyInfoRequired
@@ -183,7 +186,7 @@ public final class IdentityEditorModel: Identifiable {
     private var newSecret: SecretInput? {
         switch kind {
         case .password:
-            return password.isEmpty ? nil : .password(password)
+            return asksEveryTime || password.isEmpty ? nil : .password(password)
         case .key:
             if case .imported(let info) = keyState { return .privateKey(text: keyText, keyInfo: info) }
             return nil
@@ -195,7 +198,7 @@ public final class IdentityEditorModel: Identifiable {
     private func makeEdit(original: IdentitySnapshot) -> IdentityEdit {
         let secret = newSecret
         var secretChange: SecretChange? = secret.map { .set($0) }
-        if kind == .agent, original.hasSecret { secretChange = .remove }
+        if kind == .agent || (kind == .password && asksEveryTime), original.hasSecret { secretChange = .remove }
         var passphraseChange: PassphraseChange?
         if kind == .key {
             if !passphrase.isEmpty {

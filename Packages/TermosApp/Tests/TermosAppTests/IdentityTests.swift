@@ -22,6 +22,34 @@ struct IdentityTests {
         #expect(try await environment.identities.password(for: saved.id) == "s3cret")
     }
 
+    @Test func passwordIdentityCanAskEveryTime() async throws {
+        let environment = try await makeEnvironment()
+        let editor = IdentityEditorModel(new: environment)
+        editor.kind = .password
+        editor.name = "ops"
+        editor.username = "ops"
+        editor.asksEveryTime = true
+        let saved = try #require(await editor.save())
+        #expect(saved.kind == .password)
+        #expect(!saved.hasSecret)
+
+        let reopened = IdentityEditorModel(editing: saved, environment: environment)
+        #expect(reopened.asksEveryTime)
+        reopened.asksEveryTime = false
+        #expect(await reopened.save() == nil)
+        #expect(reopened.error(.password) == .secretRequired)
+        reopened.password = "s3cret"
+        let withPassword = try #require(await reopened.save())
+        #expect(withPassword.hasSecret)
+
+        let again = IdentityEditorModel(editing: withPassword, environment: environment)
+        #expect(!again.asksEveryTime)
+        again.asksEveryTime = true
+        let cleared = try #require(await again.save())
+        #expect(!cleared.hasSecret)
+        #expect(try await environment.identities.password(for: cleared.id) == nil)
+    }
+
     @Test func importsAKeyWithPassphrase() async throws {
         let environment = try await makeEnvironment()
         let editor = IdentityEditorModel(new: environment)
