@@ -94,6 +94,28 @@ import Testing
         }
     }
 
+    @Test func refusedSymlinkCreationKeepsThePreviousRemoteFile() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setDirectory("/tree")
+            $0.setFile("/tree/link", Data("old".utf8))
+            $0.intercept = { request, server in
+                request.type == SFTPPacketType.symlink.rawValue
+                    ? .reply([server.statusPacket(request.id, .permissionDenied)]) : .handle
+            }
+        }
+        try await withTransfer(server) { client, server, dir in
+            try FileManager.default.createSymbolicLink(
+                atPath: dir.appendingPathComponent("link").path, withDestinationPath: "target"
+            )
+            let summary = try await client.uploadDirectory(
+                localURL: dir, to: "/tree", options: SFTPTransferOptions(conflict: .overwrite, symlinks: .recreate)
+            )
+            #expect(summary.failed.count == 1)
+            #expect(server.fileData("/tree/link") == Data("old".utf8))
+        }
+    }
+
     @Test func aDanglingRemoteLinkIsReplacedOnlyWhenAsked() async throws {
         let server = MemoryServer()
         server.configure {

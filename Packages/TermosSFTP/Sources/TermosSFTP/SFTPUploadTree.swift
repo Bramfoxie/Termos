@@ -232,7 +232,6 @@ extension SFTPClient {
         context: TreeContext
     ) async throws {
         let target = try await context.io.run { try directory.readLink(name) }
-        let result: SFTPEntryResult
         if let existing = try await lstatIfPresent(child) {
             if existing.isDirectory {
                 throw SFTPError.typeMismatch(path: child.string)
@@ -244,11 +243,24 @@ extension SFTPClient {
                 context.tracker.record(SFTPTransferEntry(path: display, result: .skipped(.alreadyExists)))
                 return
             case .overwrite, .resume:
-                try await remove(child)
+                break
             }
         }
-        try await symlink(at: child, to: SFTPPath(bytes: target))
-        result = .done(bytes: 0)
-        context.tracker.record(SFTPTransferEntry(path: display, result: result))
+        let staging = child.parent.appending(SFTPPath(bytes: PartialName.random(for: child.lastComponent.bytes)))
+        try Task.checkCancellation()
+        try checked(
+            try await exchange(type: .symlink, cancellable: false) { writer in
+                writer.writePath(SFTPPath(bytes: target))
+                writer.writePath(staging)
+            }
+        )
+        do {
+            let policy = context.options.conflict
+            try await publishRemoteFile(from: staging, to: child, replacing: policy == .overwrite || policy == .resume)
+        } catch {
+            await removeQuietly(staging)
+            throw error
+        }
+        context.tracker.record(SFTPTransferEntry(path: display, result: .done(bytes: 0)))
     }
 }

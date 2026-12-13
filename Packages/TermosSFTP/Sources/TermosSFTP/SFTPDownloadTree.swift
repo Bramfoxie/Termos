@@ -256,10 +256,17 @@ extension SFTPClient {
                 case .skip:
                     return .skipped(.alreadyExists)
                 case .overwrite, .resume:
-                    try directory.unlink(name)
+                    break
                 }
             }
-            try directory.makeSymlink(name, target: target.bytes)
+            let staging = PartialName.random(for: name)
+            try directory.makeSymlink(staging, target: target.bytes)
+            do {
+                try directory.rename(from: staging, to: name, replacing: policy == .overwrite || policy == .resume)
+            } catch {
+                try? directory.unlink(staging)
+                throw error
+            }
             return .done(bytes: 0)
         }
         context.tracker.record(SFTPTransferEntry(path: display, result: outcome))
