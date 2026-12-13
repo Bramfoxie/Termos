@@ -31,7 +31,7 @@ extension SFTPClient {
             throw SFTPError.typeMismatch(path: root.string)
         }
         let directory: LocalDirectory
-        let created: [String]
+        let created: [LocalDirectory]
         do {
             (directory, created) = try await prepareDirectory(path: localURL.path)
         } catch SFTPError.localFailure(let path, let code) where code == ENOTDIR || code == EEXIST {
@@ -40,7 +40,8 @@ extension SFTPClient {
         let mask = try await LocalIO().run { try directory.creationMask() }
         let context = TreeContext(options: options, tracker: tracker, mask: mask)
         let real = options.symlinks == .follow ? ((try? await realpath(root)) ?? root) : root
-        let parents = Array(created.dropLast())
+        let rootCreated = created.last === directory
+        let parents = rootCreated ? Array(created.dropLast()) : created
         do {
             try await downloadTree(
                 remote: root, into: directory, relative: "", depth: 0, ancestors: [real], context: context
@@ -49,7 +50,7 @@ extension SFTPClient {
             await finishCreatedDirectories(parents, mask: mask)
             throw error
         }
-        if !created.isEmpty || options.preserveAttributes {
+        if rootCreated || options.preserveAttributes {
             await applyDirectoryAttributes(
                 attributes, to: directory, display: ".", context: context, preserve: options.preserveAttributes
             )

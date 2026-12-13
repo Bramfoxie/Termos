@@ -215,6 +215,38 @@ import Testing
         }
     }
 
+    @Test func parentModesAreFinalizedOnTheCreatedDirectoriesAfterAMove() async throws {
+        let server = makeServer(["/a": Data("x".utf8)])
+        server.configure { $0.intercept = { request, _ in readRequest(request) == nil ? .handle : .hold } }
+        try await withTransfer(server) { client, server, dir in
+            let original = dir.appendingPathComponent("one")
+            let moved = dir.appendingPathComponent("moved")
+            let replacement = dir.appendingPathComponent("replacement")
+            let replacementChild = replacement.appendingPathComponent("two")
+            let mask = try localCreationMask(dir)
+            let unchangedMode: UInt32 = (0o777 & ~mask) == 0o700 ? 0o750 : 0o700
+            let task = Task {
+                try await client.download(remotePath: "/a", to: original.appendingPathComponent("two/out"))
+            }
+            await server.waitUntil { $0.heldCount == 1 }
+            let files = FileManager.default
+            try files.moveItem(at: original, to: moved)
+            try files.createDirectory(at: replacementChild, withIntermediateDirectories: true)
+            for url in [replacement, replacementChild] {
+                try files.setAttributes([.posixPermissions: unchangedMode], ofItemAtPath: url.path)
+            }
+            try files.createSymbolicLink(at: original, withDestinationURL: replacement)
+            server.configure { $0.intercept = nil }
+            server.releaseHeld()
+            _ = try await task.value
+            #expect(try localMode(moved) == 0o777 & ~mask)
+            #expect(try localMode(moved.appendingPathComponent("two")) == 0o777 & ~mask)
+            #expect(try localMode(replacement) == unchangedMode)
+            #expect(try localMode(replacementChild) == unchangedMode)
+            #expect(try Data(contentsOf: moved.appendingPathComponent("two/out")) == Data("x".utf8))
+        }
+    }
+
     @Test func createdFilesAreNeverWiderThanTheRemoteMode() async throws {
         let server = MemoryServer()
         server.configure {

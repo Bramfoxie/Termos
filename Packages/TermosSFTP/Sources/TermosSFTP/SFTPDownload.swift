@@ -43,20 +43,19 @@ extension SFTPClient {
     }
 
     /// Opens the directory, creating it and its parents private (0700) when
-    /// they are missing. Returns the paths that were created.
-    func prepareDirectory(path: String) async throws -> (LocalDirectory, [String]) {
+    /// they are missing. Retains their descriptors until mode finalization.
+    func prepareDirectory(path: String) async throws -> (LocalDirectory, [LocalDirectory]) {
         try await LocalIO().run {
-            let created = try createPrivateDirectories(path)
-            return (try LocalDirectory.open(path: path), created)
+            try LocalDirectory.openCreatingPrivateParents(path: path)
         }
     }
 
     /// Gives directories made for a download the permissions a new directory
     /// gets, innermost first. Until then nobody else can enter them.
-    func finishCreatedDirectories(_ paths: [String], mask: UInt32) async {
+    func finishCreatedDirectories(_ directories: [LocalDirectory], mask: UInt32) async {
         _ = try? await LocalIO().run {
-            for path in paths.reversed() {
-                try LocalDirectory.open(path: path).setPermissions(0o777 & ~mask)
+            for directory in directories.reversed() {
+                try? directory.setPermissions(0o777 & ~mask)
             }
         }
     }

@@ -73,34 +73,6 @@ struct LocalStat: Sendable {
     var isSymbolicLink: Bool { mode & UInt32(S_IFMT) == UInt32(S_IFLNK) }
 }
 
-/// Creates the directory and any missing parents with mode 0700 and returns
-/// the paths it created, outermost first. An existing directory is left
-/// alone.
-func createPrivateDirectories(_ path: String) throws -> [String] {
-    if mkdir(path, 0o700) == 0 {
-        return [path]
-    }
-    let code = errno
-    guard code == ENOENT else {
-        if code == EEXIST {
-            return []
-        }
-        throw localFailure(path, code)
-    }
-    let parent = (path as NSString).deletingLastPathComponent
-    guard !parent.isEmpty, parent != path else {
-        throw localFailure(path, ENOENT)
-    }
-    let created = try createPrivateDirectories(parent)
-    if mkdir(path, 0o700) == 0 {
-        return created + [path]
-    }
-    if errno == EEXIST {
-        return created
-    }
-    throw localFailure(path)
-}
-
 /// A local name as bytes. Local names are UTF-8 on the volumes this app
 /// writes to, but a remote name need not be.
 private func withCName<T>(_ name: Data, _ body: (UnsafePointer<CChar>) throws -> T) throws -> T {
@@ -268,6 +240,28 @@ final class LocalDirectory: @unchecked Sendable {
             throw localFailure(path)
         }
         return LocalDirectory(descriptor: descriptor, path: path)
+    }
+
+    static func openCreatingPrivateParents(
+        path: String
+    ) throws -> (directory: LocalDirectory, created: [LocalDirectory]) {
+        do {
+            return (try open(path: path), [])
+        } catch SFTPError.localFailure(_, ENOENT) {
+            let parentPath = (path as NSString).deletingLastPathComponent
+            guard !parentPath.isEmpty, parentPath != path else {
+                throw localFailure(path, ENOENT)
+            }
+            let (parent, created) = try openCreatingPrivateParents(path: parentPath)
+            let name = Data((path as NSString).lastPathComponent.utf8)
+            do {
+                try parent.makeDirectory(name, mode: 0o700)
+            } catch SFTPError.localFailure(_, EEXIST) {
+                return (try parent.openDirectory(name, followLinks: true), created)
+            }
+            let directory = try parent.openDirectory(name)
+            return (directory, created + [directory])
+        }
     }
 
     private func childPath(_ name: Data) -> String {
