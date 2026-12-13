@@ -18,6 +18,24 @@ struct LocalIO: Sendable {
     }
 }
 
+final class LocalCreationMask: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cached: UInt32?
+
+    var value: UInt32? { lock.withLock { cached } }
+
+    func resolve(in directory: LocalDirectory) throws -> UInt32 {
+        try lock.withLock {
+            if let cached {
+                return cached
+            }
+            let mask = try directory.creationMask()
+            cached = mask
+            return mask
+        }
+    }
+}
+
 func localFailure(_ path: String, _ code: Int32 = errno) -> SFTPError {
     .localFailure(path: path, code: code)
 }
@@ -331,7 +349,7 @@ final class LocalDirectory: @unchecked Sendable {
     func creationMask() throws -> UInt32 {
         let name = PartialName.random(for: Data("mask".utf8))
         let file = try openFile(name, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o777)
-        defer { try? unlink(name) }
+        try unlink(name)
         return 0o777 & ~(try file.stat().mode & 0o777)
     }
 

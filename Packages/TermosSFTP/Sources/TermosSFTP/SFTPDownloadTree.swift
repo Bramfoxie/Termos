@@ -4,7 +4,7 @@ private struct TreeContext {
     var options: SFTPTransferOptions
     var tracker: TransferTracker
     var io = LocalIO()
-    var mask: UInt32
+    var mask = LocalCreationMask()
 }
 
 extension SFTPClient {
@@ -37,8 +37,10 @@ extension SFTPClient {
         } catch SFTPError.localFailure(let path, let code) where code == ENOTDIR || code == EEXIST {
             throw SFTPError.typeMismatch(path: path)
         }
-        let mask = try await LocalIO().run { try directory.creationMask() }
-        let context = TreeContext(options: options, tracker: tracker, mask: mask)
+        let context = TreeContext(options: options, tracker: tracker)
+        if !created.isEmpty {
+            _ = try await context.io.run { try context.mask.resolve(in: directory) }
+        }
         let real = options.symlinks == .follow ? ((try? await realpath(root)) ?? root) : root
         let rootCreated = created.last === directory
         let parents = rootCreated ? Array(created.dropLast()) : created
@@ -47,7 +49,7 @@ extension SFTPClient {
                 remote: root, into: directory, relative: "", depth: 0, ancestors: [real], context: context
             )
         } catch {
-            await finishCreatedDirectories(parents, mask: mask)
+            await finishCreatedDirectories(parents, mask: context.mask)
             throw error
         }
         if rootCreated || options.preserveAttributes {
@@ -55,7 +57,7 @@ extension SFTPClient {
                 attributes, to: directory, display: ".", context: context, preserve: options.preserveAttributes
             )
         }
-        await finishCreatedDirectories(parents, mask: mask)
+        await finishCreatedDirectories(parents, mask: context.mask)
         tracker.finishDiscovery()
         return tracker.result()
     }
@@ -228,26 +230,31 @@ extension SFTPClient {
         }
         let io = context.io
         let (child, created) = try await io.run { () -> (LocalDirectory, Bool) in
-            let made: Bool
-            do {
-                try directory.makeDirectory(name, mode: 0o700)
-                made = true
-            } catch let error as SFTPError {
-                guard case .localFailure(_, let code) = error, code == EEXIST else { throw error }
-                guard let existing = try directory.stat(name) else { throw error }
+            var existing = try directory.stat(name)
+            if existing == nil {
+                _ = try context.mask.resolve(in: directory)
+                do {
+                    try directory.makeDirectory(name, mode: 0o700)
+                } catch SFTPError.localFailure(let path, EEXIST) {
+                    guard let current = try directory.stat(name) else {
+                        throw localFailure(path, EEXIST)
+                    }
+                    existing = current
+                }
+            }
+            if let existing {
                 if siblings.contains(existing.id) {
                     throw SFTPError.nameCollision(path: display)
                 }
                 guard existing.isDirectory else {
                     throw SFTPError.typeMismatch(path: display)
                 }
-                made = false
             }
             let child = try directory.openDirectory(name)
             guard try siblings.insert(child.stat().id) else {
                 throw SFTPError.nameCollision(path: display)
             }
-            return (child, made)
+            return (child, existing == nil)
         }
         if created {
             context.tracker.directoryCreated()
@@ -270,11 +277,17 @@ extension SFTPClient {
         _ attributes: SFTPAttributes, to directory: LocalDirectory, display: String, context: TreeContext,
         preserve: Bool
     ) async {
-        let permissions = (attributes.permissions ?? 0o700) & 0o777 & ~context.mask
+        let mode = (attributes.permissions ?? 0o700) & 0o777
         let modified = preserve ? attributes.modifiedAt : nil
         let accessed = attributes.accessedAt ?? modified
         do {
             try await context.io.run {
+                let permissions: UInt32
+                if let mask = context.mask.value {
+                    permissions = mode & ~mask
+                } else {
+                    permissions = try mode & directory.stat().mode
+                }
                 try directory.setPermissions(permissions)
                 if let modified, let accessed {
                     try directory.setTimes(accessed: Int(accessed), modified: Int(modified))

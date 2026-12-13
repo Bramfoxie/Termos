@@ -54,6 +54,30 @@ import Testing
         }
     }
 
+    @Test func failureToRemoveTheMaskProbeIsReported() async throws {
+        try await withTemporaryDirectory("local-mask-unlink") { url in
+            func chmod(_ arguments: [String]) throws {
+                let command = Process()
+                command.executableURL = URL(fileURLWithPath: "/bin/chmod")
+                command.arguments = arguments + [url.path]
+                try command.run()
+                command.waitUntilExit()
+                try #require(command.terminationStatus == 0)
+            }
+            try chmod(["+a", "everyone deny delete_child"])
+            defer { try? chmod(["-N"]) }
+            let directory = try LocalDirectory.open(path: url.path)
+            do {
+                _ = try directory.creationMask()
+                Issue.record("Expected removal of the mask probe to fail")
+            } catch SFTPError.localFailure(let path, let code) {
+                #expect(code == EACCES || code == EPERM)
+                let leftover = try #require(localNames(url).first)
+                #expect(path == url.appendingPathComponent(leftover).path)
+            }
+        }
+    }
+
     @Test func noSourceFileChangesTheProcessUmask() throws {
         var sources = URL(fileURLWithPath: #filePath)
         sources.deleteLastPathComponent()

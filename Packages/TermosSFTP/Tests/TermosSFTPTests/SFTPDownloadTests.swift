@@ -247,6 +247,36 @@ import Testing
         }
     }
 
+    @Test func skippingExistingFilesDoesNotRequireWritableDirectories() async throws {
+        let server = makeServer(["/r/sub/file": Data("remote".utf8)])
+        server.configure {
+            $0.setDirectory("/r")
+            $0.setDirectory("/r/sub")
+        }
+        try await withTransfer(server) { client, _, dir in
+            let root = dir.appendingPathComponent("out")
+            let sub = root.appendingPathComponent("sub")
+            let target = sub.appendingPathComponent("file")
+            let local = Data("local".utf8)
+            try writeLocalFile(at: target, bytes: local)
+            defer {
+                for url in [root, sub] {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+                }
+            }
+            for url in [root, sub] {
+                try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: url.path)
+            }
+            let options = SFTPTransferOptions(conflict: .skip)
+            let single = try await client.download(remotePath: "/r/sub/file", to: target, options: options)
+            #expect(single == .skipped(.alreadyExists))
+            let tree = try await client.downloadDirectory(remotePath: "/r", to: root, options: options)
+            #expect(tree.skipped == [SFTPTransferEntry(path: "sub/file", result: .skipped(.alreadyExists))])
+            #expect(tree.failed.isEmpty)
+            #expect(try Data(contentsOf: target) == local)
+        }
+    }
+
     @Test func createdFilesAreNeverWiderThanTheRemoteMode() async throws {
         let server = MemoryServer()
         server.configure {

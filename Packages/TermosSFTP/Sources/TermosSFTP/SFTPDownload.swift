@@ -25,7 +25,10 @@ extension SFTPClient {
         }
         let parent = localURL.deletingLastPathComponent().path
         let (directory, created) = try await prepareDirectory(path: parent)
-        let mask = try await LocalIO().run { try directory.creationMask() }
+        let mask = LocalCreationMask()
+        if !created.isEmpty {
+            _ = try await LocalIO().run { try mask.resolve(in: directory) }
+        }
         let outcome: SFTPTransferOutcome
         do {
             outcome = try await downloadFile(
@@ -52,7 +55,8 @@ extension SFTPClient {
 
     /// Gives directories made for a download the permissions a new directory
     /// gets, innermost first. Until then nobody else can enter them.
-    func finishCreatedDirectories(_ directories: [LocalDirectory], mask: UInt32) async {
+    func finishCreatedDirectories(_ directories: [LocalDirectory], mask: LocalCreationMask) async {
+        guard !directories.isEmpty, let mask = mask.value else { return }
         _ = try? await LocalIO().run {
             for directory in directories.reversed() {
                 try? directory.setPermissions(0o777 & ~mask)
@@ -67,7 +71,7 @@ extension SFTPClient {
         display: String,
         options: SFTPTransferOptions,
         tracker: TransferTracker,
-        mask: UInt32,
+        mask: LocalCreationMask,
         created: CreatedInodes? = nil
     ) async throws -> SFTPTransferOutcome {
         let identity = try options.requireResumeIdentity()
@@ -101,10 +105,11 @@ extension SFTPClient {
                 tracker.discover(bytes: remoteAttributes.size ?? 0, files: 1)
             }
             tracker.begin(display)
+            let permissionsMask = try await io.run { try mask.resolve(in: directory) }
             let outcome = try await receive(
                 handle: handle, remote: remote, attributes: remoteAttributes, existing: existing,
                 into: directory, name: name, display: display, options: options, chunk: chunk,
-                tracker: tracker, io: io, mask: mask, created: created, identity: identity
+                tracker: tracker, io: io, mask: permissionsMask, created: created, identity: identity
             )
             await closeQuietly(handle)
             return outcome
