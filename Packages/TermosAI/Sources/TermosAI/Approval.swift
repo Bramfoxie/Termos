@@ -259,15 +259,12 @@ actor AIApprovalBroker {
         let id = request.id
         var entry = Entry(request: request, revision: revision, deadline: deadline)
         presentations[id] = Task { [weak self, gate] in
-            if !Task.isCancelled {
-                let decision = await gate.present(request)
-                self?.decided(id, decision)
-            }
-            self?.presentations.removeValue(forKey: id)
+            let decision = Task.isCancelled ? nil : await gate.present(request)
+            await self?.finishPresentation(id, decision: decision)
         }
         entry.timer = Task { [weak self, clock] in
             do { try await clock.sleep(until: deadline) } catch { return }
-            self?.expire(id)
+            await self?.expire(id)
         }
         entries[id] = entry
         byOperation[operation] = id
@@ -310,6 +307,11 @@ actor AIApprovalBroker {
         entries[id]?.waiter = nil
         entries[id]?.claimed = false
         waiter.continuation.resume(returning: .cancelled)
+    }
+
+    private func finishPresentation(_ id: UUID, decision: AIApprovalDecision?) {
+        if let decision { decided(id, decision) }
+        presentations.removeValue(forKey: id)
     }
 
     private func decided(_ id: UUID, _ decision: AIApprovalDecision) {
