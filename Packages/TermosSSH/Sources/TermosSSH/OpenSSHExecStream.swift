@@ -13,6 +13,11 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     private var stopReason: SSHError?
     private var outcome: Result<Int32, SSHError>?
     private var exitWaiters: [UUID: CheckedContinuation<Result<Int32, SSHError>, Never>] = [:]
+    /// Resumptions collected under the lock and run after it is released.
+    /// Task.cancel holds the task's status lock while cancellation handlers
+    /// run, and the handlers here take the stream lock, so resuming a
+    /// continuation under the stream lock can deadlock.
+    private var wakeups: [@Sendable () -> Void] = []
 
     var hasPendingWrite: Bool { lock.withLock { waiters.values.contains { $0.kind == .write } } }
     var isReadingStdout: Bool { lock.withLock { reading[0] } }
@@ -26,11 +31,34 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
         Task.detached { [weak self, process] in
             let code = await process.child.join()
             let classified = classify(code)
-            self?.lock.withLock {
+            self?.locked {
                 self?.closeInputLocked(reason: .unknown(text: "Exec input closed"))
                 self?.resolveLocked(classified)
             }
         }
+    }
+
+    /// Runs body under the lock, then the wakeups it queued.
+    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        let value: T
+        do {
+            value = try body()
+        } catch {
+            let pending = takeWakeupsLocked()
+            lock.unlock()
+            for wake in pending { wake() }
+            throw error
+        }
+        let pending = takeWakeupsLocked()
+        lock.unlock()
+        for wake in pending { wake() }
+        return value
+    }
+
+    private func takeWakeupsLocked() -> [@Sendable () -> Void] {
+        defer { wakeups.removeAll() }
+        return wakeups
     }
 
     deinit {
@@ -42,7 +70,9 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     private func resolveLocked(_ result: Result<Int32, SSHError>) {
         guard outcome == nil else { return }
         outcome = result
-        for continuation in exitWaiters.values { continuation.resume(returning: result) }
+        for continuation in exitWaiters.values {
+            wakeups.append { continuation.resume(returning: result) }
+        }
         exitWaiters.removeAll()
     }
 
@@ -132,15 +162,16 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
         defer { _ = lock.withLock { waiters.removeValue(forKey: id) } }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                lock.withLock {
-                    do {
+                do {
+                    try lock.withLock {
                         if let stopReason { throw stopReason }
                         let fd = try descriptor()
                         waiters[id] = waiter
-                        waiter.start(fd: fd, continuation: continuation)
-                    } catch {
-                        continuation.resume(throwing: error)
+                        waiter.arm(fd: fd)
                     }
+                    waiter.wait(continuation)
+                } catch {
+                    continuation.resume(throwing: error)
                 }
             }
         } onCancel: {
@@ -149,32 +180,31 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     }
 
     func closeInput() async {
-        lock.withLock { closeInputLocked(reason: .unknown(text: "Exec input closed")) }
+        locked { closeInputLocked(reason: .unknown(text: "Exec input closed")) }
     }
 
     private func closeInputLocked(reason: SSHError) {
         guard inputOpen else { return }
         inputOpen = false
         // A waiter's descriptor copy would keep stdin open.
-        for waiter in waiters.values where waiter.kind == .write {
-            waiter.finish(.failure(reason))
+        let writers = waiters.values.filter { $0.kind == .write }
+        wakeups.append { [process] in
+            for waiter in writers { waiter.finish(.failure(reason)) }
+            process.closeInput()
         }
-        process.closeInput()
     }
 
     func exitStatus() async throws -> Int32 {
         let id = UUID()
         let result = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Result<Int32, SSHError>, Never>) in
-                lock.withLock {
-                    if let outcome {
-                        continuation.resume(returning: outcome)
-                    } else if Task.isCancelled {
-                        continuation.resume(returning: .failure(.cancelled))
-                    } else {
-                        exitWaiters[id] = continuation
-                    }
+                let early = lock.withLock { () -> Result<Int32, SSHError>? in
+                    if let outcome { return outcome }
+                    if Task.isCancelled { return .failure(.cancelled) }
+                    exitWaiters[id] = continuation
+                    return nil
                 }
+                if let early { continuation.resume(returning: early) }
             }
         } onCancel: {
             let continuation = lock.withLock { exitWaiters.removeValue(forKey: id) }
@@ -186,12 +216,13 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     func cancel() async { await stop(.cancelled) }
 
     func stop(_ reason: SSHError) async {
-        lock.withLock {
+        locked {
             guard stopReason == nil else { return }
             stopReason = reason
             resolveLocked(.failure(reason))
             closeInputLocked(reason: reason)
-            for waiter in waiters.values { waiter.finish(.failure(reason)) }
+            let pending = Array(waiters.values)
+            wakeups.append { for waiter in pending { waiter.finish(.failure(reason)) } }
             if !ended[0] { try? process.output?.close() }
             if !ended[1] { try? process.errors?.close() }
             ended = [true, true]

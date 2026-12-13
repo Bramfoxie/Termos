@@ -50,16 +50,17 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     }
 
     deinit {
-        release()
+        releaseLocked()?.finish(.success(()))
         Task.detached { [child] in _ = await child.terminate() }
     }
 
-    private func release() {
-        if !closed {
-            closed = true
-            readWaiter?.finish(.success(()))
-            Darwin.close(fd)
-        }
+    /// Returns the pending read waiter, which the caller finishes after
+    /// unlocking: finishing resumes a continuation.
+    private func releaseLocked() -> DescriptorWaiter? {
+        guard !closed else { return nil }
+        closed = true
+        Darwin.close(fd)
+        return readWaiter
     }
 
     public func read() async throws -> Data? {
@@ -75,16 +76,18 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: 32768)
         while true {
             try Task.checkCancellation()
-            let count = try lock.withLock {
+            var released: DescriptorWaiter?
+            let count = lock.withLock { () -> Int in
                 if closed { return 0 }
                 let n = Darwin.read(fd, &buffer, buffer.count)
-                if n == 0 { release() }
-                if n < 0 && errno != EAGAIN && errno != EINTR {
-                    release()
-                    throw SSHError.unknown(text: "Shell read failed")
+                if n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR) {
+                    released = releaseLocked()
+                    return n < 0 ? Int.min : 0
                 }
                 return n
             }
+            released?.finish(.success(()))
+            if count == Int.min { throw SSHError.unknown(text: "Shell read failed") }
             if count == 0 { return nil }
             if count > 0 { return Data(buffer.prefix(count)) }
             try await waitForReadiness()
@@ -96,14 +99,13 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
         defer { lock.withLock { readWaiter = nil } }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                lock.withLock {
-                    guard !closed else {
-                        continuation.resume()
-                        return
-                    }
+                let armed = lock.withLock {
+                    guard !closed else { return false }
                     readWaiter = waiter
-                    waiter.start(fd: fd, continuation: continuation)
+                    waiter.arm(fd: fd)
+                    return true
                 }
+                if armed { waiter.wait(continuation) } else { continuation.resume() }
             }
         } onCancel: {
             waiter.finish(.failure(CancellationError()))
@@ -148,7 +150,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     }
 
     public func close() async {
-        lock.withLock { release() }
+        lock.withLock { releaseLocked() }?.finish(.success(()))
         _ = await child.terminate()
     }
 

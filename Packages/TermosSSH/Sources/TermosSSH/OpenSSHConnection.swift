@@ -237,11 +237,11 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
                 }
                 for work in pending { await work.join() }
                 await cleanup()
-                lock.withLock {
-                    finished = true
-                    stateContinuation.yield(.disconnected(reason))
-                    stateContinuation.finish()
-                }
+                // Yielding resumes the state consumer, which must not happen
+                // under the connection lock.
+                lock.withLock { finished = true }
+                stateContinuation.yield(.disconnected(reason))
+                stateContinuation.finish()
             }
             teardown = task
             return task
