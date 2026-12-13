@@ -20,21 +20,28 @@ public struct AILocalFile: Sendable, Hashable {
     public var identity: AIFileIdentity?
     /// Size of an upload source at approval time. Nil for destinations.
     public var byteCount: Int64?
+    public var parentIdentity: AIFileIdentity?
 
-    public init(path: String, identity: AIFileIdentity? = nil, byteCount: Int64? = nil) {
+    public init(
+        path: String, identity: AIFileIdentity? = nil, byteCount: Int64? = nil,
+        parentIdentity: AIFileIdentity? = nil
+    ) {
         self.path = path
         self.identity = identity
         self.byteCount = byteCount
+        self.parentIdentity = parentIdentity
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.path.utf8.elementsEqual(rhs.path.utf8) && lhs.identity == rhs.identity && lhs.byteCount == rhs.byteCount
+        lhs.path.utf8.elementsEqual(rhs.path.utf8) && lhs.identity == rhs.identity
+            && lhs.byteCount == rhs.byteCount && lhs.parentIdentity == rhs.parentIdentity
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(Data(path.utf8))
         hasher.combine(identity)
         hasher.combine(byteCount)
+        hasher.combine(parentIdentity)
     }
 
     /// For a download destination: an existing file will be replaced.
@@ -71,7 +78,7 @@ enum AILocalPaths {
     /// and the last component is kept.
     static func resolveDestination(_ path: String) -> AILocalFile {
         if let resolved = realPath(path), let info = metadata(of: resolved) {
-            return AILocalFile(path: resolved, identity: identity(info))
+            return destinationFile(path: resolved, target: identity(info))
         }
         var trimmed = path
         while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
@@ -82,7 +89,7 @@ enum AILocalPaths {
             return AILocalFile(path: lexical(path))
         }
         let joined = resolvedParent == "/" ? "/" + name : resolvedParent + "/" + name
-        return AILocalFile(path: joined)
+        return destinationFile(path: joined, target: nil)
     }
 
     static func realPath(_ path: String) -> String? {
@@ -120,14 +127,41 @@ enum AILocalPaths {
         return AIFileReader(descriptor: descriptor)
     }
 
+    private static func destinationFile(path: String, target: AIFileIdentity?) -> AILocalFile {
+        guard let parts = split(path), let parent = metadata(of: parts.directory),
+              (parent.st_mode & S_IFMT) == S_IFDIR else { return AILocalFile(path: path) }
+        return AILocalFile(path: path, identity: target, parentIdentity: identity(parent))
+    }
+
+    private static func split(_ path: String) -> (directory: String, name: String)? {
+        guard let slash = path.lastIndex(of: "/") else { return nil }
+        let name = String(path[path.index(after: slash)...])
+        guard !name.isEmpty, name != ".", name != ".." else { return nil }
+        return (slash == path.startIndex ? "/" : String(path[..<slash]), name)
+    }
+
+    static func identify(_ descriptor: Int32) -> AIFileIdentity? {
+        var info = Darwin.stat()
+        return fstat(descriptor, &info) == 0 ? identity(info) : nil
+    }
+
     static func openDestination(_ approved: AILocalFile) throws(AILocalFileError) -> AIFileWriter {
-        guard let slash = approved.path.lastIndex(of: "/") else { throw .unavailable }
-        let directory = slash == approved.path.startIndex ? "/" : String(approved.path[..<slash])
-        let temporary = (directory == "/" ? "" : directory) + "/.termos-ai-\(UUID().uuidString).part"
-        let descriptor = open(
-            temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { throw .unavailable }
-        return AIFileWriter(descriptor: descriptor, temporaryPath: temporary, approved: approved)
+        guard let parts = split(approved.path), let expected = approved.parentIdentity else { throw .unavailable }
+        let parent = open(parts.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard parent >= 0 else { throw .unavailable }
+        guard identify(parent) == expected else {
+            close(parent)
+            throw .changed
+        }
+        let temp = ".termos-ai-\(UUID().uuidString).part"
+        let descriptor = openat(parent, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else {
+            close(parent)
+            throw .unavailable
+        }
+        return AIFileWriter(
+            descriptor: descriptor, parent: parent, directory: parts.directory,
+            name: parts.name, temporary: temp, approved: approved)
     }
 }
 
@@ -176,12 +210,18 @@ final class AIFileWriter: AIByteSink, Sendable {
     }
 
     private let state: Mutex<State>
-    private let temporaryPath: String
+    private let parent: Int32
+    private let directory: String
+    private let name: String
+    private let temporary: String
     private let approved: AILocalFile
 
-    init(descriptor: Int32, temporaryPath: String, approved: AILocalFile) {
+    init(descriptor: Int32, parent: Int32, directory: String, name: String, temporary: String, approved: AILocalFile) {
         state = Mutex(State(descriptor: descriptor))
-        self.temporaryPath = temporaryPath
+        self.parent = parent
+        self.directory = directory
+        self.name = name
+        self.temporary = temporary
         self.approved = approved
     }
 
@@ -202,6 +242,7 @@ final class AIFileWriter: AIByteSink, Sendable {
                                 if errno == EINTR { continue }
                                 throw AILocalFileError.io
                             }
+                            guard count > 0 else { throw AILocalFileError.io }
                             offset += count
                         }
                     }
@@ -213,38 +254,47 @@ final class AIFileWriter: AIByteSink, Sendable {
         }
     }
 
-    /// Moves the temporary file to the approved path. Fails when the destination changed.
     func commit() async throws(AILocalFileError) {
-        let temporary = temporaryPath
-        let approved = approved
-        let descriptor: Int32? = state.withLock { state in
-            defer { state.descriptor = nil }
-            return state.descriptor
-        }
-        guard let descriptor else { throw .io }
         do {
-            try await AIFileIO.run {
-                defer { Darwin.close(descriptor) }
-                guard fsync(descriptor) == 0 else { throw AILocalFileError.io }
-                guard let identity = approved.identity else {
-                    guard renamex_np(temporary, approved.path, UInt32(RENAME_EXCL)) == 0 else {
-                        throw errno == EEXIST ? AILocalFileError.changed : AILocalFileError.io
-                    }
-                    return
+            try await AIFileIO.run { [self] in
+                try state.withLock { state in
+                    guard let descriptor = state.descriptor else { throw AILocalFileError.io }
+                    guard fsync(descriptor) == 0 else { throw AILocalFileError.io }
+                    try publish(descriptor)
+                    state.descriptor = nil
+                    state.finished = true
+                    Darwin.close(descriptor)
                 }
-                var existing = Darwin.stat()
-                guard lstat(approved.path, &existing) == 0, (existing.st_mode & S_IFMT) == S_IFREG,
-                      AILocalPaths.identity(existing) == identity else {
-                    throw AILocalFileError.changed
-                }
-                _ = fchmod(descriptor, existing.st_mode & 0o7777)
-                guard rename(temporary, approved.path) == 0 else { throw AILocalFileError.io }
             }
         } catch {
-            unlink(temporary)
+            abort()
             throw (error as? AILocalFileError) ?? .io
         }
-        state.withLock { $0.finished = true }
+    }
+
+    private func publish(_ descriptor: Int32) throws(AILocalFileError) {
+        guard let namedParent = AILocalPaths.metadata(of: directory),
+              AILocalPaths.identity(namedParent) == approved.parentIdentity else { throw .changed }
+        guard isStagedFile(descriptor) else { throw .changed }
+        guard let expected = approved.identity else {
+            guard renameatx_np(parent, temporary, parent, name, UInt32(RENAME_EXCL)) == 0 else {
+                throw errno == EEXIST ? .changed : .io
+            }
+            return
+        }
+        var existing = Darwin.stat()
+        guard fstatat(parent, name, &existing, AT_SYMLINK_NOFOLLOW) == 0,
+              (existing.st_mode & S_IFMT) == S_IFREG,
+              AILocalPaths.identity(existing) == expected else { throw .changed }
+        _ = fchmod(descriptor, existing.st_mode & 0o777)
+        // Darwin does not provide a rename conditional on an existing inode.
+        guard renameat(parent, temporary, parent, name) == 0 else { throw .io }
+    }
+
+    private func isStagedFile(_ descriptor: Int32) -> Bool {
+        var entry = Darwin.stat()
+        return fstatat(parent, temporary, &entry, AT_SYMLINK_NOFOLLOW) == 0
+            && AILocalPaths.identify(descriptor) == AILocalPaths.identity(entry)
     }
 
     func abort() {
@@ -255,11 +305,16 @@ final class AIFileWriter: AIByteSink, Sendable {
             return .some(state.descriptor)
         }
         guard let pending else { return }
-        if let descriptor = pending { Darwin.close(descriptor) }
-        unlink(temporaryPath)
+        if let descriptor = pending {
+            if isStagedFile(descriptor) { unlinkat(parent, temporary, 0) }
+            Darwin.close(descriptor)
+        }
     }
 
-    deinit { abort() }
+    deinit {
+        abort()
+        Darwin.close(parent)
+    }
 }
 
 /// In-memory source for inline uploads.

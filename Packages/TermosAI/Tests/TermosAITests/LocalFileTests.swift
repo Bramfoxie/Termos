@@ -202,3 +202,18 @@ private final class Scratch {
     #expect(sink.contents.count == 6)
     #expect(sink.overflowed)
 }
+
+@Test func downloadParentReplacementKeepsStagingInTheApprovedDirectory() async throws {
+    let scratch = try Scratch()
+    let directory = scratch.path("parent")
+    let moved = scratch.path("moved")
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: false)
+    let approved = AILocalPaths.resolveDestination(directory + "/out")
+    let writer = try AILocalPaths.openDestination(approved)
+    try await writer.write(Data("partial".utf8))
+    try FileManager.default.moveItem(atPath: directory, toPath: moved)
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: false)
+    await #expect(throws: AILocalFileError.changed) { try await writer.commit() }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory).isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: moved).isEmpty)
+}

@@ -148,13 +148,13 @@ extension AIToolExecutor {
             reader = AIMemorySource(data)
             byteCount = Int64(data.count)
         case .local(let file):
-            do throws(AILocalFileError) {
-                let opened = try AILocalPaths.openSource(file)
+            do {
+                let opened = try await AIFileIO.run { try AILocalPaths.openSource(file) }
                 reader = opened
                 closeReader = { opened.close() }
                 byteCount = file.byteCount ?? 0
             } catch {
-                return .failure(error == .changed
+                return .failure((error as? AILocalFileError) == .changed
                     ? "The local file changed after approval."
                     : "Could not read the local file.")
             }
@@ -238,8 +238,8 @@ extension AIToolExecutor {
 
     private func downloadToFile(_ request: AIDownloadRequest, file: AILocalFile) async -> AIToolResult {
         let writer: AIFileWriter
-        do throws(AILocalFileError) {
-            writer = try AILocalPaths.openDestination(file)
+        do {
+            writer = try await AIFileIO.run { try AILocalPaths.openDestination(file) }
         } catch {
             return .failure("Could not write the local file.")
         }
