@@ -25,6 +25,12 @@ extension SFTPClient {
         }
         let parent = localURL.deletingLastPathComponent().path
         let (directory, created) = try await prepareDirectory(path: parent)
+        if let expected = options.expectedLocalDirectory {
+            let opened = try await LocalIO().run { try directory.stat() }
+            guard opened.device == expected.device, opened.inode == expected.inode else {
+                throw localFailure(parent, ENOTDIR)
+            }
+        }
         let mask = LocalCreationMask()
         if !created.isEmpty {
             _ = try await LocalIO().run { try mask.resolve(in: directory) }

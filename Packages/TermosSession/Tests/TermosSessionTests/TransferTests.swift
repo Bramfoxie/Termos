@@ -386,6 +386,33 @@ struct TransferTests {
         }
     }
 
+    @Test func pausedDirectoryDownloadDoesNotResumeIntoAReplacedRoot() async throws {
+        try await withRig { rig in
+            rig.server.dataDelay = .milliseconds(20)
+            rig.server.setDirectory("/home/tester/tree")
+            rig.server.setFile("/home/tester/tree/a.bin", pattern(3_000_000))
+            rig.server.setFile("/home/tester/tree/b.bin", pattern(3_000_000, seed: 9))
+            let destination = rig.scratch.url.appendingPathComponent("downloads")
+            let elsewhere = rig.scratch.url.appendingPathComponent("elsewhere")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+            let item = try #require(rig.transfers.download(
+                [RemoteSource(path: "/home/tester/tree", isDirectory: true, size: nil)], from: Self.target,
+                to: destination).first)
+            #expect(await wait { item.progress.completedBytes > 200_000 })
+            rig.transfers.pause(item.id)
+            #expect(await wait { item.state == .paused })
+            let root = destination.appendingPathComponent("tree")
+            try FileManager.default.moveItem(at: root, to: destination.appendingPathComponent("tree-moved"))
+            try FileManager.default.createSymbolicLink(at: root, withDestinationURL: elsewhere)
+
+            rig.transfers.resume(item.id)
+
+            #expect(await settled(item) == .failed(.sftp(.typeMismatch(path: root.path))))
+            #expect(rig.scratch.names("elsewhere").isEmpty)
+        }
+    }
+
     @Test func cancelOfADownloadRemovesTheLocalPartial() async throws {
         try await withRig { rig in
             // Slow enough that the download is still running under a loaded test run.

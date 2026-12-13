@@ -47,10 +47,12 @@ struct TransferJob: Sendable {
         }
     }
 
-    private func options(_ conflict: SFTPConflictPolicy) -> SFTPTransferOptions {
+    private func options(
+        _ conflict: SFTPConflictPolicy, expecting directory: SFTPLocalDirectoryIdentity? = nil
+    ) -> SFTPTransferOptions {
         SFTPTransferOptions(
             pipelineDepth: Self.pipelineDepth, chunkSize: Self.chunkSize, conflict: conflict, atomic: true,
-            preserveAttributes: true, resumeIdentity: identity)
+            preserveAttributes: true, resumeIdentity: identity, expectedLocalDirectory: directory)
     }
 
     private static func join(_ relative: String, _ name: String) -> String {
@@ -322,11 +324,13 @@ struct TransferJob: Sendable {
             let (bytes, files) = try await countRemote(remotePath, depth: 0)
             meter.setTotals(bytes: bytes, files: files)
             await started()
-            guard let root = try await prepareLocalRoot(attributes) else { return }
+            guard let (root, identity) = try await prepareLocalRoot(attributes) else { return }
             let names = NameRegistry()
             try await withThrowingTaskGroup(of: Void.self) { group in
                 var inFlight = 0
-                try await downloadTree(remotePath, to: root, relative: "", depth: 0, names: names, group: &group, inFlight: &inFlight)
+                try await downloadTree(
+                    remotePath, to: root, identity: identity, relative: "", depth: 0, names: names, group: &group,
+                    inFlight: &inFlight)
                 try await group.waitForAll()
             }
         } else if attributes.isRegularFile || attributes.fileType == nil {
@@ -367,10 +371,18 @@ struct TransferJob: Sendable {
         return (bytes, files)
     }
 
-    /// The local directory a downloaded directory goes into, or nil when it is skipped.
-    private func prepareLocalRoot(_ attributes: SFTPAttributes) async throws -> String? {
+    /// The local directory a downloaded directory goes into, or nil when it is skipped. A later
+    /// run continues only in the same directory: one renamed away, or replaced by a link or
+    /// by another directory while the item was paused, fails the item.
+    private func prepareLocalRoot(_ attributes: SFTPAttributes) async throws -> (String, SFTPLocalDirectoryIdentity)? {
         let parent = localURL.path
-        if let root = memory.root { return parent + "/" + root }
+        if let root = memory.root {
+            let path = parent + "/" + root
+            guard let identity = SFTPLocalDirectoryIdentity.of(path: path), identity == memory.rootIdentity else {
+                throw TransferFailure.sftp(.typeMismatch(path: path))
+            }
+            return (path, identity)
+        }
         try createParents(parent)
         var name = destinationName
         if let existing = LocalInfo.of(parent + "/" + name) {
@@ -388,16 +400,24 @@ struct TransferJob: Sendable {
                 guard existing.kind == .directory else {
                     throw TransferFailure.sftp(.typeMismatch(path: parent + "/" + name))
                 }
-                memory.root = name
-                return parent + "/" + name
+                return try pinRoot(parent, name)
             }
         }
         let root = parent + "/" + name
         guard mkdir(root, 0o755) == 0 || LocalInfo.of(root)?.kind == .directory else {
             throw TransferFailure.sftp(.localFailure(path: root, code: errno))
         }
+        return try pinRoot(parent, name)
+    }
+
+    private func pinRoot(_ parent: String, _ name: String) throws -> (String, SFTPLocalDirectoryIdentity) {
+        let path = parent + "/" + name
+        guard let identity = SFTPLocalDirectoryIdentity.of(path: path) else {
+            throw TransferFailure.sftp(.typeMismatch(path: path))
+        }
         memory.root = name
-        return root
+        memory.rootIdentity = identity
+        return (path, identity)
     }
 
     /// Creates the parent directories of a download target the user picked.
@@ -411,8 +431,8 @@ struct TransferJob: Sendable {
     }
 
     private func downloadTree(
-        _ remote: SFTPPath, to directory: String, relative: String, depth: Int, names: NameRegistry,
-        group: inout ThrowingTaskGroup<Void, Error>, inFlight: inout Int
+        _ remote: SFTPPath, to directory: String, identity: SFTPLocalDirectoryIdentity, relative: String, depth: Int,
+        names: NameRegistry, group: inout ThrowingTaskGroup<Void, Error>, inFlight: inout Int
     ) async throws {
         guard depth < Self.maximumDepth else {
             meter.fail(relative, .directoryTooDeep(path: relative), bytes: 0)
@@ -436,10 +456,11 @@ struct TransferJob: Sendable {
                     let child = remote.appending(entry.name)
                     switch entry.attributes.fileType {
                     case .directory:
-                        guard let local = ensureLocalDirectory(directory, name: name, relative: childRelative) else { continue }
+                        guard let (local, localIdentity) = ensureLocalDirectory(
+                            directory, identity: identity, name: name, relative: childRelative) else { continue }
                         try await downloadTree(
-                            child, to: local, relative: childRelative, depth: depth + 1, names: names, group: &group,
-                            inFlight: &inFlight)
+                            child, to: local, identity: localIdentity, relative: childRelative, depth: depth + 1,
+                            names: names, group: &group, inFlight: &inFlight)
                     case .regularFile:
                         if inFlight >= filesInParallel {
                             try await group.next()
@@ -449,10 +470,11 @@ struct TransferJob: Sendable {
                         let attributes = entry.attributes
                         group.addTask {
                             try await downloadFile(
-                                child, into: directory, name: name, relative: childRelative, info: attributes, topLevel: false)
+                                child, into: directory, name: name, relative: childRelative, info: attributes, topLevel: false,
+                                expecting: identity)
                         }
                     case .symbolicLink:
-                        try await downloadLink(child, into: directory, name: name, relative: childRelative)
+                        try await downloadLink(child, into: directory, identity: identity, name: name, relative: childRelative)
                     default:
                         memory.complete(childRelative)
                         meter.skip(bytes: 0)
@@ -464,24 +486,31 @@ struct TransferJob: Sendable {
         }
     }
 
-    /// The path of the local directory, made when missing. Only a real directory is
-    /// entered: a link in its place could lead the download outside the target.
-    private func ensureLocalDirectory(_ parent: String, name: String, relative: String) -> String? {
+    /// The path and identity of the local directory, made when missing. Only a real directory
+    /// inside the expected parent is entered: a link in its place, or a parent that was moved,
+    /// could lead the download outside the target.
+    private func ensureLocalDirectory(
+        _ parent: String, identity: SFTPLocalDirectoryIdentity, name: String, relative: String
+    ) -> (String, SFTPLocalDirectoryIdentity)? {
         let path = parent + "/" + name
+        guard SFTPLocalDirectoryIdentity.of(path: parent) == identity else {
+            meter.fail(relative, .typeMismatch(path: parent), bytes: 0)
+            return nil
+        }
         if mkdir(path, 0o755) != 0, errno != EEXIST {
             meter.fail(relative, .localFailure(path: path, code: errno), bytes: 0)
             return nil
         }
-        guard LocalInfo.of(path)?.kind == .directory else {
+        guard let child = SFTPLocalDirectoryIdentity.of(path: path) else {
             meter.fail(relative, .typeMismatch(path: path), bytes: 0)
             return nil
         }
-        return path
+        return (path, child)
     }
 
     private func downloadFile(
         _ remote: SFTPPath, into directory: String, name: String, relative: String, info: SFTPAttributes,
-        topLevel: Bool
+        topLevel: Bool, expecting identity: SFTPLocalDirectoryIdentity? = nil
     ) async throws {
         let size = info.size ?? 0
         let key = topLevel ? name : relative
@@ -527,14 +556,16 @@ struct TransferJob: Sendable {
         }
         let target = URL(fileURLWithPath: directory).appendingPathComponent(targetName)
         let partial = PartialReference(side: .local(directory: directory), name: Data(targetName.utf8), recordedPath: remote.bytes)
-        let fileOptions = options(policy)
+        let fileOptions = options(policy, expecting: identity)
         try await move(relative: relative, key: key, size: size, partial: policy == .resume ? partial : nil, topLevel: topLevel) {
             [client] progress in
             try await client.download(remotePath: remote, to: target, options: fileOptions, progress: progress)
         }
     }
 
-    private func downloadLink(_ remote: SFTPPath, into directory: String, name: String, relative: String) async throws {
+    private func downloadLink(
+        _ remote: SFTPPath, into directory: String, identity: SFTPLocalDirectoryIdentity, name: String, relative: String
+    ) async throws {
         if memory.isCompleted(relative) {
             meter.alreadyDone(bytes: 0)
             return
@@ -564,6 +595,10 @@ struct TransferJob: Sendable {
             case .keepBoth:
                 path = directory + "/" + (try TransferNames.freeLocalName(in: directory, for: name))
             }
+        }
+        guard SFTPLocalDirectoryIdentity.of(path: directory) == identity else {
+            meter.fail(relative, .typeMismatch(path: directory), bytes: 0)
+            return
         }
         if symlink(destination.string, path) == 0 {
             memory.complete(relative)

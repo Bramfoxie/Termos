@@ -74,6 +74,9 @@ public struct SFTPTransferOptions: Sendable {
     public let resumeIdentity: String?
     /// Also flush download data to the drive and synchronize resume records and parent directories.
     public let fullDurability: Bool
+    /// A download fails before it touches the target unless the target's parent directory is
+    /// this one, wherever the path now leads.
+    public let expectedLocalDirectory: SFTPLocalDirectoryIdentity?
 
     public init(
         pipelineDepth: Int = 64,
@@ -108,6 +111,29 @@ public struct SFTPTransferOptions: Sendable {
         resumeIdentity: String? = nil,
         fullDurability: Bool
     ) {
+        self.init(
+            pipelineDepth: pipelineDepth, chunkSize: chunkSize, conflict: conflict, atomic: atomic,
+            preserveAttributes: preserveAttributes, symlinks: symlinks, stopOnError: stopOnError,
+            maximumDepth: maximumDepth, maximumEntriesPerDirectory: maximumEntriesPerDirectory,
+            resumeIdentity: resumeIdentity, fullDurability: fullDurability, expectedLocalDirectory: nil
+        )
+    }
+
+    public init(
+        pipelineDepth: Int = 64,
+        chunkSize: Int = 32 * 1024,
+        conflict: SFTPConflictPolicy = .fail,
+        atomic: Bool = true,
+        preserveAttributes: Bool = false,
+        symlinks: SFTPSymlinkPolicy = .skip,
+        stopOnError: Bool = false,
+        maximumDepth: Int = 128,
+        maximumEntriesPerDirectory: Int = 1_000_000,
+        resumeIdentity: String? = nil,
+        fullDurability: Bool = false,
+        expectedLocalDirectory: SFTPLocalDirectoryIdentity?
+    ) {
+        self.expectedLocalDirectory = expectedLocalDirectory
         self.pipelineDepth = min(256, max(1, pipelineDepth))
         self.chunkSize = max(1, chunkSize)
         self.conflict = conflict
@@ -119,6 +145,25 @@ public struct SFTPTransferOptions: Sendable {
         self.maximumEntriesPerDirectory = max(1, maximumEntriesPerDirectory)
         self.resumeIdentity = resumeIdentity
         self.fullDurability = fullDurability
+    }
+}
+
+/// A local directory by device and inode, which a rename or a link in its path cannot fake.
+public struct SFTPLocalDirectoryIdentity: Sendable, Hashable {
+    public let device: UInt64
+    public let inode: UInt64
+
+    public init(device: UInt64, inode: UInt64) {
+        self.device = device
+        self.inode = inode
+    }
+
+    /// The directory at `path`, or nil when the last component is missing or is not a real
+    /// directory. A link in the last component is not followed.
+    public static func of(path: String) -> SFTPLocalDirectoryIdentity? {
+        var info = Darwin.stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return SFTPLocalDirectoryIdentity(device: UInt64(info.st_dev), inode: UInt64(info.st_ino))
     }
 }
 

@@ -125,6 +125,14 @@ final class TransferMemory: @unchecked Sendable {
         set { lock.withLock { preparedRoot = newValue } }
     }
 
+    private var preparedRootIdentity: SFTPLocalDirectoryIdentity?
+
+    /// The directory `root` named when a run made or chose it.
+    var rootIdentity: SFTPLocalDirectoryIdentity? {
+        get { lock.withLock { preparedRootIdentity } }
+        set { lock.withLock { preparedRootIdentity = newValue } }
+    }
+
     /// True when an earlier run was moving this file when it stopped. If the target
     /// exists now at full size, that run published it before the connection ended.
     func wasInProgress(_ partial: PartialReference) -> Bool { lock.withLock { partials.contains(partial) } }
