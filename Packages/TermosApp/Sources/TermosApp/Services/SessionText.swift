@@ -12,7 +12,6 @@ extension Localizer {
         switch error {
         case let error as SSHError: message(for: error)
         case SessionFailure.ssh(let error) as SessionFailure: message(for: error)
-        case let failure as ForwardFailure: message(for: failure)
         default: message(forKey: error.messageKey)
         }
     }

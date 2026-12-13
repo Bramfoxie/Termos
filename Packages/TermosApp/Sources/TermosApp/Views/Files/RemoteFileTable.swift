@@ -152,7 +152,7 @@ struct RemoteFileTable: NSViewRepresentable {
         var applyingSort = false
         private var syncingSelection = false
         let menu = NSMenu()
-        nonisolated(unsafe) private let promiseQueue: OperationQueue = {
+        private nonisolated let promiseQueue: OperationQueue = {
             let queue = OperationQueue()
             queue.qualityOfService = .userInitiated
             return queue
