@@ -190,7 +190,7 @@ public final class SessionCenter {
     /// Clears the screen and scrollback, then asks the shell to draw its prompt again.
     public func clear(_ id: UUID) {
         guard let handle = handle(id) else { return }
-        handle.session.io.inject(Data("\u{1B}[H\u{1B}[2J\u{1B}[3J".utf8))
+        handle.terminal.clearBuffer()
         if handle.session.state == .connected {
             Task { try? await handle.session.io.write(Data([0x0C])) }
         }

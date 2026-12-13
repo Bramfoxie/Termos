@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import TermosDesign
 import TermosStore
+import TermosTerminal
 
 public struct TermosScenes: Scene {
     let environment: AppEnvironment
@@ -81,6 +82,9 @@ struct WindowActions {
     var showTerminal: () -> Void
     var zoom: (Double) -> Void
     var clear: () -> Void
+    /// The terminal that Copy, Paste and Select All act on: the active tab's, while the
+    /// terminal is shown and no text field is being edited.
+    var editingTerminal: () -> TerminalSession?
     var hasTabs: Bool
     var showsTerminal: Bool
     var showsSidebar: Bool
@@ -116,6 +120,11 @@ struct WindowActions {
         showTerminal = { model.showTerminal() }
         zoom = { step in if let id = model.activeSession { center.zoom(id, by: step) } }
         clear = { if let id = model.activeSession { center.clear(id) } }
+        editingTerminal = {
+            guard model.showsTerminal, let handle = model.activeHandle else { return nil }
+            if NSApp.keyWindow?.firstResponder is NSText { return nil }
+            return handle.terminal
+        }
         hasTabs = !model.tabs.isEmpty
         showsTerminal = model.showsTerminal
         showsSidebar = model.showsSidebar
@@ -159,7 +168,21 @@ struct TermosCommands: Commands {
             Button(localizer(.menuCloseTab)) { actions?.close() }
                 .keyboardShortcut("w")
         }
-        CommandGroup(after: .pasteboard) {
+        CommandGroup(replacing: .pasteboard) {
+            Button(localizer(.menuCut)) { send(#selector(NSText.cut(_:))) }
+                .keyboardShortcut("x")
+            Button(localizer(.menuCopy)) {
+                if let terminal = actions?.editingTerminal() { terminal.copySelection() } else { send(#selector(NSText.copy(_:))) }
+            }
+            .keyboardShortcut("c")
+            Button(localizer(.menuPaste)) {
+                if let terminal = actions?.editingTerminal() { terminal.pasteFromClipboard() } else { send(#selector(NSText.paste(_:))) }
+            }
+            .keyboardShortcut("v")
+            Button(localizer(.menuSelectAll)) {
+                if let terminal = actions?.editingTerminal() { terminal.selectAll() } else { send(#selector(NSText.selectAll(_:))) }
+            }
+            .keyboardShortcut("a")
             Divider()
             Button(localizer(.menuFind)) { actions?.find() }
                 .keyboardShortcut("f")
@@ -213,5 +236,10 @@ struct TermosCommands: Commands {
         }
         ToolbarCommands()
         InspectorCommands()
+    }
+
+    /// Sends a standard edit action to the first responder, such as a text field.
+    private func send(_ action: Selector) {
+        NSApp.sendAction(action, to: nil, from: nil)
     }
 }
