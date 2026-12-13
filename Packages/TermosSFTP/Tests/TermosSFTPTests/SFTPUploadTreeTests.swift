@@ -287,7 +287,7 @@ import Testing
             try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
             let name = "cafe\u{301} \u{1F600}.txt"
             try Data("x".utf8).write(to: source.appendingPathComponent(name))
-            let local = try LocalDirectory.open(path: source.path).names()
+            let local = try LocalDirectory.open(path: source.path).nameReader().nextBatch(limit: 10) ?? []
             #expect(local.count == 1)
             _ = try await client.uploadDirectory(localURL: source, to: "/r")
             let uploaded = server.nodes.keys.first { $0.bytes.starts(with: Data("/r/".utf8)) && $0.bytes.count > 3 }
@@ -309,6 +309,41 @@ import Testing
                 }
             }
             #expect(server.entry("/r") == nil)
+        }
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct SFTPUploadTreeStreamingTests {
+    @Test func localEntriesAreUploadedBeforeTheDirectoryIsFullyRead() async throws {
+        let server = MemoryServer()
+        try await withTransfer(server) { client, server, dir in
+            let source = dir.appendingPathComponent("source")
+            for index in 0..<600 {
+                try writeLocalFile(at: source.appendingPathComponent("f\(index)"), bytes: Data("x".utf8))
+            }
+            let summary = try await client.uploadDirectory(localURL: source, to: "/r")
+            #expect(summary.transferredFiles == 600)
+            #expect(summary.isComplete)
+        }
+    }
+
+    @Test func aLocalDirectoryOverTheEntryLimitFails() async throws {
+        try await withTransfer { client, server, dir in
+            let source = dir.appendingPathComponent("source")
+            for index in 0..<30 {
+                try writeLocalFile(at: source.appendingPathComponent("f\(index)"), bytes: Data("x".utf8))
+            }
+            do {
+                _ = try await client.uploadDirectory(
+                    localURL: source, to: "/r", options: SFTPTransferOptions(maximumEntriesPerDirectory: 20)
+                )
+                Issue.record("Expected directoryTooLarge")
+            } catch let error as SFTPError {
+                guard case .directoryTooLarge = error else {
+                    Issue.record("Wrong error: \(error)")
+                    return
+                }
+            }
         }
     }
 }

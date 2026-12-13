@@ -355,29 +355,10 @@ final class LocalDirectory: @unchecked Sendable {
         return Data(buffer[0..<count])
     }
 
-    /// Names in this directory without "." and "..", sorted by their bytes.
-    func names() throws -> [Data] {
-        let copy = dup(descriptor)
-        guard copy >= 0 else {
-            throw localFailure(path)
-        }
-        guard let stream = fdopendir(copy) else {
-            let code = errno
-            Darwin.close(copy)
-            throw localFailure(path, code)
-        }
-        defer { closedir(stream) }
-        rewinddir(stream)
-        var result: [Data] = []
-        while let entry = readdir(stream) {
-            let length = Int(entry.pointee.d_namlen)
-            let name = withUnsafeBytes(of: entry.pointee.d_name) { Data($0.prefix(length)) }
-            if name == Data([0x2E]) || name == Data([0x2E, 0x2E]) {
-                continue
-            }
-            result.append(name)
-        }
-        return result.sorted { $0.lexicographicallyPrecedes($1) }
+    /// A reader over the names in this directory, which it holds open until
+    /// it is closed or released.
+    func nameReader() throws -> LocalNameReader {
+        try LocalNameReader(directoryDescriptor: descriptor, path: path)
     }
 
     func setPermissions(_ mode: UInt32) throws {
@@ -397,6 +378,71 @@ final class LocalDirectory: @unchecked Sendable {
     func synchronize() throws {
         if fcntl(descriptor, F_FULLFSYNC) != 0, fsync(descriptor) != 0 {
             throw localFailure(path)
+        }
+    }
+}
+
+/// Reads the names of a directory in batches, so a directory of any size
+/// needs memory for one batch only.
+final class LocalNameReader: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stream: UnsafeMutablePointer<DIR>?
+    let path: String
+
+    init(directoryDescriptor: Int32, path: String) throws {
+        self.path = path
+        let copy = dup(directoryDescriptor)
+        guard copy >= 0 else {
+            throw localFailure(path)
+        }
+        guard let opened = fdopendir(copy) else {
+            let code = errno
+            Darwin.close(copy)
+            throw localFailure(path, code)
+        }
+        rewinddir(opened)
+        stream = opened
+    }
+
+    deinit {
+        if let stream {
+            closedir(stream)
+        }
+    }
+
+    /// Up to limit names without "." and "..", in the order the volume
+    /// lists them. Nil once the directory is exhausted or the reader closed.
+    func nextBatch(limit: Int) throws -> [Data]? {
+        try lock.withLock {
+            guard let stream else {
+                return nil
+            }
+            var names: [Data] = []
+            while names.count < limit {
+                errno = 0
+                guard let entry = readdir(stream) else {
+                    if errno != 0 {
+                        throw localFailure(path)
+                    }
+                    break
+                }
+                let length = Int(entry.pointee.d_namlen)
+                let name = withUnsafeBytes(of: entry.pointee.d_name) { Data($0.prefix(length)) }
+                if name == Data([0x2E]) || name == Data([0x2E, 0x2E]) {
+                    continue
+                }
+                names.append(name)
+            }
+            return names.isEmpty ? nil : names
+        }
+    }
+
+    func close() {
+        lock.withLock {
+            if let stream {
+                closedir(stream)
+                self.stream = nil
+            }
         }
     }
 }

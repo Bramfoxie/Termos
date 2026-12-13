@@ -92,34 +92,45 @@ extension SFTPClient {
         context: TreeContext
     ) async throws {
         let io = context.io
-        let names = try await io.run { try directory.names() }
-        var bytes: UInt64 = 0
-        var files = 0
-        for name in names {
-            if let info = try? await io.run({ try directory.stat(name) }), info.isRegularFile {
-                bytes &+= info.size
-                files += 1
+        let reader = try await io.run { try directory.nameReader() }
+        let limit = context.options.maximumEntriesPerDirectory
+        var seen = 0
+        defer { reader.close() }
+        while let names = try await io.run({ try reader.nextBatch(limit: Self.localBatchSize) }) {
+            seen += names.count
+            guard seen <= limit else {
+                throw SFTPError.directoryTooLarge(path: relative.isEmpty ? directory.path : relative)
             }
-        }
-        context.tracker.discover(bytes: bytes, files: files)
-        for name in names {
-            let display = relative.isEmpty ? String(decoding: name, as: UTF8.self) : relative + "/" + String(decoding: name, as: UTF8.self)
-            do {
-                try await uploadEntry(
-                    name, from: directory, to: remote, display: display, depth: depth,
-                    ancestors: ancestors, context: context
-                )
-            } catch {
-                guard !isFatalTransferError(error), let failure = error as? SFTPError else {
-                    throw error
+            var bytes: UInt64 = 0
+            var files = 0
+            for name in names {
+                if let info = try? await io.run({ try directory.stat(name) }), info.isRegularFile {
+                    bytes &+= info.size
+                    files += 1
                 }
-                context.tracker.record(SFTPTransferEntry(path: display, result: .failed(failure)))
-                if context.options.stopOnError {
-                    throw error
+            }
+            context.tracker.discover(bytes: bytes, files: files)
+            for name in names {
+                let display = relative.isEmpty ? String(decoding: name, as: UTF8.self) : relative + "/" + String(decoding: name, as: UTF8.self)
+                do {
+                    try await uploadEntry(
+                        name, from: directory, to: remote, display: display, depth: depth,
+                        ancestors: ancestors, context: context
+                    )
+                } catch {
+                    guard !isFatalTransferError(error), let failure = error as? SFTPError else {
+                        throw error
+                    }
+                    context.tracker.record(SFTPTransferEntry(path: display, result: .failed(failure)))
+                    if context.options.stopOnError {
+                        throw error
+                    }
                 }
             }
         }
     }
+
+    private static var localBatchSize: Int { 256 }
 
     private func uploadEntry(
         _ name: Data,

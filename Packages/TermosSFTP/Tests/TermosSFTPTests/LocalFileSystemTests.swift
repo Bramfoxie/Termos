@@ -135,7 +135,14 @@ import Testing
             for item in ["b", "a", ".hidden", "c"] {
                 try directory.makeDirectory(name(item), mode: 0o700)
             }
-            #expect(try directory.names() == [".hidden", "a", "b", "c"].map(name))
+            let reader = try directory.nameReader()
+            var names: [Data] = []
+            while let batch = try reader.nextBatch(limit: 2) {
+                #expect(batch.count <= 2)
+                names.append(contentsOf: batch)
+            }
+            #expect(names.sorted { $0.lexicographicallyPrecedes($1) } == [".hidden", "a", "b", "c"].map(name))
+            #expect(try reader.nextBatch(limit: 2) == nil)
         }
     }
 
