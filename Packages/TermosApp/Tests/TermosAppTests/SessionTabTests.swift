@@ -66,6 +66,21 @@ struct SessionTabTests {
         await environment.sessions.shutdown(deadline: .seconds(1))
     }
 
+    @Test func abandonedIsolatedStateIsRemoved() throws {
+        let parent = FileManager.default.temporaryDirectory.appending(path: "termos-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let own = parent.appending(path: "termos-\(ProcessInfo.processInfo.processIdentifier)")
+        let gone = parent.appending(path: "termos-999999")
+        let other = parent.appending(path: "termos-notes")
+        for url in [own, gone, other] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        SSHSetup.removeAbandonedIsolatedState(in: parent)
+        #expect(FileManager.default.fileExists(atPath: own.path))
+        #expect(!FileManager.default.fileExists(atPath: gone.path))
+        #expect(FileManager.default.fileExists(atPath: other.path))
+    }
+
     @Test func tabsSwitchCycleAndReorder() async throws {
         let environment = try await makeEnvironment(transport: HangingTransport())
         let host = try await addHost(environment, label: "a")

@@ -48,6 +48,7 @@ struct SSHSetup {
         case .directory(let directory):
             parent = directory
         case .temporary, .sample:
+            removeAbandonedIsolatedState(in: FileManager.default.temporaryDirectory)
             parent = isolatedParent
         }
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -57,6 +58,18 @@ struct SSHSetup {
     /// The per-process directory of a sample or temporary run.
     static let isolatedParent = FileManager.default.temporaryDirectory
         .appending(path: "termos-\(ProcessInfo.processInfo.processIdentifier)", directoryHint: .isDirectory)
+
+    /// Removes the directories of isolated runs whose process is gone, such as a run that
+    /// was killed before it could clean up at quit.
+    static func removeAbandonedIsolatedState(in directory: URL) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix("termos-") {
+            guard let pid = pid_t(name.dropFirst("termos-".count)),
+                  pid != ProcessInfo.processInfo.processIdentifier,
+                  kill(pid, 0) == -1, errno == ESRCH else { continue }
+            try? FileManager.default.removeItem(at: directory.appending(path: name, directoryHint: .isDirectory))
+        }
+    }
 
     /// Removes what a sample or temporary run created. Call after every connection closed.
     static func removeIsolatedState(launch: LaunchOptions) {
