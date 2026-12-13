@@ -12,7 +12,7 @@ public final class SessionEngine {
     public let forwards: ForwardEngine
     public let transfers: TransferEngine
     @ObservationIgnored public let pool: ConnectionPool
-    @ObservationIgnored private let context: SessionContext
+    @ObservationIgnored let context: SessionContext
     @ObservationIgnored private var events: (any SystemEventSource)?
     /// Asked on screen lock; true disconnects sessions and stops forwards until unlock.
     @ObservationIgnored public var disconnectsOnLock: () -> Bool = { false }

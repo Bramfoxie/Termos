@@ -138,6 +138,9 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     /// The SFTP server behind the sftp subsystem; nil refuses the subsystem.
     let sftp: FakeSFTPServer?
     let subsystems = Locked<[FakeSFTPSession]>([])
+    /// Answers execStream: output and exit status per command.
+    let execHandler = Locked<@Sendable (String) -> FakeExecStream>({ _ in FakeExecStream() })
+    let streams = Locked<[(command: String, stream: FakeExecStream)]>([])
 
     init(endpoint: SSHEndpoint, busyPorts: Set<Int>, sftp: FakeSFTPServer? = nil) {
         self.endpoint = endpoint
@@ -163,6 +166,13 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
             return ExecResult(stdout: Data("Fake OS 1.0\n".utf8), stderr: Data(), exitStatus: 0)
         }
         return ExecResult(stdout: Data(), stderr: Data(), exitStatus: 0)
+    }
+
+    func execStream(_ command: String) async throws -> any SSHExecStream {
+        guard alive.get() else { throw SSHError.connectionLost }
+        let stream = execHandler.get()(command)
+        streams.update { $0.append((command, stream)) }
+        return stream
     }
 
     func openSubsystem(_ name: String) async throws -> any SSHSubsystemChannel {
@@ -203,6 +213,63 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
         continuation.yield(.disconnected(.closed))
         continuation.finish()
         for shell in shells.get() where shell.exitCode.get() == nil { shell.exit(255) }
+    }
+}
+
+/// A remote command with scripted output. `hold` keeps it running until `release()`.
+final class FakeExecStream: SSHExecStream, @unchecked Sendable {
+    private let stdout: Locked<[Data]>
+    private let stderr: Locked<[Data]>
+    let status: Int32
+    let stdin = Locked(Data())
+    let inputClosed = Locked(false)
+    let cancelled = Locked(false)
+    private let held: Locked<Bool>
+    private let waiters = Locked<[CheckedContinuation<Void, Never>]>([])
+
+    init(stdout: [String] = [], stderr: [String] = [], status: Int32 = 0, hold: Bool = false) {
+        self.stdout = Locked(stdout.map { Data($0.utf8) })
+        self.stderr = Locked(stderr.map { Data($0.utf8) })
+        self.status = status
+        held = Locked(hold)
+    }
+
+    func release() {
+        held.set(false)
+        let pending = waiters.update { list in defer { list = [] }; return list }
+        pending.forEach { $0.resume() }
+    }
+
+    private func waitWhileHeld() async throws {
+        if held.get() {
+            await withCheckedContinuation { continuation in
+                if held.get() { waiters.update { $0.append(continuation) } } else { continuation.resume() }
+            }
+        }
+        if cancelled.get() { throw SSHError.cancelled }
+    }
+
+    func readStdout() async throws -> Data? {
+        try await waitWhileHeld()
+        return stdout.update { $0.isEmpty ? nil : $0.removeFirst() }
+    }
+
+    func readStderr() async throws -> Data? {
+        try await waitWhileHeld()
+        return stderr.update { $0.isEmpty ? nil : $0.removeFirst() }
+    }
+
+    func write(_ data: Data) async throws { stdin.update { $0.append(data) } }
+    func closeInput() async { inputClosed.set(true) }
+
+    func exitStatus() async throws -> Int32 {
+        try await waitWhileHeld()
+        return status
+    }
+
+    func cancel() async {
+        cancelled.set(true)
+        release()
     }
 }
 
