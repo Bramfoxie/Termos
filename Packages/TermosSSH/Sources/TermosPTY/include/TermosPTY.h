@@ -1,5 +1,5 @@
-#include <sys/socket.h>
 #pragma once
+#include <sys/socket.h>
 #include <stddef.h>
 #include <sys/types.h>
 
@@ -23,3 +23,5 @@ int termos_local_socket(void);
 int termos_local_accept(int listener);
 
 int termos_bind_in_directory(int fd, const struct sockaddr *addr, socklen_t len, const char *directory);
+
+int termos_group_members(pid_t group, pid_t excluded, int signal_number);

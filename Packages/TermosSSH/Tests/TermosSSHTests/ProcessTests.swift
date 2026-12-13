@@ -81,6 +81,40 @@ struct ProcessTests {
     #expect(await processEnds(grandchild, within: .seconds(2)))
   }
 
+  @Test(arguments: [false, true], [false, true])
+  func stopEndsGroupAfterLeaderExits(attached: Bool, killSupervisorFirst: Bool) async throws {
+    let root = try TestSupport.makeDirectory(named: "leader")
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let lease = try RuntimeLease(directory: root + "/lease")
+    let marker = root + "/pid"
+    let script = #"/bin/sh -c 'trap "" TERM; echo $$ > "$1"; exec /bin/sleep 10' sh "$1" & wait"#
+    let proc = try SpawnedProcess(
+      path: try TestSupport.askpassPath(),
+      arguments: [attached ? "--supervise-io" : "--supervise", String(getpid()), "/bin/sh", "-c", script, "sh", marker],
+      environment: [:], pipeStdout: true, pipeStderr: true, pipeStdin: !attached, lease: lease)
+    defer { _ = proc.child.terminateBlocking() }
+    let end = ContinuousClock.now + .seconds(5)
+    var descendant: ProcessIdentity?
+    while descendant == nil, ContinuousClock.now < end {
+      if let text = try? String(contentsOfFile: marker, encoding: .utf8),
+        let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+      {
+        descendant = ProcessIdentity.lookup(pid)
+      }
+      if descendant == nil { try await Task.sleep(for: .milliseconds(10)) }
+    }
+    let identity = try #require(descendant)
+    defer { if identity.isAlive { kill(identity.pid, SIGKILL) } }
+    try #require(identity.isAlive)
+    if killSupervisorFirst {
+      try #require(kill(proc.pid, SIGKILL) == 0)
+      _ = await proc.child.join()
+      try #require(identity.isAlive)
+    }
+    #expect(await proc.child.terminate() != nil)
+    #expect(!identity.isAlive)
+  }
+
   @Test func stopEndsChildOfStoppedSupervisor() async throws {
     let root = try TestSupport.makeDirectory(named: "stopped")
     defer { try? FileManager.default.removeItem(atPath: root) }

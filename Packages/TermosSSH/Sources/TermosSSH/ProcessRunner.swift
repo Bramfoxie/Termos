@@ -17,9 +17,11 @@ final class ChildStatus: @unchecked Sendable {
     let pid: pid_t
     private let lock = NSLock()
     private var status: Int32?
+    private let identity: ProcessIdentity?
 
     init(_ pid: pid_t) {
         self.pid = pid
+        identity = ProcessIdentity.lookup(pid)
     }
 
     func pollExit() -> Int32? {
@@ -48,49 +50,50 @@ final class ChildStatus: @unchecked Sendable {
         }
     }
 
-    /// Ends the child within gracePeriod plus reapPeriod and returns its
-    /// status, or nil when it could not be reaped in that time. The caller's
-    /// cancellation does not shorten the escalation.
-    func terminate(group: ProcessIdentity? = nil) async -> Int32? {
+    /// Returns nil if the child or its group outlives the shutdown deadline.
+    func terminate() async -> Int32? {
         await Task.detached { [self] in
-            if let code = pollExit() { return code }
-            stop()
+            if let code = completedGroup() { return code }
+            signal(SIGTERM)
             if let code = await reap(within: Self.gracePeriod) { return code }
-            kill(group: group)
+            signal(SIGKILL)
             if let code = await reap(within: Self.reapPeriod) { return code }
             Task.detached { _ = await self.join() }
             return nil
         }.value
     }
 
-    /// terminate for callers that own a dedicated thread.
-    func terminateBlocking(group: ProcessIdentity? = nil) -> Int32? {
-        if let code = pollExit() { return code }
-        stop()
+    func terminateBlocking() -> Int32? {
+        if let code = completedGroup() { return code }
+        signal(SIGTERM)
         if let code = reapBlocking(within: Self.gracePeriod) { return code }
-        kill(group: group)
+        signal(SIGKILL)
         if let code = reapBlocking(within: Self.reapPeriod) { return code }
         Task.detached { _ = await self.join() }
         return nil
     }
 
-    /// The child's own group id cannot be reused while the child is unreaped.
-    /// A recorded group leader is signalled only while its start time matches.
-    private func kill(group: ProcessIdentity?) {
+    private var ownsGroup: Bool {
+        guard let current = ProcessIdentity.lookup(pid) else { return true }
+        return current == identity
+    }
+
+    private func completedGroup() -> Int32? {
+        guard let code = pollExit() else { return nil }
+        return !ownsGroup || termos_group_members(pid, 0, 0) == 0 ? code : nil
+    }
+
+    private func signal(_ signal: Int32) {
         lock.withLock {
-            guard status == nil else { return }
-            if let group, group.isAlive {
-                Darwin.kill(-group.pid, SIGKILL)
-            }
-            if getpgid(pid) == pid { Darwin.kill(-pid, SIGKILL) }
-            Darwin.kill(pid, SIGKILL)
+            if ownsGroup { Darwin.kill(-pid, signal) }
+            if status == nil { Darwin.kill(pid, signal) }
         }
     }
 
     private func reap(within period: Duration) async -> Int32? {
         let end = ContinuousClock.now + period
         while true {
-            if let code = pollExit() { return code }
+            if let code = completedGroup() { return code }
             if ContinuousClock.now >= end { return nil }
             try? await Task.sleep(for: .milliseconds(5))
         }
@@ -99,11 +102,12 @@ final class ChildStatus: @unchecked Sendable {
     private func reapBlocking(within period: Duration) -> Int32? {
         let end = ContinuousClock.now + period
         while true {
-            if let code = pollExit() { return code }
+            if let code = completedGroup() { return code }
             if ContinuousClock.now >= end { return nil }
             usleep(5000)
         }
     }
+
 }
 
 /// Resumes a join on the child's kqueue exit event. A slow timer covers an
@@ -291,8 +295,8 @@ final class SpawnedProcess: @unchecked Sendable {
     }
 
     /// Ends the process within ChildStatus bounds and drains its diagnostics.
-    func finish(group: ProcessIdentity? = nil) async {
-        _ = await child.terminate(group: group)
+    func finish() async {
+        _ = await child.terminate()
         lock.withLock { drainDeadline = ContinuousClock.now + .seconds(1) }
         await pump?.value
     }
@@ -492,13 +496,13 @@ final class SupervisedChild: Sendable {
     /// process group, and escalates within ChildStatus bounds.
     func stop() async {
         supervisor.closeInput()
-        await supervisor.finish(group: identity)
+        await supervisor.finish()
     }
 
     deinit {
         supervisor.closeInput()
         if supervisor.isRunning {
-            Task.detached { [supervisor, identity] in await supervisor.finish(group: identity) }
+            Task.detached { [supervisor] in await supervisor.finish() }
         }
     }
 }

@@ -147,3 +147,29 @@ int termos_executable_matches(pid_t pid, const char *expected) {
         stat(path, &actual) == 0 && stat(expected, &wanted) == 0 &&
         actual.st_dev == wanted.st_dev && actual.st_ino == wanted.st_ino;
 }
+
+#include <sys/sysctl.h>
+
+int termos_group_members(pid_t group, pid_t excluded, int signal_number) {
+    int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PGRP, group };
+    size_t size = 0;
+    if (group <= 1 || sysctl(mib, 4, NULL, &size, NULL, 0) != 0) return -1;
+    if (size == 0) return 0;
+    struct kinfo_proc *records = malloc(size);
+    if (records == NULL) return -1;
+    if (sysctl(mib, 4, records, &size, NULL, 0) != 0) {
+        free(records);
+        return -1;
+    }
+    int active = 0;
+    for (size_t i = 0; i < size / sizeof(*records); i++) {
+        struct extern_proc *process = &records[i].kp_proc;
+        pid_t pid = process->p_pid;
+        if (pid <= 1 || pid == excluded || process->p_stat == SZOMB ||
+            (process->p_flag & P_WEXIT) != 0 || getpgid(pid) != group) continue;
+        active++;
+        if (signal_number != 0) kill(pid, signal_number);
+    }
+    free(records);
+    return active;
+}

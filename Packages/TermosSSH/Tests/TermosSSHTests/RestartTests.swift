@@ -37,8 +37,8 @@ struct RestartTests {
         ((try? FileManager.default.contentsOfDirectory(atPath: state)) ?? []).filter { $0.hasPrefix("c-") }
     }
 
-    @Test("Killing the app mid-route ends every child and a restart reclaims its state")
-    func crashAndRestart() async throws {
+    @Test("App death ends the routed processes", arguments: [false, true])
+    func crashAndRestart(established: Bool) async throws {
         let askpass = try skipIfMissingAskpass()
         let probe = try probePath()
         let keys = try SharedKeys.shared.get()
@@ -46,7 +46,7 @@ struct RestartTests {
         defer { jump.stop() }
         try jump.start()
         let target = try TestServer(
-            authorizedKeys: [keys.ed25519Pub], authenticationMethods: "publickey,password")
+            authorizedKeys: [keys.ed25519Pub], authenticationMethods: established ? "any" : "publickey,password")
         defer { target.stop() }
         try target.start()
         let root = try TestSupport.makeDirectory(named: "restart")
@@ -60,7 +60,8 @@ struct RestartTests {
 
         let app = try SpawnedProcess(
             path: probe,
-            arguments: [probe, state, askpass, String(jump.port), String(target.port), keyFile],
+            arguments: [probe, state, askpass, String(jump.port), String(target.port), keyFile]
+                + (established ? ["established"] : []),
             environment: nil, pipeStdout: true, pipeStderr: false, pipeStdin: false)
         defer { _ = app.child.terminateBlocking() }
         let output = try #require(app.output?.fileDescriptor)
@@ -78,7 +79,13 @@ struct RestartTests {
         let children = try await descendants(of: app.pid)
         let masters = children.filter { $0.args.hasPrefix("/usr/bin/ssh ") }
         #expect(masters.count >= 2, "jump and target masters: \(children.map(\.args))")
-        #expect(children.contains { $0.args.hasPrefix("/usr/bin/ssh-agent") }, "\(children.map(\.args))")
+        if established {
+            #expect(masters.contains { $0.args.contains("-tt") })
+            #expect(masters.contains { $0.args.contains("printf ready") })
+        } else {
+            #expect(children.contains { $0.args.hasPrefix("/usr/bin/ssh-agent") }, "\(children.map(\.args))")
+        }
+        #expect(masters.contains { $0.args.contains("-W") })
         #expect(!connectionDirectories(state).isEmpty)
 
         Darwin.kill(app.pid, SIGKILL)

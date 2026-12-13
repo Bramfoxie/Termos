@@ -8,12 +8,13 @@ import TermosSSH
 // Arguments: state directory, askpass path, jump port, target port, key file.
 
 let arguments = CommandLine.arguments
-guard arguments.count == 6, let jumpPort = Int(arguments[3]), let targetPort = Int(arguments[4]),
+guard (6...7).contains(arguments.count), let jumpPort = Int(arguments[3]), let targetPort = Int(arguments[4]),
     let pem = try? String(contentsOfFile: arguments[5], encoding: .utf8)
 else {
     FileHandle.standardError.write(Data("usage: state askpass jump-port target-port key\n".utf8))
     exit(2)
 }
+let established = arguments.count == 7
 let user = ProcessInfo.processInfo.userName
 let transport = OpenSSHTransport(
     configuration: OpenSSHConfiguration(stateDirectory: arguments[1], askpassPath: arguments[2]))
@@ -29,10 +30,12 @@ let handler: SSHPromptHandler = { prompt in
         return .decline
     }
 }
-_ = try? await transport.connect(
+let connection = try? await transport.connect(
     to: SSHEndpoint(host: "127.0.0.1", port: targetPort, username: user),
     credentials: [
-        .privateKeyWithAdditionalAuthentication(pem: pem, passphrase: nil, authentication: .password(nil))
+        established
+            ? .privateKey(pem: pem, passphrase: nil)
+            : .privateKeyWithAdditionalAuthentication(pem: pem, passphrase: nil, authentication: .password(nil))
     ],
     jumpHosts: [
         SSHJumpHost(
@@ -40,4 +43,13 @@ _ = try? await transport.connect(
             credentials: [.privateKey(pem: pem, passphrase: nil)])
     ],
     promptHandler: handler)
+if established, let connection {
+    let shell = try await connection.openShell(term: "xterm", cols: 80, rows: 24)
+    let stream = try await connection.execStream("printf ready; cat")
+    if try await stream.readStdout() == Data("ready".utf8) {
+        FileHandle.standardOutput.write(Data("waiting\n".utf8))
+        _ = try await stream.exitStatus()
+    }
+    await shell.close()
+}
 FileHandle.standardOutput.write(Data("finished\n".utf8))
