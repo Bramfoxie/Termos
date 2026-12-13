@@ -25,6 +25,9 @@ struct SubsystemTests {
             let refused = try await connection.openSubsystem("nonexistent-subsystem")
             await #expect(throws: SSHError.sessionFailed) { try await refused.read() }
             await refused.close()
+            await #expect(throws: SSHError.unknown(text: "Invalid subsystem name")) {
+                _ = try await connection.openSubsystem("sftp -x")
+            }
             try await interruptedRead(connection, loseMaster: false)
             try await interruptedRead(connection, loseMaster: true)
         } catch {
@@ -32,6 +35,43 @@ struct SubsystemTests {
             throw error
         }
         await connection.close()
+    }
+
+    @Test("A refused subsystem session fails reads and keeps the client's stderr")
+    func refusedSessionDiagnostics() async throws {
+        let context = try makeContext(extraOptions: ["MaxSessions 1"])
+        defer { context.cleanup() }
+        let transport = OpenSSHTransport(
+            configuration: OpenSSHConfiguration(
+                stateDirectory: context.stateDirectory, askpassPath: context.askpass))
+        let connection = try await transport.connect(
+            to: context.endpoint,
+            credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [], promptHandler: acceptHostKeys())
+        do {
+            let first = try await connection.openSubsystem("sftp")
+            try await Self.negotiate(first)
+            let second = try await connection.openSubsystem("sftp")
+            await #expect(throws: SSHError.sessionFailed) { try await second.read() }
+            let text = String(decoding: await second.diagnostics(), as: UTF8.self)
+            #expect(text.contains("session request failed"))
+            await second.close()
+            await first.close()
+        } catch {
+            await connection.close()
+            throw error
+        }
+        await connection.close()
+    }
+
+    @Test("The diagnostic tail keeps only the newest bytes")
+    func diagnosticTailIsBounded() {
+        let tail = DiagnosticTail(limit: 8)
+        tail.append(Data("abc".utf8))
+        tail.append(Data("defghij".utf8))
+        #expect(tail.value == Data("cdefghij".utf8))
+        tail.append(Data(repeating: 0x41, count: 100_000))
+        #expect(tail.value == Data(repeating: 0x41, count: 8))
     }
 
     private static func concurrentChannels(_ connection: any SSHConnection) async throws {
