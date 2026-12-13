@@ -229,6 +229,22 @@ struct PTYTests {
     await shell.close()
   }
 
+  @Test func cancelledExitWaitLeavesShellRunning() async throws {
+    let shell = try OpenSSHShell(
+      argv: ["/bin/sleep", "10"], environment: [:], cols: 80, rows: 24)
+    let wait = try #require(await SessionTests.within(2) {
+      let waiter = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return await shell.waitForExit()
+      }
+      return await waiter.value
+    })
+    #expect(try wait.get() == -1)
+    #expect(shell.ownsDescriptor)
+    await shell.close()
+    #expect(await shell.waitForExit() != -1)
+  }
+
   @Test func childrenInheritOnlyStandardDescriptors() async throws {
     let leaked = (0..<3).map { index -> Int32 in
       let fd = open("/dev/null", O_RDONLY)

@@ -11,7 +11,6 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     private var inFlightRead = false
     private var readWaiter: DescriptorWaiter?
     private let writeGate = AsyncGate(capacity: 1)
-    private let exitTask: Task<Int32, Never>
 
     init(
         argv: [String], environment: [String: String], cols: Int, rows: Int,
@@ -47,7 +46,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
         self.fd = master
         let status = ChildStatus(child)
         self.child = status
-        exitTask = Task { await status.join() }
+        Task { _ = await status.join() }
     }
 
     deinit {
@@ -153,7 +152,13 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
         _ = await child.terminate()
     }
 
-    public func waitForExit() async -> Int32 { await exitTask.value }
+    public func waitForExit() async -> Int32 {
+        while !Task.isCancelled {
+            if let status = child.pollExit() { return status }
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
+        }
+        return -1
+    }
 }
 
 extension OpenSSHConnection {
