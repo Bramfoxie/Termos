@@ -99,17 +99,17 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     await harness.gate.resolve(id, .allowOnce)
     #expect(!(try await call(harness, "ssh_run", runArguments(session, "uptime", approval: id))).isError)
     let replay = try await call(harness, "ssh_run", runArguments(session, "uptime", approval: id))
-    let replayID = try approvalID(replay)
-    #expect(replayID != id)
+    #expect(replay.isError)
     #expect(await harness.app.commands(for: session) == ["uptime"])
 }
 
-@Test func anUnknownApprovalIdOpensANewCardInsteadOfRunning() async throws {
+@Test func anUnknownApprovalIDCannotUseAnExistingCard() async throws {
     let harness = Harness.make()
     let (_, session) = await harness.session()
+    let id = try await requestCard(harness, session)
+    await harness.gate.resolve(id, .allowOnce)
     let result = try await call(harness, "ssh_run", runArguments(session, "uptime", approval: UUID()))
-    _ = try approvalID(result)
-    await harness.gate.waitForRequests(1)
+    #expect(result.isError)
     #expect(await harness.app.commands(for: session).isEmpty)
 }
 
@@ -161,7 +161,7 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     await eventually { await harness.executor.broker.pendingCount == 0 }
     #expect(await harness.gate.cancelled == [id])
     let late = try await call(harness, "ssh_run", runArguments(session, "uptime", approval: id))
-    #expect(try approvalID(late) != id)
+    #expect(late.isError)
     #expect(await harness.app.commands(for: session).isEmpty)
 }
 
@@ -176,7 +176,7 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     harness.clock.advance(by: .seconds(81))
     await eventually { await harness.executor.broker.pendingCount == 0 }
     let late = try await call(harness, "ssh_run", runArguments(session, "uptime", approval: id))
-    _ = try approvalID(late)
+    #expect(late.isError)
     #expect(await harness.app.commands(for: session).isEmpty)
 }
 
@@ -377,7 +377,7 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     await eventually { await harness.executor.broker.recordedDecision(for: id) == .allowOnce }
     await harness.app.setPolicy(host.id, .confirmEach)
     let result = try await call(harness, "ssh_run", runArguments(session, "uptime", approval: id))
-    #expect(try approvalID(result) != id)
+    #expect(result.isError)
     #expect(await harness.app.commands(for: session).isEmpty)
 }
 
@@ -450,4 +450,16 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     #expect(request(command).offersSessionDecision)
     #expect(request(inline).offersSessionDecision)
     #expect(!request(local).offersSessionDecision)
+}
+
+@Test func approvalDistinguishesCanonicallyEquivalentCommandBytes() async throws {
+    let harness = Harness.make()
+    let (_, session) = await harness.session()
+    let original = "cat /tmp/\u{00E9}"
+    let distinct = "cat /tmp/e\u{0301}"
+    let id = try await requestCard(harness, session, original)
+    await harness.gate.resolve(id, .allowOnce)
+    #expect(try await call(harness, "ssh_run", runArguments(session, distinct, approval: id)).isError)
+    #expect(await harness.app.commands(for: session).isEmpty)
+    #expect(!(try await call(harness, "ssh_run", runArguments(session, original, approval: id))).isError)
 }

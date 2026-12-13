@@ -27,6 +27,16 @@ public struct AILocalFile: Sendable, Hashable {
         self.byteCount = byteCount
     }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.path.utf8.elementsEqual(rhs.path.utf8) && lhs.identity == rhs.identity && lhs.byteCount == rhs.byteCount
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(Data(path.utf8))
+        hasher.combine(identity)
+        hasher.combine(byteCount)
+    }
+
     /// For a download destination: an existing file will be replaced.
     public var replacesExisting: Bool { identity != nil }
 }

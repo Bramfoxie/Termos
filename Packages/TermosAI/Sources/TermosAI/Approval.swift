@@ -30,6 +30,24 @@ public struct AIOperation: Sendable, Hashable {
         case command(String)
         case upload(remotePath: String, source: Source)
         case download(remotePath: String, destination: Destination)
+
+        private enum Identity: Hashable {
+            case command(Data)
+            case upload(Data, Source)
+            case download(Data, Destination)
+        }
+
+        private var identity: Identity {
+            switch self {
+            case .command(let command): .command(Data(command.utf8))
+            case .upload(let path, let source): .upload(Data(path.utf8), source)
+            case .download(let path, let destination): .download(Data(path.utf8), destination)
+            }
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
+
+        public func hash(into hasher: inout Hasher) { hasher.combine(identity) }
     }
 
     public var hostID: UUID
@@ -157,17 +175,19 @@ actor AIApprovalBroker {
         hostLabel: String, approvalID: UUID?
     ) async -> AIApprovalOutcome {
         guard !closed else { return .revoked }
+        if let approvalID {
+            guard let entry = entries[approvalID], entry.request.operation == operation else { return .mismatch }
+            guard entry.revision == revision else {
+                discard(approvalID, wake: .revoked)
+                return .revoked
+            }
+            return await follow(approvalID)
+        }
         if !operation.touchesLocalFile {
             if policy == .autoRun { return .approved }
             if let grant = grants[operation.sessionID], grant.revision == revision { return .approved }
         }
-        var existing: UUID?
-        if let approvalID, let entry = entries[approvalID] {
-            guard entry.request.operation == operation else { return .mismatch }
-            existing = approvalID
-        } else {
-            existing = byOperation[operation]
-        }
+        var existing = byOperation[operation]
         if let id = existing, entries[id]?.revision != revision {
             discard(id, wake: .revoked)
             existing = nil
