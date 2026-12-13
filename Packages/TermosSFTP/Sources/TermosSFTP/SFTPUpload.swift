@@ -120,7 +120,12 @@ extension SFTPClient {
 
         var openAttributes = SFTPAttributes()
         openAttributes.permissions = local.mode & (options.preserveAttributes ? 0o777 : 0o666)
-        let handle = try await open(target, flags: flags, attributes: openAttributes)
+        let handle: SFTPHandle
+        if flags.contains(.create), flags.contains(.exclusive) {
+            handle = try await openNewFile(target, flags: flags, attributes: openAttributes)
+        } else {
+            handle = try await open(target, flags: flags, attributes: openAttributes)
+        }
         let keepsPartial = resuming
         var attributeError: SFTPError?
         do {
@@ -195,7 +200,7 @@ extension SFTPClient {
             guard partial == nil else {
                 throw SFTPError.conflict(path: remote.string)
             }
-            let handle = try await open(record, flags: [.write, .create, .exclusive])
+            let handle = try await openNewFile(record, flags: [.write, .create, .exclusive], attributes: SFTPAttributes())
             do {
                 try await write(handle, offset: 0, data: key.record())
                 try await closeHandle(handle)

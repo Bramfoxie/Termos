@@ -143,6 +143,53 @@ import Testing
         }
     }
 
+    @Test(arguments: [true, false])
+    func cancellingWhileTheOpenIsOutstandingRemovesTheFileTheServerCreates(_ atomic: Bool) async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.intercept = { request, _ in request.type == SFTPPacketType.open.rawValue ? .hold : .handle }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let local = try writeLocal(dir, "source", patternData(count: 5000))
+            let task = Task {
+                try await client.upload(
+                    localURL: local, to: "/a", options: SFTPTransferOptions(atomic: atomic)
+                )
+            }
+            await server.waitUntil { $0.heldCount > 0 }
+            task.cancel()
+            await expectCancellation { _ = try await task.value }
+            #expect(server.entry("/a") == nil)
+            server.configure { $0.intercept = nil }
+            server.releaseHeld()
+            await server.waitUntil { server in
+                server.openHandleCount == 0 && server.requestLog.contains { $0.type == SFTPPacketType.remove.rawValue }
+            }
+            #expect(server.nodes.keys.map(\.string).filter { $0 != "/" }.isEmpty)
+        }
+    }
+
+    @Test func anOpenThatFailsBecauseTheFileExistsDoesNotRemoveTheOtherFile() async throws {
+        let server = MemoryServer()
+        server.configure {
+            $0.setFile("/a", Data("other".utf8))
+            $0.intercept = { request, server in
+                guard request.type == SFTPPacketType.open.rawValue else {
+                    return .handle
+                }
+                return .reply([server.statusPacket(request.id, .failure)])
+            }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let local = try writeLocal(dir, "source", patternData(count: 100))
+            await expectServerStatus(.failure) {
+                try await client.upload(localURL: local, to: "/new", options: SFTPTransferOptions(atomic: false))
+            }
+            #expect(!server.requestLog.contains { $0.type == SFTPPacketType.remove.rawValue })
+            #expect(server.fileData("/a") == Data("other".utf8))
+        }
+    }
+
     @Test func remoteFilesAreCreatedWithTheLocalModeAndNoWider() async throws {
         let server = MemoryServer()
         try await withTransfer(server) { client, server, dir in

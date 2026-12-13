@@ -461,17 +461,34 @@ public actor SFTPClient {
         type: SFTPPacketType,
         cancellable: Bool = true,
         returnsHandle: Bool = false,
+        removesLateFile: SFTPPath? = nil,
         changesTheServer: Bool? = nil,
         fill: (inout SFTPWriter) -> Void
     ) async throws -> SFTPResponse {
         try await Self.exchange(
             on: connection, type: type, cancellable: cancellable, returnsHandle: returnsHandle,
+            removesLateFile: removesLateFile,
             changesTheServer: changesTheServer ?? type.changesTheServer, fill: fill
         )
     }
 
+    /// Opens a file that this call must create. A handle in the reply proves
+    /// that it did, so if the caller is cancelled first, the late handle is
+    /// closed and the new file is removed again.
+    func openNewFile(
+        _ path: SFTPPath, flags: SFTPOpenFlags, attributes: SFTPAttributes
+    ) async throws -> SFTPHandle {
+        precondition(flags.contains(.create) && flags.contains(.exclusive))
+        let response = try await exchange(type: .open, returnsHandle: true, removesLateFile: path) { writer in
+            writer.writePath(path)
+            writer.writeUInt32(flags.rawValue)
+            writer.writeAttributes(attributes)
+        }
+        return try requireHandle(response)
+    }
+
     nonisolated private static func lateHandleCloser(
-        on connection: SFTPConnection
+        on connection: SFTPConnection, removing path: SFTPPath?
     ) -> @Sendable (SFTPResponse) -> Void {
         { response in
             guard case .handle(_, let handle) = response else {
@@ -479,6 +496,12 @@ public actor SFTPClient {
             }
             Task.detached {
                 await SFTPClient.closeLate(handle, on: connection)
+                if let path {
+                    _ = try? await exchange(
+                        on: connection, type: .remove, cancellable: false, returnsHandle: false,
+                        removesLateFile: nil, changesTheServer: true
+                    ) { $0.writePath(path) }
+                }
             }
         }
     }
@@ -488,7 +511,7 @@ public actor SFTPClient {
     ) async {
         _ = try? await exchange(
             on: connection, type: .close, cancellable: false, returnsHandle: false,
-            changesTheServer: false
+            removesLateFile: nil, changesTheServer: false
         ) { $0.writeHandle(handle) }
     }
 
@@ -497,6 +520,7 @@ public actor SFTPClient {
         type: SFTPPacketType,
         cancellable: Bool,
         returnsHandle: Bool,
+        removesLateFile: SFTPPath?,
         changesTheServer: Bool,
         fill: (inout SFTPWriter) -> Void
     ) async throws -> SFTPResponse {
@@ -511,7 +535,7 @@ public actor SFTPClient {
         do {
             claim = try connection.pending.claim(
                 mutating: changesTheServer,
-                onLateReply: returnsHandle ? lateHandleCloser(on: connection) : nil,
+                onLateReply: returnsHandle ? lateHandleCloser(on: connection, removing: removesLateFile) : nil,
                 release: { limiter.release() }
             )
         } catch {
