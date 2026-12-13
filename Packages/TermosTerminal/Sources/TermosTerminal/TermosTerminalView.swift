@@ -1,6 +1,15 @@
 import AppKit
 import SwiftTerm
 
+/// Handles file drags over the terminal. A delegate takes precedence over `onDropURLs`.
+@MainActor
+public protocol TerminalDropDelegate: AnyObject {
+    func terminalDragEntered(_ urls: [URL]) -> NSDragOperation
+    func terminalDragUpdated(_ urls: [URL]) -> NSDragOperation
+    func terminalDragExited()
+    func terminalPerformDrop(_ urls: [URL]) -> Bool
+}
+
 @MainActor
 protocol TerminalClipboard {
     func read() -> String?
@@ -21,6 +30,7 @@ final class TermosTerminalView: SwiftTerm.TerminalView {
     var clipboard: any TerminalClipboard = SystemClipboard()
     /// Receives file URLs dropped on the terminal, in drop order.
     var dropHandler: (([URL]) -> Void)?
+    weak var dropDelegate: (any TerminalDropDelegate)?
     /// Receives +1, -1, or 0 (reset) from the font size shortcuts.
     var fontSizeHandler: ((CGFloat) -> Void)?
     /// Fires when the view joins or leaves a window.
@@ -72,11 +82,22 @@ final class TermosTerminalView: SwiftTerm.TerminalView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        dropURLs(from: sender) == nil ? [] : .copy
+        guard let urls = dropURLs(from: sender) else { return [] }
+        return dropDelegate?.terminalDragEntered(urls) ?? .copy
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let urls = dropURLs(from: sender) else { return [] }
+        return dropDelegate?.terminalDragUpdated(urls) ?? .copy
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        dropDelegate?.terminalDragExited()
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let urls = dropURLs(from: sender), !urls.isEmpty else { return false }
+        guard let urls = dropURLs(from: sender) else { return false }
+        if let dropDelegate { return dropDelegate.terminalPerformDrop(urls) }
         dropHandler?(urls)
         return true
     }

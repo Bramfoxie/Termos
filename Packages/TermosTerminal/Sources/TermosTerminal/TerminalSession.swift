@@ -79,6 +79,10 @@ public final class TerminalSession {
     /// Receives file URLs dropped on the terminal. The app decides the drop
     /// meaning; the session never touches the files itself.
     public var onDropURLs: (([URL]) -> Void)?
+    public var dropDelegate: (any TerminalDropDelegate)? {
+        get { terminalView.dropDelegate }
+        set { terminalView.dropDelegate = newValue }
+    }
 
     /// Fires on the main thread when the terminal reports changed rows.
     public var onUpdate: (() -> Void)?
@@ -374,6 +378,7 @@ public final class TerminalSession {
         onUpdate = nil
         onZoomRequest = nil
         onDropURLs = nil
+        dropDelegate = nil
         byteTap = nil
         stop()
         terminalView.terminalDelegate = nil
