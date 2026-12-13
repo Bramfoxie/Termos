@@ -141,6 +141,8 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     /// Answers execStream: output and exit status per command.
     let execHandler = Locked<@Sendable (String) -> FakeExecStream>({ _ in FakeExecStream() })
     let streams = Locked<[(command: String, stream: FakeExecStream)]>([])
+    /// Awaited by exec before it answers, as a slow liveness probe.
+    let beforeExec = Locked<(@Sendable () async -> Void)?>(nil)
     /// Awaited by addForward after the forward is registered, as a slow transport reply.
     let afterAddForward = Locked<(@Sendable () async -> Void)?>(nil)
 
@@ -163,6 +165,7 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     }
 
     func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult {
+        if let hook = beforeExec.get() { await hook() }
         guard alive.get() else { throw SSHError.connectionLost }
         if command.contains("os-release") {
             return ExecResult(stdout: Data("Fake OS 1.0\n".utf8), stderr: Data(), exitStatus: 0)

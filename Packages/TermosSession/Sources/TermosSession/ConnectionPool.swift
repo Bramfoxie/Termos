@@ -102,9 +102,12 @@ public final class ConnectionPool {
     }
 
     /// Runs a cheap command on every open connection and treats the ones that fail to
-    /// answer within `timeout` as lost.
+    /// answer within `timeout` as lost. A result only applies to the entry it probed, so a
+    /// connection that replaced it meanwhile stays.
     func probeAll(timeout: TimeInterval) async {
+        // The probed connections stay referenced here, so their identities cannot be reused.
         let open = entries.values.compactMap { entry in entry.connection.map { (entry.key, $0) } }
+        let probed = Dictionary(open, uniquingKeysWith: { first, _ in first })
         await withTaskGroup(of: (RouteKey, Bool).self) { group in
             for (key, connection) in open {
                 group.addTask {
@@ -113,7 +116,9 @@ public final class ConnectionPool {
                 }
             }
             for await (key, alive) in group where !alive {
-                invalidate(key)
+                guard let entry = entries[key], let current = entry.connection, let connection = probed[key],
+                      current as AnyObject === connection as AnyObject else { continue }
+                lose(entry, reason: .connectionLost)
             }
         }
     }

@@ -85,6 +85,30 @@ struct SessionTests {
         #expect(transport.connectCount.get() == 1)
     }
 
+    @Test("A late probe failure does not drop the connection that replaced the probed one")
+    func lateProbeKeepsReplacement() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let old = try #require(transport.last)
+        let released = Locked(false)
+        let gate = Task { while !released.get() { try? await Task.sleep(for: .milliseconds(5)) } }
+        old.beforeExec.set { await gate.value }
+        let probe = Task { await engine.pool.probeAll(timeout: 5) }
+        try await Task.sleep(for: .milliseconds(20))
+        old.lose()
+        #expect(await eventually { session.state == .connected && self.transport.connectCount.get() == 2 })
+        let replacement = try #require(transport.last)
+
+        released.set(true)
+        await probe.value
+
+        #expect(replacement.closed.get() == false)
+        #expect(session.state == .connected)
+        #expect(transport.connectCount.get() == 2)
+        engine.close(session)
+    }
+
     @Test("An answer to an earlier prompt does not answer the next one")
     func staleAnswerIsDropped() async throws {
         let firstKey = SSHPrompt.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "SHA256:one")
