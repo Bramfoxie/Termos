@@ -82,6 +82,33 @@ enum AIFileIO {
     }
 }
 
+final class AIRequestLifetime: Sendable {
+    @TaskLocal static var current: AIRequestLifetime?
+
+    private enum State { case pending, committed, abandoned }
+    private let state = Mutex(State.pending)
+
+    func abandon() -> Bool {
+        state.withLock {
+            guard $0 == .pending else { return false }
+            $0 = .abandoned
+            return true
+        }
+    }
+
+    func commit(_ operation: () throws(AILocalFileError) -> Void) throws(AILocalFileError) {
+        do {
+            try state.withLock {
+                guard $0 == .pending else { throw AILocalFileError.cancelled }
+                try operation()
+                $0 = .committed
+            }
+        } catch {
+            throw (error as? AILocalFileError) ?? .io
+        }
+    }
+}
+
 final class AIPublicationGate: Sendable {
     private struct State {
         var generation: UInt64 = 0
@@ -365,13 +392,20 @@ final class AIFileWriter: AIByteSink, Sendable {
             throw .cancelled
         }
         defer { gate.cancel(id) }
+        let lifetime = AIRequestLifetime.current
         do {
             try await withTaskCancellationHandler {
                 try await AIFileIO.run { [self] in
                     try state.withLock { state in
                         guard let descriptor = state.descriptor else { throw AILocalFileError.io }
                         guard fsync(descriptor) == 0 else { throw AILocalFileError.io }
-                        try gate.publish(id) { () throws(AILocalFileError) in try publish(descriptor) }
+                        try gate.publish(id) { () throws(AILocalFileError) in
+                            if let lifetime {
+                                try lifetime.commit { () throws(AILocalFileError) in try publish(descriptor) }
+                            } else {
+                                try publish(descriptor)
+                            }
+                        }
                         state.descriptor = nil
                         state.finished = true
                         Darwin.close(descriptor)

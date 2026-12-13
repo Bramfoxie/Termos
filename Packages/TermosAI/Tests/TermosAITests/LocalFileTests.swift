@@ -246,3 +246,15 @@ private final class Scratch {
     _ = try scratch.write("source", "different content")
     await #expect(throws: AIServiceFailure.localIO) { _ = try await reader.read(maxLength: 1) }
 }
+
+@Test func expirationCannotReplaceTheResultOfACommittedDownload() throws {
+    let committed = AIRequestLifetime()
+    try committed.commit {}
+    #expect(!committed.abandon())
+
+    let abandoned = AIRequestLifetime()
+    #expect(abandoned.abandon())
+    #expect(throws: AILocalFileError.cancelled) {
+        try abandoned.commit { Issue.record("Expired operation reached publication") }
+    }
+}

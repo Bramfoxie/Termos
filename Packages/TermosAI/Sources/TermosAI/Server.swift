@@ -477,7 +477,9 @@ public final class TermosAIServer: @unchecked Sendable {
             return
         }
         connection.phase = .working
+        let lifetime = AIRequestLifetime()
         arm(connection, configuration.maxRequestDuration) { server, connection in
+            guard lifetime.abandon() else { return }
             if let request = connection.request { connection.run.tasks[request]?.cancel() }
             server.sendError(connection, status: 503, message: "Request timed out")
         }
@@ -486,7 +488,9 @@ public final class TermosAIServer: @unchecked Sendable {
         connection.request = request
         let dispatcher = run.dispatcher
         run.tasks[request] = Task { [weak self, weak run] in
-            let (status, payload) = await dispatcher.handle(body: body)
+            let (status, payload) = await AIRequestLifetime.$current.withValue(lifetime) {
+                await dispatcher.handle(body: body)
+            }
             self?.queue.async { [weak self, weak run] in
                 guard let self, let run else { return }
                 run.tasks.removeValue(forKey: request)
