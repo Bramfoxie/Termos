@@ -433,7 +433,7 @@ private struct Hop: Sendable {
         let outcome = state.outcome
         switch result.exitCode {
         case 0: return
-        case 2: throw SSHError.keyLoadFailed(.agentFailed)
+        case 2, 125...255: throw SSHError.keyLoadFailed(.agentFailed)
         case _ where outcome.declined: throw SSHError.keyLoadFailed(.passphraseDeclined)
         // ssh-add asks for a passphrase only after parsing the key.
         case _ where outcome.answered: throw SSHError.keyLoadFailed(.wrongPassphrase)

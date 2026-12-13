@@ -279,4 +279,27 @@ struct KeyAuthTests {
         }
         #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
     }
+
+    @Test("A local ssh-add launch failure stops fallback")
+    func sshAddLaunchFailure() async throws {
+        let context = try makeContext()
+        defer { context.cleanup() }
+        let tools = try TestSupport.makeDirectory(named: "tools")
+        defer { try? FileManager.default.removeItem(atPath: tools) }
+        for name in ["ssh", "ssh-keygen", "ssh-agent"] {
+            try FileManager.default.createSymbolicLink(
+                atPath: tools + "/" + name, withDestinationPath: "/usr/bin/" + name)
+        }
+        let sshAdd = tools + "/ssh-add"
+        try Data("#!/nonexistent/fixture-interpreter\n".utf8).write(to: URL(fileURLWithPath: sshAdd))
+        try #require(chmod(sshAdd, 0o700) == 0)
+        let transport = OpenSSHTransport(configuration: .init(
+            sshDirectory: tools, stateDirectory: context.stateDirectory, askpassPath: context.askpass))
+        await #expect(throws: SSHError.keyLoadFailed(.agentFailed)) {
+            try await transport.connect(
+                to: context.endpoint,
+                credentials: [.privateKey(pem: context.keys.ed25519PEM, passphrase: nil), .none],
+                jumpHosts: [], promptHandler: acceptHostKeys())
+        }
+    }
 }
