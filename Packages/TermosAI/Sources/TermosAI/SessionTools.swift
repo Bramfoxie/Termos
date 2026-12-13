@@ -61,7 +61,10 @@ extension AIToolExecutor {
         let generation = await broker.generation
         guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
         let hostID = authority.session.hostID
-        let operation = AIOperation(hostID: hostID, sessionID: sessionID, kind: .command(command))
+        let primesSudo = authority.offersSudoPriming && AIOperation.mentionsSudo(command)
+        let operation = AIOperation(
+            hostID: hostID, sessionID: sessionID, kind: .command(command),
+            primesSudo: primesSudo)
         if let response = await requireApproval(
             operation, authority, approvalID: a.uuid("approval_id"), generation: generation) {
             return response
@@ -69,7 +72,9 @@ extension AIToolExecutor {
         let limit = min(configuration.maxOutputBytes, Self.maxCommandOutputForWire)
         let collection = AIOutputCollection(limit: limit)
         let outcome = await dependencies.sessions.run(
-            AIRunRequest(sessionID: sessionID, command: command, revision: authority.revision),
+            AIRunRequest(
+                sessionID: sessionID, command: command, revision: authority.revision,
+                primesSudo: primesSudo),
             makeOutput: { collection.makeSink(for: $0) })
         switch outcome {
         case .notFound: return Self.notFound("session")

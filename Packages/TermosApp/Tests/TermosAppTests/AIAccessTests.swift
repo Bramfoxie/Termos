@@ -498,11 +498,52 @@ struct AIAccessTests {
     }
 
     @Test func sudoIsRecognizedAsAWordOnly() {
-        #expect(AISessionRegistry.usesSudo("sudo systemctl restart nginx"))
-        #expect(AISessionRegistry.usesSudo("cd /srv && sudo -n true"))
-        #expect(!AISessionRegistry.usesSudo("cat /etc/sudoers.d/x"))
-        #expect(!AISessionRegistry.usesSudo("ls /usr/bin/sudo"))
-        #expect(!AISessionRegistry.usesSudo("pseudo"))
+        #expect(AIOperation.mentionsSudo("sudo systemctl restart nginx"))
+        #expect(AIOperation.mentionsSudo("cd /srv && sudo -n true"))
+        #expect(!AIOperation.mentionsSudo("cat /etc/sudoers.d/x"))
+        #expect(!AIOperation.mentionsSudo("ls /usr/bin/sudo"))
+        #expect(!AIOperation.mentionsSudo("pseudo"))
+    }
+
+    @Test func commandInputIsClosedEvenWhenSudoDoesNotReadIt() throws {
+        let command = "if IFS= read -r input; then exit 19; fi; exit 7"
+        #expect(try Self.runPrimed(command, validate: "true") == 7)
+    }
+
+    @Test func commandDoesNotRunWhenSudoValidationFails() throws {
+        #expect(try Self.runPrimed("exit 7", validate: "exit 3") == 3)
+        #expect(try Self.runPrimed("echo 'it'\"'\"'s'; exit 7", validate: "true") == 7)
+    }
+
+    private static func runPrimed(_ command: String, validate: String) throws -> Int32 {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", AISessionRegistry.primed(command, validate: validate)]
+        process.standardInput = pipe
+        process.standardOutput = FileHandle.nullDevice
+        try pipe.fileHandleForWriting.write(contentsOf: Data("fixture\n".utf8))
+        try pipe.fileHandleForWriting.close()
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
+    @Test func savedSudoPasswordRequiresAnExactApprovalOnAutoRunHosts() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web")
+        let session = try await rig.connect(host)
+        let first = try await rig.run(session, "sudo true")
+        let id = try #require(first.string("approval_id").flatMap(UUID.init(uuidString:)))
+        try #require(await eventually { rig.approvals.card(id) != nil })
+        let card = try #require(rig.approvals.card(id))
+        #expect(!card.offersSessionDecision)
+        #expect(rig.transport.connections.get().allSatisfy { $0.streams.get().isEmpty })
+        rig.approvals.decide(id, .allowOnce)
+        #expect(try await rig.run(session, "sudo false", approval: id.uuidString).isError)
+        #expect(try await rig.run(session, "sudo true", approval: id.uuidString).isError == false)
+        #expect(try await rig.run(session, "sudo true").string("approval_id") != id.uuidString)
+        await rig.stop()
     }
 
     @Test func streamRedactionSurvivesChunkBoundaries() {
@@ -668,14 +709,14 @@ struct AIAccessTests {
             rig.transport.execHandler.set { _ in FakeExecStream(stdout: ["pw=old-secret pw=new-secret\n"]) }
             let host = try await rig.host("web", password: "old-secret")
             let session = try await rig.connect(host)
-            let first = try await rig.run(session, "sudo cat /etc/shadow")
+            let first = try await rig.run(session, "sudo cat /etc/shadow", deciding: .allowOnce)
             let identity = try #require(host.identityID)
             _ = try await rig.environment.identities.update(identity, IdentityEdit(
                 name: "web login", username: "deploy", kind: .password, secret: .set(.password("new-secret"))))
-            let second = try await rig.run(session, "sudo cat /etc/shadow")
+            let second = try await rig.run(session, "sudo cat /etc/shadow", deciding: .allowOnce)
             let stdin = rig.transport.connections.get().flatMap { $0.streams.get().map { String(decoding: $0.stream.stdin.get(), as: UTF8.self) } }
             rig.secrets.broken.set(true)
-            let broken = try await rig.run(session, "sudo true")
+            let broken = try await rig.run(session, "sudo true", deciding: .allowOnce)
             rig.secrets.broken.set(false)
             let firstOutput = first.string("output") ?? ""
             let secondOutput = second.string("output") ?? ""
@@ -690,7 +731,7 @@ struct AIAccessTests {
             rig.transport.execHandler.set { _ in FakeExecStream(stdout: ["done hunter2\n"]) }
             let host = try await rig.host("web")
             let session = try await rig.connect(host)
-            let result = try await rig.run(session, "sudo systemctl restart nginx")
+            let result = try await rig.run(session, "sudo systemctl restart nginx", deciding: .allowOnce)
             guard let stream = rig.transport.connections.get().flatMap({ $0.streams.get() }).last else { return false }
             let watch = rig.center.sessions.session(session)
             let logged = rig.center.activity.entries.map(\.detail).joined() + (watch?.transcript.map(\.text).joined() ?? "")

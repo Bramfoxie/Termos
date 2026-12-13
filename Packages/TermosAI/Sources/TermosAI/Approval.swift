@@ -68,13 +68,16 @@ public struct AIOperation: Sendable, Hashable {
     public var hostID: UUID
     public var sessionID: UUID
     public var kind: Kind
+    /// The saved password goes to sudo. Such an operation is approved one at a time, whatever the host policy.
+    public var primesSudo: Bool
 
     var publicationScope: AIPublicationGate.Scope { .init(hostID: hostID, sessionID: sessionID) }
 
-    public init(hostID: UUID, sessionID: UUID, kind: Kind) {
+    public init(hostID: UUID, sessionID: UUID, kind: Kind, primesSudo: Bool = false) {
         self.hostID = hostID
         self.sessionID = sessionID
         self.kind = kind
+        self.primesSudo = primesSudo
     }
 
     /// Local file transfers are approved one at a time, whatever the host policy.
@@ -89,6 +92,12 @@ public struct AIOperation: Sendable, Hashable {
     static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
+
+    public static func mentionsSudo(_ command: String) -> Bool {
+        command.range(of: #"(^|[^\w/.-])sudo([^\w.-]|$)"#, options: .regularExpression) != nil
+    }
+
+    var requiresIndividualApproval: Bool { touchesLocalFile || primesSudo }
 }
 
 public struct AIApprovalRequest: Sendable, Equatable, Identifiable {
@@ -99,7 +108,7 @@ public struct AIApprovalRequest: Sendable, Equatable, Identifiable {
     public var expiresAt: Date
 
     /// False when "allow for session" must not be offered.
-    public var offersSessionDecision: Bool { !operation.touchesLocalFile }
+    public var offersSessionDecision: Bool { !operation.requiresIndividualApproval }
 
     public init(id: UUID = UUID(), hostLabel: String, operation: AIOperation, presentedAt: Date, expiresAt: Date) {
         self.id = id
@@ -204,7 +213,7 @@ actor AIApprovalBroker {
             }
             return await follow(approvalID)
         }
-        if !operation.touchesLocalFile {
+        if !operation.requiresIndividualApproval {
             if policy == .autoRun { return .approved }
             if let grant = grants[operation.sessionID], grant.revision == revision { return .approved }
         }

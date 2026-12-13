@@ -73,7 +73,7 @@ enum AIPresentation {
                 if hasHiddenCharacters(command) {
                     effects.append(AIApprovalEffect(systemImage: "exclamationmark.triangle", text: l(.agentEffectHidden), isWarning: true))
                 }
-                if AISessionRegistry.usesSudo(command) {
+                if operation.primesSudo {
                     effects.append(AIApprovalEffect(systemImage: "lock.open", text: l(.agentEffectSudo), isWarning: true))
                 }
                 if command.contains("\n") {

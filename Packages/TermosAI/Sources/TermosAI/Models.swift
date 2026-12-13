@@ -252,11 +252,14 @@ public struct AISessionAuthority: Sendable, Equatable {
     /// Changes whenever the host's AI visibility or command policy changes or the session is
     /// replaced. The package only compares it for equality.
     public var revision: UInt64
+    /// True when the session's login has a saved password that a command may give to sudo.
+    public var offersSudoPriming: Bool
 
-    public init(session: AISessionInfo, policy: AICommandPolicy, revision: UInt64) {
+    public init(session: AISessionInfo, policy: AICommandPolicy, revision: UInt64, offersSudoPriming: Bool = false) {
         self.session = session
         self.policy = policy
         self.revision = revision
+        self.offersSudoPriming = offersSudoPriming
     }
 }
 
@@ -270,11 +273,14 @@ public struct AIRunRequest: Sendable, Equatable {
     public var sessionID: UUID
     public var command: String
     public var revision: UInt64
+    /// Validates sudo with the saved password before the command. The command itself gets no input.
+    public var primesSudo: Bool
 
-    public init(sessionID: UUID, command: String, revision: UInt64) {
+    public init(sessionID: UUID, command: String, revision: UInt64, primesSudo: Bool = false) {
         self.sessionID = sessionID
         self.command = command
         self.revision = revision
+        self.primesSudo = primesSudo
     }
 }
 

@@ -240,7 +240,9 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         let policy = AIPolicy.commandPolicy(host, defaults: defaults)
         let revision = ledger.observe(host.id, visible: true, policy: policy).revision
         synchronize(watch, policyRevision: revision)
-        return AISessionAuthority(session: info(watch), policy: policy, revision: watch.authorityRevision)
+        return AISessionAuthority(
+            session: info(watch), policy: policy, revision: watch.authorityRevision,
+            offersSudoPriming: watch.command.route?.target.identityKind == .password)
     }
 
     public func run(
@@ -278,7 +280,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         let password = secrets.password.flatMap { $0.isEmpty ? nil : $0 }
         let redaction = [secrets.password, secrets.passphrase].compactMap { $0 }.filter { !$0.isEmpty }
         let sink = makeOutput(AICredentialSnapshot(redactionValues: redaction))
-        let usesSudo = password != nil && Self.usesSudo(request.command)
+        let usesSudo = password != nil && request.primesSudo
         let line = usesSudo ? Self.primed(request.command) : request.command
         let stdin = usesSudo ? password.map { Data(($0 + "\n").utf8) } : nil
         let shown = AIRedaction.redact(request.command, secrets: redaction)
@@ -661,17 +663,11 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         return AISessionInfo(id: watch.id, hostID: watch.hostID, hostLabel: watch.hostLabel, state: state)
     }
 
-    /// True when the command calls sudo as a word, so paths and names that only contain the
-    /// letters do not count. This only decides whether the password is offered on stdin.
-    static func usesSudo(_ command: String) -> Bool {
-        command.range(of: #"(^|[^\w/.-])sudo([^\w.-]|$)"#, options: .regularExpression) != nil
-    }
-
-    /// Primes sudo from stdin, then runs the command unchanged in a brace group of the same
-    /// shell, so the primed timestamp covers every sudo inside it. Without a terminal sudo keys
-    /// its timestamp by parent process, which a subshell would change.
-    static func primed(_ command: String) -> String {
-        "sudo -S -p '' -v 2>/dev/null\n{ \(command)\n}"
+    static func primed(_ command: String, validate: String = "command sudo -S -p '' -v") -> String {
+        let quoted = command.replacingOccurrences(of: "'", with: "'\\''")
+        // Sudo can validate without consuming stdin. Close the pipe before evaluating the command.
+        // Keep the same shell PID for sudo configurations that cache by parent process.
+        return "\(validate) 2>/dev/null || exit $?\nexec </dev/null\neval '\(quoted)'\nexit $?"
     }
 
     static func category(_ error: any Error) -> AIServiceFailure {
