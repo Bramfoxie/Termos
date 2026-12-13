@@ -778,6 +778,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case transferShortNoSftp = "transfer.short.noSftp"
     case transferShowInFinder = "transfer.showInFinder"
     case transferSkippedCount = "transfer.skippedCount"
+    case transferSkippedExisting = "transfer.skippedExisting"
     case transferSpeed = "transfer.speed"
     case transferStateCancelled = "transfer.state.cancelled"
     case transferStateConflict = "transfer.state.conflict"

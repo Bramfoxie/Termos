@@ -14434,6 +14434,23 @@
         }
       }
     },
+    "transfer.skippedExisting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skipped: already there"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропущен: уже есть"
+          }
+        }
+      }
+    },
     "transfer.speed" : {
       "extractionState" : "manual",
       "localizations" : {

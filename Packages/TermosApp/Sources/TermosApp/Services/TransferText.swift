@@ -95,9 +95,13 @@ struct TransferRowText {
             trailingNote = l(.transferStatePaused)
         case .finished(let outcome):
             state = .finished
-            parts.append(l.bytes(outcome.transferredBytes))
-            if item.isDirectory { parts.append(l(.transferFilesCount, outcome.transferredFiles)) }
-            if outcome.skippedFiles > 0 { parts.append(l(.transferSkippedCount, outcome.skippedFiles)) }
+            if !item.isDirectory, outcome.transferredBytes == 0, outcome.skippedFiles > 0 {
+                parts.append(l(.transferSkippedExisting))
+            } else {
+                parts.append(l.bytes(outcome.transferredBytes))
+                if item.isDirectory { parts.append(l(.transferFilesCount, outcome.transferredFiles)) }
+                if outcome.skippedFiles > 0 { parts.append(l(.transferSkippedCount, outcome.skippedFiles)) }
+            }
             if let hostName, !hostName.isEmpty {
                 parts.append(item.direction == .upload ? l(.transferToHost, hostName) : l(.transferFromHost, hostName))
             }
