@@ -1,0 +1,498 @@
+import SwiftUI
+
+/// An OS glyph with its name, such as "Ubuntu 24.04".
+public struct OSLabel: View {
+    var glyph: OSGlyph
+    var text: String
+
+    public init(_ text: String, glyph: OSGlyph) {
+        self.text = text
+        self.glyph = glyph
+    }
+
+    public var body: some View {
+        HStack(spacing: 5) {
+            OSGlyphView(glyph, size: 14)
+            Text(verbatim: text)
+                .font(.system(size: 12))
+                .lineLimit(1)
+        }
+        .foregroundStyle(PrismColorToken.inkSecondary)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Lays out children in columns of fixed widths and weighted shares of the rest.
+public struct ColumnsLayout: Layout {
+    public enum Column: Sendable {
+        case fixed(CGFloat)
+        case flexible(CGFloat)
+    }
+
+    var columns: [Column]
+    var spacing: CGFloat
+
+    public init(_ columns: [Column], spacing: CGFloat = 14) {
+        self.columns = columns
+        self.spacing = spacing
+    }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 600
+        let widths = columnWidths(total: width, count: subviews.count)
+        let height = zip(subviews, widths).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: proposal.height)).height }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = columnWidths(total: bounds.width, count: subviews.count)
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths) {
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + spacing
+        }
+    }
+
+    private func columnWidths(total: CGFloat, count: Int) -> [CGFloat] {
+        let used = Array(columns.prefix(count))
+        let fixed = used.reduce(CGFloat(0)) { if case .fixed(let w) = $1 { $0 + w } else { $0 } }
+        let weights = used.reduce(CGFloat(0)) { if case .flexible(let w) = $1 { $0 + w } else { $0 } }
+        let free = max(0, total - fixed - spacing * CGFloat(max(0, used.count - 1)))
+        return used.map {
+            switch $0 {
+            case .fixed(let w): w
+            case .flexible(let w): weights > 0 ? free * w / weights : 0
+            }
+        }
+    }
+}
+
+struct CardButtonStyle<S: InsettableShape>: ButtonStyle {
+    var shape: S
+
+    func makeBody(configuration: Configuration) -> some View {
+        CardButtonBody(configuration: configuration, shape: shape)
+    }
+}
+
+struct CardButtonBody<S: InsettableShape>: View {
+    var configuration: ButtonStyleConfiguration
+    var shape: S
+
+    @State private var isHovering = false
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.prismForcedInteraction) private var forced
+
+    var body: some View {
+        let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
+        configuration.label
+            .overlay {
+                if flags.isPressed {
+                    shape.fill(PrismColorToken.hairline)
+                } else if flags.isHovered {
+                    shape.fill(PrismColorToken.rimSoft)
+                }
+            }
+            .offset(y: flags.isHovered && !flags.isPressed ? -1 : 0)
+            .scaleEffect(flags.isPressed ? 0.985 : 1)
+            .prismFocusRing(flags.isFocused, in: shape)
+            .contentShape(shape)
+            .onHover { isHovering = $0 }
+            .focusEffectDisabled()
+            .prismDisabledAppearance()
+            .prismAnimation(PrismMotion.quick, value: flags)
+    }
+}
+
+/// A host for the live session, pinned and recent views.
+public struct HostSummary: Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var address: String
+    public var symbol: HostSymbol
+    public var color: HostColor
+    public var os: OSGlyph?
+    public var osName: String?
+
+    public init(id: String, name: String, address: String, symbol: HostSymbol, color: HostColor, os: OSGlyph? = nil, osName: String? = nil) {
+        self.id = id
+        self.name = name
+        self.address = address
+        self.symbol = symbol
+        self.color = color
+        self.os = os
+        self.osName = osName
+    }
+}
+
+/// A live session on home: preview on top, host and status below.
+public struct LiveSessionCard: View {
+    var host: HostSummary
+    var subtitle: String
+    var status: ConnectionStatus
+    var statusText: String
+    var thumbnail: Image?
+    var action: () -> Void
+
+    public init(host: HostSummary, subtitle: String, status: ConnectionStatus, statusText: String, thumbnail: Image? = nil, action: @escaping () -> Void) {
+        self.host = host
+        self.subtitle = subtitle
+        self.status = status
+        self.statusText = statusText
+        self.thumbnail = thumbnail
+        self.action = action
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous)
+        Button(action: action) {
+            VStack(spacing: 0) {
+                SessionPreview(image: thumbnail, color: host.color, dimmed: status != .connected)
+                    .frame(height: 104)
+                HStack(spacing: 10) {
+                    HostTile(symbol: host.symbol, color: host.color, size: 32)
+                        .statusRing(status, tileSize: 32, showsFailureBadge: false)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: host.name)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(PrismColorToken.inkPrimary)
+                        Text(verbatim: subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(PrismColorToken.inkSecondary)
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 4)
+                    StatusLabel(statusText, status: status)
+                }
+                .padding(EdgeInsets(top: 10, leading: 6, bottom: 4, trailing: 6))
+            }
+            .padding(6)
+            .prismGlass(in: shape)
+        }
+        .buttonStyle(CardButtonStyle(shape: shape))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A pinned host on home: tile with status ring, name, address and OS.
+public struct PinnedHostCard: View {
+    var host: HostSummary
+    var status: ConnectionStatus
+    var statusText: String?
+    var lastSeen: String?
+    var pinLabel: String
+    var action: () -> Void
+
+    /// - Parameter statusText: shown instead of the OS line when set, for a failed host.
+    public init(host: HostSummary, status: ConnectionStatus, statusText: String? = nil, lastSeen: String? = nil, pinLabel: String, action: @escaping () -> Void) {
+        self.host = host
+        self.status = status
+        self.statusText = statusText
+        self.lastSeen = lastSeen
+        self.pinLabel = pinLabel
+        self.action = action
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    HostTile(symbol: host.symbol, color: host.color, size: 44)
+                        .statusRing(status, tileSize: 44)
+                    Spacer()
+                    Image(systemName: "pin")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(PrismColorToken.inkTertiary)
+                        .accessibilityLabel(Text(verbatim: pinLabel))
+                }
+                Spacer(minLength: 8)
+                Text(verbatim: host.name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .tracking(-0.15)
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                Text(verbatim: host.address)
+                    .font(PrismTextStyle.monoSmall.font)
+                    .foregroundStyle(PrismColorToken.inkSecondary)
+                    .padding(.top, 2)
+                HStack(spacing: 10) {
+                    if let statusText {
+                        StatusLabel(statusText, status: status)
+                    } else if let os = host.os, let osName = host.osName {
+                        OSLabel(osName, glyph: os)
+                    }
+                    Spacer(minLength: 4)
+                    if let lastSeen, statusText == nil {
+                        Text(verbatim: lastSeen)
+                            .font(.system(size: 12))
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                    }
+                }
+                .padding(.top, 8)
+            }
+            .lineLimit(1)
+            .padding(16)
+            .frame(height: 150)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                CornerWash(color: host.color).clipShape(shape)
+            }
+            .prismGlass(in: shape)
+        }
+        .buttonStyle(CardButtonStyle(shape: shape))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A host in a list: tile, name, address, OS, status and last use.
+public struct HostListRow: View {
+    var host: HostSummary
+    var status: ConnectionStatus
+    var statusText: String
+    var lastSeen: String
+    var action: () -> Void
+
+    public init(host: HostSummary, status: ConnectionStatus, statusText: String, lastSeen: String, action: @escaping () -> Void) {
+        self.host = host
+        self.status = status
+        self.statusText = statusText
+        self.lastSeen = lastSeen
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            ColumnsLayout([.fixed(28), .flexible(1.3), .flexible(1.4), .flexible(1), .fixed(110), .fixed(90)]) {
+                HostTile(symbol: host.symbol, color: host.color, size: 28)
+                Text(verbatim: host.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: host.address)
+                    .font(PrismTextStyle.monoSmall.font)
+                    .foregroundStyle(PrismColorToken.inkSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if let os = host.os, let osName = host.osName {
+                        OSLabel(osName, glyph: os)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                StatusLabel(statusText, status: status)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: lastSeen)
+                    .font(.system(size: 12))
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .frame(height: 46)
+        }
+        .buttonStyle(ListRowButtonStyle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct ListRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ListRowBody(configuration: configuration)
+    }
+}
+
+struct ListRowBody: View {
+    var configuration: ButtonStyleConfiguration
+    @State private var isHovering = false
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.prismForcedInteraction) private var forced
+
+    var body: some View {
+        let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        configuration.label
+            .background {
+                if flags.isPressed {
+                    shape.fill(PrismColorToken.hairlineStrong).padding(.horizontal, 4)
+                } else if flags.isHovered {
+                    shape.fill(PrismColorToken.hairline).padding(.horizontal, 4)
+                }
+            }
+            .prismFocusRing(flags.isFocused, in: shape.inset(by: 4))
+            .contentShape(Rectangle())
+            .onHover { isHovering = $0 }
+            .focusEffectDisabled()
+            .prismDisabledAppearance()
+    }
+}
+
+/// A compact row of a side panel: a tinted symbol square, two lines and a trailing view,
+/// as in the forwards summary on home.
+public struct SummaryRow<Trailing: View>: View {
+    var title: String
+    var detail: String
+    var systemImage: String
+    var color: HostColor
+    var trailing: Trailing
+
+    public init(_ title: String, detail: String, systemImage: String, color: HostColor, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.detail = detail
+        self.systemImage = systemImage
+        self.color = color
+        self.trailing = trailing()
+    }
+
+    public var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(color.color)
+                .frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.wash(0.16)))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                Text(verbatim: detail)
+                    .font(PrismTextStyle.monoCaption.font)
+                    .foregroundStyle(PrismColorToken.inkSecondary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 6)
+            trailing
+        }
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A floating hint next to the terminal cursor, such as the saved sudo password offer.
+public struct InlineHintCapsule: View {
+    var systemImage: String
+    var text: Text
+    var tint: HostColor
+    var keys: [String]
+    var actionTitle: String
+    var dismissKey: String
+    var onAction: () -> Void
+
+    /// - Parameter text: may mix weights, for example a bold user name.
+    public init(systemImage: String, text: Text, tint: HostColor, keys: [String], actionTitle: String, dismissKey: String, onAction: @escaping () -> Void) {
+        self.systemImage = systemImage
+        self.text = text
+        self.tint = tint
+        self.keys = keys
+        self.actionTitle = actionTitle
+        self.dismissKey = dismissKey
+        self.onAction = onAction
+    }
+
+    public var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint.color)
+            text
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(PrismColorToken.inkPrimary)
+            Rectangle().fill(PrismColorToken.hairlineStrong).frame(width: 0.5, height: 18)
+            Button(action: onAction) {
+                HStack(spacing: 4) {
+                    ForEach(keys, id: \.self) { KeyHint($0) }
+                    Text(verbatim: actionTitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(PrismColorToken.inkSecondary)
+                        .padding(.leading, 6)
+                }
+            }
+            .buttonStyle(.plain)
+            Rectangle().fill(PrismColorToken.hairlineStrong).frame(width: 0.5, height: 18)
+            KeyHint(dismissKey)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: 34)
+        .prismGlass(in: Capsule(), level: .strong)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The small glass pill at the bottom of the terminal with connection facts.
+public struct TerminalStatusPill: View {
+    var items: [String]
+
+    public init(items: [String]) {
+        self.items = items
+    }
+
+    public var body: some View {
+        HStack(spacing: 14) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                if index > 0 {
+                    Circle().fill(PrismColorToken.inkTertiary).frame(width: 3, height: 3)
+                }
+                Text(verbatim: item)
+            }
+        }
+        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+        .foregroundStyle(PrismColorToken.inkSecondary)
+        .padding(.horizontal, 14)
+        .frame(height: 30)
+        .prismGlass(in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A selectable sample of a terminal palette.
+public struct TerminalPaletteSwatch: View {
+    var palette: TerminalPalette
+    var isSelected: Bool
+    var accessibilityLabel: String
+    var action: () -> Void
+
+    public init(palette: TerminalPalette, isSelected: Bool, accessibilityLabel: String, action: @escaping () -> Void) {
+        self.palette = palette
+        self.isSelected = isSelected
+        self.accessibilityLabel = accessibilityLabel
+        self.action = action
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(AttributedString.colored([("$ ", palette.green), ("ls ", palette.foreground), ("src", palette.blue)]))
+                Text(AttributedString.colored([("err ", palette.red), ("warn", palette.yellow)]))
+            }
+            .font(.system(size: 10.5, design: .monospaced))
+            .lineSpacing(2)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(palette.background.color))
+            .overlay(shape.strokeBorder(PrismColorToken.hairlineStrong, lineWidth: 0.5))
+            .overlay {
+                if isSelected {
+                    shape.inset(by: -2).stroke(PrismColorToken.accent, lineWidth: 2)
+                }
+            }
+        }
+        .buttonStyle(CardButtonStyle(shape: shape))
+        .accessibilityLabel(Text(verbatim: accessibilityLabel))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+extension AttributedString {
+    /// Concatenates runs of text, each in its own color.
+    public static func colored(_ runs: [(String, PrismRGBA)]) -> AttributedString {
+        runs.reduce(into: AttributedString()) { result, run in
+            var part = AttributedString(run.0)
+            part.foregroundColor = run.1.color
+            result += part
+        }
+    }
+}
