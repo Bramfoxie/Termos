@@ -4,6 +4,28 @@ import Testing
 
 @Suite("SSH subsystem channels")
 struct SubsystemTests {
+    @Test("A subsystem can end output while it still needs input")
+    func outputHalfClose() async throws {
+        let process = try SpawnedProcess(
+            path: "/bin/sh", arguments: ["-c", "printf x; exec 1>&-; read line"],
+            environment: [:], pipeStdout: true, pipeStderr: true, pipeStdin: true, buffered: true)
+        let channel = OpenSSHSubsystemChannel(stream: OpenSSHExecStream(
+            process: process, classify: { .success($0) }))
+        do {
+            #expect(try await channel.read() == Data("x".utf8))
+            let end = await SessionTests.within(2) { try await channel.read() }
+            #expect(end != nil)
+            #expect(try end?.get() == nil)
+            #expect(process.isRunning)
+            try await channel.write(Data("done\n".utf8))
+            try await channel.waitForExit()
+        } catch {
+            await channel.close()
+            throw error
+        }
+        await channel.close()
+    }
+
     @Test("SFTP version exchange, concurrent channels, close and master loss")
     func subsystemChannels() async throws {
         let context = try makeContext(extraOptions: ["MaxSessions 32"])
@@ -23,7 +45,8 @@ struct SubsystemTests {
         do {
             try await concurrentChannels(connection)
             let refused = try await connection.openSubsystem("nonexistent-subsystem")
-            await #expect(throws: SSHError.sessionFailed) { try await refused.read() }
+            #expect(try await refused.read() == nil)
+            await #expect(throws: SSHError.sessionFailed) { try await refused.waitForExit() }
             await refused.close()
             await #expect(throws: SSHError.unknown(text: "Invalid subsystem name")) {
                 _ = try await connection.openSubsystem("sftp -x")
@@ -37,7 +60,7 @@ struct SubsystemTests {
         await connection.close()
     }
 
-    @Test("A refused subsystem session fails reads and keeps the client's stderr")
+    @Test("A refused subsystem session fails its exit wait and keeps the client's stderr")
     func refusedSessionDiagnostics() async throws {
         let context = try makeContext(extraOptions: ["MaxSessions 1"])
         defer { context.cleanup() }
@@ -52,7 +75,8 @@ struct SubsystemTests {
             let first = try await connection.openSubsystem("sftp")
             try await Self.negotiate(first)
             let second = try await connection.openSubsystem("sftp")
-            await #expect(throws: SSHError.sessionFailed) { try await second.read() }
+            #expect(try await second.read() == nil)
+            await #expect(throws: SSHError.sessionFailed) { try await second.waitForExit() }
             let text = String(decoding: await second.diagnostics(), as: UTF8.self)
             #expect(text.contains("session request failed"))
             await second.close()
@@ -108,7 +132,12 @@ struct SubsystemTests {
         try #require(native.isReading)
         if loseMaster {
             try #require(kill(pid, SIGKILL) == 0)
-            await #expect(throws: SSHError.connectionLost) { try await reader.value }
+            do {
+                #expect(try await reader.value == nil)
+            } catch {
+                #expect(error as? SSHError == .connectionLost)
+            }
+            await #expect(throws: SSHError.connectionLost) { try await channel.waitForExit() }
         } else {
             await channel.close()
             await #expect(throws: SSHError.cancelled) { try await reader.value }

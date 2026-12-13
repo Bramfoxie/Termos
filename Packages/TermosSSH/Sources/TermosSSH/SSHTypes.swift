@@ -207,8 +207,7 @@ public protocol SSHConnection: Sendable {
     /// limits admission only.
     func execStream(_ command: String) async throws -> any SSHExecStream
     /// Starts a named subsystem such as sftp. Uses the exec admission
-    /// deadline and holds an exec slot until the channel ends. A read fails
-    /// with sessionFailed when the server refuses the subsystem.
+    /// deadline and holds an exec slot until the channel ends.
     func openSubsystem(_ name: String) async throws -> any SSHSubsystemChannel
     func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell
     /// Starts listening and returns once the listener is confirmed: a local
@@ -267,16 +266,26 @@ public protocol SSHExecStream: Sendable {
 }
 
 public protocol SSHSubsystemChannel: Sendable {
-    /// Reads at most 64 KiB, with one read in flight. Cancelling a read leaves the channel open.
+    /// Reads at most 64 KiB, with one read in flight. Returns nil at output
+    /// EOF even if the subsystem is still running. Cancelling a read leaves
+    /// the channel open.
     func read() async throws -> Data?
     /// Concurrent writes run in order. A cancelled write may have written part of its data.
     func write(_ data: Data) async throws
     /// The last bytes, at most 8 KiB, that the local ssh process wrote to
     /// stderr, such as a refused session. OpenSSH servers discard the
-    /// stderr of subsystems. Complete once read returns nil or fails.
+    /// stderr of subsystems. Complete after process exit and stderr drain.
     func diagnostics() async -> Data
+    /// Waits for process exit and diagnostics. Throws sessionFailed on a
+    /// nonzero exit, including a refused subsystem.
+    func waitForExit() async throws
     /// Ends the subsystem and fails pending I/O with cancelled.
     func close() async
+}
+
+extension SSHSubsystemChannel {
+    /// Transports without process status may return immediately.
+    public func waitForExit() async throws {}
 }
 
 public protocol SSHShell: Sendable {

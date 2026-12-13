@@ -44,12 +44,13 @@ final class OpenSSHSubsystemChannel: SSHSubsystemChannel {
     }
 
     func read() async throws -> Data? {
-        if let chunk = try await stream.readStdout() { return chunk }
+        try await stream.readStdout()
+    }
+
+    func waitForExit() async throws {
         let status = try await stream.exitStatus()
-        // The process has exited, so stderr reaches EOF and the tail is complete.
         await drain.value
         guard status == 0 else { throw SSHError.sessionFailed }
-        return nil
     }
 
     func write(_ data: Data) async throws {
