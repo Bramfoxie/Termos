@@ -127,7 +127,7 @@ enum StoreSupport {
                 passphrase: passphrase
             )
         case nil:
-            guard identity.kind == .agent else {
+            guard identity.kind == .agent || identity.kind == .password else {
                 throw StoreError.secretMissing
             }
             return IdentityCredentials(username: identity.username, password: nil, privateKey: nil, passphrase: nil)

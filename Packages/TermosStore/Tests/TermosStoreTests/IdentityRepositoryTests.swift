@@ -51,9 +51,6 @@ private func keyInput() -> SecretInput {
 
 @Test func identityEnforcesKindRules() async throws {
     let fixture = try StoreFixture()
-    await #expect(throws: StoreError.secretRequired) {
-        try await fixture.identities.create(NewIdentity(name: "nopass", kind: .password))
-    }
     await #expect(throws: StoreError.passphraseNotAllowed) {
         try await fixture.identities.create(NewIdentity(
             name: "passphrase", kind: .password,
@@ -337,4 +334,30 @@ private func keyInput() -> SecretInput {
     await #expect(throws: StoreError.secretMissing) {
         try await fixture.identities.credentials(for: created.id)
     }
+}
+
+@Test func passwordIdentityWithoutSecretAsksEveryTime() async throws {
+    let fixture = try StoreFixture()
+    let created = try await fixture.identities.create(NewIdentity(
+        name: "ask", username: "dev", kind: .password))
+    #expect(!created.hasSecret)
+    let credentials = try await fixture.identities.credentials(for: created.id)
+    #expect(credentials.username == "dev")
+    #expect(credentials.password == nil)
+    #expect(try await fixture.identities.password(for: created.id) == nil)
+    await #expect(throws: StoreError.passphraseNotAllowed) {
+        try await fixture.identities.create(NewIdentity(name: "bad", kind: .password, passphrase: "x"))
+    }
+}
+
+@Test func passwordIdentityCanDropItsSavedSecret() async throws {
+    let fixture = try StoreFixture()
+    let created = try await fixture.identities.create(NewIdentity(
+        name: "ops", kind: .password, secret: SecretInput.password("old")))
+    let updated = try await fixture.identities.update(created.id, IdentityEdit(
+        name: "ops", kind: .password, secret: .remove))
+    #expect(!updated.hasSecret)
+    #expect(try await fixture.identities.credentials(for: created.id).password == nil)
+    let kept = try await fixture.identities.update(created.id, IdentityEdit(name: "ops2", kind: .password))
+    #expect(!kept.hasSecret)
 }
