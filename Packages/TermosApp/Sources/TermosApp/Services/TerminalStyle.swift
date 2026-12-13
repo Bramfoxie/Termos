@@ -35,15 +35,14 @@ enum TerminalStyle {
     static let night = palette(.night, isDark: true)
     static let day = palette(.day, isDark: false)
 
-    /// Settings with the overrides of `host` applied. `zoom` is added to the font size.
+    /// Settings with the overrides of `host` applied.
     @MainActor
-    static func appearance(settings: AppSettings, host: HostSnapshot?, isDark: Bool, zoom: Double = 0) -> TerminalAppearance {
+    static func appearance(settings: AppSettings, host: HostSnapshot?, isDark: Bool) -> TerminalAppearance {
         let choice = host?.paletteID.flatMap(TerminalPaletteChoice.init(identifier:)) ?? settings.defaultPalette
         let family = host?.fontFamily.flatMap { $0.isEmpty ? nil : $0 } ?? settings.fontFamily
-        let size = (host?.fontSize ?? settings.fontSize) + zoom
         return TerminalAppearance(
             fontName: family == AppSettings.defaultFontFamily ? "" : family,
-            fontSize: size,
+            fontSize: host?.fontSize ?? settings.fontSize,
             palette: palette(for: choice, isDark: isDark),
             cursor: settings.cursorBlink ? .blinkingBlock : .steadyBlock,
             padding: 0)

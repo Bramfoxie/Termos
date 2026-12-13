@@ -147,6 +147,18 @@ struct SessionTabTests {
         #expect(handle.terminal.appearance.fontSize == 20)
         environment.sessions.zoom(handle.id, by: 0)
         #expect(handle.terminal.appearance.fontSize == 18)
+        environment.sessions.zoom(handle.id, by: 100)
+        #expect(handle.terminal.appearance.fontSize == TerminalAppearance.fontSizeRange.upperBound)
+        environment.sessions.zoom(handle.id, by: 0)
+        // Zoom done inside the terminal survives a restyle and counts for the menu.
+        handle.terminal.appearance.fontSize = 21
+        environment.settings.cursorBlink.toggle()
+        #expect(await eventually { handle.terminal.appearance.cursor == (environment.settings.cursorBlink ? .blinkingBlock : .steadyBlock) })
+        #expect(handle.terminal.appearance.fontSize == 21)
+        environment.sessions.zoom(handle.id, by: 1)
+        #expect(handle.terminal.appearance.fontSize == 22)
+        environment.sessions.zoom(handle.id, by: 0)
+        #expect(handle.terminal.appearance.fontSize == 18)
         await environment.sessions.shutdown(deadline: .seconds(1))
     }
 

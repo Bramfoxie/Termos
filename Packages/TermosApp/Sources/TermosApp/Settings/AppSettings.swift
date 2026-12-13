@@ -71,7 +71,8 @@ public enum HostSortOrder: String, CaseIterable, Sendable, Codable, Identifiable
 @MainActor
 @Observable
 public final class AppSettings {
-    public static let fontSizeRange: ClosedRange<Double> = 9...24
+    /// The sizes TerminalAppearance.fontSizeRange allows.
+    public static let fontSizeRange: ClosedRange<Double> = 8...32
     public static let scrollbackRange: ClosedRange<Int> = 1_000...100_000
     public static let aiPortRange: ClosedRange<Int> = 1_024...65_535
     public static let defaultAIPort = 51_837

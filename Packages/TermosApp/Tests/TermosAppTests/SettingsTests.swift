@@ -65,9 +65,9 @@ struct SettingsTests {
         settings.scrollbackLines = 5_000_000
         #expect(settings.scrollbackLines == 100_000)
         settings.fontSize = 2
-        #expect(settings.fontSize == 9)
+        #expect(settings.fontSize == 8)
         settings.fontSize = 300
-        #expect(settings.fontSize == 24)
+        #expect(settings.fontSize == 32)
         settings.aiPort = 80
         #expect(settings.aiPort == 1_024)
         settings.aiPort = 70_000
@@ -82,7 +82,7 @@ struct SettingsTests {
         defaults.set(12, forKey: "termos.ai.port")
         let settings = AppSettings(defaults: defaults)
         #expect(settings.scrollbackLines == 1_000)
-        #expect(settings.fontSize == 24)
+        #expect(settings.fontSize == 32)
         #expect(settings.language == .system)
         #expect(settings.aiPort == 1_024)
     }
