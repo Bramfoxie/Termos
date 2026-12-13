@@ -372,6 +372,11 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
                     guard let id else { return }
                     withAnimation(PrismMotion.standard) { proxy.scrollTo(id) }
                 }
+                // A strip shown with a selection, or one that starts to overflow, must reveal
+                // the active tab as well: onChange(of: selection) does not fire for either.
+                .onChange(of: overflows, initial: true) { _, _ in
+                    if let selection { proxy.scrollTo(selection) }
+                }
             }
             .padding(.vertical, -12)
             if overflows {
