@@ -181,6 +181,7 @@ private struct TerminalTabContent: View {
             terminal
             if handle.showsFiles, let center = environment?.transfers {
                 RemoteFilesPanel(handle: handle, model: center.browser(for: handle), summary: summary, center: center)
+                    .id(handle.id)
                     .padding(.top, 8)
                     .padding(.trailing, 12)
                     .padding(.bottom, 12)

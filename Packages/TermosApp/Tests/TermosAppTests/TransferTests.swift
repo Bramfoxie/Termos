@@ -129,6 +129,32 @@ struct TransferTests {
         #expect(RemoteBrowserModel.child(named: "Новая папка", in: "/") == "/Новая папка")
     }
 
+    @Test func aBrowserOpensOnceAndAgainAfterAFailedOpen() async throws {
+        let transport = FakeAITransport()
+        let environment = try await makeEnvironment(transport: transport)
+        let host = try await addHost(environment, label: "web-1", hostname: "10.0.0.9")
+        let browser = RemoteBrowserModel(target: .host(host.id), center: environment.transfers)
+        defer { browser.close() }
+
+        let refused = Task { await browser.open() }
+        #expect(await eventually { if case .waitingForUser = browser.files.state { true } else { false } })
+        await browser.open()
+        browser.files.answer(.reject)
+        await refused.value
+        #expect(browser.path == nil)
+        #expect(browser.failure != nil)
+
+        transport.trust("10.0.0.9")
+        async let first: Void = browser.open()
+        async let second: Void = browser.open()
+        _ = await (first, second)
+        #expect(browser.failure == nil)
+        #expect(browser.path == SFTPPath(transport.sftp.home))
+        #expect(transport.prompts.get() == ["unknown"])
+        await browser.open()
+        #expect(transport.sftp.sessions.count == 1)
+    }
+
     @Test func aTabMakesOneBrowserAndClosesItWithTheTab() async throws {
         let environment = try await makeEnvironment(transport: HangingTransport())
         let host = try await addHost(environment, label: "api")

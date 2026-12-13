@@ -60,6 +60,7 @@ public final class RemoteBrowserModel {
     @ObservationIgnored private let center: TransferCenter
     @ObservationIgnored private var history: [SFTPPath] = []
     @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var isOpening = false
 
     init(target: SessionTarget, center: TransferCenter) {
         self.target = target
@@ -72,9 +73,13 @@ public final class RemoteBrowserModel {
 
     public var selectedEntries: [RemoteEntry] { visible.filter { selection.contains($0.path) } }
 
-    /// Connects and shows `start`, or the home folder.
+    /// Connects and shows `start`, or the home folder. Does nothing while a folder is shown
+    /// or an open is under way; after a failed open it tries again.
     public func open(at start: String? = nil) async {
-        guard path == nil else { return }
+        guard path == nil, !isOpening else { return }
+        isOpening = true
+        defer { isOpening = false }
+        failure = nil
         isLoading = true
         await files.connect()
         if case .failed(let failure) = files.state {

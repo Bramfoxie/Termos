@@ -48,8 +48,10 @@ struct RemoteFilesPanel: View {
         }
         .frame(width: Self.width)
         .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous), level: .strong, shadow: .float)
-        .task { await model.open(at: handle.terminal.currentDirectory) }
-        .onChange(of: model.path) { _, path in if !editingPath { pathText = path?.string ?? "" } }
+        // Runs again when the tab's connection goes live, so a panel opened while the tab
+        // still connected, or one whose first open failed, loads then.
+        .task(id: handle.session.state == .connected) { await model.open(at: handle.terminal.currentDirectory) }
+        .onChange(of: model.path, initial: true) { _, path in if !editingPath { pathText = path?.string ?? "" } }
         .onChange(of: center.settledCount) { _, _ in if let item = center.lastSettled { model.transferSettled(item) } }
         .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField(l(.filesNamePlaceholder), text: $nameText)
@@ -115,10 +117,14 @@ struct RemoteFilesPanel: View {
                         shape.fill(PrismColorToken.field).overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
                     }
                     .focused($pathFocused)
-                    .onChange(of: pathFocused) { _, focused in editingPath = focused }
+                    .onChange(of: pathFocused) { _, focused in
+                        editingPath = focused
+                        if !focused { pathText = model.path?.string ?? "" }
+                    }
                     .onSubmit {
+                        let typed = pathText
                         pathFocused = false
-                        Task { await model.go(to: pathText) }
+                        Task { await model.go(to: typed) }
                     }
                     .accessibilityLabel(Text(verbatim: l(.filesPathPlaceholder)))
                 PrismIconButton(systemImage: "arrow.clockwise", accessibilityLabel: l(.filesRefresh), style: .toolbar, diameter: 26) {
