@@ -135,13 +135,12 @@ struct SecurityTests {
         let ctx = try makeContext()
         defer { ctx.cleanup() }
         let states = LockedArray<SSHConnectionState>()
-        var transport = makeTransport(ctx)
-        transport.progress = { states.append($0) }
+        let transport: any SSHTransport = makeTransport(ctx)
         let rejection = SSHError.hostKeyRejected(endpoint: ctx.endpoint)
         await #expect(throws: rejection) {
             try await transport.connect(
                 to: ctx.endpoint, credentials: [.none], jumpHosts: [],
-                promptHandler: { _ in .value("yes") })
+                promptHandler: { _ in .value("yes") }, onProgress: { states.append($0) })
         }
         #expect(states.all == [.connecting, .authenticating, .disconnected(.lost(rejection))])
         #expect(!FileManager.default.fileExists(atPath: ctx.stateDirectory + "/kh"))

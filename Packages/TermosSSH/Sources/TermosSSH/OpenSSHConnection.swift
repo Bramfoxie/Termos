@@ -163,7 +163,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
             command: command)
         let seconds = remainingSeconds(until: deadline)
         guard seconds > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
-        let limit = configuration.execOutputLimit
+        let limit = configuration.effectiveExecOutputLimit
         let result: CompletedProcess
         do {
             result = try await ProcessRunner.run(

@@ -9,8 +9,9 @@ public struct OpenSSHConfiguration: Sendable {
     /// Maximum time in seconds to wait for a prompt reply.
     public var promptTimeout: TimeInterval
     /// Bytes exec may buffer across stdout and stderr together. Exceeding it
-    /// fails the exec.
-    public var execOutputLimit: Int
+    /// fails the exec. Nil uses the default 64 MiB limit.
+    public var execOutputLimit: Int?
+    var effectiveExecOutputLimit: Int { execOutputLimit ?? 64 * 1024 * 1024 }
     /// Default deadline for exec when the caller passes no timeout.
     public var execTimeout: TimeInterval
     /// Execs one connection runs at once. Further execs wait in arrival order.
@@ -25,7 +26,7 @@ public struct OpenSSHConfiguration: Sendable {
         systemAgentSocket: String? = nil,
         masterTimeout: TimeInterval = 30,
         promptTimeout: TimeInterval = 300,
-        execOutputLimit: Int = 64 * 1024 * 1024,
+        execOutputLimit: Int? = 64 * 1024 * 1024,
         execTimeout: TimeInterval = 60,
         maxConcurrentExecs: Int = 8,
         maxQueuedExecs: Int = 64
@@ -70,6 +71,22 @@ public struct OpenSSHTransport: SSHTransport {
         to endpoint: SSHEndpoint,
         credentials: [SSHCredential],
         jumpHosts: [SSHJumpHost],
+        promptHandler: @escaping SSHPromptHandler,
+        onProgress: @escaping @Sendable (SSHConnectionState) -> Void
+    ) async throws -> any SSHConnection {
+        var transport = self
+        transport.progress = { [progress] state in
+            progress?(state)
+            onProgress(state)
+        }
+        return try await transport.connect(
+            to: endpoint, credentials: credentials, jumpHosts: jumpHosts, promptHandler: promptHandler)
+    }
+
+    public func connect(
+        to endpoint: SSHEndpoint,
+        credentials: [SSHCredential],
+        jumpHosts: [SSHJumpHost],
         promptHandler: @escaping SSHPromptHandler
     ) async throws -> any SSHConnection {
         let connection = OpenSSHConnection(configuration: configuration, endpoint: endpoint)
@@ -92,7 +109,7 @@ public struct OpenSSHTransport: SSHTransport {
                     throw SSHError.unknown(text: "Invalid SSH path")
                 }
             }
-            guard configuration.execOutputLimit > 0, configuration.maxConcurrentExecs > 0,
+            guard configuration.effectiveExecOutputLimit > 0, configuration.maxConcurrentExecs > 0,
                 configuration.maxQueuedExecs >= 0,
                 [configuration.promptTimeout, configuration.masterTimeout, configuration.execTimeout]
                     .allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 86400 })

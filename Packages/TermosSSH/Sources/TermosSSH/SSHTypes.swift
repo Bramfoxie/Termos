@@ -114,6 +114,37 @@ public protocol SSHTransport: Sendable {
         jumpHosts: [SSHJumpHost],
         promptHandler: @escaping SSHPromptHandler
     ) async throws -> any SSHConnection
+    func connect(
+        to endpoint: SSHEndpoint,
+        credentials: [SSHCredential],
+        jumpHosts: [SSHJumpHost],
+        promptHandler: @escaping SSHPromptHandler,
+        onProgress: @escaping @Sendable (SSHConnectionState) -> Void
+    ) async throws -> any SSHConnection
+}
+
+extension SSHTransport {
+    public func connect(
+        to endpoint: SSHEndpoint,
+        credentials: [SSHCredential],
+        jumpHosts: [SSHJumpHost],
+        promptHandler: @escaping SSHPromptHandler,
+        onProgress: @escaping @Sendable (SSHConnectionState) -> Void
+    ) async throws -> any SSHConnection {
+        onProgress(.connecting)
+        do {
+            let connection = try await connect(
+                to: endpoint, credentials: credentials, jumpHosts: jumpHosts, promptHandler: promptHandler)
+            onProgress(.connected)
+            return connection
+        } catch {
+            let failure = error as? SSHError ?? .unknown(text: "SSH connection failed")
+            onProgress(.disconnected(
+                Task.isCancelled || error is CancellationError || failure == .cancelled
+                    ? .cancelled : .lost(failure)))
+            throw error
+        }
+    }
 }
 
 public protocol SSHConnection: Sendable {
@@ -126,13 +157,13 @@ public protocol SSHConnection: Sendable {
     /// argument with SSHRemoteCommand.quote. Never interpolate secrets into
     /// the string; pass them over stdin instead.
     func exec(_ command: String, stdin: Data?) async throws -> ExecResult
-    /// Bounded exec. A nil timeout uses the connection default; exceeding
-    /// it fails with timedOut. Buffered output past the configured limit
-    /// fails the exec instead of growing memory without bound.
+    /// The timeout includes queueing. Nil uses the connection default.
+    /// Buffered output past the configured limit fails the exec.
     func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult
     /// Starts command like exec but hands its streams to the caller instead
     /// of buffering them, so output of any size uses bounded memory. The
-    /// command holds one of the connection's exec slots until it ends.
+    /// command holds an exec slot until it ends. The default exec timeout
+    /// limits admission only.
     func execStream(_ command: String) async throws -> any SSHExecStream
     func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell
     /// Idempotent. Yields disconnected once, then finishes the state stream.
@@ -142,6 +173,10 @@ public protocol SSHConnection: Sendable {
 extension SSHConnection {
     public func exec(_ command: String, stdin: Data?) async throws -> ExecResult {
         try await exec(command, stdin: stdin, timeout: nil)
+    }
+
+    public func execStream(_ command: String) async throws -> any SSHExecStream {
+        throw SSHError.unknown(text: "Exec streaming unavailable")
     }
 }
 
@@ -166,7 +201,8 @@ public protocol SSHExecStream: Sendable {
     /// server refused the session, and cancelled after cancel. Cancelling
     /// the wait fails the wait only.
     func exitStatus() async throws -> Int32
-    /// Ends the command. Pending and later calls fail with cancelled.
+    /// Ends the command and discards unread output. A published exit status
+    /// remains available. Pending I/O and later I/O fail with cancelled.
     func cancel() async
 }
 
@@ -180,6 +216,7 @@ public protocol SSHShell: Sendable {
     func write(_ data: Data) async throws
     func resize(cols: Int, rows: Int) async throws
     func close() async
+    /// Returns -1 if the wait is cancelled. The shell continues running.
     func waitForExit() async -> Int32
 }
 
