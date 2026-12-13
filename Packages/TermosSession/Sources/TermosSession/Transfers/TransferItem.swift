@@ -105,6 +105,9 @@ final class TransferMemory: @unchecked Sendable {
 
     func isCompleted(_ path: String) -> Bool { lock.withLock { completed.contains(path) } }
     func complete(_ path: String) { lock.withLock { _ = completed.insert(path) } }
+    var completedCount: Int { lock.withLock { completed.count } }
+    /// Drops the finished paths of an item that cannot run again.
+    func forgetCompleted() { lock.withLock { completed.removeAll() } }
 
     private var preparedRoot: String?
     private var pinnedRoute: RouteKey?

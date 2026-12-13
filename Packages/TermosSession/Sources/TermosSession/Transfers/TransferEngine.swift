@@ -664,7 +664,10 @@ final class TransferRunner {
     private func end(_ state: TransferState) {
         ticker?.cancel()
         publish()
-        if case .finished = state { item.memory.forgetPartials() }
+        if case .finished = state {
+            item.memory.forgetPartials()
+            item.memory.forgetCompleted()
+        }
         if stopping {
             completedState = state
             return

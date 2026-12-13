@@ -219,6 +219,7 @@ struct TransferTests {
             #expect(target == "assets")
             #expect(item.progress.totalFiles == 5)
             #expect(item.progress.completedFiles == 5)
+            #expect(item.memory.completedCount == 0)
             #expect(!rig.server.allPaths(under: "/home/tester").contains { Self.isStaging($0) })
 
             let back = rig.scratch.url.appendingPathComponent("back")
