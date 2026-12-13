@@ -614,7 +614,7 @@ struct TransferJob: Sendable {
     func removePartial(_ partial: PartialReference) async {
         switch partial.side {
         case .local: PartialCleanup.removeLocal(partial, identity: identity)
-        case .remote: await PartialCleanup.removeRemote([partial], identity: identity, client: client)
+        case .remote: _ = await PartialCleanup.removeRemote([partial], identity: identity, client: client)
         }
     }
 }

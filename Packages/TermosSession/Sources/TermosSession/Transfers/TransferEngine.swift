@@ -146,14 +146,22 @@ public final class TransferEngine {
         items.removeAll { $0.id == id }
     }
 
-    /// Removes finished and cancelled items. Failed items stay so they can be retried.
+    /// Removes finished and cancelled items, with any partial files an earlier cleanup could
+    /// not remove. Failed items stay so they can be retried.
     public func clearFinished() {
-        items.removeAll { item in
+        let cleared = items.filter { item in
             switch item.state {
             case .finished, .cancelled: true
             default: false
             }
         }
+        for item in cleared {
+            let partials = item.memory.openPartials
+            item.memory.forgetPartials()
+            if !partials.isEmpty { cleanUpLater(partials, item: item) }
+        }
+        let ids = Set(cleared.map(\.id))
+        items.removeAll { ids.contains($0.id) }
     }
 
     /// Skips the wait before the next reconnect of every item.
@@ -273,33 +281,75 @@ public final class TransferEngine {
         await runner.stop(cleaningUp: state == .cancelled)
         guard runners[runner.item.id] === runner else { return }
         runners[runner.item.id] = nil
-        settle(runner.item, runner.completedState ?? state)
+        let settled = runner.completedState ?? state
+        settle(runner.item, settled)
+        // A run stopped while it waited to reconnect had no client to clean up with, and
+        // a cleanup that ran out of time leaves the rest in the item's memory.
+        if settled == .cancelled {
+            let partials = runner.item.memory.openPartials
+            runner.item.memory.forgetPartials()
+            if !partials.isEmpty { cleanUpLater(partials, item: runner.item) }
+        }
         schedule()
     }
 
-    /// Removes partials of an item that is not running, when its host still has an
-    /// open connection. Otherwise they stay under their hidden staging names.
-    private func cleanUpLater(_ partials: [PartialReference], item: TransferItem) {
-        let local = partials.filter { if case .local = $0.side { true } else { false } }
-        let remote = partials.filter { if case .remote = $0.side { true } else { false } }
+    /// Removes partials of an item that is not running. Without an open connection to the
+    /// host it opens one, but gives up instead of asking the user anything. What could not
+    /// be removed stays in the item's memory, so removing or clearing the item tries again.
+    func cleanUpLater(_ partials: [PartialReference], item: TransferItem) {
+        let memory = item.memory
         let target = item.target
         Task { [context] in
-            guard let route = try? await context.resolver.route(for: target) else { return }
-            let identity = route.target.address
-            for partial in local { PartialCleanup.removeLocal(partial, identity: identity) }
-            guard !remote.isEmpty, let connection = context.pool.connection(for: route.key),
-                let channel = try? await connection.openSubsystem("sftp")
-            else { return }
-            let client = SFTPClient(channel: SubsystemSFTPChannel(channel: channel))
-            if (try? await client.start()) != nil {
-                await PartialCleanup.removeRemote(remote, identity: identity, client: client)
-            }
-            await client.close()
+            let left = await Self.cleanUp(partials, target: target, context: context)
+            for partial in left { memory.begin(partial) }
         }
     }
 
-    /// Cancels every item and removes the partial files they left, waiting at most
-    /// `deadline`. Items that are not finished are marked cancelled.
+    static let cleanupLimit: Duration = .seconds(60)
+
+    private static func cleanUp(
+        _ partials: [PartialReference], target: ConnectTarget, context: SessionContext
+    ) async -> [PartialReference] {
+        guard let route = try? await context.resolver.route(for: target) else { return partials }
+        let identity = route.target.address
+        var left = partials.filter { reference in
+            guard case .local = reference.side else { return false }
+            return !PartialCleanup.removeLocal(reference, identity: identity)
+        }
+        let remote = partials.filter { if case .remote = $0.side { true } else { false } }
+        guard !remote.isEmpty else { return left }
+        let user = UUID()
+        let abort = CleanupAbort()
+        let work = Task { @MainActor () -> [PartialReference] in
+            let connection: any SSHConnection
+            do {
+                connection = try await context.pool.acquire(route, user: user) { event in
+                    if case .progress(_, _?) = event { abort.task?.cancel() }
+                }
+            } catch {
+                return remote
+            }
+            defer { context.pool.release(user: user, key: route.key) }
+            guard !Task.isCancelled, let channel = try? await connection.openSubsystem("sftp") else { return remote }
+            let client = SFTPClient(channel: SubsystemSFTPChannel(channel: channel))
+            defer { Task { await client.close() } }
+            guard (try? await client.start()) != nil else { return remote }
+            return await PartialCleanup.removeRemote(remote, identity: identity, client: client)
+        }
+        abort.task = work
+        let timer = Task {
+            try? await Task.sleep(for: cleanupLimit)
+            work.cancel()
+        }
+        let removedLeft = await work.value
+        timer.cancel()
+        left += removedLeft
+        return left
+    }
+
+    /// Stops every item, waiting at most `deadline`. Items that are not finished are marked
+    /// cancelled. Their partial files stay, so uploading or downloading the same file again
+    /// continues them.
     public func shutdown(deadline: Duration) async {
         shuttingDown = true
         let running = Array(runners.values)
@@ -313,7 +363,7 @@ public final class TransferEngine {
             let race = FirstOf(continuation)
             Task { @MainActor in
                 await withTaskGroup(of: Void.self) { group in
-                    for runner in running { group.addTask { await runner.stop(cleaningUp: true) } }
+                    for runner in running { group.addTask { await runner.stop(cleaningUp: false) } }
                 }
                 race.finish()
             }
@@ -540,7 +590,8 @@ final class TransferRunner {
             item.memory.forgetPartials()
             if !partials.isEmpty {
                 let identity = (try? await context.resolver.route(for: item.target))?.target.address ?? ""
-                await Self.removePartials(partials, identity: identity, client: client)
+                let left = await Self.removePartials(partials, identity: identity, client: client)
+                for partial in left { item.memory.begin(partial) }
             }
         }
         if let client { await client.close() }
@@ -549,23 +600,30 @@ final class TransferRunner {
 
     /// Runs outside the cancelled task, so the requests are not cancelled with it, and
     /// gives up after a few seconds on a server that does not answer.
-    private static func removePartials(_ partials: [PartialReference], identity: String, client: SFTPClient?) async {
-        let work = Task.detached {
+    /// Returns the partials that may still be there.
+    private static func removePartials(_ partials: [PartialReference], identity: String, client: SFTPClient?) async -> [PartialReference] {
+        let work = Task.detached { () -> [PartialReference] in
+            var left: [PartialReference] = []
+            var remote: [PartialReference] = []
             for partial in partials {
                 switch partial.side {
-                case .local: PartialCleanup.removeLocal(partial, identity: identity)
-                case .remote: break
+                case .local: if !PartialCleanup.removeLocal(partial, identity: identity) { left.append(partial) }
+                case .remote: remote.append(partial)
                 }
             }
-            if let client {
-                await PartialCleanup.removeRemote(partials, identity: identity, client: client)
-            }
+            guard !remote.isEmpty else { return left }
+            guard let client else { return left + remote }
+            return left + (await PartialCleanup.removeRemote(remote, identity: identity, client: client))
         }
-        await withTaskGroup(of: Void.self) { group in
+        return await withTaskGroup(of: [PartialReference]?.self) { group in
             group.addTask { await work.value }
-            group.addTask { try? await Task.sleep(for: .seconds(3)) }
-            await group.next()
+            group.addTask {
+                try? await Task.sleep(for: .seconds(3))
+                return nil
+            }
+            let first = await group.next() ?? nil
             group.cancelAll()
+            return first ?? partials
         }
     }
 
@@ -632,4 +690,10 @@ final class FirstOf: @unchecked Sendable {
         }
         pending?.resume()
     }
+}
+
+/// Lets a cleanup's prompt handler cancel the cleanup, which releases its place in the pool.
+@MainActor
+private final class CleanupAbort {
+    var task: Task<[PartialReference], Never>?
 }

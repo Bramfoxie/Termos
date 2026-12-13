@@ -132,10 +132,15 @@ enum PartialCleanup {
         return record.identity == identity && record.path == path
     }
 
-    static func removeLocal(_ reference: PartialReference, identity: String) {
-        guard case .local(let directory) = reference.side else { return }
+    /// False when the directory could not be read or a matching file stayed.
+    @discardableResult
+    static func removeLocal(_ reference: PartialReference, identity: String) -> Bool {
+        guard case .local(let directory) = reference.side else { return true }
         let prefix = prefix(for: reference.name)
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
+            return !FileManager.default.fileExists(atPath: directory)
+        }
+        var removed = true
         for name in names {
             let bytes = Data(name.utf8)
             guard matches(bytes, prefix: prefix) else { continue }
@@ -148,31 +153,59 @@ enum PartialCleanup {
             guard let data, recordMatches(data, identity: identity, path: reference.recordedPath) else { continue }
             let partial = String(name.dropLast(".meta".count))
             if LocalInfo.of(directory + "/" + partial).map({ $0.kind == .regular }) ?? true {
-                unlink(directory + "/" + partial)
+                if unlink(directory + "/" + partial) != 0, errno != ENOENT { removed = false }
             }
-            unlink(recordPath)
+            if unlink(recordPath) != 0, errno != ENOENT { removed = false }
         }
+        return removed
     }
 
-    static func removeRemote(_ references: [PartialReference], identity: String, client: SFTPClient) async {
+    /// Returns the references whose files may still be there: the directory could not be
+    /// listed or a removal failed. A missing directory counts as removed.
+    static func removeRemote(_ references: [PartialReference], identity: String, client: SFTPClient) async -> [PartialReference] {
         var byDirectory: [SFTPPath: [PartialReference]] = [:]
         for reference in references {
             if case .remote(let directory) = reference.side { byDirectory[directory, default: []].append(reference) }
         }
+        var left: [PartialReference] = []
         for (directory, group) in byDirectory {
-            guard let entries = try? await client.contentsOfDirectory(at: directory, limit: 2_000_000) else { continue }
+            let entries: [SFTPEntry]
+            do {
+                entries = try await client.contentsOfDirectory(at: directory, limit: 2_000_000)
+            } catch SFTPError.serverStatus(let code, _) where code == .noSuchFile {
+                continue
+            } catch {
+                left += group
+                continue
+            }
             for reference in group {
                 let prefix = prefix(for: reference.name)
+                var removed = true
                 for entry in entries where matches(entry.name.bytes, prefix: prefix) && entry.attributes.isRegularFile {
                     let recordPath = directory.appending(entry.name)
-                    guard let data = try? await readSmall(recordPath, client: client),
-                        recordMatches(data, identity: identity, path: reference.recordedPath)
-                    else { continue }
+                    guard let data = try? await readSmall(recordPath, client: client) else {
+                        removed = false
+                        continue
+                    }
+                    guard recordMatches(data, identity: identity, path: reference.recordedPath) else { continue }
                     let partial = SFTPPath(bytes: entry.name.bytes.dropLast(".meta".utf8.count))
-                    try? await client.remove(directory.appending(partial))
-                    try? await client.remove(recordPath)
+                    if !(await removeIfPresent(directory.appending(partial), client: client)) { removed = false }
+                    if !(await removeIfPresent(recordPath, client: client)) { removed = false }
                 }
+                if !removed { left.append(reference) }
             }
+        }
+        return left
+    }
+
+    private static func removeIfPresent(_ path: SFTPPath, client: SFTPClient) async -> Bool {
+        do {
+            try await client.remove(path)
+            return true
+        } catch SFTPError.serverStatus(let code, _) where code == .noSuchFile {
+            return true
+        } catch {
+            return false
         }
     }
 

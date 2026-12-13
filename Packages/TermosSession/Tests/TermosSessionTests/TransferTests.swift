@@ -324,6 +324,43 @@ struct TransferTests {
         }
     }
 
+    /// Pausing releases the connection, so the cleanup opens one of its own.
+    @Test func cancelOfAPausedUploadRemovesItsPartial() async throws {
+        try await withRig { rig in
+            rig.server.dataDelay = .milliseconds(4)
+            let source = try rig.scratch.file("big.bin", pattern(3_000_000))
+            let item = try #require(rig.transfers.upload([source], to: "/home/tester", on: Self.target).first)
+            #expect(await wait { item.progress.completedBytes > 500_000 })
+            rig.transfers.pause(item.id)
+            #expect(await wait { item.state == .paused })
+            #expect(rig.server.children(of: "/home/tester").filter(Self.isStaging).count == 2)
+            let connects = rig.transport.connectCount.get()
+            rig.transfers.cancel(item.id)
+            #expect(item.state == .cancelled)
+            #expect(await wait { rig.server.children(of: "/home/tester").isEmpty }, "\(rig.server.children(of: "/home/tester"))")
+            #expect(rig.transport.connectCount.get() == connects + 1)
+        }
+    }
+
+    /// A cleanup that would have to ask the user gives up, and clearing the item tries again.
+    @Test func aCleanupNeverAsksAndClearingTriesAgain() async throws {
+        try await withRig { rig in
+            rig.server.dataDelay = .milliseconds(4)
+            let source = try rig.scratch.file("big.bin", pattern(3_000_000))
+            let item = try #require(rig.transfers.upload([source], to: "/home/tester", on: Self.target).first)
+            #expect(await wait { item.progress.completedBytes > 500_000 })
+            rig.transfers.pause(item.id)
+            #expect(await wait { item.state == .paused })
+            rig.transport.enqueue(.prompt(.password(endpoint: Fixture.hop.endpoint), expected: "secret"))
+            rig.transfers.cancel(item.id)
+            #expect(await wait { item.memory.openPartials.count == 1 })
+            #expect(rig.server.children(of: "/home/tester").filter(Self.isStaging).count == 2)
+            rig.transfers.clearFinished()
+            #expect(rig.transfers.items.isEmpty)
+            #expect(await wait { rig.server.children(of: "/home/tester").isEmpty }, "\(rig.server.children(of: "/home/tester"))")
+        }
+    }
+
     @Test func cancelOfADownloadRemovesTheLocalPartial() async throws {
         try await withRig { rig in
             // Slow enough that the download is still running under a loaded test run.
@@ -367,7 +404,8 @@ struct TransferTests {
         }
     }
 
-    @Test func shutdownCancelsAndLeavesNoPartial() async throws {
+    /// Partials stay so that the same transfer after the next launch continues them.
+    @Test func shutdownCancelsAndKeepsThePartials() async throws {
         let rig = try rig()
         rig.server.dataDelay = .milliseconds(4)
         let upload = try rig.scratch.file("up.bin", pattern(3_000_000))
@@ -379,8 +417,10 @@ struct TransferTests {
         await rig.engine.shutdown(deadline: .seconds(3))
         #expect(ContinuousClock.now - started < .seconds(3))
         #expect(items.allSatisfy { $0.state == .cancelled })
-        #expect(rig.server.children(of: "/home/tester") == ["down.bin"], "\(rig.server.children(of: "/home/tester"))")
-        #expect(rig.scratch.names("in").isEmpty)
+        let remote = rig.server.children(of: "/home/tester")
+        #expect(remote.filter(Self.isStaging).count == 2 && remote.contains("down.bin") && remote.count == 3, "\(remote)")
+        let local = rig.scratch.names("in")
+        #expect(!local.isEmpty && local.allSatisfy(Self.isStaging), "\(local)")
         #expect(rig.transport.last?.closed.get() == true)
         rig.scratch.remove()
     }

@@ -24,7 +24,11 @@ struct TransferDockerTests {
         @MainActor var transfers: TransferEngine { engine.transfers }
     }
 
-    func withRig(_ name: String = "password", _ body: (Rig) async throws -> Void) async throws {
+    /// Empties /home/tester/t before and after the body, unless told to keep what is there.
+    func withRig(
+        _ name: String = "password", keepingBefore: Bool = false, keepingAfter: Bool = false,
+        _ body: (Rig) async throws -> Void
+    ) async throws {
         let endpoint = try DockerEnvironment.endpoint(name)
         let state = try DockerEnvironment.stateDirectory()
         let transport = OpenSSHTransport(configuration: OpenSSHConfiguration(
@@ -38,13 +42,13 @@ struct TransferDockerTests {
         let rig = Rig(engine: engine, container: try DockerEnvironment.container(name), scratch: try Scratch(), state: state)
         var failure: Error?
         do {
-            try shell(rig, "rm -rf /home/tester/t && mkdir /home/tester/t")
+            if !keepingBefore { try shell(rig, "rm -rf /home/tester/t && mkdir /home/tester/t") }
             try await body(rig)
         } catch { failure = error }
         await engine.shutdown(deadline: .seconds(10))
         rig.scratch.remove()
         try? FileManager.default.removeItem(atPath: state)
-        _ = try? shell(rig, "rm -rf /home/tester/t && mkdir /home/tester/t")
+        if !keepingAfter || failure != nil { _ = try? shell(rig, "rm -rf /home/tester/t && mkdir /home/tester/t") }
         if let failure { throw failure }
     }
 
@@ -212,6 +216,62 @@ struct TransferDockerTests {
             #expect(try remoteChecksum(rig, "/home/tester/t/resume.bin") == sum)
             #expect(try shell(rig, "ls -A /home/tester/t") == "resume.bin")
             print("TRANSFER-MEASURE resume: reconnects \(item.reconnectCount), resumed \(item.resumedBytes >> 20) MiB of \(size >> 20) MiB")
+        }
+    }
+
+    /// Uploads until about a third is on the server.
+    func startUpload(_ source: URL, size: Int, in rig: Rig) async throws -> TransferItem {
+        let item = try #require(rig.transfers.upload([source], to: "/home/tester/t", on: Self.target).first)
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline, item.progress.completedBytes < UInt64(size / 3), !item.state.isSettled {
+            if case .waitingForUser(let prompt) = item.state, prompt.isHostKey {
+                rig.transfers.answer(.trust, for: item.id)
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!item.state.isSettled)
+        return item
+    }
+
+    @Test("A cancelled upload removes its partial, a quit keeps it for the next upload", .timeLimit(.minutes(5)))
+    func cancelRemovesAndQuitKeepsThePartial() async throws {
+        let size = 1 << 30
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        let source = scratch.url.appendingPathComponent("big.bin")
+        let sum = try generate(source, size: size)
+
+        try await withRig(keepingAfter: true) { rig in
+            let item = try await startUpload(source, size: size, in: rig)
+            rig.transfers.cancel(item.id)
+            #expect(await settle(item, in: rig) == .cancelled)
+            #expect(try shell(rig, "ls -A /home/tester/t") == "")
+
+            let paused = try await startUpload(source, size: size, in: rig)
+            rig.transfers.pause(paused.id)
+            let stopped = ContinuousClock.now + .seconds(20)
+            while ContinuousClock.now < stopped, paused.state != .paused { try? await Task.sleep(for: .milliseconds(20)) }
+            #expect(paused.state == .paused)
+            #expect(try shell(rig, "ls -A /home/tester/t").split(separator: "\n").count == 2)
+            rig.transfers.cancel(paused.id)
+            let emptied = ContinuousClock.now + .seconds(20)
+            while ContinuousClock.now < emptied, try shell(rig, "ls -A /home/tester/t") != "" {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            #expect(try shell(rig, "ls -A /home/tester/t") == "")
+
+            let quit = try await startUpload(source, size: size, in: rig)
+            await rig.transfers.shutdown(deadline: .seconds(10))
+            #expect(quit.state == .cancelled)
+            let left = try shell(rig, "ls -A /home/tester/t").split(separator: "\n")
+            #expect(left.count == 2 && left.allSatisfy { $0.hasPrefix(".big.bin.") }, "\(left)")
+        }
+        try await withRig(keepingBefore: true) { rig in
+            let item = try #require(rig.transfers.upload([source], to: "/home/tester/t", on: Self.target).first)
+            #expect(Self.isFinished(await settle(item, in: rig, timeout: .seconds(180))), "\(item.state)")
+            #expect(item.resumedBytes > 0)
+            #expect(try remoteChecksum(rig, "/home/tester/t/big.bin") == sum)
+            #expect(try shell(rig, "ls -A /home/tester/t") == "big.bin")
         }
     }
 
