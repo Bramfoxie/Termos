@@ -350,11 +350,7 @@ struct TransferTests {
             #expect(item.reconnectCount == 1)
             #expect(Self.isFinished(item.state), "\(item.state)")
             #expect(rig.server.data("/home/tester/big.bin") == data)
-            // TermosSFTP sometimes restarts from zero: its resume check finds holes left by
-            // pipelined writes cancelled at the drop.
-            withKnownIssue("TermosSFTP restarts some uploads from zero", isIntermittent: true) {
-                #expect(item.resumedBytes > 0)
-            }
+            #expect(item.resumedBytes > 0)
             #expect(rig.server.sessions.count >= 2)
         }
     }
@@ -367,11 +363,7 @@ struct TransferTests {
             #expect(Self.isFinished(await settled(item)), "\(item.state)")
             for index in 0..<30 { #expect(rig.server.data("/home/tester/tree/f\(index).bin") == pattern(60_000, seed: UInt8(index))) }
             #expect(!rig.server.allPaths(under: "/home/tester").contains { Self.isStaging($0) && !$0.hasSuffix(".meta") })
-            // TermosSFTP leaves the resume record when the drop comes after the rename
-            // but before the record is removed; the retry then finds the file in place.
-            withKnownIssue("TermosSFTP can orphan a resume record", isIntermittent: true) {
-                #expect(!rig.server.allPaths(under: "/home/tester").contains { $0.hasSuffix(".sftp-resume.meta") })
-            }
+            #expect(!rig.server.allPaths(under: "/home/tester").contains { $0.hasSuffix(".sftp-resume.meta") })
         }
     }
 

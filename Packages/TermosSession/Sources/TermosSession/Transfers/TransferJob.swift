@@ -227,6 +227,8 @@ struct TransferJob: Sendable {
         if let existing = try await remoteInfo(target) {
             let earlier = PartialReference(side: .remote(directory: directory), name: target.lastComponent.bytes, recordedPath: target.bytes)
             if memory.wasInProgress(earlier), existing.isRegularFile, existing.size == info.size {
+                // The drop came after the rename and before the record was removed.
+                _ = try? await client.removeStaleUploadResumeRecord(localURL: local, to: target, resumeIdentity: identity)
                 memory.end(earlier)
                 memory.complete(key)
                 meter.finished(bytes: info.size, moved: 0)
