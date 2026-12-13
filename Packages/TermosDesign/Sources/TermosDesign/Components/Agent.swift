@@ -225,6 +225,43 @@ struct ApprovalCountdown: View {
 }
 
 /// The alert for an unknown or changed host key, with the fingerprint to compare.
+extension String {
+    /// A key fingerprint laid out for comparing by eye: the "SHA256:" style prefix on its own
+    /// line, then the digest in groups of four on balanced lines of at most six groups. A last
+    /// group of one character joins the group before it. Values with colons, such as MD5 hex
+    /// pairs, are already grouped and come back unchanged.
+    var groupedForReading: String {
+        var prefix = ""
+        var body = Substring(self)
+        if let colon = firstIndex(of: ":"), distance(from: startIndex, to: colon) <= 8,
+            self[..<colon].allSatisfy({ $0.isLetter || $0.isNumber })
+        {
+            prefix = String(self[...colon])
+            body = self[index(after: colon)...]
+        }
+        guard !body.isEmpty, !body.contains(":"), !body.contains(" ") else { return self }
+        var groups: [String] = []
+        var rest = body
+        while !rest.isEmpty {
+            groups.append(String(rest.prefix(4)))
+            rest = rest.dropFirst(4)
+        }
+        if groups.count > 1, groups[groups.count - 1].count == 1 {
+            groups[groups.count - 2] += groups.removeLast()
+        }
+        let lineCount = (groups.count + 5) / 6
+        let (base, extra) = groups.count.quotientAndRemainder(dividingBy: lineCount)
+        var lines: [String] = prefix.isEmpty ? [] : [prefix]
+        var start = 0
+        for line in 0..<lineCount {
+            let size = base + (line < extra ? 1 : 0)
+            lines.append(groups[start..<start + size].joined(separator: " "))
+            start += size
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 public struct HostKeyCard: View {
     public enum Variant: String, CaseIterable, Sendable {
         /// First connection: the key is not known yet.
@@ -349,20 +386,20 @@ public struct HostKeyCard: View {
         VStack(alignment: .leading, spacing: 0) {
             if let trustedFingerprint {
                 caption(trustedFingerprint.caption, token: .inkTertiary)
-                Text(verbatim: trustedFingerprint.value)
+                Text(verbatim: trustedFingerprint.value.groupedForReading)
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(PrismColorToken.inkSecondary)
                     .strikethrough(true, color: PrismColorToken.statusBadText.color(in: appearance))
                     .padding(.top, 3)
                 caption(fingerprint.caption, token: .statusBadText)
                     .padding(.top, 10)
-                Text(verbatim: fingerprint.value)
+                Text(verbatim: fingerprint.value.groupedForReading)
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(PrismColorToken.statusBadText)
                     .padding(.top, 3)
             } else {
                 caption(fingerprint.caption, token: .inkTertiary)
-                Text(verbatim: fingerprint.value)
+                Text(verbatim: fingerprint.value.groupedForReading)
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(PrismColorToken.inkPrimary)
                     .padding(.top, 4)
