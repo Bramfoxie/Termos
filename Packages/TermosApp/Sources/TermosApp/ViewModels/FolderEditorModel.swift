@@ -36,7 +36,7 @@ public final class FolderEditorModel: Identifiable {
         isNew = false
         name = folder.name
         symbol = folder.symbol
-        color = Presentation.folderColor(folder, decorations: environment.decorations)
+        color = Presentation.folderColor(folder)
     }
 
     /// Hosts or forwards in the folder; they stay when the folder is deleted.
@@ -58,11 +58,10 @@ public final class FolderEditorModel: Identifiable {
         do {
             let saved: FolderSnapshot
             if isNew {
-                saved = try await environment.folders.create(NewFolder(id: folderID, name: name, symbol: symbol, kind: kind))
+                saved = try await environment.folders.create(NewFolder(id: folderID, name: name, symbol: symbol, color: Presentation.tint(for: color), kind: kind))
             } else {
-                saved = try await environment.folders.update(folderID, FolderEdit(name: name, symbol: symbol))
+                saved = try await environment.folders.update(folderID, FolderEdit(name: name, symbol: symbol, color: Presentation.tint(for: color)))
             }
-            environment.decorations.setColor(color, forFolder: saved.id)
             await environment.library.reload()
             error = nil
             return saved

@@ -181,7 +181,7 @@ struct ForwardEditorView: View {
             }
         } label: {
             if let host = library.host(editor.hostID) {
-                let summary = Presentation.summary(for: host, library: library, decorations: window.environment.decorations)
+                let summary = Presentation.summary(for: host, library: library)
                 HStack(spacing: 8) {
                     HostTile(symbol: summary.symbol, color: summary.color, size: 20)
                     Text(verbatim: host.label)

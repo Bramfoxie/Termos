@@ -106,7 +106,7 @@ struct QuickConnectView: View {
             switch suggestion {
             case .host(let id):
                 if let host = window.environment.library.host(id) {
-                    let summary = Presentation.summary(for: host, library: window.environment.library, decorations: window.environment.decorations)
+                    let summary = Presentation.summary(for: host, library: window.environment.library)
                     HostTile(symbol: summary.symbol, color: summary.color, size: 24)
                     Text(verbatim: host.label)
                         .font(PrismTextStyle.bodyEmphasis.font)

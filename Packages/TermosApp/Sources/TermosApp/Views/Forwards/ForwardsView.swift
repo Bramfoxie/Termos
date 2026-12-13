@@ -115,13 +115,12 @@ private struct ForwardSection: View {
     @Environment(\.localizer) private var l
 
     var body: some View {
-        let environment = window.environment
         let scope = section.forwards.map(\.id)
         VStack(alignment: .leading, spacing: 10) {
             if showsHeader {
                 HStack(spacing: 10) {
                     if let folder = section.folder {
-                        FolderBadge(symbol: .system(folder.symbol), color: Presentation.folderColor(folder, decorations: environment.decorations), size: 22)
+                        FolderBadge(symbol: .system(folder.symbol), color: Presentation.folderColor(folder), size: 22)
                         Text(verbatim: folder.name).prismText(.sectionHead).foregroundStyle(PrismColorToken.inkPrimary)
                     } else {
                         Text(verbatim: l(.forwardsUnfiled)).prismText(.sectionHead).foregroundStyle(PrismColorToken.inkPrimary)

@@ -70,7 +70,7 @@ struct SidebarView: View {
     }
 
     private func folderRow(_ folder: FolderSnapshot) -> some View {
-        let color = Presentation.folderColor(folder, decorations: environment.decorations)
+        let color = Presentation.folderColor(folder)
         let hostCount = library.hosts(in: folder.id).count
         return row(.folder(folder.id), title: folder.name, icon: .folder(.system(folder.symbol), color), trailing: count(hostCount))
             .overlay {

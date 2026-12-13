@@ -269,7 +269,7 @@ struct HostEditorSheet: View {
         } label: {
             HStack(spacing: 8) {
                 if let selected {
-                    let item = Presentation.summary(for: selected, library: library, decorations: environment.decorations)
+                    let item = Presentation.summary(for: selected, library: library)
                     HostTile(symbol: item.symbol, color: item.color, size: 20)
                     Text(verbatim: selected.label)
                 } else {
@@ -290,7 +290,7 @@ struct HostEditorSheet: View {
         } label: {
             HStack(spacing: 8) {
                 if let selected {
-                    FolderBadge(symbol: .system(selected.symbol), color: Presentation.folderColor(selected, decorations: environment.decorations), size: 18)
+                    FolderBadge(symbol: .system(selected.symbol), color: Presentation.folderColor(selected), size: 18)
                     Text(verbatim: selected.name)
                 } else {
                     Text(verbatim: l(.hostNoFolder)).foregroundStyle(PrismColorToken.inkSecondary)
@@ -418,11 +418,11 @@ struct HostEditorSheet: View {
             if editor.aiVisible {
                 VStack(alignment: .leading, spacing: 10) {
                     PrismSegmentedControl(
-                        selection: $editor.aiPolicy,
+                        selection: $editor.aiConfirmation,
                         segments: [
-                            PrismSegment(HostAIPolicy.followDefault, title: l(.aiPolicyShortDefault), accessibilityLabel: l(.aiPolicyDefault)),
-                            PrismSegment(HostAIPolicy.confirmEach, title: l(.aiPolicyShortConfirm), accessibilityLabel: l(.aiPolicyConfirm)),
-                            PrismSegment(HostAIPolicy.autoRun, title: l(.aiPolicyShortAutoRun), accessibilityLabel: l(.aiPolicyAutoRun)),
+                            PrismSegment(HostCommandConfirmation.followDefault, title: l(.aiPolicyShortDefault), accessibilityLabel: l(.aiPolicyDefault)),
+                            PrismSegment(HostCommandConfirmation.alwaysConfirm, title: l(.aiPolicyShortConfirm), accessibilityLabel: l(.aiPolicyConfirm)),
+                            PrismSegment(HostCommandConfirmation.neverConfirm, title: l(.aiPolicyShortAutoRun), accessibilityLabel: l(.aiPolicyAutoRun)),
                         ],
                         fillsWidth: true
                     )
@@ -438,10 +438,10 @@ struct HostEditorSheet: View {
     }
 
     private var aiPolicyNote: String {
-        let effective: AICommandConfirmation = switch editor.aiPolicy {
+        let effective: AICommandConfirmation = switch editor.aiConfirmation {
         case .followDefault: environment.settings.aiConfirmation
-        case .confirmEach: .confirmEach
-        case .autoRun: .autoRun
+        case .alwaysConfirm: .confirmEach
+        case .neverConfirm: .autoRun
         }
         return effective == .confirmEach ? l(.aiPolicyConfirmNote) : l(.aiPolicyAutoRunNote)
     }

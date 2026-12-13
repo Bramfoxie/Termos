@@ -112,7 +112,7 @@ struct AIAccessView: View {
                         } else {
                             PanelRows {
                                 ForEach(visible) { host in
-                                    let summary = Presentation.summary(for: host, library: environment.library, decorations: environment.decorations)
+                                    let summary = Presentation.summary(for: host, library: environment.library)
                                     Button { window.editHost(host.id) } label: {
                                         HStack(spacing: 10) {
                                             HostTile(symbol: summary.symbol, color: summary.color, size: 22)

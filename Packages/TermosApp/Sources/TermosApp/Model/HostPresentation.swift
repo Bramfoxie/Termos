@@ -58,21 +58,20 @@ enum Presentation {
     }
 
     @MainActor
-    static func summary(for host: HostSnapshot, library: Library, decorations: RecordDecorations) -> HostSummary {
+    static func summary(for host: HostSnapshot, library: Library) -> HostSummary {
         HostSummary(
             id: host.id.uuidString,
             name: host.label,
             address: address(host: host.hostname, port: host.port, user: library.username(for: host)),
-            symbol: decorations.symbol(forHost: host.id) ?? defaultHostSymbol,
+            symbol: host.symbol.map(HostSymbolCoding.decode) ?? defaultHostSymbol,
             color: color(tint: host.tint, id: host.id),
             os: osGlyph(for: host.detectedOS),
             osName: host.detectedOS.isEmpty ? nil : host.detectedOS
         )
     }
 
-    @MainActor
-    static func folderColor(_ folder: FolderSnapshot, decorations: RecordDecorations) -> HostColor {
-        decorations.color(forFolder: folder.id) ?? defaultColor(for: folder.id)
+    static func folderColor(_ folder: FolderSnapshot) -> HostColor {
+        color(tint: folder.color, id: folder.id)
     }
 
     /// "Just now", "5 min ago", "Yesterday" or a date, in the localizer's language.

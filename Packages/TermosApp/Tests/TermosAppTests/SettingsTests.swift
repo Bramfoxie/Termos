@@ -87,29 +87,6 @@ struct SettingsTests {
         #expect(settings.aiPort == 1_024)
     }
 
-    @Test func decorationsPersistAndPrune() {
-        let defaults = makeDefaults()
-        let decorations = RecordDecorations(defaults: defaults)
-        let host = UUID(), other = UUID(), folder = UUID()
-        decorations.setSymbol(.os(.ubuntu), forHost: host)
-        decorations.setPinned(true, host: host)
-        decorations.setPinned(true, host: other)
-        decorations.setAIPolicy(.autoRun, forHost: host)
-        decorations.setColor(.teal, forFolder: folder)
-        decorations.movePinned(other, before: host)
-
-        let reloaded = RecordDecorations(defaults: defaults)
-        #expect(reloaded.symbol(forHost: host) == .os(.ubuntu))
-        #expect(reloaded.pinnedHosts == [other, host])
-        #expect(reloaded.aiPolicy(forHost: host) == .autoRun)
-        #expect(reloaded.color(forFolder: folder) == .teal)
-
-        reloaded.prune(hosts: [host], folders: [])
-        #expect(reloaded.pinnedHosts == [host])
-        #expect(reloaded.color(forFolder: folder) == nil)
-        #expect(reloaded.symbol(forHost: host) == .os(.ubuntu))
-    }
-
     @Test func launchOptionsParse() {
         let options = LaunchOptions(arguments: [
             "Termos", "--termos-sample-data", "--termos-screen=host-editor",

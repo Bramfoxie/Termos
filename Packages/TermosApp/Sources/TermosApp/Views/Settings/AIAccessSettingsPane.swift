@@ -100,14 +100,14 @@ struct AIAccessSettingsPane: View {
                                 .padding(12)
                         }
                         ForEach(visible) { host in
-                            let summary = Presentation.summary(for: host, library: environment.library, decorations: environment.decorations)
+                            let summary = Presentation.summary(for: host, library: environment.library)
                             HStack(spacing: 10) {
                                 HostTile(symbol: summary.symbol, color: summary.color, size: 22)
                                 Text(verbatim: host.label)
                                     .font(PrismTextStyle.bodyEmphasis.font)
                                     .foregroundStyle(PrismColorToken.inkPrimary)
                                 Spacer()
-                                Text(verbatim: policyName(environment.decorations.aiPolicy(forHost: host.id)))
+                                Text(verbatim: policyName(host.aiConfirmation))
                                     .font(PrismTextStyle.caption.font)
                                     .foregroundStyle(PrismColorToken.inkSecondary)
                             }
@@ -183,11 +183,11 @@ struct AIAccessSettingsPane: View {
         portText = String(settings.aiPort)
     }
 
-    private func policyName(_ policy: HostAIPolicy) -> String {
+    private func policyName(_ policy: HostCommandConfirmation) -> String {
         switch policy {
         case .followDefault: l(.aiPolicyDefault)
-        case .confirmEach: l(.aiPolicyConfirm)
-        case .autoRun: l(.aiPolicyAutoRun)
+        case .alwaysConfirm: l(.aiPolicyConfirm)
+        case .neverConfirm: l(.aiPolicyAutoRun)
         }
     }
 }

@@ -41,7 +41,6 @@ public final class AppEnvironment {
     public let secretStatus: SecretStorageStatus
     public let recordStatus: RecordStorageStatus
     public let settings: AppSettings
-    public let decorations: RecordDecorations
     public let library: Library
     public let sessions: any SessionLauncher
     public let forwardController: any ForwardController
@@ -53,6 +52,8 @@ public final class AppEnvironment {
     public let clipboard: ClipboardGuard
     public let sleeper: any Sleeper
     public let launch: LaunchOptions
+
+    private let defaults: UserDefaults
 
     public init(
         container: ModelContainer,
@@ -77,7 +78,7 @@ public final class AppEnvironment {
         self.secretStatus = secretStatus
         self.recordStatus = recordStatus
         settings = AppSettings(defaults: defaults)
-        decorations = RecordDecorations(defaults: defaults)
+        self.defaults = defaults
         library = Library(folders: folders, hosts: hosts, identities: identities, forwards: forwards)
         self.sessions = sessions
         self.forwardController = forwardController
@@ -121,7 +122,8 @@ public final class AppEnvironment {
     public static func live(launch: LaunchOptions) -> AppEnvironment {
         let log = AppLog(category: .app).logger
         // A store directory gets its own preferences and Keychain services. Sharing them with the
-        // default store would let orphan cleanup and decoration pruning delete the default store's data.
+        // default store would let orphan cleanup delete the default store's secrets and let the legacy
+        // attribute migration consume its preferences.
         let defaults: UserDefaults
         var serviceSuffix = ""
         switch launch.storeMode {
@@ -189,7 +191,8 @@ public final class AppEnvironment {
         )
     }
 
-    /// Work that runs once after launch: sample data, orphan secret cleanup, first load.
+    /// Work that runs once after launch: sample data, orphan secret cleanup, the move of legacy
+    /// record attributes into the store, first load.
     /// Every caller awaits the same run.
     public func start() async {
         if let startTask {
@@ -210,11 +213,8 @@ public final class AppEnvironment {
         if secretStatus == .keychain {
             _ = try? await identities.reconcileOrphanSecrets()
         }
+        await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
         await library.reload()
-        decorations.prune(
-            hosts: Set(library.hosts.map(\.id)),
-            folders: Set((library.hostFolders + library.forwardFolders).map(\.id))
-        )
     }
 
     static func probe(_ store: any SecretStore) -> SecretStorageStatus {

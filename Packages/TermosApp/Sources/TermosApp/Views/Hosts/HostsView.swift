@@ -69,7 +69,7 @@ struct HostsView: View {
     }
 
     private var folderColor: HostColor? {
-        model.folder.map { Presentation.folderColor($0, decorations: environment.decorations) }
+        model.folder.map { Presentation.folderColor($0) }
     }
 
     private var header: some View {

@@ -50,6 +50,12 @@ public final class Library {
         isLoaded = true
     }
 
+    /// The pinned hosts in pin order.
+    public var pinnedHosts: [HostSnapshot] {
+        hosts.filter(\.isPinned)
+            .sorted { ($0.pinOrder, $0.createdAt, $0.id.uuidString) < ($1.pinOrder, $1.createdAt, $1.id.uuidString) }
+    }
+
     public func host(_ id: UUID?) -> HostSnapshot? {
         guard let id else { return nil }
         return hosts.first { $0.id == id }

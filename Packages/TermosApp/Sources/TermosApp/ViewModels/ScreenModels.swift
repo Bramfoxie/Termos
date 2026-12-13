@@ -20,17 +20,16 @@ public final class HomeViewModel {
     public var isFirstLaunch: Bool { library.isLoaded && library.hosts.isEmpty }
 
     public var pinnedHosts: [HostSnapshot] {
-        environment.decorations.pinnedHosts.compactMap { library.host($0) }
+        library.pinnedHosts
     }
 
     /// Hosts connected most recently. Before any connection, the newest hosts.
     public var recentHosts: [HostSnapshot] {
-        let pinned = Set(environment.decorations.pinnedHosts)
         let connected = library.hosts
-            .filter { $0.lastConnectedAt != nil && !pinned.contains($0.id) }
+            .filter { $0.lastConnectedAt != nil && !$0.isPinned }
             .sorted { ($0.lastConnectedAt ?? .distantPast) > ($1.lastConnectedAt ?? .distantPast) }
         if !connected.isEmpty { return Array(connected.prefix(Self.recentLimit)) }
-        return Array(library.hosts.filter { !pinned.contains($0.id) }
+        return Array(library.hosts.filter { !$0.isPinned }
             .sorted { $0.createdAt > $1.createdAt }
             .prefix(Self.recentLimit))
     }

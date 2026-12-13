@@ -27,7 +27,6 @@ enum SampleData {
     }
 
     private static func seedRecords(into environment: AppEnvironment) async throws {
-        let decorations = environment.decorations
         var folderIDs: [String: UUID] = [:]
         let folders: [(String, String, HostColor)] = [
             ("Production", "server.rack", .coral),
@@ -37,12 +36,14 @@ enum SampleData {
             ("Clients", "briefcase", .amber),
         ]
         for (name, symbol, color) in folders {
-            let folder = try await environment.folders.create(NewFolder(name: name, symbol: symbol, kind: .hosts))
-            decorations.setColor(color, forFolder: folder.id)
+            let folder = try await environment.folders.create(NewFolder(
+                name: name, symbol: symbol, color: Presentation.tint(for: color), kind: .hosts
+            ))
             folderIDs[name] = folder.id
         }
-        let monitoring = try await environment.folders.create(NewFolder(name: "Monitoring", symbol: "chart.line.uptrend.xyaxis", kind: .forwards))
-        decorations.setColor(.orange, forFolder: monitoring.id)
+        let monitoring = try await environment.folders.create(NewFolder(
+            name: "Monitoring", symbol: "chart.line.uptrend.xyaxis", color: .orange, kind: .forwards
+        ))
 
         var identityIDs: [String: UUID] = [:]
         let key = { (type: String, fingerprint: String) -> SecretInput in
@@ -86,12 +87,12 @@ enum SampleData {
                 port: seed.port,
                 folderID: seed.folder.flatMap { folderIDs[$0] },
                 identityID: identityIDs[seed.identity],
+                symbol: HostSymbolCoding.encode(seed.symbol),
                 tint: Presentation.tint(for: seed.color),
                 startupCommand: seed.label == "api-eu-1" ? "tmux new -A -s main" : "",
                 aiVisible: ["api-eu-1", "edge-proxy", "staging-web", "ci-runner-03"].contains(seed.label)
             ))
             _ = try await environment.hosts.recordDetectedOS(seed.os, for: host.id)
-            decorations.setSymbol(seed.symbol, forHost: host.id)
             hostIDs[seed.label] = host.id
         }
         if let api = hostIDs["api-eu-1"], let edge = hostIDs["edge-proxy"] {
@@ -100,7 +101,7 @@ enum SampleData {
             _ = try await environment.hosts.update(api, edit)
         }
         for label in ["api-eu-1", "edge-proxy", "build-mac", "nas"] {
-            if let id = hostIDs[label] { decorations.setPinned(true, host: id) }
+            if let id = hostIDs[label] { _ = try await environment.hosts.setPinned(true, for: id) }
         }
         for label in ["k8s-node-2", "acme-shop", "grafana", "ci-runner-03"] {
             if let id = hostIDs[label] { _ = try await environment.hosts.markConnected(id) }

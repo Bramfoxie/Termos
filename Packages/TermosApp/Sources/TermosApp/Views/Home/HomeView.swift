@@ -110,7 +110,7 @@ struct HomeView: View {
                 ForEach(pinned) { host in
                     HostCard(host: host, window: window, now: now)
                         .overlay(alignment: .topTrailing) { unpinBadge(host) }
-                        .pinnedDrop(host: host, decorations: environment.decorations)
+                        .pinnedDrop(host: host, actions: window.actions)
                 }
             }
         } else {
@@ -118,7 +118,7 @@ struct HomeView: View {
                 ForEach(pinned) { host in
                     HostRow(host: host, window: window, now: now)
                         .overlay(alignment: .trailing) { unpinBadge(host).padding(.trailing, 4) }
-                        .pinnedDrop(host: host, decorations: environment.decorations)
+                        .pinnedDrop(host: host, actions: window.actions)
                 }
             }
         }
@@ -127,8 +127,10 @@ struct HomeView: View {
     @ViewBuilder private func unpinBadge(_ host: HostSnapshot) -> some View {
         if isEditingPinned {
             PrismIconButton(systemImage: "pin.slash", accessibilityLabel: l(.hostUnpinNamed, host.label), diameter: 26) {
-                window.actions.setPinned(false, host: host.id)
-                if model.pinnedHosts.isEmpty { isEditingPinned = false }
+                Task {
+                    await window.actions.setPinned(false, host: host.id)
+                    if model.pinnedHosts.isEmpty { isEditingPinned = false }
+                }
             }
             .padding(8)
             .transition(.scale.combined(with: .opacity))
@@ -250,14 +252,17 @@ struct LayoutPicker: View {
 
 extension View {
     /// Lets a pinned host be dragged onto another pinned host to change the pinned order.
-    func pinnedDrop(host: HostSnapshot, decorations: RecordDecorations) -> some View {
+    func pinnedDrop(host: HostSnapshot, actions: LibraryActions) -> some View {
         dropDestination(for: LibraryItemReference.self) { items, _ in
-            var moved = false
-            for case .host(let id) in items where id != host.id && decorations.isPinned(id) {
-                decorations.movePinned(id, before: host.id)
-                moved = true
+            let moved = items.compactMap { item -> UUID? in
+                guard case .host(let id) = item, id != host.id, actions.isPinned(id) else { return nil }
+                return id
             }
-            return moved
+            guard !moved.isEmpty else { return false }
+            Task {
+                for id in moved { await actions.movePinned(id, before: host.id) }
+            }
+            return true
         }
     }
 }

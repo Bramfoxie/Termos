@@ -27,7 +27,8 @@ struct HostLibraryTests {
         editor.fontSizeText = "14 pt"
         editor.startupCommand = "tmux attach"
         editor.aiVisible = true
-        editor.aiPolicy = .autoRun
+        editor.aiConfirmation = .neverConfirm
+        editor.aiTab = .off
 
         let saved = try #require(await editor.save())
         #expect(saved.label == "api-eu-1")
@@ -42,8 +43,9 @@ struct HostLibraryTests {
         #expect(saved.startupCommand == "tmux attach")
         #expect(saved.aiVisible)
         #expect(Presentation.color(tint: saved.tint, id: saved.id) == .teal)
-        #expect(environment.decorations.symbol(forHost: saved.id) == .bolt)
-        #expect(environment.decorations.aiPolicy(forHost: saved.id) == .autoRun)
+        #expect(saved.symbol == "bolt")
+        #expect(saved.aiConfirmation == .neverConfirm)
+        #expect(saved.aiTab == .off)
         #expect(environment.library.host(saved.id) != nil)
     }
 
@@ -106,29 +108,34 @@ struct HostLibraryTests {
         #expect(Set(fresh.jumpHostCandidates.map(\.id)) == [a.id, b.id, c.id])
     }
 
-    @Test func duplicateCopiesHostAndDecorations() async throws {
+    @Test func duplicateCopiesHostSettings() async throws {
         let environment = try await makeEnvironment()
-        let host = try await addHost(environment, label: "nas", hostname: "192.168.1.40")
-        environment.decorations.setSymbol(.drive, forHost: host.id)
-        environment.decorations.setAIPolicy(.confirmEach, forHost: host.id)
+        let created = try await addHost(environment, label: "nas", hostname: "192.168.1.40")
+        var edit = HostEdit(created)
+        edit.symbol = "externaldrive"
+        edit.aiConfirmation = .alwaysConfirm
+        edit.aiTab = .on
+        let host = try await environment.hosts.update(created.id, edit)
         let actions = LibraryActions(environment: environment)
         let copy = try #require(await actions.duplicateHost(host, label: "nas copy"))
         #expect(copy.id != host.id)
         #expect(copy.label == "nas copy")
         #expect(copy.hostname == host.hostname)
-        #expect(environment.decorations.symbol(forHost: copy.id) == .drive)
-        #expect(environment.decorations.aiPolicy(forHost: copy.id) == .confirmEach)
+        #expect(copy.symbol == "externaldrive")
+        #expect(copy.aiConfirmation == .alwaysConfirm)
+        #expect(copy.aiTab == .on)
+        #expect(!copy.isPinned)
         #expect(environment.library.hosts.count == 2)
     }
 
-    @Test func deleteRemovesHostAndDecorations() async throws {
+    @Test func deleteRemovesAPinnedHost() async throws {
         let environment = try await makeEnvironment()
         let host = try await addHost(environment, label: "old")
-        environment.decorations.setPinned(true, host: host.id)
         let actions = LibraryActions(environment: environment)
+        await actions.setPinned(true, host: host.id)
         #expect(await actions.deleteHost(host.id))
         #expect(environment.library.hosts.isEmpty)
-        #expect(!environment.decorations.isPinned(host.id))
+        #expect(environment.library.pinnedHosts.isEmpty)
     }
 
     @Test func deleteThroughWindowConfirmation() async throws {
@@ -169,14 +176,15 @@ struct HostLibraryTests {
         let a = try await addHost(environment, label: "a")
         let b = try await addHost(environment, label: "b")
         let actions = LibraryActions(environment: environment)
-        actions.setPinned(true, host: a.id)
-        actions.setPinned(true, host: b.id)
+        await actions.setPinned(true, host: a.id)
+        await actions.setPinned(true, host: b.id)
         let home = HomeViewModel(environment: environment)
         #expect(home.pinnedHosts.map(\.id) == [a.id, b.id])
-        environment.decorations.movePinned(b.id, before: a.id)
+        await actions.movePinned(b.id, before: a.id)
         #expect(home.pinnedHosts.map(\.id) == [b.id, a.id])
-        actions.setPinned(false, host: b.id)
+        await actions.setPinned(false, host: b.id)
         #expect(home.pinnedHosts.map(\.id) == [a.id])
+        #expect(actions.failure == nil)
     }
 
     @Test func searchAndSortInHostsScreen() async throws {
@@ -236,7 +244,7 @@ struct FolderTests {
         editor.color = .amber
         let folder = try #require(await editor.save())
         #expect(folder.symbol == "briefcase")
-        #expect(environment.decorations.color(forFolder: folder.id) == .amber)
+        #expect(folder.color == .amber)
 
         let edit = FolderEditorModel(editing: folder, environment: environment)
         #expect(edit.color == .amber)

@@ -33,7 +33,8 @@ public final class HostEditorModel: Identifiable {
     public var fontSizeText = "" { didSet { clearError(.fontSize) } }
     public var startupCommand = ""
     public var aiVisible = false
-    public var aiPolicy: HostAIPolicy = .followDefault
+    public var aiConfirmation: HostCommandConfirmation = .followDefault
+    public var aiTab: HostAITabVisibility = .followDefault
 
     public private(set) var errors: [Field: StoreError] = [:]
     public private(set) var isSaving = false
@@ -70,7 +71,7 @@ public final class HostEditorModel: Identifiable {
         portText = String(host.port)
         folderID = host.folderID
         color = Presentation.color(tint: host.tint, id: host.id)
-        symbol = environment.decorations.symbol(forHost: host.id) ?? Presentation.defaultHostSymbol
+        symbol = host.symbol.map(HostSymbolCoding.decode) ?? Presentation.defaultHostSymbol
         jumpHostID = host.jumpHostID
         identityID = host.identityID
         usernameOverride = host.usernameOverride
@@ -79,7 +80,8 @@ public final class HostEditorModel: Identifiable {
         fontSizeText = host.fontSize.map { Self.format(size: $0) } ?? ""
         startupCommand = host.startupCommand
         aiVisible = host.aiVisible
-        aiPolicy = environment.decorations.aiPolicy(forHost: host.id)
+        aiConfirmation = host.aiConfirmation
+        aiTab = host.aiTab
     }
 
     public var library: Library { environment.library }
@@ -137,25 +139,26 @@ public final class HostEditorModel: Identifiable {
         isSaving = true
         defer { isSaving = false }
         let tint = Presentation.tint(for: color)
+        let storedSymbol = symbol == Presentation.defaultHostSymbol ? nil : HostSymbolCoding.encode(symbol)
         do {
             let saved: HostSnapshot
             if isNew {
                 saved = try await environment.hosts.create(NewHost(
                     id: hostID, label: label, hostname: hostname, port: port, folderID: folderID,
                     identityID: identityID, usernameOverride: usernameOverride, jumpHostID: jumpHostID,
-                    tint: tint, paletteID: palette?.identifier, fontFamily: fontFamily, fontSize: fontSize,
-                    startupCommand: startupCommand, aiVisible: aiVisible
+                    symbol: storedSymbol, tint: tint, paletteID: palette?.identifier, fontFamily: fontFamily,
+                    fontSize: fontSize, startupCommand: startupCommand, aiVisible: aiVisible,
+                    aiConfirmation: aiConfirmation, aiTab: aiTab
                 ))
             } else {
                 saved = try await environment.hosts.update(hostID, HostEdit(
                     label: label, hostname: hostname, port: port, folderID: folderID,
                     identityID: identityID, usernameOverride: usernameOverride, jumpHostID: jumpHostID,
-                    tint: tint, paletteID: palette?.identifier, fontFamily: fontFamily, fontSize: fontSize,
-                    startupCommand: startupCommand, aiVisible: aiVisible
+                    symbol: storedSymbol, tint: tint, paletteID: palette?.identifier, fontFamily: fontFamily,
+                    fontSize: fontSize, startupCommand: startupCommand, aiVisible: aiVisible,
+                    aiConfirmation: aiConfirmation, aiTab: aiTab
                 ))
             }
-            environment.decorations.setSymbol(symbol == Presentation.defaultHostSymbol ? nil : symbol, forHost: saved.id)
-            environment.decorations.setAIPolicy(aiPolicy, forHost: saved.id)
             await library.reload()
             return saved
         } catch let error as StoreError {

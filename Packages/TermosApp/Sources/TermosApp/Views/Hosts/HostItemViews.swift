@@ -18,8 +18,8 @@ struct HostContextMenu: View {
         Button {
             Task { await window.actions.duplicateHost(host, label: l(.hostCopyName, host.label)) }
         } label: { Text(verbatim: l(.hostDuplicate)) }
-        let pinned = environment.decorations.isPinned(host.id)
-        Button { window.actions.setPinned(!pinned, host: host.id) } label: {
+        let pinned = host.isPinned
+        Button { Task { await window.actions.setPinned(!pinned, host: host.id) } } label: {
             Text(verbatim: pinned ? l(.hostUnpin) : l(.hostPin))
         }
         Menu {
@@ -57,12 +57,12 @@ struct HostCard: View {
 
     var body: some View {
         let environment = window.environment
-        let summary = Presentation.summary(for: host, library: environment.library, decorations: environment.decorations)
+        let summary = Presentation.summary(for: host, library: environment.library)
         PinnedHostCard(
             host: summary,
             status: .idle,
             lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l),
-            pinLabel: environment.decorations.isPinned(host.id) ? l(.hostPinned) : nil,
+            pinLabel: host.isPinned ? l(.hostPinned) : nil,
             action: { Task { await window.actions.connect(.host(host.id)) } }
         )
         .hostInteractions(host: host, window: window, reorderScope: reorderScope)
@@ -80,7 +80,7 @@ struct HostRow: View {
 
     var body: some View {
         let environment = window.environment
-        let summary = Presentation.summary(for: host, library: environment.library, decorations: environment.decorations)
+        let summary = Presentation.summary(for: host, library: environment.library)
         HostListRow(
             host: summary,
             status: .idle,
@@ -141,7 +141,7 @@ private struct HostDragPreview: View {
     let window: WindowModel
 
     var body: some View {
-        let summary = Presentation.summary(for: host, library: window.environment.library, decorations: window.environment.decorations)
+        let summary = Presentation.summary(for: host, library: window.environment.library)
         HStack(spacing: 8) {
             HostTile(symbol: summary.symbol, color: summary.color, size: 24)
             Text(verbatim: host.label).font(PrismTextStyle.bodyEmphasis.font)

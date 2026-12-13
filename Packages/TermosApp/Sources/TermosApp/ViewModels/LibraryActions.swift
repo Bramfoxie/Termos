@@ -20,12 +20,7 @@ public final class LibraryActions {
 
     @discardableResult
     public func deleteHost(_ id: UUID) async -> Bool {
-        await perform {
-            try await environment.hosts.delete(id)
-            environment.decorations.setPinned(false, host: id)
-            environment.decorations.setSymbol(nil, forHost: id)
-            environment.decorations.setAIPolicy(.followDefault, forHost: id)
-        }
+        await perform { try await environment.hosts.delete(id) }
     }
 
     /// Saves a copy of the host named `label` and returns it.
@@ -33,9 +28,7 @@ public final class LibraryActions {
     public func duplicateHost(_ host: HostSnapshot, label: String) async -> HostSnapshot? {
         var created: HostSnapshot?
         await perform {
-            let copy = try await environment.hosts.create(NewHost(copying: host, label: label))
-            environment.decorations.copyHostAttributes(from: host.id, to: copy.id)
-            created = copy
+            created = try await environment.hosts.create(NewHost(copying: host, label: label))
         }
         return created
     }
@@ -60,16 +53,22 @@ public final class LibraryActions {
         await perform { _ = try await environment.hosts.reorder(order) }
     }
 
-    public func setPinned(_ pinned: Bool, host id: UUID) {
-        environment.decorations.setPinned(pinned, host: id)
+    public func isPinned(_ id: UUID) -> Bool { library.host(id)?.isPinned ?? false }
+
+    public func setPinned(_ pinned: Bool, host id: UUID) async {
+        await perform { _ = try await environment.hosts.setPinned(pinned, for: id) }
+    }
+
+    /// Moves the pinned host `id` to the slot of the pinned host `target`.
+    public func movePinned(_ id: UUID, before target: UUID) async {
+        let pinned = library.pinnedHosts.map(\.id)
+        guard let order = Ordering.move(id, before: target, visible: pinned, all: pinned) else { return }
+        await perform { _ = try await environment.hosts.reorderPinned(order) }
     }
 
     /// Deletes the folder. Its hosts or forwards stay and lose the folder.
     public func deleteFolder(_ id: UUID) async {
-        await perform {
-            try await environment.folders.delete(id)
-            environment.decorations.setColor(nil, forFolder: id)
-        }
+        await perform { try await environment.folders.delete(id) }
     }
 
     public func moveFolder(_ id: UUID, before target: UUID?, kind: FolderKind) async {
