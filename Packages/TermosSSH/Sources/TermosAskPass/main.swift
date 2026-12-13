@@ -34,10 +34,11 @@ guard let socketPath = environment["TERMOS_ASKPASS_SOCK"], !socketPath.isEmpty e
 guard let token = environment["TERMOS_ASKPASS_TOKEN"], !token.isEmpty else {
     fail("termos-askpass: TERMOS_ASKPASS_TOKEN is not set")
 }
+let parent = (socketPath as NSString).deletingLastPathComponent
 var directory = stat()
 var socketInfo = stat()
 guard socketPath.utf8.count < 104,
-    lstat((socketPath as NSString).deletingLastPathComponent, &directory) == 0,
+    lstat(parent.isEmpty ? "." : parent, &directory) == 0,
     directory.st_mode & S_IFMT == S_IFDIR, directory.st_mode & 0o7777 == 0o700,
     directory.st_uid == geteuid(), lstat(socketPath, &socketInfo) == 0,
     socketInfo.st_mode & S_IFMT == S_IFSOCK, socketInfo.st_mode & 0o777 == 0o600,

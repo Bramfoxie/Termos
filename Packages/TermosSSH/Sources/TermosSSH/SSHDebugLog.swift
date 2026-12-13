@@ -2,7 +2,7 @@ import Foundation
 
 enum SSHDebugLog {
     enum Event: String {
-        case connected, failed, cancelled
+        case connected, failed, cancelled, runtimePreserved
     }
 
     static func record(

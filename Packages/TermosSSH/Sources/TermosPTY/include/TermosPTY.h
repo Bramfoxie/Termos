@@ -1,3 +1,4 @@
+#include <sys/socket.h>
 #pragma once
 #include <stddef.h>
 #include <sys/types.h>
@@ -20,3 +21,5 @@ void termos_spawn_unlock(void);
 int termos_local_socket(void);
 /// accept(2) with close-on-exec set under the spawn lock.
 int termos_local_accept(int listener);
+
+int termos_bind_in_directory(int fd, const struct sockaddr *addr, socklen_t len, const char *directory);

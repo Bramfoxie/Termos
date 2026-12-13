@@ -87,10 +87,9 @@ enum AskPassFraming {
 final class AskPassServer: @unchecked Sendable {
     typealias Responder = @Sendable (String, String) async -> String?
 
-    /// The listening socket. The server binds from the app process, whose
-    /// working directory is not the connection directory, so the socket lives
-    /// in a short private directory of its own to fit the address limit.
     private(set) var socketPath: String
+    private let lease: RuntimeLease?
+    var clientPath: String { lease == nil ? socketPath : (socketPath as NSString).lastPathComponent }
     private var ownedDirectory: String?
     private var expected: ProcessIdentity?
     private var helper: String?
@@ -119,11 +118,12 @@ final class AskPassServer: @unchecked Sendable {
     /// A nil socketPath makes start create a private directory for the socket
     /// and stop remove it.
     init(
-        socketPath: String? = nil, interactive: Bool = false, token: String,
+        socketPath: String? = nil, lease: RuntimeLease? = nil, interactive: Bool = false, token: String,
         answerTimeout: DispatchTimeInterval,
         responder: @escaping Responder
     ) {
-        self.socketPath = socketPath ?? ""
+        self.lease = lease
+        self.socketPath = lease.map { $0.directory + "/a-" + UUID().uuidString } ?? socketPath ?? ""
         self.interactive = interactive
         self.token = token
         self.answerTimeout = answerTimeout
@@ -150,7 +150,8 @@ final class AskPassServer: @unchecked Sendable {
             ownedDirectory = directory
             socketPath = directory + "/a"
         }
-        guard socketPath.utf8.count < 104,
+        let name = clientPath
+        guard name.utf8.count < 104,
             SSHRuntimeValidation.isPrivate((socketPath as NSString).deletingLastPathComponent)
         else { throw SSHError.unknown(text: "Unsafe askpass path") }
         let fd = termos_local_socket()
@@ -160,16 +161,19 @@ final class AskPassServer: @unchecked Sendable {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let cap = MemoryLayout.size(ofValue: addr.sun_path)
-        socketPath.withCString { src in
+        name.withCString { src in
             withUnsafeMutablePointer(to: &addr.sun_path.0) { dst in
                 _ = strncpy(dst, src, cap - 1)
             }
         }
         let addrLen = socklen_t(
-            MemoryLayout<sa_family_t>.size + socketPath.utf8.count + 1)
+            MemoryLayout<sa_family_t>.size + name.utf8.count + 1)
         let bound = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(fd, $0, addrLen)
+                if let lease {
+                    return termos_bind_in_directory(fd, $0, addrLen, lease.directory)
+                }
+                return bind(fd, $0, addrLen)
             }
         }
         guard bound == 0 else {

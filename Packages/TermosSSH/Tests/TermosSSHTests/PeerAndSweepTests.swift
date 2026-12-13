@@ -237,6 +237,12 @@ struct StaleSweepTests {
         SSHStaleSweep.sweep(stateDirectory: state)
         #expect(FileManager.default.fileExists(atPath: marker))
         try #require(unlink(fifo) == 0)
+        let unrelated = directory + "/notes.txt"
+        try Data("keep".utf8).write(to: URL(fileURLWithPath: unrelated))
+        SSHStaleSweep.sweep(stateDirectory: state)
+        #expect(FileManager.default.fileExists(atPath: unrelated))
+        #expect(FileManager.default.fileExists(atPath: marker))
+        try #require(unlink(unrelated) == 0)
         SSHStaleSweep.sweep(stateDirectory: state)
         #expect(!FileManager.default.fileExists(atPath: directory))
     }
@@ -266,7 +272,7 @@ extension StaleSweepTests {
         #expect(!FileManager.default.fileExists(atPath: directory))
     }
 
-    @Test func oldUnmarkedDirectoriesAreRecovered() async throws {
+    @Test func oldUnmarkedDirectoriesArePreserved() async throws {
         let state = try TestSupport.makeDirectory(named: "unmarked")
         defer { try? FileManager.default.removeItem(atPath: state) }
         func make(_ name: String, age: TimeInterval) throws -> String {
@@ -287,7 +293,7 @@ extension StaleSweepTests {
         try #require(utimes(held, &times) == 0)
         SSHStaleSweep.sweep(stateDirectory: state)
         #expect(FileManager.default.fileExists(atPath: fresh))
-        #expect(!FileManager.default.fileExists(atPath: old))
+        #expect(FileManager.default.fileExists(atPath: old))
         #expect(FileManager.default.fileExists(atPath: held))
     }
 }

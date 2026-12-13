@@ -36,6 +36,24 @@ int termos_local_socket(void) {
     return fd;
 }
 
+extern int pthread_fchdir_np(int fd);
+
+int termos_bind_in_directory(int fd, const struct sockaddr *addr, socklen_t len, const char *directory) {
+    int dir = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0) return -1;
+    int result = pthread_fchdir_np(dir);
+    int error = result;
+    if (result == 0) {
+        result = bind(fd, addr, len);
+        error = errno;
+        // Passing -1 restores the process working directory for this thread.
+        pthread_fchdir_np(-1);
+    }
+    close(dir);
+    errno = error;
+    return result == 0 ? 0 : -1;
+}
+
 int termos_local_accept(int listener) {
     termos_spawn_lock();
     int fd = close_on_exec(accept(listener, NULL, NULL));

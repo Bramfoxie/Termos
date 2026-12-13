@@ -360,14 +360,14 @@ private struct Hop: Sendable {
     ) {
         let token = UUID().uuidString
         let server = AskPassServer(
-            interactive: interactive, token: token,
+            lease: lease, interactive: interactive, token: token,
             answerTimeout: .milliseconds(Int(configuration.promptTimeout * 1000))
         ) { [handler] _, text in
             await phase?.answer(text, handler: handler)
         }
         try server.start()
         var env = SSHCommandBuilder.askpassEnvironment(
-            base: base, askpassPath: configuration.askpassPath, socketPath: server.socketPath)
+            base: base, askpassPath: configuration.askpassPath, socketPath: server.clientPath)
         env["TERMOS_ASKPASS_TOKEN"] = token
         env["TERMOS_LISTENER"] = String(getpid())
         env["TERMOS_REPLY_TIMEOUT"] = String(UInt32(configuration.promptTimeout.rounded(.up)) + 5)

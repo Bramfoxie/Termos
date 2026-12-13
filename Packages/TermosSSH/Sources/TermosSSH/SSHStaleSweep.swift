@@ -4,6 +4,7 @@ struct LeaseRecord: Codable {
     let directory: String
     let owner: ProcessIdentity
     let inode: ino_t
+    var version = 1
 }
 
 final class RuntimeLease: Sendable {
@@ -28,11 +29,13 @@ final class RuntimeLease: Sendable {
 
     init(directory: String) throws {
         let failure = SSHError.unknown(text: "Cannot reserve SSH runtime")
-        guard mkdir(directory, 0o700) == 0 else {
+        let url = URL(fileURLWithPath: directory)
+        let staging = url.deletingLastPathComponent().path + "/.pending-" + url.lastPathComponent
+        guard mkdir(staging, 0o700) == 0 else {
             if errno == EEXIST { throw Collision() }
             throw failure
         }
-        let path = directory + "/.owner"
+        let path = staging + "/owner"
         let fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         var reserved = false
         defer {
@@ -41,7 +44,7 @@ final class RuntimeLease: Sendable {
                     unlink(path)
                     close(fd)
                 }
-                rmdir(directory)
+                rmdir(staging)
             }
         }
         var info = stat()
@@ -50,9 +53,10 @@ final class RuntimeLease: Sendable {
         else { throw failure }
         let marker = try JSONEncoder().encode(
             LeaseRecord(directory: directory, owner: owner, inode: info.st_ino))
-        guard marker.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == marker.count,
-            renamex_np(path, directory + "/owner", UInt32(RENAME_EXCL)) == 0
-        else {
+        guard marker.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == marker.count
+        else { throw failure }
+        if renamex_np(staging, directory, UInt32(RENAME_EXCL)) != 0 {
+            if errno == EEXIST { throw Collision() }
             throw failure
         }
         descriptor = fd
@@ -69,7 +73,7 @@ final class RuntimeLease: Sendable {
     deinit {
         var info = stat()
         if lstat(directory + "/owner", &info) == 0, info.st_ino == inode {
-            try? FileManager.default.removeItem(atPath: directory)
+            SSHStaleSweep.removeOwnedEntries(directory, marker: info)
         }
         close(descriptor)
     }
@@ -97,6 +101,14 @@ struct ProcessIdentity: Codable, Equatable, Sendable {
 
     /// True while the recorded process runs. A recycled PID has another
     /// start time; the parent is ignored because reparenting changes it.
+    var isProvenGone: Bool {
+        guard pid > 1, seconds > 0, (0..<1_000_000).contains(micros) else { return false }
+        if let current = Self.lookup(pid) {
+            return current.seconds != seconds || current.micros != micros
+        }
+        return kill(pid, 0) == -1 && errno == ESRCH
+    }
+
     var isAlive: Bool {
         guard let current = Self.lookup(pid) else { return false }
         return current.seconds == seconds && current.micros == micros
@@ -104,57 +116,68 @@ struct ProcessIdentity: Codable, Equatable, Sendable {
 }
 
 enum SSHStaleSweep {
-    /// A directory without an owner marker is younger than this while its
-    /// creator may still be publishing the marker.
-    static let unmarkedAge: TimeInterval = 86400
-
-    static func sweep(stateDirectory: String, now: Date = Date()) {
+    static func sweep(stateDirectory: String) {
         guard SSHRuntimeValidation.isPrivate(stateDirectory),
             let names = try? FileManager.default.contentsOfDirectory(atPath: stateDirectory)
         else { return }
-        for name in names where name.hasPrefix("c-") && name.utf8.count == 18 {
+        for name in names {
+            let prefix = ".pending-"
+            let final = name.hasPrefix(prefix) ? String(name.dropFirst(prefix.count)) : name
+            guard final.wholeMatch(of: /c-[A-Za-z0-9_-]{16}/) != nil else { continue }
             let directory = stateDirectory + "/" + name
             guard SSHRuntimeValidation.isPrivate(directory) else { continue }
-            let path = directory + "/owner"
-            let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard fd >= 0 else {
-                if errno == ENOENT, abandonedWithoutMarker(directory, now: now) {
-                    try? FileManager.default.removeItem(atPath: directory)
-                }
-                continue
-            }
+            let fd = open(directory + "/owner", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { continue }
             defer { close(fd) }
             guard flock(fd, LOCK_EX | LOCK_NB) == 0,
                 let (record, info) = readMarker(LeaseRecord.self, fd: fd),
-                record.directory == directory, record.inode == info.st_ino,
-                record.owner.pid > 1, record.owner.seconds > 0, !record.owner.isAlive,
+                record.version == 1, record.directory == stateDirectory + "/" + final,
+                record.inode == info.st_ino, record.owner.isProvenGone,
                 let files = try? FileManager.default.contentsOfDirectory(atPath: directory),
                 files.filter({ $0.hasPrefix("child-") }).allSatisfy({ file in
-                    let marker = open(directory + "/" + file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-                    guard marker >= 0 else { return false }
-                    defer { close(marker) }
-                    guard let (child, _) = readMarker(ProcessIdentity.self, fd: marker),
-                        child.pid > 1, child.seconds > 0, file == "child-" + String(child.pid)
+                    let fd = open(directory + "/" + file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                    guard fd >= 0 else { return false }
+                    defer { close(fd) }
+                    guard let (child, _) = readMarker(ProcessIdentity.self, fd: fd),
+                        file == "child-" + String(child.pid)
                     else { return false }
-                    return !child.isAlive
+                    return child.isProvenGone
                 })
             else { continue }
-            // Supervisors hold the lease until their children exit.
-            try? FileManager.default.removeItem(atPath: directory)
+            removeOwnedEntries(directory, marker: info)
         }
     }
 
-    /// The creator died between mkdir and publishing the marker: the
-    /// directory is old and no process holds the lock on the unpublished one.
-    private static func abandonedWithoutMarker(_ directory: String, now: Date) -> Bool {
-        var info = stat()
-        guard lstat(directory, &info) == 0,
-            now.timeIntervalSince1970 - TimeInterval(info.st_mtimespec.tv_sec) > unmarkedAge
-        else { return false }
-        let fd = open(directory + "/.owner", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        if fd < 0 { return errno == ENOENT }
+    static func removeOwnedEntries(_ directory: String, marker: stat) {
+        let fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return }
         defer { close(fd) }
-        return flock(fd, LOCK_EX | LOCK_NB) == 0
+        var current = stat()
+        guard fstatat(fd, "owner", &current, AT_SYMLINK_NOFOLLOW) == 0,
+            current.st_ino == marker.st_ino, current.st_dev == marker.st_dev,
+            let files = try? FileManager.default.contentsOfDirectory(atPath: directory)
+        else { return }
+        let entries = files.filter { $0 != "owner" }
+        guard entries.allSatisfy({ name in
+            var info = stat()
+            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                info.st_uid == geteuid()
+            else { return false }
+            switch info.st_mode & S_IFMT {
+            case S_IFSOCK:
+                return name == "m" || name.wholeMatch(of: /[0-9]+|g-[A-Fa-f0-9]{8}|a-[A-Fa-f0-9-]{36}/) != nil
+            case S_IFREG:
+                return info.st_nlink == 1 && (name == "scfg"
+                    || name.wholeMatch(of: /(?:m|[0-9]+)\.(?:cfg|pin|candidate)|child-[0-9]+|x-[A-Fa-f0-9-]{36}\.log/) != nil)
+            default: return false
+            }
+        }) else {
+            SSHDebugLog.record(.runtimePreserved)
+            return
+        }
+        for name in entries where unlinkat(fd, name, 0) != 0 && errno != ENOENT { return }
+        guard unlinkat(fd, "owner", 0) == 0 else { return }
+        _ = rmdir(directory)
     }
 
     private static func readMarker<Record: Decodable>(_ type: Record.Type, fd: Int32) -> (Record, stat)? {
