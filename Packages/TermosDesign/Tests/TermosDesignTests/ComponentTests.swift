@@ -118,6 +118,7 @@ private func components(selected: Bool) -> [(String, AnyView)] {
 private struct CallerFocusedFields: View {
     @FocusState private var searchFocused: Bool
     @FocusState private var quickConnectFocused: Bool
+    @FocusState private var passwordFocused: Bool
 
     var body: some View {
         VStack {
@@ -125,6 +126,8 @@ private struct CallerFocusedFields: View {
                 .frame(width: 240)
             QuickConnectField(text: .constant(""), prompt: Text(verbatim: "Connect"), accessibilityLabel: "Quick connect", focus: $quickConnectFocused, onSubmit: {})
                 .frame(width: 400)
+            PrismTextField("Password", text: .constant(""), isSecure: true, focus: $passwordFocused)
+                .frame(width: 300)
         }
     }
 }

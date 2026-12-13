@@ -54,8 +54,9 @@ public struct PrismTextField: View {
     var monospaced: Bool
     var labelWidth: CGFloat?
     var isSecure: Bool
+    var focus: FocusState<Bool>.Binding?
 
-    @FocusState private var isFocused: Bool
+    @FocusState private var ownFocus: Bool
     @State private var isHovering = false
     @Environment(\.prismForcedInteraction) private var forced
 
@@ -66,7 +67,8 @@ public struct PrismTextField: View {
         error: String? = nil,
         monospaced: Bool = false,
         labelWidth: CGFloat? = 96,
-        isSecure: Bool = false
+        isSecure: Bool = false,
+        focus: FocusState<Bool>.Binding? = nil
     ) {
         self.label = label
         self._text = text
@@ -75,7 +77,10 @@ public struct PrismTextField: View {
         self.monospaced = monospaced
         self.labelWidth = labelWidth
         self.isSecure = isSecure
+        self.focus = focus
     }
+
+    private var focusBinding: FocusState<Bool>.Binding { focus ?? $ownFocus }
 
     public var body: some View {
         let field = fieldView
@@ -105,7 +110,7 @@ public struct PrismTextField: View {
 
     private var fieldView: some View {
         let shape = RoundedRectangle(cornerRadius: PrismRadius.field, style: .continuous)
-        let focused = isFocused || forced == .focused
+        let focused = focusBinding.wrappedValue || forced == .focused
         let placeholder = Text(verbatim: prompt ?? "").foregroundStyle(PrismColorToken.inkTertiary)
         let value = isSecure ? (error ?? "") : (error.map { "\(text), \($0)" } ?? text)
         return VStack(alignment: .leading, spacing: 5) {
@@ -119,7 +124,7 @@ public struct PrismTextField: View {
             .textFieldStyle(.plain)
             .font(monospaced ? .system(size: 12.5, design: .monospaced) : PrismTextStyle.body.font)
             .foregroundStyle(PrismColorToken.inkPrimary)
-            .focused($isFocused)
+            .focused(focusBinding)
             .padding(.horizontal, 10)
             .frame(height: 32)
             .fieldChrome(shape, focused: focused, hovered: isHovering || forced == .hover, error: error != nil)
