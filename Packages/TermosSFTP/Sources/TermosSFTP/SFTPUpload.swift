@@ -111,9 +111,10 @@ extension SFTPClient {
         var startOffset: UInt64 = 0
         var flags: SFTPOpenFlags = [.write, .create, .exclusive]
         if let key {
+            let readChunk = effectiveChunk(options, limits: limits, writing: false)
             (startOffset, flags) = try await prepareRemotePartial(
                 key: key, target: target, record: recordPath, remote: remote, local: file, size: local.size,
-                depth: depth, chunk: chunk, io: io
+                depth: depth, chunk: chunk, readChunk: readChunk, io: io
             )
         }
         let finalMode = local.mode & (options.preserveAttributes ? 0o777 : 0o666)
@@ -194,11 +195,12 @@ extension SFTPClient {
         size: UInt64,
         depth: Int,
         chunk: Int,
+        readChunk: Int,
         io: LocalIO
     ) async throws -> (UInt64, SFTPOpenFlags) {
         let partial = try await lstatIfPresent(target)
         if let existingRecord = try await lstatIfPresent(record) {
-            guard existingRecord.isRegularFile, try await remoteBytesMatch(record, key: key) else {
+            guard existingRecord.isRegularFile, try await remoteBytesMatch(record, key: key, chunk: readChunk) else {
                 throw SFTPError.conflict(path: remote.string)
             }
             if let mode = existingRecord.permissions, mode & 0o777 != 0o600 {
@@ -208,12 +210,16 @@ extension SFTPClient {
             guard partial == nil else {
                 throw SFTPError.conflict(path: remote.string)
             }
+            let bytes = try key.record()
             let handle = try await openNewFile(
                 record, flags: [.write, .create, .exclusive], attributes: SFTPAttributes(permissions: 0o600),
                 removeLateStagingFile: true
             )
             do {
-                try await write(handle, offset: 0, data: key.record())
+                for offset in stride(from: 0, to: bytes.count, by: chunk) {
+                    let end = min(offset + chunk, bytes.count)
+                    try await write(handle, offset: UInt64(offset), data: bytes.subdata(in: offset..<end))
+                }
                 try await closeHandle(handle)
             } catch {
                 await closeQuietly(handle)
@@ -234,16 +240,24 @@ extension SFTPClient {
         guard have > 0 else {
             return (0, [.write])
         }
-        if have <= size, try await remoteTailMatches(target, have: have, local: local, chunk: chunk, io: io) {
+        if have <= size, try await remoteTailMatches(target, have: have, local: local, chunk: readChunk, io: io) {
             return (Self.resumePoint(size: have, depth: depth, chunk: chunk), [.write])
         }
         return (0, [.write, .truncate])
     }
 
-    private func remoteBytesMatch(_ path: SFTPPath, key: ResumeKey) async throws -> Bool {
+    private func remoteBytesMatch(_ path: SFTPPath, key: ResumeKey, chunk: Int) async throws -> Bool {
         let handle = try await open(path, flags: [.read])
         do {
-            let data = try await read(handle, offset: 0, length: 4096)
+            var data = Data()
+            let limit = ResumeKey.maximumRecordSize + 1
+            while data.count < limit {
+                let length = min(chunk, limit - data.count)
+                let next = try await read(handle, offset: UInt64(data.count), length: length)
+                if next.isEmpty { break }
+                guard next.count <= length else { throw SFTPError.badMessage }
+                data.append(next)
+            }
             await closeQuietly(handle)
             return key.matches(data)
         } catch {

@@ -15,6 +15,7 @@ struct ResumeKey: Codable, Equatable, Sendable {
     /// The part of a partial that is compared with the source before it is
     /// continued.
     static let verifiedTail: UInt64 = 1 << 20
+    static let maximumRecordSize = 64 * 1024
 
     var digest: String {
         var input = Data()
@@ -41,11 +42,16 @@ struct ResumeKey: Codable, Equatable, Sendable {
     func record() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(self)
+        let record = try encoder.encode(self)
+        guard record.count <= Self.maximumRecordSize else {
+            throw SFTPError.requestTooLarge(length: record.count)
+        }
+        return record
     }
 
     func matches(_ record: Data) -> Bool {
-        (try? JSONDecoder().decode(ResumeKey.self, from: record)) == self
+        record.count <= Self.maximumRecordSize
+            && (try? JSONDecoder().decode(ResumeKey.self, from: record)) == self
     }
 }
 

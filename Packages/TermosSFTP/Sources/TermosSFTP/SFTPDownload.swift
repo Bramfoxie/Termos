@@ -241,7 +241,7 @@ extension SFTPClient {
             if try directory.stat(recordName) != nil {
                 let record = try directory.openFile(recordName, flags: O_RDONLY)
                 defer { try? record.close() }
-                guard try key.matches(record.read(offset: 0, length: 65_536)) else {
+                guard try key.matches(record.read(offset: 0, length: ResumeKey.maximumRecordSize + 1)) else {
                     throw SFTPError.conflict(path: display)
                 }
                 try record.setPermissions(0o600)
@@ -249,9 +249,10 @@ extension SFTPClient {
                 guard partial == nil else {
                     throw SFTPError.conflict(path: display)
                 }
+                let bytes = try key.record()
                 let record = try directory.createPrivateFile(recordName)
                 defer { try? record.close() }
-                try record.write(offset: 0, data: key.record())
+                try record.write(offset: 0, data: bytes)
                 try record.synchronize()
             }
             if let partial {

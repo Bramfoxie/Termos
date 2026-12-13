@@ -76,6 +76,29 @@ import Testing
         }
     }
 
+    @Test func oversizedResumeRecordsAreRejectedBeforeCreatingSidecars() async throws {
+        let bytes = Data("payload".utf8)
+        let oversized = options(identity: String(repeating: "x", count: ResumeKey.maximumRecordSize))
+        try await withTransfer(server(bytes)) { client, server, dir in
+            let (source, _) = try writeLocal(dir, bytes)
+            let target = dir.appendingPathComponent("target")
+            do {
+                try await client.download(remotePath: "/a", to: target, options: oversized)
+                Issue.record("Expected the download record to be rejected")
+            } catch SFTPError.requestTooLarge(let length) {
+                #expect(length > ResumeKey.maximumRecordSize)
+            }
+            do {
+                try await client.upload(localURL: source, to: "/up", options: oversized)
+                Issue.record("Expected the upload record to be rejected")
+            } catch SFTPError.requestTooLarge(let length) {
+                #expect(length > ResumeKey.maximumRecordSize)
+            }
+            #expect(try localNames(dir) == ["source"])
+            #expect(Set(server.nodes.keys) == ["/", "/a"])
+        }
+    }
+
     @Test func aDownloadContinuesItsOwnPartialBehindTheRewoundTail() async throws {
         let bytes = patternData(count: size)
         let server = server(bytes)
@@ -259,6 +282,31 @@ import Testing
             #expect(moved(outcome) == UInt64(size) - (60 * 1024 - 4 * 1024))
             #expect(remotePartials(server).isEmpty)
             #expect(server.nodes.keys.map(\.string).filter { $0.hasSuffix(".meta") }.isEmpty)
+        }
+    }
+
+    @Test func uploadResumeReadsTheWholeRecordAcrossShortReplies() async throws {
+        let bytes = patternData(count: size)
+        let server = MemoryServer()
+        let identity = String(repeating: "x", count: 8 * 1024)
+        try await withTransfer(server) { client, server, dir in
+            let (local, original) = try writeLocal(dir, bytes)
+            var key = original
+            key.identity = identity
+            let name = key.stagingName(for: Data("up".utf8))
+            let partialPath = "/" + String(decoding: name, as: UTF8.self)
+            let recordPath = "/" + String(decoding: ResumeKey.recordName(for: name), as: UTF8.self)
+            let record = try key.record()
+            #expect(record.count > 4096)
+            server.configure {
+                $0.maxReadChunk = 127
+                $0.setFile(partialPath, bytes.prefix(40 * 1024), mode: 0o600)
+                $0.setFile(recordPath, record, mode: 0o600)
+            }
+            let outcome = try await client.upload(localURL: local, to: "/up", options: options(identity: identity))
+            #expect(moved(outcome) == UInt64(size) - (40 * 1024 - 4 * 1024))
+            #expect(server.fileData("/up") == bytes)
+            #expect(server.entry(recordPath) == nil)
         }
     }
 
