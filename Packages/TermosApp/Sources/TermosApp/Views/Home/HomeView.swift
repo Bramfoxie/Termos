@@ -1,5 +1,6 @@
 import SwiftUI
 import TermosDesign
+import TermosSession
 import TermosStore
 
 struct HomeView: View {
@@ -191,7 +192,7 @@ struct HomeView: View {
                             Button { window.selection = .forwards; window.editForward(forward.id) } label: {
                                 SummaryRow(
                                     forward.name,
-                                    detail: state.status == .failed ? (state.detail ?? "") : ForwardFormat.route(forward, library: environment.library, localizer: l),
+                                    detail: state.status == .failed ? (state.detail ?? "") : ForwardFormat.route(forward, state: environment.sessions.forwards.state(of: forward.id), library: environment.library, localizer: l),
                                     systemImage: forwardSymbol(forward.kind),
                                     color: Presentation.color(tint: forward.tint, id: forward.id)
                                 ) {
@@ -309,18 +310,27 @@ enum ForwardFormat {
     /// `localhost:15432 -> 10.0.6.20:5432`, `api-eu-1:8080 -> localhost:4000`, `localhost:1080 dynamic`.
     /// Pass `namesDynamicKind: false` where the kind is already shown next to the route.
     @MainActor
-    static func route(_ forward: ForwardSnapshot, library: Library, localizer l: Localizer, namesDynamicKind: Bool = true) -> String {
+    /// A remote rule with port 0 shows the port the server picked while the forward is active.
+    static func route(_ forward: ForwardSnapshot, state: ForwardState = .inactive, library: Library, localizer l: Localizer, namesDynamicKind: Bool = true) -> String {
         guard let rule = forward.rules.first else { return l(.forwardNoRules) }
+        var listen = String(rule.listenPort)
+        if rule.listenPort == 0 {
+            if case .active(let ports, _) = state, let port = ports[rule.id], port != 0 {
+                listen = String(port)
+            } else {
+                listen = l(.forwardAutoPort)
+            }
+        }
         let more = forward.rules.count > 1 ? " " + l(.forwardMoreRules, forward.rules.count - 1) : ""
         let bind = displayBind(rule.bindAddress)
         let destination = "\(rule.destinationHost ?? ""):\(rule.destinationPort.map(String.init) ?? "")"
         switch forward.kind {
         case .local:
-            return "\(bind):\(rule.listenPort) \u{2192} \(destination)" + more
+            return "\(bind):\(listen) \u{2192} \(destination)" + more
         case .remote:
-            return "\(forward.hostLabel):\(rule.listenPort) \u{2192} \(destination)" + more
+            return "\(forward.hostLabel):\(listen) \u{2192} \(destination)" + more
         case .dynamic:
-            return "\(bind):\(rule.listenPort)" + (namesDynamicKind ? " " + l(.forwardDynamicSuffix) : "") + more
+            return "\(bind):\(listen)" + (namesDynamicKind ? " " + l(.forwardDynamicSuffix) : "") + more
         }
     }
 

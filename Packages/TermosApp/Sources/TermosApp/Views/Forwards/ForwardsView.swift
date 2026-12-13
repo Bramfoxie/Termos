@@ -209,7 +209,7 @@ private struct ForwardCard: View {
                     .prismText(.cardTitle)
                     .foregroundStyle(PrismColorToken.inkPrimary)
                     .lineLimit(1)
-                Text(verbatim: l.forwardKindName(forward.kind) + " \u{00B7} " + ForwardFormat.route(forward, library: environment.library, localizer: l, namesDynamicKind: false))
+                Text(verbatim: l.forwardKindName(forward.kind) + " \u{00B7} " + ForwardFormat.route(forward, state: environment.sessions.forwards.state(of: forward.id), library: environment.library, localizer: l, namesDynamicKind: false))
                     .font(PrismTextStyle.caption.font)
                     .foregroundStyle(PrismColorToken.inkSecondary)
                     .lineLimit(1)

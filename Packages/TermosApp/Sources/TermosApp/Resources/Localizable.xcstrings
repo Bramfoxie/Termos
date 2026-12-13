@@ -3106,6 +3106,23 @@
         }
       }
     },
+    "forward.autoPort" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "auto"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "авто"
+          }
+        }
+      }
+    },
     "forward.autoStartAlways" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4141,6 +4158,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Правила"
+          }
+        }
+      }
+    },
+    "forwardEditor.serverPicksPort" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Port 0 lets the server pick a free port. The forwards list shows the port it chose."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При порте 0 сервер сам выберет свободный порт. Выбранный порт будет виден в списке пробросов."
           }
         }
       }

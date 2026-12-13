@@ -51,6 +51,31 @@ struct ForwardTests {
         #expect(editor.ruleError(id, .destinationPort) == .invalidPort)
     }
 
+    @Test func letsTheServerPickARemotePort() async throws {
+        let environment = try await makeEnvironment()
+        _ = try await addHost(environment, label: "h")
+        let editor = ForwardEditorModel(newIn: nil, environment: environment)
+        editor.name = "web"
+        editor.kind = .remote
+        editor.rules[0].listenPort = "0"
+        editor.rules[0].destinationPort = "80"
+        #expect(editor.validate() != nil)
+        #expect(editor.ruleError(editor.rules[0].id, .listenPort) == nil)
+        editor.kind = .local
+        #expect(editor.validate() == nil)
+        #expect(editor.ruleError(editor.rules[0].id, .listenPort) == .invalidPort)
+        editor.kind = .remote
+        let saved = try #require(await editor.save())
+        let l = Localizer(language: .english)
+        #expect(ForwardFormat.route(saved, library: environment.library, localizer: l).hasPrefix("h:auto "))
+        let ruleID = try #require(saved.rules.first?.id)
+        let active = ForwardState.active(ports: [ruleID: 40123], since: Date())
+        #expect(ForwardFormat.route(saved, state: active, library: environment.library, localizer: l).hasPrefix("h:40123 "))
+        #expect(ForwardEngine.isLoopback("127.0.0.1"))
+        #expect(ForwardEngine.isLoopback(""))
+        #expect(!ForwardEngine.isLoopback("0.0.0.0"))
+    }
+
     @Test func rejectsDuplicateListenPorts() async throws {
         let environment = try await makeEnvironment()
         _ = try await addHost(environment, label: "h")

@@ -128,7 +128,8 @@ public final class ForwardEditorModel: Identifiable {
         for draft in rules {
             var problems: [RuleField: StoreError] = [:]
             let listen = Int(draft.listenPort.trimmingCharacters(in: .whitespaces))
-            if listen.flatMap({ try? StoreValidation.port($0) }) == nil { problems[.listenPort] = .invalidPort }
+            let serverPicksPort = kind == .remote && listen == 0
+            if !serverPicksPort, listen.flatMap({ try? StoreValidation.port($0) }) == nil { problems[.listenPort] = .invalidPort }
             if (try? StoreValidation.bindAddress(draft.bindAddress)) == nil { problems[.bindAddress] = .invalidBindAddress }
             var destinationPort: Int?
             if usesDestination {

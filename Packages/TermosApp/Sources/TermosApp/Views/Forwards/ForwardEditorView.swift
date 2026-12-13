@@ -236,6 +236,9 @@ private struct RuleEditor: View {
                     .frame(width: 76)
                     .accessibilityLabel(Text(verbatim: l(.forwardEditorListenPort)))
             }
+            if editor.kind == .remote, rule.listenPort.trimmingCharacters(in: .whitespaces) == "0" {
+                ruleNote(l(.forwardEditorServerPicksPort), systemImage: "info.circle", warning: false)
+            }
             if editor.kind == .remote, !ForwardEngine.isLoopback(rule.bindAddress) {
                 ruleNote(l(.forwardEditorGatewayPorts), systemImage: "exclamationmark.triangle.fill", warning: true)
             }
