@@ -121,11 +121,11 @@ extension SFTPClient {
         }
         do {
             try await renameWithoutReplacing(temporary, to: remote)
-        } catch SFTPError.serverStatus(let code, _) where code == .failure {
+        } catch SFTPError.serverStatus(let code, let message) where code == .failure {
             if (try? await lstatIfPresent(remote)) != nil {
                 throw SFTPError.conflict(path: remote.string)
             }
-            throw SFTPError.serverStatus(code: code, message: "")
+            throw SFTPError.serverStatus(code: code, message: message)
         }
     }
 

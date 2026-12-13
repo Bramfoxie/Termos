@@ -119,6 +119,23 @@ import Testing
         }
     }
 
+    @Test func failedPublicationKeepsTheServersMessage() async throws {
+        let server = MemoryServer()
+        let message = "Destination volume is read-only"
+        server.configure {
+            $0.intercept = { request, server in
+                request.type == SFTPPacketType.rename.rawValue
+                    ? .reply([server.statusPacket(request.id, .failure, message)]) : .handle
+            }
+        }
+        try await withTransfer(server) { client, _, dir in
+            let local = try writeLocal(dir, "source", Data("new".utf8))
+            await expectError(.serverStatus(code: .failure, message: message)) {
+                try await client.upload(localURL: local, to: "/a")
+            }
+        }
+    }
+
     @Test(arguments: [true, false])
     func anOverwriteNeverOpensTheExistingNameForWriting(_ atomic: Bool) async throws {
         let server = MemoryServer()
