@@ -446,6 +446,24 @@ struct SessionTests {
 
 @MainActor
 struct HostRecordTests {
+    @Test func credentialsRejectAnEditedEndpointOrIdentity() async throws {
+        let container = try makeStoreContainer(inMemory: true)
+        let secrets = InMemorySecretStore()
+        let hosts = LiveHostRepository(container: container, secretStore: secrets)
+        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
+        let first = try await identities.create(NewIdentity(name: "First", username: "deploy", kind: .password, secret: .password("one")))
+        let second = try await identities.create(NewIdentity(name: "Second", username: "deploy", kind: .password, secret: .password("two")))
+        let host = try await hosts.create(NewHost(label: "host", hostname: "10.0.0.1", identityID: first.id))
+        let resolver = StoreRouteResolver(hosts: hosts, identities: identities)
+        let route = try await resolver.route(for: .host(host.id))
+        let edit = HostEdit(label: host.label, hostname: "10.0.0.2", identityID: second.id)
+        _ = try await hosts.update(host.id, edit)
+
+        await #expect(throws: SessionFailure.secretsUnavailable) {
+            _ = try await resolver.credentials(for: route.target)
+        }
+    }
+
     @Test("A connection stores its time and the detected OS and reports both")
     func recordsConnection() async throws {
         let container = try makeStoreContainer(inMemory: true)

@@ -41,7 +41,7 @@ public struct StoreRouteResolver: RouteResolving {
         return path
     }
 
-    public func route(for target: ConnectTarget) async throws -> ConnectionRoute {
+    @StoreActor public func route(for target: ConnectTarget) throws -> ConnectionRoute {
         switch target {
         case .address(let host, let port, let user):
             let endpoint = SSHEndpoint(host: host, port: port, username: nonEmpty(user) ?? localUser)
@@ -56,23 +56,23 @@ public struct StoreRouteResolver: RouteResolving {
                 }
                 let snapshot: HostSnapshot
                 do {
-                    snapshot = try await hosts.get(current)
+                    snapshot = try hosts.get(current)
                 } catch StoreError.recordNotFound {
                     throw SessionFailure.hostNotFound
                 } catch {
                     throw SessionFailure.secretsUnavailable
                 }
-                hops.insert(try await hop(for: snapshot), at: 0)
+                hops.insert(hop(for: snapshot), at: 0)
                 next = snapshot.jumpHostID
             }
             return ConnectionRoute(hops: hops)
         }
     }
 
-    private func hop(for host: HostSnapshot) async throws -> RouteHop {
+    @StoreActor private func hop(for host: HostSnapshot) -> RouteHop {
         var identity: IdentitySnapshot?
         if let identityID = host.identityID {
-            identity = try? await identities.get(identityID)
+            identity = try? identities.get(identityID)
         }
         let username = nonEmpty(host.usernameOverride.trimmingCharacters(in: .whitespacesAndNewlines))
             ?? nonEmpty(identity?.username) ?? localUser
@@ -84,14 +84,18 @@ public struct StoreRouteResolver: RouteResolving {
             identityKind: identity?.kind)
     }
 
-    public func credentials(for hop: RouteHop) async throws -> [SSHCredential] {
+    @StoreActor public func credentials(for hop: RouteHop) throws -> [SSHCredential] {
         let agent: [SSHCredential] = agentSocket == nil ? [] : [.agent]
-        guard let hostID = hop.hostID, hop.identityID != nil else {
+        guard let hostID = hop.hostID else {
             return agent + [.none]
         }
         let secrets: HostConnectionSecrets
         do {
-            secrets = try await hosts.connectionSecrets(for: hostID)
+            let current = self.hop(for: try hosts.get(hostID))
+            guard current.endpoint == hop.endpoint, current.identityID == hop.identityID,
+                  current.identityKind == hop.identityKind else { throw SessionFailure.secretsUnavailable }
+            guard hop.identityID != nil else { return agent + [.none] }
+            secrets = try hosts.connectionSecrets(for: hostID)
         } catch StoreError.recordNotFound {
             throw SessionFailure.hostNotFound
         } catch {
