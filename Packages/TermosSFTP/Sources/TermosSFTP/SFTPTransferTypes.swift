@@ -146,18 +146,24 @@ public struct SFTPTransferEntry: Sendable, Equatable {
 }
 
 /// Result of a recursive transfer. Entries that finished normally are
-/// counted, those that were skipped or failed are listed.
+/// counted, those that were skipped or failed are listed. A list keeps the
+/// first retainedEntryLimit entries, so a huge tree cannot make the summary
+/// huge, and skippedCount and failedCount have the totals.
 public struct SFTPTransferSummary: Sendable, Equatable {
+    public static let retainedEntryLimit = 1000
+
     public var transferredFiles = 0
     public var transferredBytes: UInt64 = 0
     public var createdDirectories = 0
     public var skipped: [SFTPTransferEntry] = []
     public var failed: [SFTPTransferEntry] = []
+    public var skippedCount = 0
+    public var failedCount = 0
 
     public init() {}
 
     public var isComplete: Bool {
-        failed.isEmpty
+        failedCount == 0
     }
 }
 
@@ -281,9 +287,15 @@ final class TransferTracker: @unchecked Sendable {
                 summary.transferredFiles += 1
                 summary.transferredBytes &+= bytes
             case .skipped:
-                summary.skipped.append(entry)
+                summary.skippedCount += 1
+                if summary.skipped.count < SFTPTransferSummary.retainedEntryLimit {
+                    summary.skipped.append(entry)
+                }
             case .failed:
-                summary.failed.append(entry)
+                summary.failedCount += 1
+                if summary.failed.count < SFTPTransferSummary.retainedEntryLimit {
+                    summary.failed.append(entry)
+                }
             }
         }
         onEntry?(entry)

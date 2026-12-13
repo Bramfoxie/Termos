@@ -38,3 +38,20 @@ import Testing
         }
     }
 }
+
+@Suite(.timeLimit(.minutes(1))) struct SFTPSummaryTests {
+    @Test func theListsAreCappedAndTheCountsAreExact() {
+        let tracker = TransferTracker(progress: nil, isTreeTransfer: true)
+        for index in 0..<1500 {
+            tracker.record(SFTPTransferEntry(path: "f\(index)", result: .failed(.badMessage)))
+            tracker.record(SFTPTransferEntry(path: "s\(index)", result: .skipped(.symbolicLink)))
+        }
+        let summary = tracker.result()
+        #expect(summary.failedCount == 1500)
+        #expect(summary.skippedCount == 1500)
+        #expect(summary.failed.count == SFTPTransferSummary.retainedEntryLimit)
+        #expect(summary.skipped.count == SFTPTransferSummary.retainedEntryLimit)
+        #expect(summary.failed.first?.path == "f0")
+        #expect(!summary.isComplete)
+    }
+}

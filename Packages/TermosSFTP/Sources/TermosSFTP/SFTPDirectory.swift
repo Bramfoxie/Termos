@@ -185,22 +185,6 @@ extension SFTPClient {
         SFTPDirectoryBatches(client: self, path: path.sftpPath)
     }
 
-    /// Every entry of a directory, names unchecked, so the caller can reject
-    /// a hostile name for that entry alone.
-    func uncheckedEntries(at path: SFTPPath, limit: Int = 1_000_000) async throws -> [SFTPEntry] {
-        let reader = SFTPDirectoryReader(client: self, path: path, validatesNames: false, maximumEntries: limit)
-        var entries: [SFTPEntry] = []
-        do {
-            while let batch = try await reader.nextBatch() {
-                entries.append(contentsOf: batch)
-            }
-        } catch {
-            await reader.close()
-            throw error
-        }
-        return entries
-    }
-
     /// Loads a whole directory. Use directoryEntries for large ones. A
     /// listing of more than limit entries fails with directoryTooLarge, which
     /// also ends a server that never stops sending.
