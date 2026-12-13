@@ -577,6 +577,9 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
                 if case .directory = existing.kind, flags.contains(.write) {
                     return status(id, .failure, "is a directory")
                 }
+                if flags.contains(.write), existing.mode & 0o200 == 0 {
+                    return status(id, .permissionDenied)
+                }
                 if flags.contains(.truncate) {
                     nodes[target]?.kind = .file(Data())
                 }
@@ -860,6 +863,9 @@ final class MemoryServer: SFTPChannel, @unchecked Sendable {
         for (path, entry) in moving {
             nodes[path] = nil
             nodes[SFTPPath(bytes: to.bytes + path.bytes.dropFirst(from.bytes.count))] = entry
+        }
+        for (id, open) in handles where open.path == from || open.path.bytes.starts(with: prefix) {
+            handles[id]?.path = SFTPPath(bytes: to.bytes + open.path.bytes.dropFirst(from.bytes.count))
         }
         status(id, .ok)
     }

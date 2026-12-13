@@ -342,6 +342,17 @@ final class LocalDirectory: @unchecked Sendable {
         return LocalFileHandle(descriptor: value, path: childPath(name))
     }
 
+    func createPrivateFile(_ name: Data) throws -> LocalFileHandle {
+        let file = try openFile(name, flags: O_RDWR | O_CREAT | O_EXCL)
+        do {
+            try file.setPermissions(0o600)
+            return file
+        } catch {
+            try? unlink(name)
+            throw error
+        }
+    }
+
     /// The permission bits the process umask removes from new files here.
     /// A throwaway file created with every bit requested shows them, so the
     /// umask itself is never touched, which would be visible to other

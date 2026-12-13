@@ -244,17 +244,71 @@ import Testing
         failWrites(server, after: 61)
         try await withTransfer(server) { client, server, dir in
             let (local, _) = try writeLocal(dir, bytes)
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: local.path)
             await expectServerStatus(.failure) {
                 try await client.upload(localURL: local, to: "/up", options: options(depth: 1))
             }
             let partial = try #require(remotePartials(server).first)
             #expect(server.fileData(partial)?.count == 60 * 1024)
+            #expect(server.remoteMode(partial) == 0o600)
+            #expect(server.remoteMode(partial + ".meta") == 0o600)
             server.configure { $0.intercept = nil }
             let outcome = try await client.upload(localURL: local, to: "/up", options: options())
             #expect(server.fileData("/up") == bytes)
+            #expect(server.remoteMode("/up") == 0o444)
             #expect(moved(outcome) == UInt64(size) - (60 * 1024 - 4 * 1024))
             #expect(remotePartials(server).isEmpty)
             #expect(server.nodes.keys.map(\.string).filter { $0.hasSuffix(".meta") }.isEmpty)
+        }
+    }
+
+    @Test func refusedUploadPublicationLeavesThePartialPrivate() async throws {
+        let bytes = patternData(count: 5000)
+        let server = MemoryServer()
+        server.configure {
+            $0.intercept = { request, server in
+                request.type == SFTPPacketType.rename.rawValue
+                    ? .reply([server.statusPacket(request.id, .permissionDenied)]) : .handle
+            }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let (local, _) = try writeLocal(dir, bytes)
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: local.path)
+            await expectServerStatus(.permissionDenied) {
+                try await client.upload(localURL: local, to: "/up", options: options(preserve: true))
+            }
+            let partial = try #require(remotePartials(server).first)
+            #expect(server.remoteMode(partial) == 0o600)
+            #expect(server.remoteMode(partial + ".meta") == 0o600)
+            server.configure { $0.intercept = nil }
+            _ = try await client.upload(localURL: local, to: "/up", options: options(preserve: true))
+            #expect(server.remoteMode("/up") == 0o444)
+        }
+    }
+
+    @Test func refusedDownloadPublicationLeavesThePartialPrivate() async throws {
+        let bytes = patternData(count: 5000)
+        let server = server(bytes)
+        server.configure {
+            $0.nodes["/a"]?.mode = 0o444
+            $0.intercept = { request, _ in readRequest(request) == nil ? .handle : .hold }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let target = dir.appendingPathComponent("target")
+            let task = Task {
+                try await client.download(remotePath: "/a", to: target, options: options(depth: 1))
+            }
+            await server.waitUntil { $0.heldCount == 1 }
+            try Data("other".utf8).write(to: target)
+            server.configure { $0.intercept = nil }
+            server.releaseHeld()
+            await expectError(.conflict(path: target.path)) { try await task.value }
+            let partial = try #require(try partialFiles(dir).first)
+            #expect(try localMode(dir.appendingPathComponent(partial)) == 0o600)
+            #expect(try localMode(dir.appendingPathComponent(partial + ".meta")) == 0o600)
+            try FileManager.default.removeItem(at: target)
+            _ = try await client.download(remotePath: "/a", to: target, options: options())
+            #expect(try localMode(target) == 0o444 & ~(try localCreationMask(dir)))
         }
     }
 

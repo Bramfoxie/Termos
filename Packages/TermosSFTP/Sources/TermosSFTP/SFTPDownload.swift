@@ -164,7 +164,7 @@ extension SFTPClient {
             }
         } else {
             file = try await io.run {
-                try directory.openFile(partialName, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o600)
+                try directory.createPrivateFile(partialName)
             }
             createdNew = true
         }
@@ -192,10 +192,7 @@ extension SFTPClient {
             throw error
         }
 
-        let attributeError = await applyLocalAttributes(
-            to: file, from: attributes, preserve: options.preserveAttributes,
-            mask: mask, io: io
-        )
+        let attributeError: SFTPError?
         do {
             // The partial stays open, and locked, until it has its final name.
             try await io.run { try file.synchronize() }
@@ -209,6 +206,10 @@ extension SFTPClient {
                     )
                 }
             }
+            attributeError = await applyLocalAttributes(
+                to: file, from: attributes, preserve: options.preserveAttributes,
+                mask: mask, io: io
+            )
             try await io.run { try file.close() }
             if key != nil {
                 try? await io.run { try directory.unlink(ResumeKey.recordName(for: partialName)) }
@@ -243,25 +244,35 @@ extension SFTPClient {
                 guard try key.matches(record.read(offset: 0, length: 65_536)) else {
                     throw SFTPError.conflict(path: display)
                 }
+                try record.setPermissions(0o600)
             } else {
                 guard partial == nil else {
                     throw SFTPError.conflict(path: display)
                 }
-                let record = try directory.openFile(recordName, flags: O_WRONLY | O_CREAT | O_EXCL)
+                let record = try directory.createPrivateFile(recordName)
                 defer { try? record.close() }
                 try record.write(offset: 0, data: key.record())
                 try record.synchronize()
             }
-            if let partial, !partial.isRegularFile {
-                throw SFTPError.conflict(path: display)
+            if let partial {
+                guard partial.isRegularFile else { throw SFTPError.conflict(path: display) }
+                if partial.mode & 0o200 == 0 {
+                    let readable = try directory.openFile(partialName, flags: O_RDONLY)
+                    defer { try? readable.close() }
+                    guard try readable.lockExclusively(), try directory.stat(partialName)?.id == readable.stat().id else {
+                        throw SFTPError.partialInUse(path: display)
+                    }
+                    try readable.setPermissions(0o600)
+                }
             }
-            let file = try directory.openFile(
-                partialName, flags: partial == nil ? O_RDWR | O_CREAT | O_EXCL : O_RDWR
-            )
+            let file = try partial == nil
+                ? directory.createPrivateFile(partialName)
+                : directory.openFile(partialName, flags: O_RDWR)
             do {
                 guard try file.lockExclusively(), try directory.stat(partialName)?.id == file.stat().id else {
                     throw SFTPError.partialInUse(path: display)
                 }
+                try file.setPermissions(0o600)
             } catch {
                 try? file.close()
                 throw error

@@ -116,10 +116,8 @@ extension SFTPClient {
                 depth: depth, chunk: chunk, io: io
             )
         }
-        let createdNew = !resuming
-
-        var openAttributes = SFTPAttributes()
-        openAttributes.permissions = local.mode & (options.preserveAttributes ? 0o777 : 0o666)
+        let finalMode = local.mode & (options.preserveAttributes ? 0o777 : 0o666)
+        let openAttributes = SFTPAttributes(permissions: atomic ? 0o600 : finalMode)
         let handle: SFTPHandle
         if flags.contains(.create), flags.contains(.exclusive) {
             handle = try await openNewFile(
@@ -143,13 +141,28 @@ extension SFTPClient {
             if let written, written != local.size {
                 throw SFTPError.sizeMismatch(path: remote.string, expected: local.size, actual: written)
             }
-            if options.preserveAttributes {
-                var attributes = SFTPAttributes()
-                attributes.permissions = local.mode & 0o777
-                attributes.accessedAt = clampedProtocolTime(local.accessedAt)
-                attributes.modifiedAt = clampedProtocolTime(local.modifiedAt)
+            if atomic {
+                try await publishRemoteFile(from: target, to: remote, replacing: options.conflict == .overwrite)
+            }
+        } catch {
+            await closeQuietly(handle)
+            if !keepsPartial {
+                await removeQuietly(target)
+            }
+            throw error
+        }
+        do {
+            if atomic || options.preserveAttributes {
+                let attributes = SFTPAttributes(
+                    permissions: finalMode,
+                    accessedAt: options.preserveAttributes ? clampedProtocolTime(local.accessedAt) : nil,
+                    modifiedAt: options.preserveAttributes ? clampedProtocolTime(local.modifiedAt) : nil
+                )
                 do {
-                    try await setStat(handle, attributes: attributes)
+                    try checked(try await exchange(type: .fsetstat, cancellable: false) { writer in
+                        writer.writeHandle(handle)
+                        writer.writeAttributes(attributes)
+                    })
                 } catch let error as SFTPError where !isFatalTransferError(error) {
                     attributeError = error
                 }
@@ -157,23 +170,13 @@ extension SFTPClient {
             try await closeHandle(handle)
         } catch {
             await closeQuietly(handle)
-            if !keepsPartial, createdNew || atomic {
+            if !atomic {
                 await removeQuietly(target)
             }
             throw error
         }
-        if atomic {
-            do {
-                try await publishRemoteFile(from: target, to: remote, replacing: options.conflict == .overwrite)
-            } catch {
-                if !keepsPartial {
-                    await removeQuietly(target)
-                }
-                throw error
-            }
-            if key != nil {
-                await removeQuietly(recordPath)
-            }
+        if key != nil {
+            await removeQuietly(recordPath)
         }
         return .transferred(bytes: local.size - startOffset, attributeError: attributeError)
     }
@@ -198,12 +201,15 @@ extension SFTPClient {
             guard existingRecord.isRegularFile, try await remoteBytesMatch(record, key: key) else {
                 throw SFTPError.conflict(path: remote.string)
             }
+            if let mode = existingRecord.permissions, mode & 0o777 != 0o600 {
+                try await setStat(record, attributes: SFTPAttributes(permissions: 0o600))
+            }
         } else {
             guard partial == nil else {
                 throw SFTPError.conflict(path: remote.string)
             }
             let handle = try await openNewFile(
-                record, flags: [.write, .create, .exclusive], attributes: SFTPAttributes(),
+                record, flags: [.write, .create, .exclusive], attributes: SFTPAttributes(permissions: 0o600),
                 removeLateStagingFile: true
             )
             do {
@@ -220,6 +226,9 @@ extension SFTPClient {
         }
         guard partial.isRegularFile else {
             throw SFTPError.conflict(path: remote.string)
+        }
+        if let mode = partial.permissions, mode & 0o777 != 0o600 {
+            try await setStat(target, attributes: SFTPAttributes(permissions: 0o600))
         }
         let have = partial.size ?? 0
         guard have > 0 else {
