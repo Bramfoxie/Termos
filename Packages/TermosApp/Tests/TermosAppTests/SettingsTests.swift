@@ -127,4 +127,16 @@ struct SettingsTests {
         #expect(LaunchOptions(arguments: ["Termos"]).storeMode == .persistent)
         #expect(LaunchOptions(arguments: ["Termos", "--termos-screen=nonsense"]).screen == nil)
     }
+
+    @Test func storeDirectoryKeepsPreferencesInside() throws {
+        let directory = try workspaceTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = AppEnvironment.directoryDefaults(directory)
+        let settings = AppSettings(defaults: defaults)
+        settings.fontSize = 15
+        defaults.synchronize()
+        #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("Preferences.plist").path))
+        #expect(AppSettings(defaults: AppEnvironment.directoryDefaults(directory)).fontSize == 15)
+        defaults.removePersistentDomain(forName: directory.appendingPathComponent("Preferences").path)
+    }
 }

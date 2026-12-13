@@ -120,7 +120,19 @@ public final class AppEnvironment {
     /// The environment of a running app, chosen by the launch options.
     public static func live(launch: LaunchOptions) -> AppEnvironment {
         let log = AppLog(category: .app).logger
-        let defaults = launch.isIsolated ? isolatedDefaults() : .standard
+        // A store directory gets its own preferences and Keychain services. Sharing them with the
+        // default store would let orphan cleanup and decoration pruning delete the default store's data.
+        let defaults: UserDefaults
+        var serviceSuffix = ""
+        switch launch.storeMode {
+        case .temporary, .sample:
+            defaults = isolatedDefaults()
+        case .persistent:
+            defaults = .standard
+        case .directory(let directory):
+            defaults = directoryDefaults(directory)
+            serviceSuffix = ":" + directory.standardizedFileURL.path
+        }
 
         let secretStore: any SecretStore
         let tokenStore: any SecretStore
@@ -130,11 +142,11 @@ public final class AppEnvironment {
             tokenStore = InMemorySecretStore()
             secretStatus = .temporary(.isolatedRun)
         } else {
-            let keychain = KeychainSecretStore(service: "com.termos.app.secrets")
+            let keychain = KeychainSecretStore(service: "com.termos.app.secrets" + serviceSuffix)
             switch probe(keychain) {
             case .keychain:
                 secretStore = keychain
-                tokenStore = KeychainSecretStore(service: "com.termos.app.ai")
+                tokenStore = KeychainSecretStore(service: "com.termos.app.ai" + serviceSuffix)
                 secretStatus = .keychain
             case .temporary(let reason):
                 log.error("Keychain unavailable, secrets are kept in memory for this run")
@@ -216,6 +228,13 @@ public final class AppEnvironment {
         } catch {
             return .temporary(.keychainFailed)
         }
+    }
+
+    /// A suite named by an absolute path is stored at that path plus `.plist`.
+    static func directoryDefaults(_ directory: URL) -> UserDefaults {
+        let path = directory.appendingPathComponent("Preferences").path
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return UserDefaults(suiteName: path) ?? .standard
     }
 
     static func isolatedDefaults() -> UserDefaults {

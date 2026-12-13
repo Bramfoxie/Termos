@@ -43,7 +43,8 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
 ///
 /// - `--termos-sample-data`: an in-memory store seeded with sample hosts.
 /// - `--termos-temporary-store`: an empty in-memory store.
-/// - `--termos-store-directory=<path>`: a persistent store in `path` instead of Application Support.
+/// - `--termos-store-directory=<path>`: a persistent store and preferences in `path` instead of
+///   Application Support, with Keychain services named after `path`.
 /// - `--termos-screen=<name>`: a `LaunchScreen` to open.
 /// - `--termos-language=en|ru`, `--termos-appearance=light|dark`.
 /// - `--termos-window-size=<width>x<height>`.
