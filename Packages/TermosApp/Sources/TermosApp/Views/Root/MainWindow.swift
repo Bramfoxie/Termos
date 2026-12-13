@@ -1,5 +1,7 @@
 import SwiftUI
 import TermosDesign
+import TermosSession
+import TermosSFTP
 import TermosStore
 
 struct MainWindow: View {
@@ -134,7 +136,19 @@ struct MainWindow: View {
             environment.openedLaunchHosts = true
             for label in environment.launch.openHosts {
                 if let host = environment.library.hosts.first(where: { $0.label == label }) {
-                    model.openSession(.host(host.id))
+                    model.openSession(.host(host.id)).showsFiles = environment.launch.showsFiles
+                }
+            }
+            for transfer in environment.launch.transfers {
+                guard let host = environment.library.hosts.first(where: { $0.label == transfer.host }) else { continue }
+                if transfer.isUpload {
+                    environment.transfers.upload([URL(fileURLWithPath: transfer.source)], to: SFTPPath(transfer.destination), on: .host(host.id))
+                } else {
+                    let isDirectory = transfer.source.hasSuffix("/") && transfer.source.count > 1
+                    let path = SFTPPath(isDirectory ? String(transfer.source.dropLast()) : transfer.source)
+                    environment.transfers.download(
+                        [RemoteSource(path: path, isDirectory: isDirectory)],
+                        from: .host(host.id), to: URL(fileURLWithPath: transfer.destination, isDirectory: true))
                 }
             }
         }

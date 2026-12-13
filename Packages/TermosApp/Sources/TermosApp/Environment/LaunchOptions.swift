@@ -51,6 +51,10 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
 /// - `--termos-quick-connect=<text>`: text typed into quick connect.
 /// - `--termos-seed-file=<path>`: an in-memory store seeded from a JSON file, see `SeedFile`.
 /// - `--termos-open=<label>,<label>`: hosts to open in tabs of the first window.
+/// - `--termos-files`: shows the file browser in the tabs that `--termos-open` opened.
+/// - `--termos-upload=<label>|<local path>|<remote folder>` and
+///   `--termos-download=<label>|<remote path>|<local folder>`: transfers queued at launch;
+///   each may be given more than once.
 public struct LaunchOptions: Sendable, Equatable {
     public enum StoreMode: Sendable, Equatable {
         case persistent
@@ -69,6 +73,25 @@ public struct LaunchOptions: Sendable, Equatable {
     public var quickConnectText: String?
     public var seedFile: URL?
     public var openHosts: [String] = []
+    public var showsFiles = false
+    public var transfers: [LaunchTransfer] = []
+
+    /// A transfer queued at launch.
+    public struct LaunchTransfer: Sendable, Equatable {
+        public var isUpload: Bool
+        public var host: String
+        public var source: String
+        public var destination: String
+
+        init?(_ value: String?, isUpload: Bool) {
+            let parts = value?.split(separator: "|", omittingEmptySubsequences: false).map(String.init) ?? []
+            guard parts.count == 3, !parts.contains(where: \.isEmpty) else { return nil }
+            self.isUpload = isUpload
+            host = parts[0]
+            source = parts[1]
+            destination = parts[2]
+        }
+    }
 
     public init() {}
 
@@ -89,6 +112,11 @@ public struct LaunchOptions: Sendable, Equatable {
                 if let value, !value.isEmpty { seedFile = URL(fileURLWithPath: value) }
             case "--termos-open":
                 openHosts = value?.split(separator: ",").map(String.init) ?? []
+            case "--termos-files": showsFiles = true
+            case "--termos-upload":
+                if let transfer = LaunchTransfer(value, isUpload: true) { transfers.append(transfer) }
+            case "--termos-download":
+                if let transfer = LaunchTransfer(value, isUpload: false) { transfers.append(transfer) }
             case "--termos-window-size":
                 let size = value?.split(separator: "x").compactMap { Double($0) } ?? []
                 if size.count == 2 { windowSize = CGSize(width: size[0], height: size[1]) }
