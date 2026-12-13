@@ -3,11 +3,11 @@ import Foundation
 /// Runs an executable with piped stdin, stdout and stderr as an SFTP channel.
 /// Used with /usr/libexec/sftp-server in tests, and later with ssh -s sftp.
 ///
-/// No call blocks a thread. close() ends the child within terminationGrace
-/// plus two seconds: it closes stdin, sends SIGTERM to the child's process
-/// group, then SIGKILL, and reaps the child. Releasing the last reference
-/// ends the child the same way in the background. SIGPIPE is disabled on the
-/// stdin descriptor only.
+/// No call blocks a thread. close() ends the child and everything it started
+/// within terminationGrace plus two seconds: it closes stdin, sends SIGTERM
+/// to the child's process group, then SIGKILL, and returns when the group is
+/// empty and the child is reaped. Releasing the last reference does the same
+/// in the background. SIGPIPE is disabled on the stdin descriptor only.
 public final class ProcessSFTPChannel: SFTPChannel, @unchecked Sendable {
     private let engine: ProcessEngine
     private let lock = NSLock()
@@ -90,6 +90,8 @@ public final class ProcessSFTPChannel: SFTPChannel, @unchecked Sendable {
 final class DescriptorCount: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Int
+    private var zeroWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
+    private var nextWaiter = 0
 
     init(_ value: Int) {
         self.value = value
@@ -100,7 +102,41 @@ final class DescriptorCount: @unchecked Sendable {
     }
 
     func release() {
-        lock.withLock { value -= 1 }
+        let waiting: [CheckedContinuation<Void, Never>] = lock.withLock {
+            value -= 1
+            guard value <= 0 else {
+                return []
+            }
+            let taken = zeroWaiters.map(\.1)
+            zeroWaiters = []
+            return taken
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    /// Returns once every descriptor has been closed, or after the timeout.
+    func waitUntilZero(timeout: Duration = .seconds(2)) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if value <= 0 {
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            nextWaiter += 1
+            let id = nextWaiter
+            zeroWaiters.append((id, continuation))
+            lock.unlock()
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout.seconds) { [self] in
+                let late: CheckedContinuation<Void, Never>? = lock.withLock {
+                    guard let index = zeroWaiters.firstIndex(where: { $0.0 == id }) else {
+                        return nil
+                    }
+                    return zeroWaiters.remove(at: index).1
+                }
+                late?.resume()
+            }
+        }
     }
 }
 
@@ -117,47 +153,29 @@ private final class CancelFlag: @unchecked Sendable {
     }
 }
 
-private final class ExitWaiter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Bool, Never>?
-
-    init(_ continuation: CheckedContinuation<Bool, Never>) {
-        self.continuation = continuation
-    }
-
-    func finish(_ exited: Bool) {
-        let taken: CheckedContinuation<Bool, Never>? = lock.withLock {
-            let taken = continuation
-            continuation = nil
-            return taken
-        }
-        taken?.resume(returning: exited)
-    }
-}
-
 private struct PendingWrite {
     var data: Data
     var offset: Int
     var continuation: CheckedContinuation<Void, Error>
 }
 
-private final class ProcessEngine: @unchecked Sendable {
+final class ProcessEngine: @unchecked Sendable {
     private static let readSize = 64 * 1024
     private static let stderrLimit = 8 * 1024
     private static let killWait: Duration = .seconds(2)
 
-    private let queue = DispatchQueue(label: "com.termos.sftp.process")
+    let queue = DispatchQueue(label: "com.termos.sftp.process")
     let pid: pid_t
     let descriptors = DescriptorCount(3)
     private let grace: Duration
     private let inputFD: Int32
-    private let outputFD: Int32
+    let outputFD: Int32
     private let errorFD: Int32
 
     // Confined to queue.
     private var inputSource: (any DispatchSourceWrite)?
-    private var outputSource: (any DispatchSourceRead)?
-    private var errorSource: (any DispatchSourceRead)?
+    var outputSource: (any DispatchSourceRead)?
+    var errorSource: (any DispatchSourceRead)?
     private var exitSource: (any DispatchSourceProcess)?
     private var inputRunning = false
     private var outputRunning = false
@@ -169,10 +187,12 @@ private final class ProcessEngine: @unchecked Sendable {
     // Shared with other threads.
     private let state = NSLock()
     private var status: Int32?
-    private var exitWaiters: [ExitWaiter] = []
+    private var groupGone = false
     private var errorTail = Data()
 
-    init(path: String, arguments: [String], environment: [String: String]?, directory: String?, grace: Duration) throws {
+    init(
+        path: String, arguments: [String], environment: [String: String]?, directory: String?, grace: Duration
+    ) throws {
         self.grace = grace
         let input = try Self.makePipe(path)
         let output: (Int32, Int32)
@@ -228,23 +248,38 @@ private final class ProcessEngine: @unchecked Sendable {
         }
     }
 
-    private static func makePipe(_ path: String) throws -> (Int32, Int32) {
+    /// Both ends above descriptor 2, so the child's dup2 onto 0, 1 and 2
+    /// cannot be a no-op that leaves close-on-exec set, and close-on-exec
+    /// from the first moment. pipe() cannot set the flag itself on macOS, so
+    /// it is set right after, before anything else runs here. Whatever fails,
+    /// no descriptor is left open.
+    static func makePipe(
+        _ path: String,
+        move: (Int32) -> Int32 = { fcntl($0, F_DUPFD_CLOEXEC, 3) },
+        observe: ((Int32, Int32) -> Void)? = nil
+    ) throws -> (Int32, Int32) {
         var fds: [Int32] = [0, 0]
         guard pipe(&fds) == 0 else {
             throw SFTPError.localFailure(path: path, code: errno)
         }
-        // Keep the descriptors above 2 so the child's dup2 onto 0, 1 and 2
-        // cannot be a no-op that leaves close-on-exec set.
-        var moved: [Int32] = []
+        observe?(fds[0], fds[1])
         for fd in fds {
-            let high = fcntl(fd, F_DUPFD_CLOEXEC, 3)
-            close(fd)
-            guard high >= 0 else {
-                let code = errno
-                moved.forEach { close($0) }
-                throw SFTPError.localFailure(path: path, code: code)
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        }
+        var moved: [Int32] = []
+        var failure: Int32 = 0
+        for fd in fds {
+            let high = move(fd)
+            if high < 0 {
+                failure = errno
+                break
             }
             moved.append(high)
+        }
+        fds.forEach { close($0) }
+        guard failure == 0 else {
+            moved.forEach { close($0) }
+            throw SFTPError.localFailure(path: path, code: failure)
         }
         return (moved[0], moved[1])
     }
@@ -398,14 +433,16 @@ private final class ProcessEngine: @unchecked Sendable {
         }
     }
 
-    private func outputReady() {
+    /// Runs on the queue. Bytes are read only while a reader is waiting for
+    /// them, so none is consumed that nobody receives.
+    func outputReady() {
+        guard let current = reader else {
+            setOutputRunning(false)
+            return
+        }
         var buffer = [UInt8](repeating: 0, count: Self.readSize)
         let count = Darwin.read(outputFD, &buffer, buffer.count)
         if count < 0, errno == EAGAIN || errno == EINTR {
-            return
-        }
-        guard let current = reader else {
-            setOutputRunning(false)
             return
         }
         reader = nil
@@ -418,16 +455,19 @@ private final class ProcessEngine: @unchecked Sendable {
         }
     }
 
-    private func errorReady() {
+    /// Reads one chunk of stderr. False when nothing was read: the pipe is
+    /// empty for now, or it ended and the source is cancelled.
+    @discardableResult
+    private func errorReady() -> Bool {
         var buffer = [UInt8](repeating: 0, count: 4096)
         let count = Darwin.read(errorFD, &buffer, buffer.count)
         if count < 0, errno == EAGAIN || errno == EINTR {
-            return
+            return false
         }
         if count <= 0 {
             cancel(errorSource, running: true)
             errorSource = nil
-            return
+            return false
         }
         state.withLock {
             errorTail.append(contentsOf: buffer[0..<count])
@@ -435,16 +475,12 @@ private final class ProcessEngine: @unchecked Sendable {
                 errorTail = Data(errorTail.suffix(Self.stderrLimit))
             }
         }
+        return true
     }
 
-    private func drainErrors() {
-        while errorSource != nil {
-            let before = state.withLock { errorTail.count }
-            errorReady()
-            if state.withLock({ errorTail.count }) == before {
-                return
-            }
-        }
+    /// Runs on the queue. Takes everything the child left in the pipe.
+    func drainErrors() {
+        while errorSource != nil, errorReady() {}
     }
 
     var standardErrorTail: String {
@@ -515,13 +551,13 @@ private final class ProcessEngine: @unchecked Sendable {
         state.withLock { status }
     }
 
-    private func reap() {
-        let waiters: [ExitWaiter] = state.withLock {
-            guard status == nil else { return [] }
+    func reap() {
+        let reaped: Bool = state.withLock {
+            guard status == nil else { return true }
             var raw: Int32 = 0
             let result = waitpid(pid, &raw, WNOHANG)
             if result == 0 || (result < 0 && errno == EINTR) {
-                return []
+                return false
             }
             if result < 0 {
                 status = -1
@@ -530,71 +566,76 @@ private final class ProcessEngine: @unchecked Sendable {
             } else {
                 status = 128 + (raw & 0x7f)
             }
-            let taken = exitWaiters
-            exitWaiters = []
-            return taken
+            return true
         }
-        if !waiters.isEmpty || exitStatus != nil {
+        if reaped {
             exitSource?.cancel()
             exitSource = nil
         }
-        for waiter in waiters {
-            waiter.finish(true)
+    }
+
+    /// Signals every process in the child's group, including ones the child
+    /// started and then outlived. Stops for good once the group has been seen
+    /// empty, because the number can then belong to someone else. Runs on the
+    /// queue.
+    private func signalGroup(_ number: Int32) {
+        guard !groupGone else { return }
+        if kill(-pid, number) != 0, errno == ESRCH {
+            groupGone = true
         }
     }
 
-    private func signal(_ number: Int32) {
-        state.withLock {
-            guard status == nil else { return }
-            kill(-pid, number)
-            kill(pid, number)
+    /// Whether any process of the child's group is left, a zombie included.
+    /// Runs on the queue.
+    private func groupIsEmpty() -> Bool {
+        if groupGone {
+            return true
+        }
+        if kill(-pid, 0) != 0, errno == ESRCH {
+            groupGone = true
+        }
+        return groupGone
+    }
+
+    private func onQueue<T: Sendable>(_ work: @escaping @Sendable (ProcessEngine) -> T) async -> T {
+        await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
+            queue.async { [self] in
+                continuation.resume(returning: work(self))
+            }
         }
     }
 
-    private func waitForExit(within timeout: Duration) async -> Bool {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            let waiter = ExitWaiter(continuation)
-            let done = state.withLock { () -> Bool in
-                if status != nil {
-                    return true
-                }
-                exitWaiters.append(waiter)
+    /// Reaps the child and polls until its group is empty. False at the
+    /// deadline.
+    private func waitForGroupToEmpty(within timeout: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            let empty = await onQueue { engine -> Bool in
+                engine.reap()
+                return engine.groupIsEmpty()
+            }
+            if empty {
+                return true
+            }
+            if ContinuousClock.now >= deadline {
                 return false
             }
-            if done {
-                waiter.finish(true)
-                return
-            }
-            queue.asyncAfter(deadline: .now() + timeout.seconds) {
-                waiter.finish(false)
-            }
-            queue.async { [self] in
-                reap()
-            }
+            try? await Task.sleep(for: .milliseconds(5))
         }
     }
 
     func shutDown() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            queue.async { [self] in
-                endIO()
-                continuation.resume()
-            }
+        await onQueue { $0.endIO() }
+        await onQueue { $0.signalGroup(SIGTERM) }
+        if !(await waitForGroupToEmpty(within: grace)) {
+            await onQueue { $0.signalGroup(SIGKILL) }
+            _ = await waitForGroupToEmpty(within: Self.killWait)
         }
-        if exitStatus == nil {
-            signal(SIGTERM)
-            if !(await waitForExit(within: grace)) {
-                signal(SIGKILL)
-                _ = await waitForExit(within: Self.killWait)
-            }
+        await onQueue { engine in
+            engine.drainErrors()
+            engine.releaseSources()
         }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            queue.async { [self] in
-                drainErrors()
-                releaseSources()
-                continuation.resume()
-            }
-        }
+        await descriptors.waitUntilZero()
     }
 
     private func endIO() {
@@ -613,16 +654,25 @@ private final class ProcessEngine: @unchecked Sendable {
         inputRunning = true
     }
 
-    /// For a channel that is released without close().
+    /// For a channel that is released without close(): the same ending in
+    /// the background.
     func abandon() {
         queue.async { [self] in
             endIO()
             releaseSources()
-            let grace = self.grace
-            signal(SIGTERM)
-            queue.asyncAfter(deadline: .now() + grace.seconds) { [self] in
-                signal(SIGKILL)
+            signalGroup(SIGTERM)
+            confirmGroupGone(after: grace.seconds, killing: true)
+        }
+    }
+
+    private func confirmGroupGone(after delay: Double, killing: Bool, attempts: Int = 100) {
+        queue.asyncAfter(deadline: .now() + delay) { [self] in
+            reap()
+            guard !groupIsEmpty(), attempts > 0 else { return }
+            if killing {
+                signalGroup(SIGKILL)
             }
+            confirmGroupGone(after: 0.05, killing: false, attempts: attempts - 1)
         }
     }
 }
