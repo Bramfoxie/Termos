@@ -247,7 +247,14 @@ extension AIToolExecutor {
         } catch {
             return .failure("Could not write the local file.")
         }
-        defer { writer.abort() }
+        let result = await finishDownload(request, file: file, writer: writer, generation: generation)
+        await writer.discard()
+        return result
+    }
+
+    private func finishDownload(
+        _ request: AIDownloadRequest, file: AILocalFile, writer: AIFileWriter, generation: UInt64
+    ) async -> AIToolResult {
         let outcome = await dependencies.transfers.download(request, sink: writer)
         switch outcome {
         case .notFound: return Self.notFound("session")

@@ -216,13 +216,26 @@ enum AILocalPaths {
             throw .changed
         }
         let temp = ".termos-ai-\(UUID().uuidString).part"
-        let descriptor = openat(parent, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard mkdirat(parent, temp, 0o700) == 0 else {
+            close(parent)
+            throw .unavailable
+        }
+        let stage = openat(parent, temp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        var info = Darwin.stat()
+        guard stage >= 0, fstat(stage, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o077 == 0 else {
+            if stage >= 0 { close(stage) }
+            close(parent)
+            throw .changed
+        }
+        let descriptor = openat(stage, AIFileWriter.payload, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else {
+            AIFileWriter.removeStage(parent: parent, stage: stage, temporary: temp)
+            close(stage)
             close(parent)
             throw .unavailable
         }
         return AIFileWriter(
-            descriptor: descriptor, parent: parent, directory: parts.directory,
+            descriptor: descriptor, parent: parent, stage: stage, directory: parts.directory,
             name: parts.name, temporary: temp, approved: approved)
     }
 }
@@ -289,6 +302,7 @@ final class AIFileReader: AIByteSource, Sendable {
 /// Writes a download to a temporary file beside the destination and moves it into place only
 /// when the destination is still what the user approved.
 final class AIFileWriter: AIByteSink, Sendable {
+    static let payload = "file"
     private struct State {
         var descriptor: Int32?
         var written: Int64 = 0
@@ -297,14 +311,19 @@ final class AIFileWriter: AIByteSink, Sendable {
 
     private let state: Mutex<State>
     private let parent: Int32
+    private let stage: Int32
     private let directory: String
     private let name: String
     private let temporary: String
     private let approved: AILocalFile
 
-    init(descriptor: Int32, parent: Int32, directory: String, name: String, temporary: String, approved: AILocalFile) {
+    init(
+        descriptor: Int32, parent: Int32, stage: Int32, directory: String,
+        name: String, temporary: String, approved: AILocalFile
+    ) {
         state = Mutex(State(descriptor: descriptor))
         self.parent = parent
+        self.stage = stage
         self.directory = directory
         self.name = name
         self.temporary = temporary
@@ -342,7 +361,7 @@ final class AIFileWriter: AIByteSink, Sendable {
 
     func commit(gate: AIPublicationGate = AIPublicationGate(), generation: UInt64 = 0) async throws(AILocalFileError) {
         guard let id = gate.register(generation: generation) else {
-            abort()
+            await discard()
             throw .cancelled
         }
         defer { gate.cancel(id) }
@@ -356,13 +375,14 @@ final class AIFileWriter: AIByteSink, Sendable {
                         state.descriptor = nil
                         state.finished = true
                         Darwin.close(descriptor)
+                        Self.removeStage(parent: parent, stage: stage, temporary: temporary)
                     }
                 }
             } onCancel: {
                 gate.cancel(id)
             }
         } catch {
-            abort()
+            await discard()
             throw (error as? AILocalFileError) ?? .io
         }
     }
@@ -372,7 +392,7 @@ final class AIFileWriter: AIByteSink, Sendable {
               AILocalPaths.identity(namedParent) == approved.parentIdentity else { throw .changed }
         guard isStagedFile(descriptor) else { throw .changed }
         guard let expected = approved.identity else {
-            guard renameatx_np(parent, temporary, parent, name, UInt32(RENAME_EXCL)) == 0 else {
+            guard renameatx_np(stage, Self.payload, parent, name, UInt32(RENAME_EXCL)) == 0 else {
                 throw errno == EEXIST ? .changed : .io
             }
             return
@@ -383,13 +403,24 @@ final class AIFileWriter: AIByteSink, Sendable {
               AILocalPaths.identity(existing) == expected else { throw .changed }
         _ = fchmod(descriptor, existing.st_mode & 0o777)
         // Darwin does not provide a rename conditional on an existing inode.
-        guard renameat(parent, temporary, parent, name) == 0 else { throw .io }
+        guard renameat(stage, Self.payload, parent, name) == 0 else { throw .io }
     }
 
     private func isStagedFile(_ descriptor: Int32) -> Bool {
         var entry = Darwin.stat()
-        return fstatat(parent, temporary, &entry, AT_SYMLINK_NOFOLLOW) == 0
+        return fstatat(stage, Self.payload, &entry, AT_SYMLINK_NOFOLLOW) == 0
             && AILocalPaths.identify(descriptor) == AILocalPaths.identity(entry)
+    }
+
+    static func removeStage(parent: Int32, stage: Int32, temporary: String) {
+        var entry = Darwin.stat()
+        guard fstatat(parent, temporary, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+              AILocalPaths.identify(stage) == AILocalPaths.identity(entry) else { return }
+        unlinkat(parent, temporary, AT_REMOVEDIR)
+    }
+
+    func discard() async {
+        _ = try? await AIFileIO.run { [self] in abort() }
     }
 
     func abort() {
@@ -401,13 +432,15 @@ final class AIFileWriter: AIByteSink, Sendable {
         }
         guard let pending else { return }
         if let descriptor = pending {
-            if isStagedFile(descriptor) { unlinkat(parent, temporary, 0) }
+            if isStagedFile(descriptor) { unlinkat(stage, Self.payload, 0) }
             Darwin.close(descriptor)
         }
+        Self.removeStage(parent: parent, stage: stage, temporary: temporary)
     }
 
     deinit {
         abort()
+        Darwin.close(stage)
         Darwin.close(parent)
     }
 }
