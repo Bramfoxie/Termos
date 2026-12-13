@@ -66,11 +66,14 @@ struct ForwardTests {
             try await ForwardScenarios.with(connection) {
                 let (fd, port) = try TCP.listen()
                 defer { close(fd) }
-                await #expect(throws: SSHError.forwardFailed(.localPortInUse)) {
+                let us = try #require(LocalListeners.holder(of: .loopback, port: port))
+                #expect(us.pid == getpid())
+                #expect(!us.processName.isEmpty)
+                await #expect(throws: SSHError.localPortInUse(port: port, holder: us)) {
                     _ = try await connection.addForward(
                         .local(port: port, host: site.serviceHost, hostPort: site.servicePort))
                 }
-                await #expect(throws: SSHError.forwardFailed(.localPortInUse)) {
+                await #expect(throws: SSHError.localPortInUse(port: port, holder: us)) {
                     _ = try await connection.addForward(.dynamic(port: port))
                 }
                 let free = try TCP.freePorts(1)[0]
@@ -79,7 +82,10 @@ struct ForwardTests {
                 await #expect(throws: SSHError.forwardFailed(.alreadyActive)) {
                     _ = try await connection.addForward(first)
                 }
-                await #expect(throws: SSHError.forwardFailed(.localPortInUse)) {
+                let master = try #require((connection as? OpenSSHConnection)?.master?.pid)
+                await #expect(
+                    throws: SSHError.localPortInUse(port: free, holder: SSHPortHolder(pid: master, processName: "ssh"))
+                ) {
                     _ = try await connection.addForward(.local(port: free, host: "localhost", hostPort: 9))
                 }
                 #expect(await connection.activeForwards().map(\.forward) == [first])

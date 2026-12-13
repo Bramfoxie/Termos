@@ -213,7 +213,8 @@ public protocol SSHConnection: Sendable {
     func openShell(term: String, cols: Int, rows: Int) async throws -> any SSHShell
     /// Starts listening and returns once the listener is confirmed: a local
     /// or dynamic listener is found on this Mac, and the server accepted a
-    /// remote one. Fails with forwardFailed when the forward cannot listen,
+    /// remote one. Fails with localPortInUse when another socket on this
+    /// Mac holds the port, forwardFailed when the forward cannot listen,
     /// timedOut after the exec timeout, and execQueueFull when too many
     /// forward requests wait. A connection needs no shell or exec to carry
     /// forwards. Forwards end with the connection and are not restored.

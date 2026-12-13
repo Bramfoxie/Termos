@@ -50,6 +50,8 @@ public struct SSHActiveForward: Sendable, Hashable {
 
 public enum SSHForwardFailure: String, Sendable, Equatable {
     /// Another socket on this Mac holds the address and port.
+    /// OpenSSHConnection throws SSHError.localPortInUse instead, which
+    /// names the process that holds the port.
     case localPortInUse
     /// This Mac refused the bind: a privileged port on a specific address,
     /// or an address no local interface has.
@@ -79,6 +81,19 @@ extension SSHBindAddress {
             if inet_pton(AF_INET6, text, &v6) == 1 { return (AF_INET6, text) }
             return nil
         }
+    }
+
+    /// The numeric address in network byte order with its family.
+    var bytes: (family: Int32, address: [UInt8])? {
+        guard let (family, text) = numeric else { return nil }
+        if family == AF_INET {
+            var address = in_addr()
+            guard inet_pton(AF_INET, text, &address) == 1 else { return nil }
+            return (family, withUnsafeBytes(of: address) { Array($0) })
+        }
+        var address = in6_addr()
+        guard inet_pton(AF_INET6, text, &address) == 1 else { return nil }
+        return (family, withUnsafeBytes(of: address) { Array($0) })
     }
 
     var specification: String? {

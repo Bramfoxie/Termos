@@ -77,19 +77,29 @@ final class ForwardRegistry: @unchecked Sendable {
 
 /// Observes listeners on this Mac without sending data through them.
 enum LocalListeners {
-    /// True when process pid holds a TCP socket listening on exactly bind and port.
-    static func owns(pid: pid_t, bind: SSHBindAddress, port: Int) -> Bool {
-        guard let (family, text) = bind.numeric else { return false }
-        var wanted = in6_addr()
-        guard inet_pton(family, text, &wanted) == 1 else { return false }
+    /// One TCP listener of a process. `address` is 4 bytes for IPv4 and
+    /// 16 for IPv6; `dualStack` marks an IPv6 socket that also takes IPv4.
+    struct Listener {
+        let family: Int32
+        let address: [UInt8]
+        let port: Int
+        let dualStack: Bool
+
+        var isWildcard: Bool { address.allSatisfy { $0 == 0 } }
+    }
+
+    /// The TCP listeners of process pid. Empty for a process of another
+    /// user, whose descriptors are not visible without privileges.
+    static func listeners(of pid: pid_t) -> [Listener] {
         let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard needed > 0 else { return false }
+        guard needed > 0 else { return [] }
         let stride = MemoryLayout<proc_fdinfo>.stride
         var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed) / stride + 16)
         let filled = descriptors.withUnsafeMutableBytes {
             proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count))
         }
-        guard filled > 0 else { return false }
+        guard filled > 0 else { return [] }
+        var result: [Listener] = []
         for descriptor in descriptors.prefix(Int(filled) / stride)
         where descriptor.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
             var info = socket_fdinfo()
@@ -99,20 +109,66 @@ enum LocalListeners {
             else { continue }
             let tcp = info.psi.soi_proto.pri_tcp
             let endpoint = tcp.tcpsi_ini
-            guard tcp.tcpsi_state == TSI_S_LISTEN,
-                Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: endpoint.insi_lport))) == port
-            else { continue }
-            if family == AF_INET {
-                guard endpoint.insi_vflag & UInt8(INI_IPV4) != 0 else { continue }
-                var address = endpoint.insi_laddr.ina_46.i46a_addr4
-                if memcmp(&address, &wanted, MemoryLayout<in_addr>.size) == 0 { return true }
-            } else {
-                guard endpoint.insi_vflag & UInt8(INI_IPV6) != 0 else { continue }
-                var address = endpoint.insi_laddr.ina_6
-                if memcmp(&address, &wanted, MemoryLayout<in6_addr>.size) == 0 { return true }
+            guard tcp.tcpsi_state == TSI_S_LISTEN else { continue }
+            let port = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: endpoint.insi_lport)))
+            if endpoint.insi_vflag & UInt8(INI_IPV6) != 0 {
+                let address = withUnsafeBytes(of: endpoint.insi_laddr.ina_6) { Array($0) }
+                result.append(Listener(
+                    family: AF_INET6, address: address, port: port,
+                    dualStack: endpoint.insi_vflag & UInt8(INI_IPV4) != 0))
+            } else if endpoint.insi_vflag & UInt8(INI_IPV4) != 0 {
+                let address = withUnsafeBytes(of: endpoint.insi_laddr.ina_46.i46a_addr4) { Array($0) }
+                result.append(Listener(family: AF_INET, address: address, port: port, dualStack: false))
             }
         }
-        return false
+        return result
+    }
+
+    /// True when process pid holds a TCP socket listening on exactly bind and port.
+    static func owns(pid: pid_t, bind: SSHBindAddress, port: Int) -> Bool {
+        guard let wanted = bind.bytes else { return false }
+        return listeners(of: pid).contains {
+            $0.port == port && $0.family == wanted.family && $0.address == wanted.address
+        }
+    }
+
+    /// A process of this user whose listener conflicts with bind and port:
+    /// the same address, or else a wildcard on either side within one
+    /// family. BSD lets a wildcard and a specific listener share a port, so
+    /// an exact match names the holder more reliably.
+    static func holder(of bind: SSHBindAddress, port: Int) -> SSHPortHolder? {
+        guard let wanted = bind.bytes else { return nil }
+        let wantedWildcard = wanted.address.allSatisfy { $0 == 0 }
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return nil }
+        var pids = [pid_t](repeating: 0, count: Int(count) + 64)
+        let filled = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+        guard filled > 0 else { return nil }
+        var wildcardHolder: pid_t?
+        for pid in pids.prefix(Int(filled)) where pid > 0 {
+            for listener in listeners(of: pid) where listener.port == port {
+                if listener.family == wanted.family && listener.address == wanted.address {
+                    return SSHPortHolder(pid: pid, processName: processName(pid))
+                }
+                let sameFamily = listener.family == wanted.family
+                    || (listener.dualStack && wanted.family == AF_INET)
+                if wildcardHolder == nil, sameFamily, listener.isWildcard || wantedWildcard {
+                    wildcardHolder = pid
+                }
+            }
+        }
+        return wildcardHolder.map { SSHPortHolder(pid: $0, processName: processName($0)) }
+    }
+
+    private static func processName(_ pid: pid_t) -> String {
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        if proc_pidpath(pid, &path, UInt32(path.count)) > 0 {
+            let full = String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            return (full as NSString).lastPathComponent
+        }
+        var name = [CChar](repeating: 0, count: 2 * Int(MAXCOMLEN) + 1)
+        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return "" }
+        return String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     /// Repeats the bind the master attempted, with the same socket options,
@@ -253,7 +309,12 @@ extension OpenSSHConnection {
                     throw SSHError.connectionLost
                 }
                 if forward.isRemote { throw SSHError.forwardFailed(.refusedByServer) }
-                throw SSHError.forwardFailed(LocalListeners.bindFailure(forward.bind, port: forward.port))
+                let reason = LocalListeners.bindFailure(forward.bind, port: forward.port)
+                if reason == .localPortInUse {
+                    throw SSHError.localPortInUse(
+                        port: forward.port, holder: LocalListeners.holder(of: forward.bind, port: forward.port))
+                }
+                throw SSHError.forwardFailed(reason)
             }
             var port = forward.port
             if forward.isRemote {
