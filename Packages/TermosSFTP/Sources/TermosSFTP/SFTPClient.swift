@@ -4,10 +4,10 @@ public struct SFTPClientConfiguration: Sendable {
     /// Longest time without any byte from the server while a request is
     /// waiting for its reply. The connection then fails with timedOut. Nil
     /// disables the check.
-    public var stallTimeout: Duration?
+    public let stallTimeout: Duration?
     /// Requests that may wait for a reply at the same time. Further callers
     /// wait their turn.
-    public var maximumOutstandingRequests: Int
+    public let maximumOutstandingRequests: Int
 
     public init(stallTimeout: Duration? = .seconds(60), maximumOutstandingRequests: Int = 256) {
         self.stallTimeout = stallTimeout

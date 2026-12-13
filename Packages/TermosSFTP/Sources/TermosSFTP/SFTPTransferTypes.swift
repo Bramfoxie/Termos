@@ -35,28 +35,30 @@ public enum SFTPSkipReason: Sendable, Equatable {
     case specialFile
 }
 
-/// Options for download, upload and the recursive variants.
+/// Options for download, upload and the recursive variants. The values are
+/// fixed when the options are created, and out-of-range numbers are
+/// brought into range there.
 public struct SFTPTransferOptions: Sendable {
     /// Read or write requests in flight for one file, 1 to 256. The default
     /// of 64 with 32 KiB chunks matches OpenSSH sftp and keeps a 100 ms link
     /// busy at about 20 MB/s.
-    public var pipelineDepth: Int
+    public let pipelineDepth: Int
     /// Bytes per request. Limited to what the server accepts.
-    public var chunkSize: Int
-    public var conflict: SFTPConflictPolicy
+    public let chunkSize: Int
+    public let conflict: SFTPConflictPolicy
     /// Write to a temporary file next to the target and rename it when the
     /// content is complete. A failed transfer leaves the old target alone.
-    public var atomic: Bool
+    public let atomic: Bool
     /// Copy permissions and modification time. Failing to set them is
     /// reported in the outcome and does not fail the transfer.
-    public var preserveAttributes: Bool
+    public let preserveAttributes: Bool
     /// Applies to recursive transfers.
-    public var symlinks: SFTPSymlinkPolicy
+    public let symlinks: SFTPSymlinkPolicy
     /// Stop a recursive transfer at the first failed entry instead of going
     /// on with the others.
-    public var stopOnError: Bool
+    public let stopOnError: Bool
     /// Directories nested deeper than this fail the entry.
-    public var maximumDepth: Int
+    public let maximumDepth: Int
 
     public init(
         pipelineDepth: Int = 64,
