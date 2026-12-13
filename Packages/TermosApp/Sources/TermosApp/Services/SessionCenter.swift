@@ -40,11 +40,9 @@ public final class SessionHandle: Identifiable {
     public var showsFiles = false
     /// The file browser, made the first time the tab shows it.
     var files: RemoteBrowserModel?
-    /// Points added to the font size by zoom, from the menu or from the terminal's own
-    /// Command-plus and Command-minus. One value, so a restyle keeps either kind.
+    /// Points added to the font size by zoom. The menu and the terminal's own Command-plus
+    /// and Command-minus both change this one value, so a restyle keeps it.
     public internal(set) var zoom: Double = 0
-    /// The font size the app last assigned, to notice zoom done inside the terminal.
-    @ObservationIgnored var assignedFontSize: CGFloat?
     @ObservationIgnored var scrollback: Int
 
     public nonisolated let id: UUID
@@ -120,6 +118,14 @@ public final class SessionCenter {
             securityDelegate: security,
             scrollbackLimit: settings.scrollbackLines)
         let handle = SessionHandle(session: session, target: target, terminal: terminal, security: security, windowID: window)
+        let id = handle.id
+        terminal.onZoomRequest = { [weak self] action in
+            switch action {
+            case .zoomIn: self?.zoom(id, by: 1)
+            case .zoomOut: self?.zoom(id, by: -1)
+            case .reset: self?.zoom(id, by: 0)
+            }
+        }
         handle.scrollback = settings.scrollbackLines
         handles.append(handle)
         return handle
@@ -175,16 +181,8 @@ public final class SessionCenter {
 
     public func zoom(_ id: UUID, by step: Double) {
         guard let handle = handle(id) else { return }
-        adoptTerminalZoom(handle)
         handle.zoom = step == 0 ? 0 : handle.zoom + step
         apply(to: handle)
-    }
-
-    /// Folds zoom the terminal did by itself into the handle's zoom.
-    private func adoptTerminalZoom(_ handle: SessionHandle) {
-        guard let assigned = handle.assignedFontSize else { return }
-        let size = handle.terminal.appearance.fontSize
-        if size != assigned { handle.zoom += Double(size - assigned) }
     }
 
     /// Clears the screen and scrollback, then asks the shell to draw its prompt again.
@@ -238,13 +236,11 @@ public final class SessionCenter {
 
     private func apply(to handle: SessionHandle) {
         let host = handle.hostID.flatMap { library.host($0) }
-        adoptTerminalZoom(handle)
         let base = TerminalStyle.appearance(settings: settings, host: host, isDark: isDark)
         var appearance = base
         let range = TerminalAppearance.fontSizeRange
         appearance.fontSize = min(max(base.fontSize + CGFloat(handle.zoom), range.lowerBound), range.upperBound)
         handle.zoom = Double(appearance.fontSize - base.fontSize)
-        handle.assignedFontSize = appearance.fontSize
         if handle.terminal.appearance != appearance { handle.terminal.appearance = appearance }
         let policy = TerminalStyle.policy(settings: settings)
         if handle.terminal.policy != policy { handle.terminal.policy = policy }
