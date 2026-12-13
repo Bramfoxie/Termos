@@ -113,6 +113,52 @@ struct SessionTests {
         #expect(saver.saved.get().first?.1 == Fixture.identityID)
     }
 
+    @Test("A repeated password prompt carries its attempt")
+    func passwordAttempt() async throws {
+        let prompt = SSHPrompt.passwordAttempt(endpoint: Fixture.hop.endpoint, hop: 0, attempt: 2)
+        transport.enqueue(.prompt(prompt, expected: "right"))
+        let session = engine().open(.host(Fixture.hostID))
+        #expect(await eventually { session.prompt == .password(hop: Fixture.hop, canSave: true, attempt: 2) })
+        session.answer(.secret("right", save: false))
+        #expect(await eventually { session.state == .connected })
+    }
+
+    @Test("A passphrase typed for one credential unlocks the same key for the next")
+    func passphraseReuse() async throws {
+        let endpoint = Fixture.hop.endpoint
+        let first = SSHPrompt.keyPassphrase(endpoint: endpoint, hop: 0, credential: 0, fingerprint: "SHA256:k")
+        let second = SSHPrompt.keyPassphrase(endpoint: endpoint, hop: 0, credential: 1, fingerprint: "SHA256:k")
+        transport.enqueue(.prompts([first, second], expected: "pp"))
+        let session = engine().open(.host(Fixture.hostID))
+        #expect(await eventually { session.prompt == .passphrase(hop: Fixture.hop, keyDescription: "", canSave: true, fingerprint: "SHA256:k") })
+        session.answer(.secret("pp", save: false))
+        #expect(await eventually { session.state == .connected })
+    }
+
+    @Test("A credential that asks for its passphrase again is asked the user")
+    func passphraseRetry() async throws {
+        let prompt = SSHPrompt.keyPassphrase(endpoint: Fixture.hop.endpoint, hop: 0, credential: 0, fingerprint: "SHA256:k")
+        transport.enqueue(.prompts([prompt, prompt], expected: "pp"))
+        let session = engine().open(.host(Fixture.hostID))
+        #expect(await eventually { session.prompt != nil })
+        session.answer(.secret("pp", save: false))
+        #expect(await eventually { session.prompt != nil })
+        #expect(session.state != .connected)
+        session.answer(.secret("pp", save: false))
+        #expect(await eventually { session.state == .connected })
+    }
+
+    @Test("Hop progress from the transport marks the active hop")
+    func hopProgress() {
+        let jump = RouteHop(name: "bastion", endpoint: SSHEndpoint(host: "b", username: "u"))
+        let attempt = ConnectAttempt(route: ConnectionRoute(hops: [jump, Fixture.hop]))
+        attempt.noteState(.authenticatingHop(SSHHopProgress(index: 1, count: 2, endpoint: Fixture.hop.endpoint)))
+        #expect(attempt.progress.activeHop == 1)
+        #expect(attempt.progress.phase == .authenticating)
+        attempt.noteState(.authenticatingHop(SSHHopProgress(index: 5, count: 2, endpoint: Fixture.hop.endpoint)))
+        #expect(attempt.progress.activeHop == 1)
+    }
+
     @Test("A key trusted before a mistyped password is not asked again")
     func trustedKeySurvivesRetry() async throws {
         let key = SSHPrompt.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "SHA256:abc")

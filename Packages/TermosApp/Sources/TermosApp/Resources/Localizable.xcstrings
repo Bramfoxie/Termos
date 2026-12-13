@@ -7455,6 +7455,23 @@
         }
       }
     },
+    "prompt.passphrase.fingerprint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ %@"
+          }
+        }
+      }
+    },
     "prompt.passphrase.message" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7468,6 +7485,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Введите фразу-пароль для %@."
+          }
+        }
+      }
+    },
+    "prompt.passphrase.messageHop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the passphrase of the key for %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите фразу-пароль ключа для %@."
           }
         }
       }
@@ -7536,6 +7570,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Сервер не принял пароль. Попробуйте ещё раз."
+          }
+        }
+      }
+    },
+    "prompt.password.rejectedAttempt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server did not accept the password. Try again: attempt %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер не принял пароль. Попробуйте ещё раз: попытка %@."
           }
         }
       }
@@ -8991,6 +9042,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Промежуточный хост"
+          }
+        }
+      }
+    },
+    "session.connecting.hopOf" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hop %@ of %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост %@ из %@"
+          }
+        }
+      }
+    },
+    "session.connecting.hopSigningIn" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signing in"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вход"
           }
         }
       }

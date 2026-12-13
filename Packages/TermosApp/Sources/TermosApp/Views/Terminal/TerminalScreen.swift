@@ -399,6 +399,12 @@ private struct ConnectingCard: View {
                 .foregroundStyle(PrismColorToken.inkPrimary)
                 .padding(.top, 18)
                 .accessibilityAddTraits(.isHeader)
+            if progress.hops.count > 1, let active = progress.activeHop {
+                Text(verbatim: l(.sessionConnectingHopOf, String(active + 1), String(progress.hops.count)))
+                    .font(PrismTextStyle.callout.font)
+                    .foregroundStyle(PrismColorToken.inkSecondary)
+                    .padding(.top, 4)
+            }
             if !progress.hops.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(progress.hops.enumerated()), id: \.offset) { index, hop in
@@ -429,7 +435,8 @@ private struct ConnectingCard: View {
     private func hopRow(_ hop: RouteHop, index: Int) -> some View {
         let active = progress.activeHop ?? 0
         let status: ConnectionStatus = index < active ? .connected : (index == active ? .connecting : .idle)
-        let text = index < active ? l(.sessionConnectingHopDone) : (index == active ? l(.sessionConnectingHopActive) : l(.sessionConnectingHopWaiting))
+        let current = progress.phase == .authenticating ? l(.sessionConnectingHopSigningIn) : l(.sessionConnectingHopActive)
+        let text = index < active ? l(.sessionConnectingHopDone) : (index == active ? current : l(.sessionConnectingHopWaiting))
         let role = index == progress.hops.count - 1 ? l(.sessionConnectingHopTarget) : l(.sessionConnectingHopJump)
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {

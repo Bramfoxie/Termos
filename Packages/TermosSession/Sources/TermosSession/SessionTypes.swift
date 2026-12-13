@@ -76,8 +76,8 @@ public enum ConnectPhase: Sendable, Equatable {
 public struct ConnectProgress: Sendable, Equatable {
     public var hops: [RouteHop]
     public var phase: ConnectPhase
-    /// The hop the attempt is known to work on, from the last prompt. Nil until a prompt
-    /// names a hop, because OpenSSH progress does not report one.
+    /// The hop the attempt works on, from the transport's hop progress or the last
+    /// prompt. Nil until either names a hop.
     public var activeHop: Int?
 
     public init(hops: [RouteHop], phase: ConnectPhase = .connecting, activeHop: Int? = nil) {
@@ -91,9 +91,12 @@ public struct ConnectProgress: Sendable, Equatable {
 public enum SessionPrompt: Sendable, Equatable {
     case hostKeyUnknown(hop: RouteHop, keyType: String, fingerprint: String)
     case hostKeyChanged(hop: RouteHop, keyType: String, oldFingerprint: String?, newFingerprint: String)
-    /// `canSave` is true when the hop's identity can keep the answer.
-    case password(hop: RouteHop, canSave: Bool)
-    case passphrase(hop: RouteHop?, keyDescription: String, canSave: Bool)
+    /// `canSave` is true when the hop's identity can keep the answer. `attempt` counts
+    /// from 1; above 1 the server rejected the previous password.
+    case password(hop: RouteHop, canSave: Bool, attempt: Int = 1)
+    /// An empty `keyDescription` means the key of the hop's identity. `fingerprint` is
+    /// the key's SHA256 fingerprint when the key file shows it without the passphrase.
+    case passphrase(hop: RouteHop?, keyDescription: String, canSave: Bool, fingerprint: String? = nil)
     /// `challenge` counts from 1 within one authentication attempt.
     case keyboardInteractive(hop: RouteHop, challenge: Int, text: String)
     case other(text: String)

@@ -45,22 +45,27 @@ struct SessionPromptCard: View {
                     HostKeyCard.Action(l(.commonClose), role: .primary) { onAnswer(.reject) },
                     HostKeyCard.Action(l(.hostKeyReplace), role: .destructive) { onAnswer(.trust) },
                 ])
-        case .password(let hop, let canSave):
+        case .password(let hop, let canSave, let attempt):
             SecretPromptCard(
                 host: host,
                 title: l(.promptPasswordTitle, hop.name),
-                message: secretRejected ? l(.promptPasswordRejected) : l(.promptPasswordMessage, hop.address),
-                isWarning: secretRejected,
+                message: attempt > 1
+                    ? l(.promptPasswordRejectedAttempt, String(attempt))
+                    : (secretRejected ? l(.promptPasswordRejected) : l(.promptPasswordMessage, hop.address)),
+                isWarning: secretRejected || attempt > 1,
                 fieldLabel: l(.secretPassword),
                 saveLabel: canSave ? l(.promptSavePassword) : nil,
                 confirmTitle: l(.promptConnect),
                 onAnswer: onAnswer)
                 .id(String(describing: prompt))
-        case .passphrase(_, let key, let canSave):
+        case .passphrase(let hop, let key, let canSave, let fingerprint):
             SecretPromptCard(
                 host: host,
                 title: l(.promptPassphraseTitle),
-                message: secretRejected ? l(.promptPassphraseRejected) : l(.promptPassphraseMessage, key),
+                message: secretRejected
+                    ? l(.promptPassphraseRejected)
+                    : (key.isEmpty ? l(.promptPassphraseMessageHop, hop?.name ?? host.name) : l(.promptPassphraseMessage, key)),
+                detail: fingerprint.map { l(.promptPassphraseFingerprint, $0) },
                 isWarning: secretRejected,
                 fieldLabel: l(.secretPassphrase),
                 saveLabel: canSave ? l(.promptSavePassphrase) : nil,
@@ -98,6 +103,8 @@ private struct SecretPromptCard: View {
     var host: HostSummary
     var title: String
     var message: String
+    /// A technical line under the message, such as a key fingerprint.
+    var detail: String? = nil
     var isWarning: Bool
     var fieldLabel: String
     var saveLabel: String?
@@ -126,6 +133,15 @@ private struct SecretPromptCard: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
+            if let detail {
+                Text(verbatim: detail)
+                    .font(PrismTextStyle.monoCaption.font)
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.top, 6)
+            }
             PrismTextField(nil, text: $value, prompt: fieldLabel, labelWidth: nil, isSecure: true, focus: $focused)
                 .onSubmit(send)
                 .accessibilityLabel(Text(verbatim: fieldLabel))
