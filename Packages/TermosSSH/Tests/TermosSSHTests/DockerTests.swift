@@ -246,6 +246,30 @@ struct DockerTests {
         }
     }
 
+    @Test("A rejected password is asked again within one attempt")
+    func passwordRetry() async throws {
+        try await withState { transport, _ in
+            let target = try endpoint("password")
+            for credentials in [[SSHCredential.none], [.password("wrong-pass")]] {
+                let attempts = LockedArray<Int>()
+                let connection = try await transport.connect(
+                    to: target, credentials: credentials, jumpHosts: []
+                ) { prompt in
+                    switch prompt {
+                    case .hostKeyUnknown: return .accept
+                    case .passwordAttempt(let endpoint, 0, let attempt) where endpoint == target:
+                        attempts.append(attempt)
+                        return .value(attempt < 3 ? "wrong-pass" : "fixture-pass")
+                    default: return .decline
+                    }
+                }
+                #expect(try await connection.exec("id -un", stdin: nil).stdoutText == "tester\n")
+                await connection.close()
+                #expect(attempts.all == (credentials.count == 1 && credentials[0].isNone ? [1, 2, 3] : [2, 3]))
+            }
+        }
+    }
+
     @Test("Keyboard-interactive answers two challenges of one attempt")
     func keyboardInteractive() async throws {
         try await withState { transport, _ in
@@ -524,5 +548,12 @@ struct DockerTests {
             await accepted.close()
             #expect(try String(contentsOfFile: state + "/kh", encoding: .utf8) != pinned)
         }
+    }
+}
+
+extension SSHCredential {
+    fileprivate var isNone: Bool {
+        if case .none = self { return true }
+        return false
     }
 }

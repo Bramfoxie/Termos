@@ -25,6 +25,19 @@ final class ChallengeCounter: @unchecked Sendable {
     func next() -> Int { lock.withLock { count += 1; return count } }
 }
 
+/// Counts password prompts of one ssh process and records when an answer
+/// was withheld. ssh asks again after every rejected or empty answer, so a
+/// withheld answer must end the process instead of sending empty ones.
+final class AnswerState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private var withheld = false
+
+    func next() -> Int { lock.withLock { count += 1; return count } }
+    func withhold() { lock.withLock { withheld = true } }
+    var gaveUp: Bool { lock.withLock { withheld } }
+}
+
 /// Identifies a private key credential in prompts.
 struct KeyPrompt: Sendable {
     let endpoint: SSHEndpoint
@@ -38,8 +51,18 @@ struct KeyPrompt: Sendable {
 /// secret of ours.
 enum PromptPhase: Sendable {
     case addKey(String?, KeyLoadState, KeyPrompt)
-    case password(SSHEndpoint, hop: Int, String?)
-    case interactive(SSHEndpoint, hop: Int, ChallengeCounter)
+    /// `askAfterSecret` lets the handler answer once the configured secret
+    /// was rejected; otherwise the attempt gives up and the next credential
+    /// is tried.
+    case password(SSHEndpoint, hop: Int, String?, askAfterSecret: Bool, AnswerState)
+    case interactive(SSHEndpoint, hop: Int, ChallengeCounter, AnswerState)
+
+    var answers: AnswerState? {
+        switch self {
+        case .addKey: nil
+        case .password(_, _, _, _, let state), .interactive(_, _, _, let state): state
+        }
+    }
 
     func answer(_ text: String, handler: SSHPromptHandler) async -> String? {
         let prompt: SSHPrompt
@@ -57,16 +80,31 @@ enum PromptPhase: Sendable {
                 handler: handler)
             state.record(answered: reply != nil)
             return reply
-        case .password(let endpoint, let hop, let secret):
+        case .password(let endpoint, let hop, let secret, let askAfterSecret, let state):
             let host = KnownHostsStore.normalized(endpoint.host)
-            guard text == "\(endpoint.username)@\(host)'s password: " else { return nil }
-            if let secret { return secret }
-            prompt = .passwordAttempt(endpoint: endpoint, hop: hop, attempt: 1)
-        case .interactive(let endpoint, let hop, let counter):
-            guard !text.isEmpty else { return nil }
+            guard text == "\(endpoint.username)@\(host)'s password: " else {
+                state.withhold()
+                return nil
+            }
+            let attempt = state.next()
+            if let secret {
+                if attempt == 1 { return secret }
+                guard askAfterSecret else {
+                    state.withhold()
+                    return nil
+                }
+            }
+            prompt = .passwordAttempt(endpoint: endpoint, hop: hop, attempt: attempt)
+        case .interactive(let endpoint, let hop, let counter, _):
+            guard !text.isEmpty else {
+                answers?.withhold()
+                return nil
+            }
             prompt = .keyboardInteractive(endpoint: endpoint, hop: hop, challenge: counter.next(), text: text)
         }
-        return await reply(to: prompt, handler: handler)
+        let value = await reply(to: prompt, handler: handler)
+        if value == nil { answers?.withhold() }
+        return value
     }
 
     private func reply(to prompt: SSHPrompt, handler: SSHPromptHandler) async -> String? {

@@ -56,7 +56,9 @@ enum SSHConfigBuilder {
             lines.append("  UpdateHostKeys no")
             lines.append("  ControlMaster no")
             lines.append("  ControlPath none")
-            lines.append("  NumberOfPasswordPrompts 1")
+            // The server's MaxAuthTries ends retries first; a declined
+            // prompt stops the process.
+            lines.append("  NumberOfPasswordPrompts \(host.slave ? 1 : 32)")
             lines.append("  LogLevel ERROR")
             lines.append("  ConnectTimeout 10")
             lines.append("  ServerAliveInterval 15")

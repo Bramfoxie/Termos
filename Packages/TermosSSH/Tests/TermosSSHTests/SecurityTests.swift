@@ -102,7 +102,7 @@ struct SecurityTests {
             try await makeTransport(ctx).connect(
                 to: ctx.endpoint, credentials: [.none], jumpHosts: []
             ) { prompt in
-                guard case let .passwordAttempt(endpoint, _, _) = prompt else { return .decline }
+                guard case let .passwordAttempt(endpoint, _, 1) = prompt else { return .decline }
                 do {
                     try await verifyEnvironment(
                         root: ctx.stateDirectory, executable: "/usr/bin/ssh -F ",

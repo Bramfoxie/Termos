@@ -8,7 +8,7 @@ struct PromptClassifierTests {
     let passwordText = "user@server's password: "
 
     @Test func scopedPassword() async {
-        let password = PromptPhase.password(endpoint, hop: 0, "stored")
+        let password = PromptPhase.password(endpoint, hop: 0, "stored", askAfterSecret: false, AnswerState())
         #expect(await password.answer(passwordText, handler: acceptHostKeys()) == "stored")
         for ambiguous in [
             "Password:", "other@server's password: ", "Enter passphrase for (stdin): ",
@@ -27,7 +27,7 @@ struct PromptClassifierTests {
     }
 
     @Test func interactiveImpersonation() async {
-        let challenge = PromptPhase.interactive(endpoint, hop: 1, ChallengeCounter())
+        let challenge = PromptPhase.interactive(endpoint, hop: 1, ChallengeCounter(), AnswerState())
         let text = "user@server's password: "
         let answer = await challenge.answer(text) { prompt in
             guard case .keyboardInteractive(let actual, 1, 1, let question) = prompt,
@@ -54,6 +54,56 @@ struct PromptClassifierTests {
             .value("typed")
         }
         #expect(answered.outcome == (answered: true, declined: false))
+    }
+
+    @Test func rejectedSecretAsksTheHandlerOnLastCredential() async {
+        let state = AnswerState()
+        let phase = PromptPhase.password(endpoint, hop: 1, "stored", askAfterSecret: true, state)
+        let seen = LockedArray<String>()
+        let handler: SSHPromptHandler = { prompt in
+            guard case .passwordAttempt(let actual, let hop, let attempt) = prompt else { return .decline }
+            seen.append("\(actual.host) \(hop) \(attempt)")
+            return .value("typed \(attempt)")
+        }
+        #expect(await phase.answer(passwordText, handler: handler) == "stored")
+        #expect(await phase.answer(passwordText, handler: handler) == "typed 2")
+        #expect(await phase.answer(passwordText, handler: handler) == "typed 3")
+        #expect(seen.all == ["server 1 2", "server 1 3"])
+        #expect(!state.gaveUp)
+    }
+
+    @Test func rejectedSecretGivesUpBeforeAnotherCredential() async {
+        let state = AnswerState()
+        let phase = PromptPhase.password(endpoint, hop: 0, "stored", askAfterSecret: false, state)
+        #expect(await phase.answer(passwordText, handler: acceptHostKeys()) == "stored")
+        #expect(await phase.answer(passwordText) { _ in .value("never asked") } == nil)
+        #expect(state.gaveUp)
+    }
+
+    @Test func promptedPasswordCountsAttemptsUntilDeclined() async {
+        let state = AnswerState()
+        let phase = PromptPhase.password(endpoint, hop: 0, nil, askAfterSecret: true, state)
+        let attempts = LockedArray<Int>()
+        let handler: SSHPromptHandler = { prompt in
+            guard case .passwordAttempt(_, _, let attempt) = prompt else { return .decline }
+            attempts.append(attempt)
+            return attempt < 3 ? .value("wrong") : .decline
+        }
+        #expect(await phase.answer(passwordText, handler: handler) == "wrong")
+        #expect(!state.gaveUp)
+        #expect(await phase.answer(passwordText, handler: handler) == "wrong")
+        #expect(await phase.answer(passwordText, handler: handler) == nil)
+        #expect(attempts.all == [1, 2, 3])
+        #expect(state.gaveUp)
+    }
+
+    @Test func declinedChallengeGivesUp() async {
+        let state = AnswerState()
+        let phase = PromptPhase.interactive(endpoint, hop: 0, ChallengeCounter(), state)
+        #expect(await phase.answer("Code: ") { _ in .value("1") } == "1")
+        #expect(!state.gaveUp)
+        #expect(await phase.answer("Code: ") { _ in .decline } == nil)
+        #expect(state.gaveUp)
     }
 
     @Test func passphrasePromptNamesTheKey() async {
