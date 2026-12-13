@@ -5,7 +5,7 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
 
     let process: SpawnedProcess
     private let lock = NSLock()
-    private let writeGate = AsyncGate(capacity: 1)
+    private let writeGate = AsyncGate(capacity: 1, maximumWaiting: 64)
     private var inputOpen: Bool
     private var ended = [false, false]
     private var reading = [false, false]
@@ -20,6 +20,7 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     private var wakeups: [@Sendable () -> Void] = []
 
     var hasPendingWrite: Bool { lock.withLock { waiters.values.contains { $0.kind == .write } } }
+    var queuedWriteCount: Int { writeGate.waitingCount }
     var isReadingStdout: Bool { lock.withLock { reading[0] } }
     var hasPendingReadAndStatus: Bool {
         lock.withLock { !exitWaiters.isEmpty && waiters.values.contains { $0.kind == .read } }
@@ -114,6 +115,8 @@ final class OpenSSHExecStream: SSHExecStream, @unchecked Sendable {
     func write(_ data: Data) async throws {
         do {
             try await writeGate.withSlot { try await writeAll(data) }
+        } catch AsyncGate.AdmissionError.full {
+            throw SSHError.unknown(text: "Write queue full")
         } catch is CancellationError {
             throw SSHError.cancelled
         }

@@ -252,7 +252,7 @@ public protocol SSHExecStream: Sendable {
     /// Next chunk of stderr, with the same rules as readStdout.
     func readStderr() async throws -> Data?
     /// Writes all of data to the command's stdin. Concurrent writes run one
-    /// after another and never interleave.
+    /// after another. OpenSSH permits 64 waiting writes.
     func write(_ data: Data) async throws
     /// Closes stdin so the command sees end of input. A write in progress
     /// fails.
@@ -272,7 +272,8 @@ public protocol SSHSubsystemChannel: Sendable {
     /// EOF even if the subsystem is still running. Cancelling a read leaves
     /// the channel open.
     func read() async throws -> Data?
-    /// Concurrent writes run in order. A cancelled write may have written part of its data.
+    /// Concurrent writes run in order. OpenSSH permits 64 waiting writes.
+    /// A cancelled write may have written part of its data.
     func write(_ data: Data) async throws
     /// The last bytes, at most 8 KiB, that the local ssh process wrote to
     /// stderr, such as a refused session. OpenSSH servers discard the
@@ -296,7 +297,7 @@ public protocol SSHShell: Sendable {
     /// Only one read may be in flight; concurrent reads throw.
     func read() async throws -> Data?
     /// Writes all of data. Concurrent writes run one after another and
-    /// never interleave.
+    /// never interleave. OpenSSH permits 64 waiting writes.
     func write(_ data: Data) async throws
     func resize(cols: Int, rows: Int) async throws
     func close() async

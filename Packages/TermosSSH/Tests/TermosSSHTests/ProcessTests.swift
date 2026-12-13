@@ -311,6 +311,55 @@ struct PTYTests {
     #expect(written == first + second || written == second + first)
   }
 
+  @Test func shellRejectsWritesPastItsQueueLimit() async throws {
+    let shell = try OpenSSHShell(
+      argv: ["/bin/sh", "-c", "stty raw -echo; printf ready; exec /bin/sleep 30"],
+      environment: [:], cols: 80, rows: 24)
+    do {
+      var banner = Data()
+      await SessionTests.readUntil(
+        shell, timeout: 5, predicate: { $0 == "ready" }, transcript: &banner)
+      try #require(banner == Data("ready".utf8))
+      try await assertWriteQueueLimit(count: { shell.queuedWriteCount }, write: { try await shell.write($0) })
+    } catch {
+      await shell.close()
+      throw error
+    }
+    await shell.close()
+  }
+
+  @Test func execStreamRejectsWritesPastItsQueueLimit() async throws {
+    let process = try SpawnedProcess(
+      path: "/bin/sleep", arguments: ["30"], environment: [:],
+      pipeStdout: true, pipeStderr: true, pipeStdin: true, buffered: true)
+    let stream = OpenSSHExecStream(process: process, classify: { .success($0) })
+    do {
+      try await assertWriteQueueLimit(count: { stream.queuedWriteCount }, write: { try await stream.write($0) })
+    } catch {
+      await stream.cancel()
+      throw error
+    }
+    await stream.cancel()
+  }
+
+  private func assertWriteQueueLimit(
+    count: @Sendable () -> Int, write: @escaping @Sendable (Data) async throws -> Void
+  ) async throws {
+    let payload = Data(count: 4 * 1024 * 1024)
+    let tasks = (0...64).map { _ in Task { try await write(payload) } }
+    defer { for task in tasks { task.cancel() } }
+    let deadline = ContinuousClock.now + .seconds(5)
+    while count() < 64, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(count() == 64)
+    let result = try #require(await SessionTests.within(2) { try await write(payload) })
+    #expect(throws: SSHError.unknown(text: "Write queue full")) { try result.get() }
+    for task in tasks { task.cancel() }
+    for task in tasks { _ = await task.result }
+    #expect(count() == 0)
+  }
+
   @Test func invalidDimensions() {
     for n in [0, 65536, Int.max] {
       #expect(throws: SSHError.self) {

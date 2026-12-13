@@ -8,9 +8,10 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     private var closed = false
     var hasPendingRead: Bool { lock.withLock { inFlightRead } }
     var ownsDescriptor: Bool { lock.withLock { !closed } }
+    var queuedWriteCount: Int { writeGate.waitingCount }
     private var inFlightRead = false
     private var readWaiter: DescriptorWaiter?
-    private let writeGate = AsyncGate(capacity: 1)
+    private let writeGate = AsyncGate(capacity: 1, maximumWaiting: 64)
 
     init(
         argv: [String], environment: [String: String], cols: Int, rows: Int,
@@ -114,7 +115,11 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     }
 
     public func write(_ data: Data) async throws {
-        try await writeGate.withSlot { try await writeAll(data) }
+        do {
+            try await writeGate.withSlot { try await writeAll(data) }
+        } catch AsyncGate.AdmissionError.full {
+            throw SSHError.unknown(text: "Write queue full")
+        }
     }
 
     private func writeAll(_ data: Data) async throws {
