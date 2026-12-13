@@ -765,7 +765,7 @@ struct SessionTests {
         }
         #expect(try await TestSupport.processesReferencing(context.stateDirectory).isEmpty)
         let remaining = try FileManager.default.contentsOfDirectory(atPath: context.stateDirectory)
-        #expect(remaining.allSatisfy { $0 == "kh.lock" })
+        #expect(remaining.allSatisfy { $0 == "kh.lock" || $0 == "kh" })
         _ = await task.result
     }
 

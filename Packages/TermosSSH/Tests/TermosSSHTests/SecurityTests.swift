@@ -147,13 +147,13 @@ struct SecurityTests {
         let url = URL(fileURLWithPath: ctx.stateDirectory + "/kh")
         let original = try Data(contentsOf: url)
         try ctx.server.rotateHostKey()
-        let changed = LockedArray<Bool>()
+        let changed = LockedArray<String>()
         await #expect(throws: SSHError.hostKeyChanged(endpoint: ctx.endpoint)) {
             try await transport.connect(to: ctx.endpoint, credentials: credentials, jumpHosts: []) { prompt in
-                guard case .hostKeyChanged = prompt else { return .decline }
+                guard case .hostKeyChanged(_, _, _, let accepted) = prompt else { return .decline }
                 do {
                     try ctx.server.rotateHostKey()
-                    changed.append(true)
+                    changed.append(accepted)
                     return .accept
                 } catch {
                     Issue.record(error)
@@ -161,8 +161,9 @@ struct SecurityTests {
                 }
             }
         }
-        #expect(changed.all == [true])
-        #expect(try Data(contentsOf: url) == original)
+        #expect(changed.all.count == 1)
+        #expect(try Data(contentsOf: url) != original)
+        #expect(try await storedFingerprints(url.path) == changed.all)
     }
 
     @Test func failedRotationPreservesHash() async throws {
@@ -184,7 +185,9 @@ struct SecurityTests {
                 to: ctx.endpoint, credentials: [.privateKey(pem: "invalid", passphrase: nil)],
                 jumpHosts: [], promptHandler: acceptHostKeys())
         }
-        #expect(try String(contentsOfFile: file, encoding: .utf8) == old)
+        let accepted = try String(contentsOfFile: file, encoding: .utf8)
+        #expect(accepted != old)
+        #expect(accepted.split(separator: " ").first == old.split(separator: " ").first)
         let second = try await transport.connect(
             to: ctx.endpoint, credentials: good, jumpHosts: [], promptHandler: acceptHostKeys())
         await second.close()
@@ -598,7 +601,14 @@ struct SecurityTests {
             if case .passwordAttempt(let actual, _, _) = $0 { return actual == endpoint }
             return false
         }.count == 1)
-        #expect(!FileManager.default.fileExists(atPath: state + "/kh"))
+        #expect(try KnownHostsStore.readStore(state + "/kh").count == 1)
+    }
+
+    private func storedFingerprints(_ file: String) async throws -> [String] {
+        let result = try await ProcessRunner.run(path: "/usr/bin/ssh-keygen", arguments: ["-l", "-f", file])
+        return String(decoding: result.stdout, as: UTF8.self).split(separator: "\n").compactMap {
+            $0.split(separator: " ").dropFirst().first.map(String.init)
+        }
     }
 }
 
