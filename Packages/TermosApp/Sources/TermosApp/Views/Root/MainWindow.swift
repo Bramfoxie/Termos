@@ -28,7 +28,7 @@ struct MainWindow: View {
         }
         .overlay {
             if showsTransferQuestions {
-                TransferAttentionOverlay(center: environment.transfers, shownTarget: promptingTab)
+                TransferAttentionOverlay(center: environment.transfers, shownPrompt: tabPrompt)
             }
         }
         .overlay {
@@ -53,9 +53,9 @@ struct MainWindow: View {
     }
 
     /// The connection of the shown tab while it asks the user something.
-    private var promptingTab: ConnectTarget? {
-        guard model.showsTerminal, let handle = model.activeHandle, handle.session.prompt != nil else { return nil }
-        return handle.target.connectTarget
+    private var tabPrompt: SessionPrompt? {
+        guard model.showsTerminal, let handle = model.activeHandle else { return nil }
+        return handle.session.prompt
     }
 
     /// Transfer questions belong to no window; the one that was key last asks them.

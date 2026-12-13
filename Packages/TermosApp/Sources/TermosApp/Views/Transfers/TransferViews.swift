@@ -221,14 +221,15 @@ struct TransfersPopover: View {
 /// A conflict or a connection question of a transfer, over the window that was key last.
 struct TransferAttentionOverlay: View {
     let center: TransferCenter
-    /// A connection question the window already shows in a terminal tab; transfers on the
-    /// same connection wait for that answer instead of asking again.
-    var shownTarget: ConnectTarget?
+    /// A connection question the window already shows in a terminal tab. Transfers that
+    /// wait on the same connection attempt, even for another host with the same route,
+    /// wait for that answer instead of asking again.
+    var shownPrompt: SessionPrompt?
     @Environment(\.localizer) private var l
 
     var body: some View {
         if let item = center.attention.first(where: { item in
-            if case .waitingForUser = item.state { return item.target != shownTarget }
+            if case .waitingForUser(let prompt) = item.state { return prompt != shownPrompt }
             return true
         }) {
             ZStack {
