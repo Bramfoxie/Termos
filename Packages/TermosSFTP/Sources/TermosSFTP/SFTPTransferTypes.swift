@@ -13,10 +13,9 @@ public enum SFTPConflictPolicy: Sendable, Equatable {
     case skip
     /// Continue an interrupted transfer from the partial file this package
     /// left for the same source. Needs options.resumeIdentity. The partial is
-    /// held exclusively, its last megabyte is compared with the source
-    /// before anything is appended, and a partial that does not match is
-    /// started again from zero. An existing target is a conflict whatever
-    /// its size, because nothing proves that it is the same file.
+    /// held exclusively. An upload continues from the first unverified byte.
+    /// A download checks the last megabyte and starts over if it differs.
+    /// An existing target is a conflict whatever its size.
     case resume
 }
 

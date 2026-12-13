@@ -269,10 +269,7 @@ extension SFTPClient {
         }
     }
 
-    /// Creates the partial's record, or checks the existing one, and decides
-    /// where to continue. A name with no matching record is not ours and is
-    /// left alone. The last megabyte of an existing partial must equal the
-    /// same range of the local file, otherwise it is overwritten from zero.
+    /// A partial without a matching record may belong to another transfer.
     private func prepareRemotePartial(
         key: ResumeKey,
         target: SFTPPath,
@@ -328,10 +325,11 @@ extension SFTPClient {
         guard have > 0 else {
             return (0, [.write])
         }
-        if have <= size, try await remoteTailMatches(target, have: have, local: local, chunk: readChunk, io: io) {
-            return (Self.resumePoint(size: have, depth: depth, chunk: chunk), [.write])
-        }
-        return (0, [.write, .truncate])
+        guard have <= size else { return (0, [.write, .truncate]) }
+        let prefix = try await remoteMatchingPrefix(
+            target, size: have, local: local, depth: depth, chunk: readChunk, io: io
+        )
+        return (prefix, prefix == 0 ? [.write, .truncate] : [.write])
     }
 
     private func remoteBytesMatch(_ path: SFTPPath, key: ResumeKey, chunk: Int) async throws -> Bool {
@@ -354,31 +352,58 @@ extension SFTPClient {
         }
     }
 
-    private func remoteTailMatches(
-        _ path: SFTPPath, have: UInt64, local: LocalFileHandle, chunk: Int, io: LocalIO
-    ) async throws -> Bool {
+    private func remoteMatchingPrefix(
+        _ path: SFTPPath, size: UInt64, local: LocalFileHandle, depth: Int, chunk: Int, io: LocalIO
+    ) async throws -> UInt64 {
         let handle = try await open(path, flags: [.read])
         do {
-            var offset = have - min(have, ResumeKey.verifiedTail)
-            var equal = true
-            while equal, offset < have {
-                let length = Int(min(UInt64(chunk), have - offset))
-                let remote = try await read(handle, offset: offset, length: length)
-                guard !remote.isEmpty else {
-                    equal = false
-                    break
+            // The file length can include writes beyond a gap in an interrupted pipeline.
+            let prefix = try await withThrowingTaskGroup(of: UInt64?.self) { group in
+                var offset: UInt64 = 0
+                while offset < size {
+                    for _ in 0..<depth where offset < size {
+                        let start = offset
+                        let length = Int(min(UInt64(chunk), size - offset))
+                        offset += UInt64(length)
+                        group.addTask {
+                            try await self.firstUploadMismatch(
+                                handle, local: local, offset: start, length: length, io: io
+                            )
+                        }
+                    }
+                    var first = offset
+                    for try await mismatch in group {
+                        if let mismatch { first = min(first, mismatch) }
+                    }
+                    if first < offset { return first }
                 }
-                let position = offset
-                let mine = try await io.run { try local.read(offset: position, length: remote.count) }
-                equal = mine == remote
-                offset += UInt64(remote.count)
+                return size
             }
             await closeQuietly(handle)
-            return equal
+            return prefix
         } catch {
             await closeQuietly(handle)
             throw error
         }
+    }
+
+    private func firstUploadMismatch(
+        _ handle: SFTPHandle, local: LocalFileHandle, offset: UInt64, length: Int, io: LocalIO
+    ) async throws -> UInt64? {
+        var compared = 0
+        while compared < length {
+            let position = offset + UInt64(compared)
+            let remote = try await read(handle, offset: position, length: length - compared)
+            guard remote.count <= length - compared else { throw SFTPError.badMessage }
+            guard !remote.isEmpty else { return position }
+            let mine = try await io.run { try local.read(offset: position, length: remote.count) }
+            if mine != remote {
+                let matching = zip(mine, remote).prefix { $0.0 == $0.1 }.count
+                return position + UInt64(matching)
+            }
+            compared += remote.count
+        }
+        return nil
     }
 
     static func resumePoint(size: UInt64, depth: Int, chunk: Int) -> UInt64 {

@@ -261,7 +261,44 @@ import Testing
         server.nodes.keys.map(\.string).filter { $0.hasSuffix(".sftp-resume") }.sorted()
     }
 
-    @Test func anUploadContinuesItsOwnPartialBehindTheRewoundTail() async throws {
+    @Test func aCancelledPipelinedUploadResumesAtTheFirstGap() async throws {
+        let bytes = patternData(count: size)
+        let server = MemoryServer()
+        let gap = UInt64(16 * 1024)
+        let stop = UInt64(32 * 1024)
+        server.configure {
+            $0.intercept = { request, _ in
+                guard request.type == SFTPPacketType.write.rawValue else { return .handle }
+                var reader = SFTPReader(request.body)
+                guard (try? reader.readStringBytes()) != nil, let offset = try? reader.readUInt64() else {
+                    return .handle
+                }
+                return offset == gap || offset >= stop ? .hold : .handle
+            }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let (local, _) = try writeLocal(dir, bytes)
+            let upload = Task { try await client.upload(localURL: local, to: "/up", options: options()) }
+            await server.waitUntil { server in
+                let offsets = Set(server.writeRequests.filter { $0.path.string.hasSuffix(".sftp-resume") }.map(\.offset))
+                return offsets.contains(gap + 1024) && (0..<16).allSatisfy { offsets.contains(UInt64($0 * 1024)) }
+            }
+            upload.cancel()
+            await expectError(.cancelledAfterSend) { _ = try await upload.value }
+            let partial = try #require(remotePartials(server).first)
+            let staged = try #require(server.fileData(partial))
+            #expect(staged.prefix(Int(gap)) == bytes.prefix(Int(gap)))
+            #expect(staged[Int(gap)..<Int(gap + 1024)] == Data(count: 1024))
+            #expect(staged[Int(gap + 1024)..<Int(gap + 2048)] == bytes[Int(gap + 1024)..<Int(gap + 2048)])
+            server.configure { $0.intercept = nil }
+
+            let outcome = try await client.upload(localURL: local, to: "/up", options: options())
+            #expect(moved(outcome) == UInt64(size) - gap)
+            #expect(server.fileData("/up") == bytes)
+        }
+    }
+
+    @Test func anUploadContinuesAtTheEndOfItsVerifiedPartial() async throws {
         let bytes = patternData(count: size)
         let server = MemoryServer()
         failWrites(server, after: 61)
@@ -279,7 +316,7 @@ import Testing
             let outcome = try await client.upload(localURL: local, to: "/up", options: options())
             #expect(server.fileData("/up") == bytes)
             #expect(server.remoteMode("/up") == 0o444)
-            #expect(moved(outcome) == UInt64(size) - (60 * 1024 - 4 * 1024))
+            #expect(moved(outcome) == UInt64(size) - 60 * 1024)
             #expect(remotePartials(server).isEmpty)
             #expect(server.nodes.keys.map(\.string).filter { $0.hasSuffix(".meta") }.isEmpty)
         }
@@ -304,7 +341,7 @@ import Testing
                 $0.setFile(recordPath, record, mode: 0o600)
             }
             let outcome = try await client.upload(localURL: local, to: "/up", options: options(identity: identity))
-            #expect(moved(outcome) == UInt64(size) - (40 * 1024 - 4 * 1024))
+            #expect(moved(outcome) == UInt64(size) - 40 * 1024)
             #expect(server.fileData("/up") == bytes)
             #expect(server.entry(recordPath) == nil)
         }
@@ -361,7 +398,7 @@ import Testing
         }
     }
 
-    @Test func anUploadPartialWhoseTailDiffersStartsAgain() async throws {
+    @Test func anUploadPartialWhoseTailDiffersRestartsAtTheFirstMismatch() async throws {
         let bytes = patternData(count: size)
         let server = MemoryServer()
         failWrites(server, after: 61)
@@ -377,7 +414,7 @@ import Testing
             server.configure { $0.intercept = nil }
             let outcome = try await client.upload(localURL: local, to: "/up", options: options())
             #expect(server.fileData("/up") == bytes)
-            #expect(moved(outcome) == UInt64(size))
+            #expect(moved(outcome) == UInt64(size) - (60 * 1024 - 10))
         }
     }
 
