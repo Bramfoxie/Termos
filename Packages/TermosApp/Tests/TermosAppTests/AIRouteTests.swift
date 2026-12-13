@@ -191,6 +191,121 @@ struct AIRouteTests {
 }
 
 @MainActor
+@Suite("AI host deletion", .removesDefaultsSuites, .serialized)
+struct AIHostDeletionTests {
+    /// A bastion with a forward, and two visible hosts behind it, the first with a forward.
+    struct Layout {
+        let bastion: HostSnapshot
+        let app: HostSnapshot
+        let deep: HostSnapshot
+        let tunnel: ForwardSnapshot
+        let web: ForwardSnapshot
+    }
+
+    static func layout(_ rig: AIRig) async throws -> Layout {
+        let bastion = try await rig.host("bastion", hostname: "10.0.0.1")
+        let app = try await rig.host("app", hostname: "10.0.0.2")
+        let deep = try await rig.host("deep", hostname: "10.0.0.3")
+        try await rig.edit(app) { $0.jumpHostID = bastion.id }
+        try await rig.edit(deep) { $0.jumpHostID = app.id }
+        let tunnel = try await rig.environment.forwards.create(NewForward(
+            name: "db tunnel", hostID: bastion.id, kind: .local,
+            rules: [ForwardRule(listenPort: 15432, destinationHost: "db", destinationPort: 5432)]))
+        let web = try await rig.environment.forwards.create(NewForward(
+            name: "web tunnel", hostID: app.id, kind: .local,
+            rules: [ForwardRule(listenPort: 18080, destinationHost: "web", destinationPort: 80)]))
+        return Layout(bastion: bastion, app: app, deep: deep, tunnel: tunnel, web: web)
+    }
+
+    static func deletion(_ card: AIPendingApproval) -> AIHostDeletionApproval? {
+        guard case .deleteHost(let deletion) = card.subject else { return nil }
+        return deletion
+    }
+
+    @Test func deletionWaitsForTheUserAndNamesWhatDependsOnTheHost() async throws {
+        let rig = try await AIRig.make()
+        let layout = try await Self.layout(rig)
+        let deleting = Task { try await rig.client.call("delete_host", ["host_id": layout.bastion.id.uuidString]) }
+        #expect(await eventually { rig.approvals.pending.count == 1 })
+        let card = try #require(rig.approvals.pending.first)
+        let deletion = try #require(Self.deletion(card))
+
+        #expect(card.hostID == layout.bastion.id && !card.offersSessionDecision)
+        #expect(deletion.dependentHosts.map(\.name) == ["app", "deep"])
+        #expect(deletion.forwards.map(\.name) == ["db tunnel"])
+        #expect(deletion.dependentForwards.map(\.name) == ["web tunnel"])
+        #expect(try await rig.environment.hosts.get(layout.bastion.id).label == "bastion")
+        let text = AIPresentation.describe(card, localizer: Localizer(language: .english, preferredLanguages: ["en"]))
+        #expect(text.title.contains("bastion"))
+        #expect(text.body.contains("app, deep") && text.body.contains("db tunnel") && text.body.contains("web tunnel"))
+        #expect(text.effects.filter(\.isWarning).count == 2)
+
+        rig.approvals.decide(card.id, .reject)
+        #expect(try await deleting.value.isError)
+        #expect(try await rig.environment.hosts.get(layout.bastion.id).label == "bastion")
+        #expect(rig.center.activity.entries.contains { $0.action == .deleteHost && $0.result == .rejected })
+
+        let again = Task { try await rig.client.call("delete_host", ["host_id": layout.bastion.id.uuidString]) }
+        #expect(await eventually { rig.approvals.pending.count == 1 })
+        rig.approvals.decide(try #require(rig.approvals.pending.first).id, .allowOnce)
+        #expect(try await !again.value.isError)
+        let remaining = try await rig.environment.hosts.list(folderID: nil)
+        #expect(!remaining.contains { $0.id == layout.bastion.id })
+        #expect(remaining.first { $0.id == layout.app.id }?.jumpHostID == nil)
+        #expect(try await rig.environment.forwards.list(folderID: nil).map(\.id) == [layout.web.id])
+        await rig.stop()
+    }
+
+    @Test func deletionOfAHostWithoutDependentsStillAsks() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("lone")
+        let deleting = Task { try await rig.client.call("delete_host", ["host_id": host.id.uuidString]) }
+        #expect(await eventually { rig.approvals.pending.count == 1 })
+        let card = try #require(rig.approvals.pending.first)
+        let deletion = try #require(Self.deletion(card))
+        #expect(deletion.dependentHosts.isEmpty && deletion.forwards.isEmpty && deletion.dependentForwards.isEmpty)
+        #expect(deletion.address == "deploy@10.0.0.5")
+        rig.approvals.decide(card.id, .allowOnce)
+        #expect(try await !deleting.value.isError)
+        #expect(try await rig.environment.hosts.list(folderID: nil).isEmpty)
+        await rig.stop()
+    }
+
+    @Test func hiddenDependentRefusesTheDeletionWithoutACard() async throws {
+        let rig = try await AIRig.make()
+        let bastion = try await rig.host("bastion", hostname: "10.0.0.1")
+        let hidden = try await rig.host("secret-db", hostname: "10.0.0.3", visible: false)
+        try await rig.edit(hidden) { $0.jumpHostID = bastion.id }
+
+        let deletion = try await rig.client.call("delete_host", ["host_id": bastion.id.uuidString])
+
+        #expect(deletion.isError)
+        #expect(!deletion.text.contains("secret-db"))
+        #expect(rig.approvals.pending.isEmpty)
+        #expect(try await rig.environment.hosts.get(hidden.id).jumpHostID == bastion.id)
+        await rig.stop()
+    }
+
+    @Test func approvalDoesNotDeleteAfterTheDependentsChanged() async throws {
+        let rig = try await AIRig.make()
+        let layout = try await Self.layout(rig)
+        let deleting = Task { try await rig.client.call("delete_host", ["host_id": layout.bastion.id.uuidString]) }
+        #expect(await eventually { rig.approvals.pending.count == 1 })
+        let card = try #require(rig.approvals.pending.first)
+        let late = try await rig.host("late", hostname: "10.0.0.9", visible: false)
+        try await rig.edit(late) { $0.jumpHostID = layout.bastion.id }
+
+        rig.approvals.decide(card.id, .allowOnce)
+
+        #expect(try await deleting.value.isError)
+        #expect(try await rig.environment.hosts.get(layout.bastion.id).label == "bastion")
+        #expect(try await rig.environment.hosts.get(late.id).jumpHostID == layout.bastion.id)
+        #expect(rig.center.activity.entries.contains { $0.action == .deleteHost && $0.result == .stale })
+        await rig.stop()
+    }
+}
+
+@MainActor
 @Suite("AI quit", .removesDefaultsSuites, .serialized)
 struct AIQuitTests {
     @Test func agentOnlyWorkAsksBeforeQuit() async throws {

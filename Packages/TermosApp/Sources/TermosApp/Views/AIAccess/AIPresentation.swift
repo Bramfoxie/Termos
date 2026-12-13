@@ -129,6 +129,23 @@ enum AIPresentation {
                 body: (forward.name.isEmpty ? "" : visible(forward.name) + "\n") + lines.joined(separator: "\n"),
                 prompt: "\u{21C4}",
                 effects: effects)
+        case .deleteHost(let deletion):
+            func names(_ items: [AIHostDeletionApproval.Item]) -> String {
+                items.map { visible($0.name) }.joined(separator: ", ")
+            }
+            var lines = [visible(deletion.address)]
+            if !deletion.dependentHosts.isEmpty { lines.append(l(.agentDeleteHostDependents, names(deletion.dependentHosts))) }
+            if !deletion.forwards.isEmpty { lines.append(l(.agentDeleteHostForwards, names(deletion.forwards))) }
+            if !deletion.dependentForwards.isEmpty {
+                lines.append(l(.agentDeleteHostDependentForwards, names(deletion.dependentForwards)))
+            }
+            var effects = [AIApprovalEffect(systemImage: "trash", text: l(.agentEffectDeletesHost), isWarning: true)]
+            if !deletion.dependentHosts.isEmpty {
+                effects.append(AIApprovalEffect(systemImage: "arrow.triangle.branch", text: l(.agentEffectChangesRoutes), isWarning: true))
+            }
+            return OperationText(
+                title: l(.agentApproveDeleteHostTitle, visible(host)), reason: l(.agentApproveDeleteHostReason),
+                body: lines.joined(separator: "\n"), prompt: "\u{2715}", effects: effects)
         }
     }
 

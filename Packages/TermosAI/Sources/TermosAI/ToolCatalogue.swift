@@ -60,7 +60,7 @@ enum AIToolCatalogue {
             ]),
         AIToolSchema(
             name: "delete_host",
-            description: "Delete a host.",
+            description: "Delete a host. The call waits until the user allows or rejects the deletion.",
             properties: [uuid("host_id", "Host UUID")]),
         AIToolSchema(
             name: "move_host",

@@ -11,22 +11,29 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
     private let hosts: any HostRepository
     private let identities: any IdentityRepository
     private let folders: any FolderRepository
+    private let forwards: any ForwardRepository
     private let defaults: AIPolicyDefaults
     private let recorder: AIActivityRecorder
+    private let approveDeletion: @Sendable (AIHostDeletionApproval) async -> Bool
     private let changed: @Sendable () -> Void
     /// Folders created through this API. They stay assignable while they exist.
     private let createdGroups = Mutex<Set<UUID>>([])
 
-    /// `changed` runs after every write, so the app can reload what it shows.
+    /// `approveDeletion` asks the user before every host deletion. `changed` runs after every
+    /// write, so the app can reload what it shows.
     public init(
         hosts: any HostRepository, identities: any IdentityRepository, folders: any FolderRepository,
-        defaults: AIPolicyDefaults, recorder: AIActivityRecorder, changed: @escaping @Sendable () -> Void
+        forwards: any ForwardRepository, defaults: AIPolicyDefaults, recorder: AIActivityRecorder,
+        approveDeletion: @escaping @Sendable (AIHostDeletionApproval) async -> Bool,
+        changed: @escaping @Sendable () -> Void
     ) {
         self.hosts = hosts
         self.identities = identities
         self.folders = folders
+        self.forwards = forwards
         self.defaults = defaults
         self.recorder = recorder
+        self.approveDeletion = approveDeletion
         self.changed = changed
     }
 
@@ -69,14 +76,22 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         try await edited(.moveHost, id: id, edit: AIHostEdit(group: group))
     }
 
+    /// Every deletion waits for the user's approval. The host is deleted only if it, its
+    /// dependents and the forwards involved are still what the card showed.
     public func deleteHost(id: UUID) async throws(AIServiceFailure) -> Bool {
         let mark = recorder.start()
-        let label = try await isolatedDelete(id)
-        if let label {
-            recorder.record(.deleteHost, from: mark, hostID: id, hostLabel: label, result: .succeeded)
-            changed()
+        guard let plan = try await isolatedDeletionPlan(id) else { return false }
+        guard await approveDeletion(plan) else {
+            recorder.record(.deleteHost, from: mark, hostID: id, hostLabel: plan.label, result: .rejected)
+            throw .unavailable
         }
-        return label != nil
+        guard try await isolatedDelete(id, expecting: plan) else {
+            recorder.record(.deleteHost, from: mark, hostID: id, hostLabel: plan.label, result: .stale)
+            throw .unavailable
+        }
+        recorder.record(.deleteHost, from: mark, hostID: id, hostLabel: plan.label, result: .succeeded)
+        changed()
+        return true
     }
 
     private func edited(_ action: AIActivityEntry.Action, id: UUID, edit: AIHostEdit) async throws(AIServiceFailure) -> AIHostEditOutcome {
@@ -148,25 +163,57 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         return .updated(aiHost(updated))
     }
 
-    @StoreActor private func isolatedDelete(_ id: UUID) throws(AIServiceFailure) -> String? {
+    /// What deleting `id` changes, or nil when the host is hidden, missing, or a hidden host
+    /// depends on it. Hidden dependents are never named.
+    @StoreActor private func isolatedDeletionPlan(_ id: UUID) throws(AIServiceFailure) -> AIHostDeletionApproval? {
         guard let host = try visibleHost(id) else { return nil }
-        guard try !hasHiddenDependent(of: id) else { return nil }
+        guard let dependents = try visibleDependents(of: id) else { return nil }
+        let all = try Self.store { try forwards.list(folderID: nil) }
+        let dependentIDs = Set(dependents.map(\.id))
+        return AIHostDeletionApproval(
+            hostID: id, label: host.label, address: Self.address(aiHost(host)),
+            dependentHosts: dependents.map { .init(id: $0.id, name: $0.label) },
+            forwards: all.filter { $0.hostID == id }.map(Self.item),
+            dependentForwards: all.filter { dependentIDs.contains($0.hostID) }.map(Self.item))
+    }
+
+    @StoreActor private func isolatedDelete(_ id: UUID, expecting plan: AIHostDeletionApproval) throws(AIServiceFailure) -> Bool {
+        guard try isolatedDeletionPlan(id) == plan else { return false }
         try Self.store { try hosts.delete(id) }
-        return host.label
+        return true
     }
 
     @StoreActor private func hasHiddenDependent(of id: UUID) throws(AIServiceFailure) -> Bool {
+        try visibleDependents(of: id) == nil
+    }
+
+    /// The hosts whose route passes through `id`, in route order, or nil when one is hidden.
+    @StoreActor private func visibleDependents(of id: UUID) throws(AIServiceFailure) -> [HostSnapshot]? {
         let all = try Self.store { try hosts.list(folderID: nil) }
         let byParent = Dictionary(grouping: all, by: \.jumpHostID)
+        var found: [HostSnapshot] = []
         var remaining = [id]
         var visited: Set<UUID> = []
-        while let parent = remaining.popLast(), visited.insert(parent).inserted {
-            for child in byParent[parent] ?? [] {
-                if !child.aiVisible { return true }
-                remaining.append(child.id)
+        while !remaining.isEmpty {
+            let parent = remaining.removeFirst()
+            guard visited.insert(parent).inserted else { continue }
+            for child in byParent[parent] ?? [] where child.id != id {
+                if !child.aiVisible { return nil }
+                if !visited.contains(child.id) {
+                    found.append(child)
+                    remaining.append(child.id)
+                }
             }
         }
-        return false
+        return found
+    }
+
+    private static func item(_ forward: ForwardSnapshot) -> AIHostDeletionApproval.Item {
+        guard forward.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .init(id: forward.id, name: forward.name)
+        }
+        let ports = forward.rules.map { String($0.listenPort) }.joined(separator: ", ")
+        return .init(id: forward.id, name: "\(forward.hostLabel) \(ports)")
     }
 
     public func listGroups() async throws(AIServiceFailure) -> [AIGroup] {

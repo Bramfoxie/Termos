@@ -23,12 +23,49 @@ public struct AIForwardApproval: Sendable, Equatable {
     }
 }
 
+/// A host an agent wants to delete, with what the deletion changes.
+public struct AIHostDeletionApproval: Sendable, Equatable {
+    public struct Item: Sendable, Equatable {
+        public var id: UUID
+        public var name: String
+
+        public init(id: UUID, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public var hostID: UUID
+    public var label: String
+    public var address: String
+    /// Agent-visible hosts whose route passes through the host. A deletion is refused while a
+    /// hidden host depends on it, so this list is complete.
+    public var dependentHosts: [Item]
+    /// Forwards of the host, deleted with it.
+    public var forwards: [Item]
+    /// Forwards of the dependent hosts, whose route changes.
+    public var dependentForwards: [Item]
+
+    public init(
+        hostID: UUID, label: String, address: String, dependentHosts: [Item] = [], forwards: [Item] = [],
+        dependentForwards: [Item] = []
+    ) {
+        self.hostID = hostID
+        self.label = label
+        self.address = address
+        self.dependentHosts = dependentHosts
+        self.forwards = forwards
+        self.dependentForwards = dependentForwards
+    }
+}
+
 /// A question to the user that blocks an agent request.
 public struct AIPendingApproval: Identifiable, Sendable, Equatable {
     public enum Subject: Sendable, Equatable {
         /// A command or transfer. The decision applies to this operation and no other.
         case operation(AIOperation)
         case forward(AIForwardApproval)
+        case deleteHost(AIHostDeletionApproval)
     }
 
     public let id: UUID
@@ -60,7 +97,7 @@ public final class AIApprovalCenter: AIApprovalGate {
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<AIApprovalDecision, Never>] = [:]
     @ObservationIgnored private let sleeper: any Sleeper
     @ObservationIgnored private let now: () -> Date
-    /// Seconds a forward approval stays open, as long as an operation approval.
+    /// Seconds a forward or host deletion approval stays open, as long as an operation approval.
     @ObservationIgnored let forwardTimeout: TimeInterval
 
     public init(sleeper: any Sleeper = TaskSleeper(), forwardTimeout: TimeInterval = 180, now: @escaping () -> Date = { Date() }) {
@@ -81,9 +118,19 @@ public final class AIApprovalCenter: AIApprovalGate {
     /// Asks before an agent starts a forward. False when the user rejects, the card expires or
     /// the caller is cancelled.
     func approveForward(_ approval: AIForwardApproval, hostID: UUID, hostLabel: String) async -> Bool {
+        await approveOnce(.forward(approval), hostID: hostID, hostLabel: hostLabel)
+    }
+
+    /// Asks before an agent deletes a host. False when the user rejects, the card expires or the
+    /// caller is cancelled.
+    func approveHostDeletion(_ approval: AIHostDeletionApproval) async -> Bool {
+        await approveOnce(.deleteHost(approval), hostID: approval.hostID, hostLabel: approval.label)
+    }
+
+    private func approveOnce(_ subject: AIPendingApproval.Subject, hostID: UUID, hostLabel: String) async -> Bool {
         let presented = now()
         let card = AIPendingApproval(
-            id: UUID(), subject: .forward(approval), hostID: hostID, hostLabel: hostLabel, sessionID: nil,
+            id: UUID(), subject: subject, hostID: hostID, hostLabel: hostLabel, sessionID: nil,
             presentedAt: presented, expiresAt: presented.addingTimeInterval(forwardTimeout),
             offersSessionDecision: false)
         let timer = Task { [weak self, sleeper, forwardTimeout] in

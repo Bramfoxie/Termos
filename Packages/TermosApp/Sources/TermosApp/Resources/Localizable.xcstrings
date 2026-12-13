@@ -511,6 +511,40 @@
         }
       }
     },
+    "agent.approveDeleteHostReason" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The host is deleted only after you allow it."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост будет удалён только после вашего разрешения."
+          }
+        }
+      }
+    },
+    "agent.approveDeleteHostTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An agent wants to delete the host %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агент хочет удалить хост %@"
+          }
+        }
+      }
+    },
     "agent.approveDownloadReason" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -802,6 +836,57 @@
         }
       }
     },
+    "agent.deleteHostDependentForwards" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forwards that connect through it: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пробросы, которые подключаются через него: %@"
+          }
+        }
+      }
+    },
+    "agent.deleteHostDependents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect through it: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключаются через него: %@"
+          }
+        }
+      }
+    },
+    "agent.deleteHostForwards" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forwards deleted with it: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пробросы, удаляемые вместе с ним: %@"
+          }
+        }
+      }
+    },
     "agent.disabledMessage" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -883,6 +968,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%.1f с"
+          }
+        }
+      }
+    },
+    "agent.effectChangesRoutes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other hosts lose this jump host"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другие хосты теряют этот промежуточный хост"
+          }
+        }
+      }
+    },
+    "agent.effectDeletesHost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deletes the host and its settings"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удаляет хост и его настройки"
           }
         }
       }

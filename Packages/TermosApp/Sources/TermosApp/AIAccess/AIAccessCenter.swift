@@ -64,7 +64,9 @@ public final class AIAccessCenter {
         let recorder = AIActivityRecorder(log: activity)
         approvals = AIApprovalCenter(sleeper: sleeper, forwardTimeout: approvalTimeout)
         directory = AIStoreDirectory(
-            hosts: hosts, identities: identities, folders: folders, defaults: defaults, recorder: recorder,
+            hosts: hosts, identities: identities, folders: folders, forwards: forwardRepository, defaults: defaults,
+            recorder: recorder,
+            approveDeletion: { [weak approvals] approval in await approvals?.approveHostDeletion(approval) ?? false },
             changed: { [weak library] in Task { await library?.reload() } })
         sessions = AISessionRegistry(
             engine: sessionCenter.engine, hosts: hosts, defaults: defaults, recorder: recorder
