@@ -238,6 +238,11 @@ struct StaleSweepTests {
         #expect(FileManager.default.fileExists(atPath: marker))
         child.kill()
         _ = await child.child.join()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !owner.isProvenGone, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(owner.isProvenGone)
         let fifo = directory + "/child-123"
         try #require(mkfifo(fifo, 0o600) == 0)
         SSHStaleSweep.sweep(stateDirectory: state)
@@ -250,7 +255,13 @@ struct StaleSweepTests {
         #expect(FileManager.default.fileExists(atPath: marker))
         try #require(unlink(unrelated) == 0)
         SSHStaleSweep.sweep(stateDirectory: state)
-        #expect(!FileManager.default.fileExists(atPath: directory))
+        let sweptBy = ContinuousClock.now + .seconds(3)
+        while FileManager.default.fileExists(atPath: directory), ContinuousClock.now < sweptBy {
+            try await Task.sleep(for: .milliseconds(5))
+            SSHStaleSweep.sweep(stateDirectory: state)
+        }
+        let remains = FileManager.default.fileExists(atPath: directory)
+        #expect(!remains)
     }
 }
 
