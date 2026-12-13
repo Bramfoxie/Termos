@@ -352,6 +352,12 @@ final class ForwardRunner {
             let forward = ForwardEngine.sshForward(kind: record.kind, rule: rule)
             do {
                 let active = try await connection.addForward(forward)
+                guard !stopped, !Task.isCancelled else {
+                    // stop() withdrew only the listeners it knew of. The task is cancelled, so the
+                    // withdrawal runs in a task of its own.
+                    await Task { try? await connection.cancelForward(forward) }.value
+                    throw CancellationError()
+                }
                 added.append(forward)
                 ports[rule.id] = active.port
             } catch SSHError.forwardFailed(let reason) {

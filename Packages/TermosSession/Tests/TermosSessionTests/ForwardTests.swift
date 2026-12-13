@@ -29,6 +29,32 @@ struct ForwardTests {
         await engine.shutdown(deadline: .seconds(1))
     }
 
+    @Test func listenerReturnedAfterStopIsWithdrawn() async throws {
+        let transport = FakeTransport()
+        let engine = engine(transport)
+        let session = engine.open(.host(Fixture.hostID))
+        try #require(await eventually { session.state == .connected })
+        let connection = try #require(transport.last)
+        let entered = Locked(false)
+        let released = Locked(false)
+        let gate = Task { while !released.get() { try? await Task.sleep(for: .milliseconds(5)) } }
+        connection.afterAddForward.set {
+            entered.set(true)
+            await gate.value
+        }
+        let forward = Fixture.forward()
+        engine.forwards.start(forward)
+        try #require(await eventually { entered.get() })
+        engine.forwards.stop(forward.id)
+        released.set(true)
+
+        let installed = try #require(connection.forwards.get().first)
+        #expect(await eventually { connection.cancelled.get().contains(installed) })
+        #expect(engine.forwards.state(of: forward.id) == .inactive)
+        #expect(connection.closed.get() == false)
+        await engine.shutdown(deadline: .seconds(1))
+    }
+
     func engine(_ transport: FakeTransport) -> SessionEngine {
         SessionEngine(transport: transport, resolver: Fixture.resolver(), clock: clock)
     }

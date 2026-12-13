@@ -141,6 +141,8 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     /// Answers execStream: output and exit status per command.
     let execHandler = Locked<@Sendable (String) -> FakeExecStream>({ _ in FakeExecStream() })
     let streams = Locked<[(command: String, stream: FakeExecStream)]>([])
+    /// Awaited by addForward after the forward is registered, as a slow transport reply.
+    let afterAddForward = Locked<(@Sendable () async -> Void)?>(nil)
 
     init(endpoint: SSHEndpoint, busyPorts: Set<Int>, sftp: FakeSFTPServer? = nil) {
         self.endpoint = endpoint
@@ -194,6 +196,7 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
         guard alive.get() else { throw SSHError.connectionLost }
         if busyPorts.contains(forward.port) { throw SSHError.forwardFailed(.localPortInUse) }
         forwards.update { $0.append(forward) }
+        if let hook = afterAddForward.get() { await hook() }
         return SSHActiveForward(forward: forward, port: forward.port == 0 ? 40123 : forward.port)
     }
 
