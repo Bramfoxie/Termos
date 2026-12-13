@@ -121,6 +121,14 @@ struct TransferTests {
         #expect(RemoteSort(column: .size, ascending: false).sorted(entries).map(\.name) == ["b", "link", "a.txt", "file9", "file10", "C.log"])
     }
 
+    @Test func detailLinesBreakOnlyAfterASeparator() {
+        let detail = TransferRowText.join(["1,2 МБ из 4,3 ГБ", "web-1", "12,3 МБ/с", "осталось 5 мин"])
+        let lines = detail.split(separator: " ")
+        #expect(lines.count == 4)
+        #expect(lines.dropLast().allSatisfy { $0.hasSuffix("\u{00B7}") })
+        #expect(lines.last == "осталось\u{00A0}5\u{00A0}мин")
+    }
+
     @MainActor
     @Test(arguments: ["report.pdf", "archive.tar.gz", ".bashrc", "README"])
     func theSavePanelOffersTheWholeName(name: String) {

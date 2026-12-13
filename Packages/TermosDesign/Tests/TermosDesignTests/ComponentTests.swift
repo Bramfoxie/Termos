@@ -188,4 +188,26 @@ struct ComponentTests {
         #expect(small.cgImage.map { $0.width >= 20 } ?? false)
         #expect(large.cgImage.map { $0.width <= 140 } ?? false)
     }
+
+    @Test func aTransferRowWrapsItsDetailAndKeepsItsAction() {
+        func size(name: String, detail: String, title: String?) -> CGSize {
+            let action = TransferRow.Action(title: title, systemImage: "pause.fill", accessibilityLabel: "Pause") {}
+            let row = TransferRow(
+                fileName: name, direction: .upload, color: .teal, progress: 0.4, state: .running,
+                detail: detail, action: action)
+            let view = NSHostingView(rootView: row.frame(width: 372))
+            return view.fittingSize
+        }
+        let short = size(name: "a.bin", detail: "1 MB", title: nil)
+        let long = size(
+            name: "a.bin",
+            detail: "1,23\u{00A0}ГБ\u{00A0}из\u{00A0}4,29\u{00A0}ГБ\u{00A0}\u{00B7} файлов:\u{00A0}12\u{00A0}из\u{00A0}300\u{00A0}\u{00B7} web-1\u{00A0}\u{00B7} 12,3\u{00A0}МБ/с\u{00A0}\u{00B7} осталось\u{00A0}5\u{00A0}мин\u{00A0}12\u{00A0}с",
+            title: nil)
+        #expect(long.height > short.height + 8)
+        #expect(long.width <= 372)
+
+        let named = size(name: String(repeating: "very-long-file-name-", count: 8) + ".bin", detail: "1 MB", title: "Show in Finder")
+        #expect(named.width <= 372)
+        #expect(named.height == size(name: "a.bin", detail: "1 MB", title: "Show in Finder").height)
+    }
 }

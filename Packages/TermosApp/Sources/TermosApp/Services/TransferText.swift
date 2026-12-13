@@ -120,7 +120,13 @@ struct TransferRowText {
             if progress.completedBytes > 0, let amount { parts.append(amount) }
             if let hostName, !hostName.isEmpty { parts.append(hostName) }
         }
-        detail = parts.joined(separator: " \u{00B7} ")
+        detail = Self.join(parts)
+    }
+
+    /// Joins detail parts so that a wrapped line breaks only after a separator: "12 MB/s"
+    /// never splits, and no line starts with a dot.
+    static func join(_ parts: [String]) -> String {
+        parts.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: "\u{00A0}\u{00B7} ")
     }
 
     static func waitingText(_ state: TransferState, localizer l: Localizer, now: Date) -> String {

@@ -323,6 +323,7 @@ public struct TransferRow: View {
                         .truncationMode(.middle)
                     Spacer(minLength: 8)
                     actionView
+                        .fixedSize()
                 }
                 .frame(minHeight: 22)
                 if case .failed(let message) = state {
@@ -338,12 +339,15 @@ public struct TransferRow: View {
                             .padding(.top, 6)
                             .padding(.bottom, 6)
                     }
-                    HStack {
+                    HStack(alignment: .firstTextBaseline) {
+                        // Speed and time left come last; they wrap to a new line instead of
+                        // being cut off in a narrow popover.
                         Text(verbatim: detail)
                             .font(PrismTextStyle.monoCaption.font)
                             .foregroundStyle(PrismColorToken.inkTertiary)
-                            .lineLimit(1)
-                        Spacer()
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
                         if let trailingNote { note(trailingNote) }
                     }
                     .padding(.top, state == .finished ? 4 : 0)
