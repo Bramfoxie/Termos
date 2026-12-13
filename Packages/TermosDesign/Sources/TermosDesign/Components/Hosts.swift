@@ -162,7 +162,7 @@ public struct LiveSessionCard: View {
                             .foregroundStyle(PrismColorToken.inkSecondary)
                     }
                     .lineLimit(1)
-                    Spacer(minLength: 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     StatusLabel(statusText, status: status)
                 }
                 .padding(EdgeInsets(top: 10, leading: 6, bottom: 4, trailing: 6))
@@ -216,13 +216,13 @@ public struct PinnedHostCard: View {
                     .font(PrismTextStyle.monoSmall.font)
                     .foregroundStyle(PrismColorToken.inkSecondary)
                     .padding(.top, 2)
-                HStack(spacing: 10) {
+                HStack(spacing: 0) {
                     if let statusText {
                         StatusLabel(statusText, status: status)
                     } else if let os = host.os, let osName = host.osName {
                         OSLabel(osName, glyph: os)
                     }
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 8)
                     if let lastSeen, statusText == nil {
                         Text(verbatim: lastSeen)
                             .font(.system(size: 12))
@@ -361,7 +361,7 @@ public struct SummaryRow<Trailing: View>: View {
                     .foregroundStyle(PrismColorToken.inkSecondary)
             }
             .lineLimit(1)
-            Spacer(minLength: 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
         .padding(.vertical, 8)
@@ -494,5 +494,79 @@ extension AttributedString {
             part.foregroundColor = run.1.color
             result += part
         }
+    }
+}
+
+/// A small terminal with the host's tab capsule, glow and cursor, as in the host editor.
+public struct HostAppearancePreview: View {
+    var host: HostSummary
+    var lines: [AttributedString]
+
+    @Environment(\.prismAppearance) private var appearance
+
+    /// - Parameter lines: sample terminal lines; the cursor follows the last one.
+    public init(host: HostSummary, lines: [AttributedString]) {
+        self.host = host
+        self.lines = lines
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.preview, style: .continuous)
+        ZStack(alignment: .topLeading) {
+            shape.fill(PrismColorToken.terminalBackground)
+            Canvas { context, size in
+                LightBlob(color: host.color.rgba.withAlpha(0.5), center: UnitPoint(x: 0.5, y: -20 / size.height), radiusX: 260, radiusY: 90, fade: 0.75)
+                    .draw(in: &context, size: size)
+            }
+            TabCapsule(
+                item: TabItem(id: host.id, title: host.name, symbol: host.symbol, color: host.color, status: .connected, statusAccessibilityText: ""),
+                isActive: true,
+                compact: true,
+                closeLabel: "",
+                onSelect: {}
+            )
+            .padding(.leading, 12)
+            .padding(.top, 10)
+            .allowsHitTesting(false)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    HStack(spacing: 4) {
+                        Text(line)
+                        if index == lines.count - 1 {
+                            TerminalCursor(color: host.color, width: 7, height: 13)
+                        }
+                    }
+                }
+            }
+            .font(.system(size: 10.5, design: .monospaced))
+            .lineSpacing(5.5)
+            .foregroundStyle(PrismColorToken.terminalForeground)
+            .padding(.leading, 14)
+            .padding(.top, 54)
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(PrismColorToken.hairlineStrong, lineWidth: 0.5))
+        .accessibilityHidden(true)
+    }
+}
+
+/// The block cursor in the host color with its soft glow.
+public struct TerminalCursor: View {
+    var color: HostColor
+    var width: CGFloat
+    var height: CGFloat
+
+    public init(color: HostColor, width: CGFloat = 8, height: CGFloat = 17) {
+        self.color = color
+        self.width = width
+        self.height = height
+    }
+
+    public var body: some View {
+        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+            .fill(color.color)
+            .frame(width: width, height: height)
+            .shadow(color: color.wash(0.7), radius: 6)
+            .accessibilityHidden(true)
     }
 }

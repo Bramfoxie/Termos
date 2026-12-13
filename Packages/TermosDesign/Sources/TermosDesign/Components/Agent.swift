@@ -123,16 +123,20 @@ public struct ApprovalCard: View {
                     }
                 }
                 .buttonStyle(.prismDestructive)
+                .fixedSize()
                 .keyboardShortcut(.cancelAction)
                 if let hint = labels.rejectHint {
                     Text(verbatim: hint)
                         .font(.system(size: 12))
                         .foregroundStyle(PrismColorToken.inkTertiary)
+                        .lineLimit(1)
                         .padding(.leading, 8)
+                        .layoutPriority(-1)
                 }
                 Spacer(minLength: 12)
                 Button(action: onAllowForSession) { Text(verbatim: labels.allowForSession) }
                     .buttonStyle(.prismSecondary)
+                    .fixedSize()
                 Button(action: onAllowOnce) {
                     HStack(spacing: 6) {
                         Text(verbatim: labels.allowOnce)
@@ -140,6 +144,7 @@ public struct ApprovalCard: View {
                     }
                 }
                 .buttonStyle(.prismPrimary)
+                .fixedSize()
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.leading, 54)

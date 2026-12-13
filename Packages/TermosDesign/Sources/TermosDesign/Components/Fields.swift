@@ -103,7 +103,7 @@ public struct PrismTextField: View {
         let shape = RoundedRectangle(cornerRadius: PrismRadius.field, style: .continuous)
         let focused = isFocused || forced == .focused
         return VStack(alignment: .leading, spacing: 5) {
-            TextField(text: $text, prompt: prompt.map { Text(verbatim: $0).foregroundStyle(PrismColorToken.inkTertiary) }) {
+            TextField(text: $text, prompt: Text(verbatim: prompt ?? "").foregroundStyle(PrismColorToken.inkTertiary)) {
                 Text(verbatim: label ?? prompt ?? "")
             }
             .textFieldStyle(.plain)
@@ -264,7 +264,7 @@ public struct QuickConnectField: View {
                         .lineLimit(1)
                         .accessibilityHidden(true)
                 }
-                TextField(text: $text) { Text(verbatim: accessibilityLabel) }
+                TextField(text: $text, prompt: Text(verbatim: "")) { Text(verbatim: accessibilityLabel) }
                     .textFieldStyle(.plain)
                     .font(.system(size: 15))
                     .foregroundStyle(PrismColorToken.inkPrimary)
@@ -290,7 +290,8 @@ public struct QuickConnectField: View {
 /// A saved password or key that can be shown, hidden and copied.
 ///
 /// The caller decides when to reveal, for example after Touch ID, and passes the result in
-/// `isRevealed`. While hidden the value is drawn as dots and edited in a secure field.
+/// `isRevealed`. While hidden the value is drawn as dots and edited in a secure field, or,
+/// with `concealedText`, replaced by that text, such as the fingerprint of a private key.
 public struct SecretField: View {
     public struct Labels: Sendable {
         public var reveal: String
@@ -308,6 +309,7 @@ public struct SecretField: View {
     var systemImage: String
     @Binding var value: String
     var isRevealed: Bool
+    var concealedText: String?
     var footnote: String?
     var labels: Labels
     var onToggleReveal: () -> Void
@@ -318,6 +320,7 @@ public struct SecretField: View {
         systemImage: String = "lock",
         value: Binding<String>,
         isRevealed: Bool,
+        concealedText: String? = nil,
         footnote: String? = nil,
         labels: Labels,
         onToggleReveal: @escaping () -> Void,
@@ -327,6 +330,7 @@ public struct SecretField: View {
         self.systemImage = systemImage
         self._value = value
         self.isRevealed = isRevealed
+        self.concealedText = concealedText
         self.footnote = footnote
         self.labels = labels
         self.onToggleReveal = onToggleReveal
@@ -360,18 +364,28 @@ public struct SecretField: View {
                         }
                     }
                 }
-                Group {
-                    if isRevealed {
-                        TextField(text: $value) { Text(verbatim: title) }
-                            .tracking(0.5)
-                    } else {
-                        SecureField(text: $value) { Text(verbatim: title) }
+                if !isRevealed, let concealedText {
+                    Text(verbatim: concealedText)
+                        .font(PrismTextStyle.monoCaption.font)
+                        .foregroundStyle(PrismColorToken.inkTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .padding(.top, 3)
+                } else {
+                    Group {
+                        if isRevealed {
+                            TextField(text: $value, prompt: Text(verbatim: "")) { Text(verbatim: title) }
+                                .tracking(0.5)
+                        } else {
+                            SecureField(text: $value, prompt: Text(verbatim: "")) { Text(verbatim: title) }
+                        }
                     }
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13.5, design: .monospaced))
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                    .padding(.top, 6)
                 }
-                .textFieldStyle(.plain)
-                .font(.system(size: 13.5, design: .monospaced))
-                .foregroundStyle(PrismColorToken.inkPrimary)
-                .padding(.top, 6)
                 if let footnote {
                     Text(verbatim: footnote)
                         .font(.system(size: 11.5))

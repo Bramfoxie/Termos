@@ -10,7 +10,7 @@ struct ArrowSelection: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .focusable()
+            .focusable(interactions: .activate)
             .onKeyPress(.leftArrow) { move(-1) }
             .onKeyPress(.rightArrow) { move(1) }
             .onKeyPress(.upArrow) { columns > 1 ? move(-columns) : move(-1) }
@@ -136,6 +136,7 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
 public struct ColorSwatchPicker: View {
     @Binding var selection: HostColor
     var colors: [HostColor]
+    var spacing: CGFloat
     var colorName: (HostColor) -> String
 
     @FocusState private var isFocused: Bool
@@ -143,15 +144,21 @@ public struct ColorSwatchPicker: View {
     @Environment(\.prismForcedInteraction) private var forced
 
     /// - Parameter colorName: the localized name of each color, read by VoiceOver.
-    public init(selection: Binding<HostColor>, colors: [HostColor] = HostColor.allCases, colorName: @escaping (HostColor) -> String) {
+    public init(
+        selection: Binding<HostColor>,
+        colors: [HostColor] = HostColor.allCases,
+        spacing: CGFloat = 7,
+        colorName: @escaping (HostColor) -> String
+    ) {
         self._selection = selection
         self.colors = colors
+        self.spacing = spacing
         self.colorName = colorName
     }
 
     public var body: some View {
         let selectedIndex = colors.firstIndex(of: selection)
-        HStack(spacing: 7) {
+        HStack(spacing: spacing) {
             ForEach(colors) { color in
                 swatch(color, isSelected: color == selection)
             }
@@ -172,7 +179,6 @@ public struct ColorSwatchPicker: View {
             .fill(color.color.shadow(.inner(color: .white.opacity(0.4), radius: 0, y: 1)))
             .overlay(Circle().strokeBorder(.black.opacity(0.15), lineWidth: 0.5))
             .frame(width: 24, height: 24)
-            .padding(isSelected ? 0 : 0)
             .background {
                 if isSelected {
                     Circle()
@@ -283,7 +289,7 @@ struct PrismSwitchBody: View {
             Spacer(minLength: 8)
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                 Capsule()
-                    .fill(configuration.isOn ? PrismColorToken.statusOkRing : (isHovering || forced == .hover ? PrismColorToken.hairlineStrong : PrismColorToken.hairlineStrong))
+                    .fill(configuration.isOn ? PrismColorToken.statusOkRing : PrismColorToken.hairlineStrong)
                     .overlay(Capsule().strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
                 Circle()
                     .fill(.white)
@@ -500,7 +506,8 @@ public struct FormRow<Content: View>: View {
                 .font(PrismTextStyle.body.font)
                 .foregroundStyle(PrismColorToken.inkSecondary)
                 .frame(width: labelWidth, alignment: .leading)
-            content
+            HStack(spacing: 8) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

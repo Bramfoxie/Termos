@@ -40,9 +40,9 @@ public struct AgentEdge: View {
         )
         return ZStack {
             shape
-                .strokeBorder(gradient, lineWidth: lineWidth * 5)
-                .blur(radius: 14)
-                .opacity(0.55)
+                .strokeBorder(gradient, lineWidth: lineWidth * 2)
+                .blur(radius: 5)
+                .opacity(0.45)
                 .clipShape(shape)
             shape.strokeBorder(gradient, lineWidth: lineWidth)
         }

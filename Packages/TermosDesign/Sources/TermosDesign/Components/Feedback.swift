@@ -132,7 +132,7 @@ public struct EmptyState<Actions: View>: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 470)
                 .padding(.top, 14)
-            actions
+            HStack(spacing: 10) { actions }
                 .padding(.top, 32)
         }
     }
@@ -202,6 +202,13 @@ public struct TransferRow: View {
         case download
     }
 
+    public enum Style: Sendable {
+        /// Direction tile, title line with an action, for the transfers popover.
+        case standard
+        /// File symbol and a percentage or note on the title line, for side panels.
+        case compact
+    }
+
     public enum State: Equatable, Sendable {
         case running
         case paused
@@ -232,6 +239,8 @@ public struct TransferRow: View {
     var detail: String
     var trailingNote: String?
     var action: Action?
+    var style: Style
+    var fileSystemImage: String
 
     public init(
         fileName: String,
@@ -241,7 +250,9 @@ public struct TransferRow: View {
         state: State,
         detail: String,
         trailingNote: String? = nil,
-        action: Action? = nil
+        action: Action? = nil,
+        style: Style = .standard,
+        fileSystemImage: String = "doc"
     ) {
         self.fileName = fileName
         self.direction = direction
@@ -251,9 +262,55 @@ public struct TransferRow: View {
         self.detail = detail
         self.trailingNote = trailingNote
         self.action = action
+        self.style = style
+        self.fileSystemImage = fileSystemImage
     }
 
     public var body: some View {
+        switch style {
+        case .standard: standardBody
+        case .compact: compactBody
+        }
+    }
+
+    private var compactBody: some View {
+        HStack(spacing: 10) {
+            Image(systemName: fileSystemImage)
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(PrismColorToken.inkTertiary)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(verbatim: fileName)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(PrismColorToken.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    if let trailingNote {
+                        Text(verbatim: trailingNote)
+                            .font(PrismTextStyle.monoCaption.font)
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                    }
+                }
+                if case .failed(let message) = state {
+                    StatusLabel(message, status: .failed, size: .small).padding(.top, 4)
+                } else {
+                    PrismProgressBar(value: progress, tint: color, isPaused: state == .paused, accessibilityLabel: fileName)
+                        .padding(.top, 6)
+                        .padding(.bottom, 4)
+                    Text(verbatim: detail)
+                        .font(PrismTextStyle.monoCaption.font)
+                        .foregroundStyle(PrismColorToken.inkTertiary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var standardBody: some View {
         HStack(alignment: .top, spacing: 12) {
             HostTile(symbol: tileSymbol, color: state == .finished ? .green : color, size: 32)
                 .padding(.top, 2)

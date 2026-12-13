@@ -120,7 +120,7 @@ public struct TabCapsule<ID: Hashable & Sendable>: View {
             .contentShape(Capsule())
             .onTapGesture(perform: onSelect)
             .onHover(perform: hover)
-            .focusable(!compact)
+            .focusable(!compact, interactions: .activate)
             .focused($isFocused)
             .focusEffectDisabled()
             .onKeyPress(.space) { onSelect(); return .handled }
@@ -355,7 +355,14 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
                     .padding(.horizontal, 2)
                 }
                 .scrollIndicators(.never)
-                .scrollClipDisabled()
+                .mask {
+                    // Fades the cut edge so a clipped capsule reads as "more to scroll".
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .black.opacity(overflows ? 0 : 1)], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: 28)
+                    }
+                }
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentSize.width > geometry.containerSize.width + 1
                 } action: { _, value in
