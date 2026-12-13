@@ -24,27 +24,40 @@ extension SFTPClient {
             throw localFailure(localURL.path, EINVAL)
         }
         let parent = localURL.deletingLastPathComponent().path
-        let directory = try await prepareDirectory(path: parent)
+        let (directory, created) = try await prepareDirectory(path: parent)
         let mask = try await LocalIO().run { try directory.creationMask() }
-        let outcome = try await downloadFile(
-            remote: remotePath.sftpPath, into: directory, name: name, display: localURL.lastPathComponent,
-            options: options, tracker: tracker, mask: mask
-        )
+        let outcome: SFTPTransferOutcome
+        do {
+            outcome = try await downloadFile(
+                remote: remotePath.sftpPath, into: directory, name: name, display: localURL.lastPathComponent,
+                options: options, tracker: tracker, mask: mask
+            )
+        } catch {
+            await finishCreatedDirectories(created, mask: mask)
+            throw error
+        }
+        await finishCreatedDirectories(created, mask: mask)
         tracker.fileFinished()
         tracker.finishDiscovery()
         return outcome
     }
 
-    func prepareDirectory(path: String) async throws -> LocalDirectory {
+    /// Opens the directory, creating it and its parents private (0700) when
+    /// they are missing. Returns the paths that were created.
+    func prepareDirectory(path: String) async throws -> (LocalDirectory, [String]) {
         try await LocalIO().run {
-            do {
-                try FileManager.default.createDirectory(
-                    atPath: path, withIntermediateDirectories: true
-                )
-            } catch {
-                throw localFailure(path, (error as NSError).code == NSFileWriteFileExistsError ? EEXIST : EIO)
+            let created = try createPrivateDirectories(path)
+            return (try LocalDirectory.open(path: path), created)
+        }
+    }
+
+    /// Gives directories made for a download the permissions a new directory
+    /// gets, innermost first. Until then nobody else can enter them.
+    func finishCreatedDirectories(_ paths: [String], mask: UInt32) async {
+        _ = try? await LocalIO().run {
+            for path in paths.reversed() {
+                try LocalDirectory.open(path: path).setPermissions(0o777 & ~mask)
             }
-            return try LocalDirectory.open(path: path)
         }
     }
 
@@ -114,8 +127,9 @@ extension SFTPClient {
         let remoteSize = attributes.size
         let depth = options.pipelineDepth
         let resuming = options.conflict == .resume
+        let atomic = options.atomic || (existing != nil && !resuming)
         let partialName: Data
-        if !options.atomic {
+        if !atomic {
             partialName = name
         } else if resuming {
             partialName = PartialName.deterministic(
@@ -136,12 +150,12 @@ extension SFTPClient {
                 tracker.advance(bytes: remoteSize)
                 return .skipped(.alreadyComplete)
             }
-            guard !options.atomic, existing.size < remoteSize else {
+            guard !atomic, existing.size < remoteSize else {
                 throw SFTPError.conflict(path: display)
             }
             file = try await io.run { try directory.openFile(name, flags: O_RDWR) }
             startOffset = Self.resumePoint(size: existing.size, depth: depth, chunk: chunk)
-        } else if resuming, options.atomic {
+        } else if resuming, atomic {
             let partial = try await io.run { try directory.stat(partialName) }
             if let partial, partial.isRegularFile, let remoteSize, partial.size <= remoteSize {
                 file = try await io.run { try directory.openFile(partialName, flags: O_RDWR) }
@@ -155,21 +169,11 @@ extension SFTPClient {
                 }
                 createdNew = true
             }
-        } else if options.atomic {
+        } else if atomic {
             file = try await io.run {
                 try directory.openFile(partialName, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o600)
             }
             createdNew = true
-        } else if let existing {
-            if existing.isSymbolicLink {
-                try await io.run { try directory.unlink(name) }
-                file = try await io.run {
-                    try directory.openFile(name, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o600)
-                }
-                createdNew = true
-            } else {
-                file = try await io.run { try directory.openFile(name, flags: O_RDWR | O_TRUNC) }
-            }
         } else {
             file = try await io.run {
                 try directory.openFile(name, flags: O_RDWR | O_CREAT | O_EXCL, mode: 0o600)
@@ -199,14 +203,14 @@ extension SFTPClient {
 
         let attributeError = await applyLocalAttributes(
             to: file, from: attributes, preserve: options.preserveAttributes,
-            isNew: createdNew || options.atomic, mask: mask, io: io
+            mask: mask, io: io
         )
         do {
             try await io.run {
                 try file.synchronize()
                 try file.close()
             }
-            if options.atomic {
+            if atomic {
                 try await io.run {
                     try directory.rename(
                         from: partialName, to: name, replacing: options.conflict == .overwrite
@@ -216,7 +220,7 @@ extension SFTPClient {
             try? await io.run { try directory.synchronize() }
         } catch {
             try? file.close()
-            if !keepsPartial, options.atomic || createdNew {
+            if !keepsPartial, atomic || createdNew {
                 try? await io.run { try directory.unlink(partialName) }
             }
             throw error
@@ -224,32 +228,23 @@ extension SFTPClient {
         return .transferred(bytes: written - startOffset, attributeError: attributeError)
     }
 
+    /// Sets the final mode: the remote mode without the mask, never wider
+    /// than the remote one. The file is 0600 until this point. Times follow
+    /// only when attributes are preserved.
     private func applyLocalAttributes(
         to file: LocalFileHandle,
         from attributes: SFTPAttributes,
         preserve: Bool,
-        isNew: Bool,
         mask: UInt32,
         io: LocalIO
     ) async -> SFTPError? {
         var failure: SFTPError?
-        if preserve || isNew {
-            let mode: UInt32
-            if preserve, let permissions = attributes.permissions {
-                mode = permissions & 0o777 & ~mask
-            } else if let permissions = attributes.permissions {
-                mode = permissions & 0o666 & ~mask
-            } else {
-                mode = 0o600
-            }
-            do {
-                try await io.run { try file.setPermissions(mode) }
-            } catch let error as SFTPError {
-                if preserve {
-                    failure = error
-                }
-            } catch {}
-        }
+        let mode = (attributes.permissions ?? 0o600) & 0o777 & ~mask
+        do {
+            try await io.run { try file.setPermissions(mode) }
+        } catch let error as SFTPError {
+            failure = error
+        } catch {}
         if preserve, let modified = attributes.modifiedAt {
             let accessed = attributes.accessedAt ?? modified
             do {

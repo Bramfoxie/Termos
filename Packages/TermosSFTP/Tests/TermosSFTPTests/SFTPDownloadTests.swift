@@ -170,6 +170,51 @@ import Testing
         }
     }
 
+    @Test func overwritingNeverWritesIntoTheExistingFileOrItsHardLinks() async throws {
+        let server = makeServer(["/a": Data("new content".utf8)])
+        server.configure { $0.intercept = { request, _ in readRequest(request) == nil ? .handle : .hold } }
+        try await withTransfer(server) { client, server, dir in
+            let target = dir.appendingPathComponent("target")
+            try writeLocalFile(at: target, bytes: Data("old".utf8))
+            try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: target.path)
+            let alias = dir.appendingPathComponent("alias")
+            try FileManager.default.linkItem(at: target, to: alias)
+            let task = Task {
+                try await client.download(
+                    remotePath: "/a", to: target, options: SFTPTransferOptions(conflict: .overwrite, atomic: false)
+                )
+            }
+            await server.waitUntil { $0.heldCount == 1 }
+            #expect(try Data(contentsOf: target) == Data("old".utf8))
+            #expect(try Data(contentsOf: alias) == Data("old".utf8))
+            server.configure { $0.intercept = nil }
+            server.releaseHeld()
+            _ = try await task.value
+            #expect(try Data(contentsOf: target) == Data("new content".utf8))
+            #expect(try Data(contentsOf: alias) == Data("old".utf8))
+            #expect(try localMode(target) == 0o644 & ~(try localCreationMask(dir)))
+            #expect(try localMode(alias) == 0o666)
+        }
+    }
+
+    @Test func missingParentDirectoriesArePrivateUntilTheDownloadEnds() async throws {
+        let server = makeServer(["/a": Data("x".utf8)])
+        server.configure { $0.intercept = { request, _ in readRequest(request) == nil ? .handle : .hold } }
+        try await withTransfer(server) { client, server, dir in
+            let target = dir.appendingPathComponent("one/two/out.bin")
+            let task = Task { try await client.download(remotePath: "/a", to: target) }
+            await server.waitUntil { $0.heldCount == 1 }
+            #expect(try localMode(dir.appendingPathComponent("one")) == 0o700)
+            #expect(try localMode(dir.appendingPathComponent("one/two")) == 0o700)
+            server.configure { $0.intercept = nil }
+            server.releaseHeld()
+            _ = try await task.value
+            let mask = try localCreationMask(dir)
+            #expect(try localMode(dir.appendingPathComponent("one")) == 0o777 & ~mask)
+            #expect(try localMode(dir.appendingPathComponent("one/two")) == 0o777 & ~mask)
+        }
+    }
+
     @Test func createdFilesAreNeverWiderThanTheRemoteMode() async throws {
         let server = MemoryServer()
         server.configure {
@@ -183,7 +228,7 @@ import Testing
             for (name, remote) in [("private", 0o600), ("shared", 0o644), ("script", 0o755), ("odd", 0o755)] as [(String, UInt32)] {
                 let plain = dir.appendingPathComponent("plain-\(name)")
                 try await client.download(remotePath: "/\(name)", to: plain)
-                #expect(try localMode(plain) == remote & 0o666 & ~umask)
+                #expect(try localMode(plain) == remote & ~umask)
                 let kept = dir.appendingPathComponent("kept-\(name)")
                 try await client.download(
                     remotePath: "/\(name)", to: kept, options: SFTPTransferOptions(preserveAttributes: true)

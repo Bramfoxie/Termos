@@ -48,9 +48,14 @@ public struct SFTPTransferOptions: Sendable {
     public let conflict: SFTPConflictPolicy
     /// Write to a temporary file next to the target and rename it when the
     /// content is complete. A failed transfer leaves the old target alone.
+    /// Downloads replace an existing local file this way even when atomic is
+    /// false, so the old file and its hard links are never written to.
     public let atomic: Bool
-    /// Copy permissions and modification time. Failing to set them is
-    /// reported in the outcome and does not fail the transfer.
+    /// Copy the modification time. Permissions are always set when a file
+    /// is complete, to the remote mode without the bits the local umask
+    /// removes, and a download keeps its content private (0600 files, 0700
+    /// directories) until then. Failing to set them is reported in the
+    /// outcome and does not fail the transfer.
     public let preserveAttributes: Bool
     /// Applies to recursive transfers.
     public let symlinks: SFTPSymlinkPolicy
@@ -109,8 +114,9 @@ public struct SFTPTransferProgress: Sendable, Equatable {
 }
 
 public enum SFTPTransferOutcome: Sendable, Equatable {
-    /// bytes counts what moved in this call. attributeError is set when
-    /// preserving attributes was requested and failed.
+    /// bytes counts what moved in this call. attributeError is set when the
+    /// final permissions, or the times that were asked for, could not be
+    /// applied.
     case transferred(bytes: UInt64, attributeError: SFTPError?)
     case skipped(SFTPSkipReason)
 }

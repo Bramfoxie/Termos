@@ -29,20 +29,30 @@ extension SFTPClient {
             throw SFTPError.typeMismatch(path: root.string)
         }
         let directory: LocalDirectory
+        let created: [String]
         do {
-            directory = try await prepareDirectory(path: localURL.path)
+            (directory, created) = try await prepareDirectory(path: localURL.path)
         } catch SFTPError.localFailure(let path, let code) where code == ENOTDIR || code == EEXIST {
             throw SFTPError.typeMismatch(path: path)
         }
         let mask = try await LocalIO().run { try directory.creationMask() }
         let context = TreeContext(options: options, tracker: tracker, mask: mask)
         let real = options.symlinks == .follow ? ((try? await realpath(root)) ?? root) : root
-        try await downloadTree(
-            remote: root, into: directory, relative: "", depth: 0, ancestors: [real], context: context
-        )
-        if options.preserveAttributes {
-            await applyDirectoryAttributes(attributes, to: directory, context: context)
+        let parents = Array(created.dropLast())
+        do {
+            try await downloadTree(
+                remote: root, into: directory, relative: "", depth: 0, ancestors: [real], context: context
+            )
+        } catch {
+            await finishCreatedDirectories(parents, mask: mask)
+            throw error
         }
+        if !created.isEmpty || options.preserveAttributes {
+            await applyDirectoryAttributes(
+                attributes, to: directory, context: context, preserve: options.preserveAttributes
+            )
+        }
+        await finishCreatedDirectories(parents, mask: mask)
         tracker.finishDiscovery()
         return tracker.result()
     }
@@ -219,19 +229,16 @@ extension SFTPClient {
         }
     }
 
+    /// Final mode of a directory this transfer made: the remote mode without
+    /// the mask. The directory is 0700 until its content is complete.
     private func applyDirectoryAttributes(
-        _ attributes: SFTPAttributes, to directory: LocalDirectory, context: TreeContext, preserve: Bool = true
+        _ attributes: SFTPAttributes, to directory: LocalDirectory, context: TreeContext, preserve: Bool
     ) async {
-        let umask = context.mask
-        let permissions = attributes.permissions.map { $0 & 0o777 & ~umask }
+        let permissions = (attributes.permissions ?? 0o700) & 0o777 & ~context.mask
         let modified = preserve ? attributes.modifiedAt : nil
         let accessed = attributes.accessedAt ?? modified
         _ = try? await context.io.run {
-            if let permissions {
-                try directory.setPermissions(permissions)
-            } else {
-                try directory.setPermissions(0o777 & ~umask)
-            }
+            try directory.setPermissions(permissions)
             if let modified, let accessed {
                 try directory.setTimes(accessed: Int(accessed), modified: Int(modified))
             }

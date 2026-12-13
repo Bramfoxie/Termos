@@ -350,6 +350,31 @@ import Testing
         }
     }
 
+    @Test func aNewTreeIsPrivateUntilItIsCompleteAndThenGetsTheRemoteModes() async throws {
+        let server = MemoryServer()
+        tree(server)
+        server.configure {
+            $0.setDirectory("/t", mode: 0o750)
+            $0.setDirectory("/t/sub", mode: 0o755)
+            $0.setFile("/t/a.txt", Data("alpha".utf8), mode: 0o640)
+            $0.intercept = { request, _ in readRequest(request) == nil ? .handle : .hold }
+        }
+        try await withTransfer(server) { client, server, dir in
+            let out = dir.appendingPathComponent("out")
+            let task = Task { try await client.downloadDirectory(remotePath: "/t", to: out) }
+            await server.waitUntil { $0.heldCount > 0 }
+            #expect(try localMode(out) == 0o700)
+            server.configure { $0.intercept = nil }
+            server.releaseHeld()
+            let summary = try await task.value
+            #expect(summary.isComplete)
+            let mask = try localCreationMask(dir)
+            #expect(try localMode(out) == 0o750 & ~mask)
+            #expect(try localMode(out.appendingPathComponent("sub")) == 0o755 & ~mask)
+            #expect(try localMode(out.appendingPathComponent("a.txt")) == 0o640 & ~mask)
+        }
+    }
+
     @Test func directoryAttributesAreAppliedAfterTheChildren() async throws {
         let server = MemoryServer()
         tree(server)
