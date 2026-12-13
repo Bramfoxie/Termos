@@ -45,6 +45,7 @@ struct AppearanceTests {
         #expect(appearance.palette == .dracula)
         #expect(appearance.cursor == .blinkingBlock)
         #expect(appearance.padding == 0)
+        #expect(appearance.backgroundOpacity == 1)
     }
 
     @Test("Font size stays in 8 to 32")

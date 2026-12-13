@@ -199,10 +199,10 @@ public final class TerminalSession {
         terminalView.font = Self.resolveFont(name: appearance.fontName, size: appearance.fontPointSize)
         terminalView.installColors(appearance.palette.swiftTermColors)
         terminalView.nativeForegroundColor = colors.foreground
-        terminalView.nativeBackgroundColor = colors.background
+        let opacity = min(max(appearance.backgroundOpacity, 0), 1)
+        terminalView.nativeBackgroundColor = colors.background.withAlphaComponent(opacity)
         terminalView.caretColor = colors.cursor
         terminalView.selectedTextBackgroundColor = colors.selection
-        terminalView.layer?.backgroundColor = colors.background.cgColor
         terminalView.setCursorStyle(appearance.cursor.swiftTermStyle)
     }
 

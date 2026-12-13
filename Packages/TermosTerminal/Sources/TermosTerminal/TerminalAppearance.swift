@@ -14,6 +14,11 @@ public struct TerminalAppearance: Sendable, Equatable, Hashable {
     public var cursor: TerminalCursorStyle
     /// Points of padding between the view edge and the grid.
     public var padding: CGFloat
+    /// Opacity of the default background, 0 to 1. Text, the cursor, the
+    /// selection and cells with an explicit background stay opaque. A value
+    /// below 1 shows whatever the app draws behind the terminal.
+    public var backgroundOpacity: CGFloat
+
     /// The font sizes the terminal can show, in points.
     public static let fontSizeRange: ClosedRange<CGFloat> = 8...32
 
@@ -22,13 +27,15 @@ public struct TerminalAppearance: Sendable, Equatable, Hashable {
         fontSize: CGFloat = 13,
         palette: TerminalPalette = .dracula,
         cursor: TerminalCursorStyle = .blinkingBlock,
-        padding: CGFloat = 0
+        padding: CGFloat = 0,
+        backgroundOpacity: CGFloat = 1
     ) {
         self.fontName = fontName
         self.fontSize = fontSize
         self.palette = palette
         self.cursor = cursor
         self.padding = padding
+        self.backgroundOpacity = backgroundOpacity
     }
 
     public var fontPointSize: CGFloat {
