@@ -113,6 +113,23 @@ struct SessionTests {
         #expect(saver.saved.get().first?.1 == Fixture.identityID)
     }
 
+    @Test("A key trusted before a mistyped password is not asked again")
+    func trustedKeySurvivesRetry() async throws {
+        let key = SSHPrompt.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "SHA256:abc")
+        let password = SSHPrompt.password(endpoint: Fixture.hop.endpoint)
+        transport.enqueue(.prompts([key, password], expected: "right"), .prompts([key, password], expected: "right"))
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.prompt?.isHostKey == true })
+        session.answer(.trust)
+        #expect(await eventually { if case .password = session.prompt { true } else { false } })
+        session.answer(.secret("wrong", save: false))
+        #expect(await eventually { session.secretRejected && session.prompt != nil })
+        #expect(session.prompt?.isHostKey == false)
+        session.answer(.secret("right", save: false))
+        #expect(await eventually { session.state == .connected })
+    }
+
     @Test("A lost connection reconnects in the same terminal and prints markers")
     func reconnects() async throws {
         let engine = engine()

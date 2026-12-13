@@ -39,6 +39,9 @@ public final class Session: Identifiable {
     @ObservationIgnored private let retrySignal = RetrySignal()
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var secretPromptSeen = false
+    /// Host keys the user trusted in this session. TermosSSH stores a trusted key only after
+    /// the login succeeds, so the attempt after a mistyped password asks for the same key again.
+    @ObservationIgnored private var trustedKeys: Set<TrustedKey> = []
     @ObservationIgnored private var userDeclined = false
     static let maximumSecretRetries = 3
     @ObservationIgnored private let log = AppLog(category: .ssh)
@@ -91,6 +94,7 @@ public final class Session: Identifiable {
     public func answer(_ answer: PromptAnswer) {
         guard let key else { return }
         if answer == .reject { userDeclined = true }
+        if answer == .trust, let prompt, let trusted = TrustedKey(prompt) { trustedKeys.insert(trusted) }
         context.pool.answer(answer, key: key)
     }
 
@@ -270,6 +274,10 @@ public final class Session: Identifiable {
         case .progress(let progress, let prompt):
             guard state != .connected else { return }
             if let prompt {
+                if let trusted = TrustedKey(prompt), trustedKeys.contains(trusted), let key {
+                    context.pool.answer(.trust, key: key)
+                    return
+                }
                 if !prompt.isHostKey { secretPromptSeen = true }
                 state = .waitingForUser(prompt, progress)
             } else if reconnecting {
@@ -354,5 +362,21 @@ extension Duration {
     var seconds: TimeInterval {
         let parts = components
         return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
+    }
+}
+
+/// A host key the user trusted: the hop and the exact fingerprint offered.
+struct TrustedKey: Hashable {
+    var endpoint: SSHEndpoint
+    var fingerprint: String
+
+    init?(_ prompt: SessionPrompt) {
+        switch prompt {
+        case .hostKeyUnknown(let hop, _, let fingerprint), .hostKeyChanged(let hop, _, _, let fingerprint):
+            endpoint = hop.endpoint
+            self.fingerprint = fingerprint
+        default:
+            return nil
+        }
     }
 }

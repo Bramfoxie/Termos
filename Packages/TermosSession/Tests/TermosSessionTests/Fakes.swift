@@ -22,6 +22,8 @@ enum ConnectScript: Sendable {
     /// Asks the prompt handler first. Host key prompts fail the connect unless accepted;
     /// a password prompt succeeds only with `expected`.
     case prompt(SSHPrompt, expected: String?)
+    /// Asks each prompt in order, as `prompt` does, stopping at the first failure.
+    case prompts([SSHPrompt], expected: String?)
 }
 
 final class FakeShell: SSHShell, @unchecked Sendable {
@@ -229,22 +231,32 @@ final class FakeTransport: SSHTransport, @unchecked Sendable {
         case .fail(let error):
             throw error
         case .prompt(let prompt, let expected):
-            let response = await promptHandler(prompt)
-            try Task.checkCancellation()
-            switch prompt {
-            case .hostKeyUnknown:
-                guard case .accept = response else { throw SSHError.hostKeyRejected(endpoint: endpoint) }
-            case .hostKeyChanged:
-                guard case .accept = response else { throw SSHError.hostKeyChanged(endpoint: endpoint) }
-            default:
-                guard case .value(let value) = response, value == expected else {
-                    throw SSHError.authenticationFailed(endpoint: endpoint)
-                }
+            try await ask(prompt, expected: expected, endpoint: endpoint, promptHandler: promptHandler)
+        case .prompts(let prompts, let expected):
+            for prompt in prompts {
+                try await ask(prompt, expected: expected, endpoint: endpoint, promptHandler: promptHandler)
             }
         }
         let connection = FakeConnection(endpoint: endpoint, busyPorts: busyPorts)
         connections.update { $0.append(connection) }
         return connection
+    }
+}
+
+extension FakeTransport {
+    fileprivate func ask(_ prompt: SSHPrompt, expected: String?, endpoint: SSHEndpoint, promptHandler: SSHPromptHandler) async throws {
+        let response = await promptHandler(prompt)
+        try Task.checkCancellation()
+        switch prompt {
+        case .hostKeyUnknown:
+            guard case .accept = response else { throw SSHError.hostKeyRejected(endpoint: endpoint) }
+        case .hostKeyChanged:
+            guard case .accept = response else { throw SSHError.hostKeyChanged(endpoint: endpoint) }
+        default:
+            guard case .value(let value) = response, value == expected else {
+                throw SSHError.authenticationFailed(endpoint: endpoint)
+            }
+        }
     }
 }
 
