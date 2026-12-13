@@ -52,6 +52,7 @@ public final class CommandSession: Identifiable {
     @ObservationIgnored private var connection: (any SSHConnection)?
     @ObservationIgnored private var attempt: Task<any SSHConnection, any Error>?
     @ObservationIgnored private var refusedKey: SSHEndpoint?
+    @ObservationIgnored private var commands: [UUID: Task<Int32, any Error>] = [:]
 
     init(id: UUID, target: ConnectTarget, rules: CommandPromptRules, context: SessionContext) {
         self.id = id
@@ -125,8 +126,27 @@ public final class CommandSession: Identifiable {
         _ command: String, stdin: Data?, output: @escaping @Sendable (Data) async -> Void
     ) async throws -> Int32 {
         guard let connection, state == .connected else { throw SSHError.connectionLost }
+        let id = UUID()
+        let task = Task {
+            try await Self.execute(command, stdin: stdin, on: connection, output: output)
+        }
+        commands[id] = task
+        defer { commands[id] = nil }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private nonisolated static func execute(
+        _ command: String, stdin: Data?, on connection: any SSHConnection,
+        output: @escaping @Sendable (Data) async -> Void
+    ) async throws -> Int32 {
+        try Task.checkCancellation()
         let stream = try await connection.execStream(command)
         return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
                     if let stdin, !stdin.isEmpty { try? await stream.write(stdin) }
@@ -173,8 +193,13 @@ public final class CommandSession: Identifiable {
     private func finish() {
         attempt?.cancel()
         attempt = nil
+        cancelCommands()
         connection = nil
         if let key { context.pool.release(user: user, key: key) }
+    }
+
+    public func cancelCommands() {
+        for command in commands.values { command.cancel() }
     }
 
     private func poolEvent(_ event: PoolEvent) {
@@ -189,6 +214,7 @@ public final class CommandSession: Identifiable {
             state = prompt.map { .waitingForUser($0) } ?? .connecting(progress)
         case .lost(let error):
             guard state == .connected else { return }
+            cancelCommands()
             state = .failed(.ssh(error))
             connection = nil
             onLost?(self)

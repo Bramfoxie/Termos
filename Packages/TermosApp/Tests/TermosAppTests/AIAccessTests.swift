@@ -418,6 +418,31 @@ struct AIAccessTests {
         await rig.stop()
     }
 
+    @Test func takeoverCancelsRunningWorkAndRevokesSessionGrant() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .alwaysConfirm)
+        let session = try await rig.connect(host)
+        let held = FakeExecStream(hold: true)
+        defer { held.release() }
+        rig.transport.execHandler.set { _ in held }
+        let first = try await rig.run(session, "true")
+        let approval = try #require(first.string("approval_id"))
+        try #require(await eventually { rig.approvals.pending.count == 1 })
+        rig.approvals.decide(try #require(UUID(uuidString: approval)), .allowSession)
+        let execution = Task { try await rig.run(session, "true", approval: approval) }
+        try #require(await eventually { rig.transport.connections.get().contains { !$0.streams.get().isEmpty } })
+
+        rig.center.sessions.takeOver(session)
+        #expect(await eventually { held.cancelled.get() })
+        rig.center.sessions.handBack(session)
+
+        let next = try await rig.run(session, "pwd")
+        #expect(next.string("status") == "awaiting_user_approval")
+        held.release()
+        #expect(try await execution.value.isError)
+        await rig.stop()
+    }
+
     @Test func hostsThatHideTabsRunWithoutOne() async throws {
         let rig = try await AIRig.make()
         let window = WindowModel(environment: rig.environment)

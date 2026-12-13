@@ -165,9 +165,9 @@ public final class AIAccessCenter {
             return
         }
         self.server = nil
-        await server.stop()
         approvals.rejectAll()
         sessions.closeAll()
+        await server.stop()
         serverState = .stopped
     }
 

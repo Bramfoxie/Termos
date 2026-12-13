@@ -52,6 +52,9 @@ public final class AIWatchSession: Identifiable {
 
     @ObservationIgnored let feed: AIWatchFeed
     @ObservationIgnored let gate = AISerialGate()
+    @ObservationIgnored var operations: [UUID: () -> Void] = [:]
+    @ObservationIgnored var policyRevision: UInt64?
+    @ObservationIgnored var authorityRevision: UInt64 = 0
 
     init(id: UUID, hostID: UUID, hostLabel: String, owner: UUID, command: CommandSession, terminal: TerminalSession,
          feed: AIWatchFeed, startedAt: Date) {
@@ -81,6 +84,23 @@ public final class AIWatchSession: Identifiable {
         guard let index = transcript.firstIndex(where: { $0.id == id }) else { return }
         transcript[index].outcome = outcome
         transcript[index].duration = duration
+    }
+
+    func perform<Result: Sendable>(_ operation: @escaping @MainActor () async -> Result) async -> Result {
+        let id = UUID()
+        let task = Task { await operation() }
+        operations[id] = { task.cancel() }
+        defer { operations[id] = nil }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func cancelOperations() {
+        for cancel in operations.values { cancel() }
+        command.cancelCommands()
     }
 }
 
@@ -141,6 +161,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     @ObservationIgnored let defaults: AIPolicyDefaults
     @ObservationIgnored let recorder: AIActivityRecorder
     @ObservationIgnored let ledger = AIHostLedger()
+    @ObservationIgnored private var sequence: UInt64 = 0
     @ObservationIgnored let makeTerminal: (HostSnapshot, AIWatchFeed) -> TerminalSession
     @ObservationIgnored let now: () -> Date
     /// Ends the approvals and session grants of a host.
@@ -218,13 +239,23 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         watch.hostLabel = host.label
         let policy = AIPolicy.commandPolicy(host, defaults: defaults)
         let revision = ledger.observe(host.id, visible: true, policy: policy).revision
-        return AISessionAuthority(session: info(watch), policy: policy, revision: revision)
+        synchronize(watch, policyRevision: revision)
+        return AISessionAuthority(session: info(watch), policy: policy, revision: watch.authorityRevision)
     }
 
     public func run(
         _ request: AIRunRequest, makeOutput: @Sendable (AICredentialSnapshot) -> any AIOutputSink
     ) async -> AIRunOutcome {
         guard let watch = session(request.sessionID) else { return .notFound }
+        return await withoutActuallyEscaping(makeOutput) { output in
+            await watch.perform { await self.run(request, watch: watch, makeOutput: output) }
+        }
+    }
+
+    private func run(
+        _ request: AIRunRequest, watch: AIWatchSession,
+        makeOutput: @Sendable (AICredentialSnapshot) -> any AIOutputSink
+    ) async -> AIRunOutcome {
         await watch.gate.acquire()
         defer { watch.gate.release() }
         let mark = recorder.start()
@@ -243,7 +274,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         } catch {
             return .failed(.unavailable)
         }
-        guard session(watch.id) != nil, watch.state == .connected else { return .notFound }
+        guard isCurrent(watch, revision: request.revision) else { return .stale }
         let password = secrets.password.flatMap { $0.isEmpty ? nil : $0 }
         let redaction = [secrets.password, secrets.passphrase].compactMap { $0 }.filter { !$0.isEmpty }
         let sink = makeOutput(AICredentialSnapshot(redactionValues: redaction))
@@ -256,9 +287,13 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         let fanout = AIOutputFanout(sink: sink, feed: watch.feed, secrets: redaction)
         let outcome: AIRunOutcome
         do {
-            let status = try await watch.command.run(line, stdin: stdin) { chunk in await fanout.write(chunk) }
+            try Task.checkCancellation()
+            let status = try await watch.command.run(line, stdin: stdin) { chunk in
+                guard !Task.isCancelled else { return }
+                await fanout.write(chunk)
+            }
             await fanout.finish()
-            outcome = .finished(exitCode: Int(status))
+            outcome = isCurrent(watch, revision: request.revision) ? .finished(exitCode: Int(status)) : .stale
         } catch {
             await fanout.finish()
             outcome = .failed(Task.isCancelled ? .cancelled : Self.category(error))
@@ -276,7 +311,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             recorder.record(.command, from: mark, hostID: watch.hostID, hostLabel: watch.hostLabel, detail: shown,
                             result: .failed(failure))
         case .notFound, .stale:
-            break
+            watch.end(entry, outcome: .failed(.cancelled), duration: duration)
         }
         return outcome
     }
@@ -320,6 +355,10 @@ public final class AISessionRegistry: AISessionService, AITransferService {
 
     public func upload(_ request: AIUploadRequest, source: any AIByteSource) async -> AITransferOutcome {
         guard let watch = session(request.sessionID) else { return .notFound }
+        return await watch.perform { await self.upload(request, source: source, watch: watch) }
+    }
+
+    private func upload(_ request: AIUploadRequest, source: any AIByteSource, watch: AIWatchSession) async -> AITransferOutcome {
         let mark = recorder.start()
         if let refusal = await check(watch, revision: request.revision) { return refusal.transfer }
         let entry = watch.begin(.upload, text: request.remotePath, at: mark.date)
@@ -330,6 +369,10 @@ public final class AISessionRegistry: AISessionService, AITransferService {
 
     public func download(_ request: AIDownloadRequest, sink: any AIByteSink) async -> AITransferOutcome {
         guard let watch = session(request.sessionID) else { return .notFound }
+        return await watch.perform { await self.download(request, sink: sink, watch: watch) }
+    }
+
+    private func download(_ request: AIDownloadRequest, sink: any AIByteSink, watch: AIWatchSession) async -> AITransferOutcome {
         let mark = recorder.start()
         if let refusal = await check(watch, revision: request.revision) { return refusal.transfer }
         let entry = watch.begin(.download, text: request.remotePath, at: mark.date)
@@ -369,6 +412,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
                     throw AITransferStop.failed(error)
                 }
                 if chunk.isEmpty { break }
+                guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
                 try await client.write(handle, offset: offset, data: chunk)
                 offset += UInt64(chunk.count)
             }
@@ -378,6 +422,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
             let existing = try? await client.stat(target)
             try await client.setStat(staging, attributes: SFTPAttributes(permissions: existing?.permissions.map { $0 & 0o7777 } ?? 0o644))
+            guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
             try await client.rename(staging, to: target)
             await watch.feed.push(Self.noticeLine("\u{2191} \(request.remotePath)"))
             return .completed(bytes: Int64(offset))
@@ -415,6 +460,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
                     guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
                     let chunk = try await client.read(handle, offset: offset, length: 255 * 1024)
                     if chunk.isEmpty { break }
+                    guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
                     do {
                         try await sink.write(chunk)
                     } catch {
@@ -427,6 +473,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
                 throw error
             }
             try? await client.closeHandle(handle)
+            guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
             await watch.feed.push(Self.noticeLine("\u{2193} \(request.remotePath)"))
             return .completed(bytes: Int64(offset))
         } catch AITransferStop.stale {
@@ -469,7 +516,11 @@ public final class AISessionRegistry: AISessionService, AITransferService {
 
     /// The user takes over: the agent's commands are refused until `handBack`.
     public func takeOver(_ id: UUID) {
-        session(id)?.isTakenOver = true
+        guard let watch = session(id), !watch.isTakenOver else { return }
+        watch.isTakenOver = true
+        advanceAuthority(watch)
+        watch.cancelOperations()
+        onSessionEnded?(id)
     }
 
     public func handBack(_ id: UUID) {
@@ -536,16 +587,28 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         guard session(watch.id) != nil, watch.state == .connected else { return .notFound }
         let current = ledger.observe(host.id, visible: true, policy: AIPolicy.commandPolicy(host, defaults: defaults))
         if current.changed { onRevokeHost?(host.id) }
-        guard current.revision == revision else { return .stale }
         if watch.isTakenOver { return .failed(.unavailable) }
+        synchronize(watch, policyRevision: current.revision)
+        guard watch.authorityRevision == revision else { return .stale }
         if Task.isCancelled { return .failed(.cancelled) }
         return nil
     }
 
     /// Without a store read: for checks between transfer chunks.
     private func isCurrent(_ watch: AIWatchSession, revision: UInt64) -> Bool {
-        session(watch.id) != nil && watch.state == .connected && !watch.isTakenOver
-            && ledger.revision(of: watch.hostID) == revision
+        !Task.isCancelled && session(watch.id) != nil && watch.state == .connected && !watch.isTakenOver
+            && watch.authorityRevision == revision && ledger.revision(of: watch.hostID) == watch.policyRevision
+    }
+
+    private func synchronize(_ watch: AIWatchSession, policyRevision: UInt64) {
+        guard watch.policyRevision != policyRevision else { return }
+        watch.policyRevision = policyRevision
+        advanceAuthority(watch)
+    }
+
+    private func advanceAuthority(_ watch: AIWatchSession) {
+        sequence &+= 1
+        watch.authorityRevision = sequence
     }
 
     private func visibleHost(_ id: UUID) async -> HostSnapshot? {
@@ -561,6 +624,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     private func end(_ watch: AIWatchSession, notify: Bool) {
         guard let index = sessions.firstIndex(where: { $0 === watch }) else { return }
         sessions.remove(at: index)
+        watch.cancelOperations()
         watch.command.close()
         watch.feed.close()
         watch.terminal.dispose()
@@ -569,6 +633,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
 
     private func connectionLost(_ id: UUID) {
         guard let watch = session(id) else { return }
+        watch.cancelOperations()
         Task { await watch.feed.push(Self.noticeLine(Self.failureText)) }
         onSessionEnded?(id)
     }

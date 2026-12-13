@@ -48,6 +48,26 @@ struct CommandSessionTests {
         engine.close(terminal)
     }
 
+    @Test func closingCommandSessionCancelsCommandsOnASharedConnection() async throws {
+        let engine = engine()
+        let terminal = engine.open(.host(Fixture.hostID))
+        try #require(await eventually { terminal.state == .connected })
+        let session = engine.commandSession(for: terminal.target)
+        try await session.connect()
+        let connection = try #require(transport.last)
+        let stream = FakeExecStream(hold: true)
+        connection.execHandler.set { _ in stream }
+        let command = Task { try await session.run("true", stdin: nil) { _ in } }
+        defer { stream.release() }
+        try #require(await eventually { connection.streams.get().count == 1 })
+
+        session.close()
+
+        #expect(await eventually { stream.cancelled.get() })
+        #expect(terminal.state == .connected)
+        engine.close(terminal)
+    }
+
     @Test("A changed host key fails the attempt without an answer")
     func changedKey() async throws {
         let engine = engine()
