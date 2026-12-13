@@ -29,26 +29,83 @@ enum AIRequestPolicy: Sendable {
     }
 
     static func acceptsJSON(_ header: String?) -> Bool {
-        guard let header else { return false }
+        guard let header, let ranges = split(header, on: ",") else { return false }
         let ranks = ["*/*": 0, "application/*": 1, "application/json": 2]
-        var best = (rank: -1, quality: 0.0)
-        for range in header.split(separator: ",") {
-            let parts = range.lowercased().split(separator: ";", omittingEmptySubsequences: false)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-            guard let media = parts.first, let rank = ranks[media], rank >= best.rank else { continue }
-            var quality = 1.0
-            if parts.count > 1 {
-                guard parts.count == 2, parts[1].hasPrefix("q=") else { continue }
-                let raw = parts[1].dropFirst(2)
-                let digits = raw.split(separator: ".", omittingEmptySubsequences: false)
-                guard (1...2).contains(digits.count), digits[0] == "0" || digits[0] == "1",
-                      digits.last!.count <= 3, digits.last!.utf8.allSatisfy({ (48...57).contains($0) }),
-                      let parsed = Double(raw), (0...1).contains(parsed) else { continue }
-                quality = parsed
-            }
+        var best = (rank: -1, quality: 0)
+        for range in ranges where !range.trimmingCharacters(in: .whitespaces).isEmpty {
+            guard let (media, quality, parameterized) = mediaRange(range) else { return false }
+            guard !parameterized, let rank = ranks[media], rank >= best.rank else { continue }
             best = (rank, rank == best.rank ? min(best.quality, quality) : quality)
         }
         return best.quality > 0
+    }
+
+    private static func mediaRange(_ range: Substring) -> (String, Int, Bool)? {
+        guard let fields = split(String(range), on: ";"), let first = fields.first else { return nil }
+        let media = first.trimmingCharacters(in: .whitespaces).lowercased()
+        let types = media.split(separator: "/", omittingEmptySubsequences: false)
+        guard types.count == 2, types.allSatisfy(isToken),
+              types[0] != "*" || types[1] == "*" else { return nil }
+        var quality = 1000
+        var parameters = Set<String>()
+        for field in fields.dropFirst() {
+            let pair = field.trimmingCharacters(in: .whitespaces).split(
+                separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2, isToken(pair[0]), isParameterValue(pair[1]),
+                  !parameters.contains("q"), parameters.insert(pair[0].lowercased()).inserted else { return nil }
+            if pair[0].lowercased() == "q" {
+                guard let parsed = parseQuality(pair[1]) else { return nil }
+                quality = parsed
+            }
+        }
+        return (media, quality, parameters.contains { $0 != "q" })
+    }
+
+    private static func parseQuality(_ text: Substring) -> Int? {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard let whole = parts.first, parts.count <= 2, whole == "0" || whole == "1" else { return nil }
+        let fraction = parts.count == 2 ? parts[1] : ""
+        guard fraction.count <= 3, fraction.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        let value = Int(fraction + String(repeating: "0", count: 3 - fraction.count)) ?? 0
+        if whole == "1" { return value == 0 ? 1000 : nil }
+        return value
+    }
+
+    private static func isToken(_ value: Substring) -> Bool {
+        !value.isEmpty && value.utf8.allSatisfy(AIHTTPParser.isTokenByte)
+    }
+
+    private static func isParameterValue(_ value: Substring) -> Bool {
+        if isToken(value) { return true }
+        guard value.count >= 2, value.first == "\"", value.last == "\"" else { return false }
+        var escaped = false
+        for byte in value.dropFirst().dropLast().utf8 {
+            guard byte == 9 || (32...126).contains(byte) else { return false }
+            if escaped { escaped = false; continue }
+            if byte == 34 { return false }
+            escaped = byte == 92
+        }
+        return !escaped
+    }
+
+    private static func split(_ text: String, on delimiter: Character) -> [Substring]? {
+        var fields: [Substring] = []
+        var start = text.startIndex
+        var quoted = false
+        var escaped = false
+        for index in text.indices {
+            let character = text[index]
+            if escaped { escaped = false; continue }
+            if quoted && character == "\\" { escaped = true; continue }
+            if character == "\"" { quoted.toggle(); continue }
+            if !quoted && character == delimiter {
+                fields.append(text[start..<index])
+                start = text.index(after: index)
+            }
+        }
+        guard !quoted, !escaped else { return nil }
+        fields.append(text[start...])
+        return fields
     }
 
     static func constantTimeEquals(_ presented: String, _ token: String) -> Bool {
@@ -114,9 +171,7 @@ enum AIHTTPParser: Sendable {
         let requestLine = lines.removeFirst().split(separator: " ", omittingEmptySubsequences: false)
         guard requestLine.count == 3, !requestLine[0].isEmpty,
               requestLine[0].utf8.allSatisfy(isTokenByte),
-              requestLine[1].hasPrefix("/"), !requestLine[1].hasPrefix("//"),
-              !requestLine[1].contains("#"),
-              requestLine[1].utf8.allSatisfy({ (33...126).contains($0) }) else {
+              isOriginForm(requestLine[1]) else {
             return .failure(status: 400, message: "Malformed request line")
         }
         let version = String(requestLine[2])
@@ -155,7 +210,28 @@ enum AIHTTPParser: Sendable {
             headerBytes: headerBytes + 4)
     }
 
-    private static func isTokenByte(_ byte: UInt8) -> Bool {
+    private static func isOriginForm(_ target: Substring) -> Bool {
+        guard target.hasPrefix("/"), !target.hasPrefix("//") else { return false }
+        var bytes = target.utf8.makeIterator()
+        while let byte = bytes.next() {
+            switch byte {
+            case 37:
+                for _ in 0..<2 {
+                    guard let hex = bytes.next(), (48...57).contains(hex)
+                            || (65...70).contains(hex) || (97...102).contains(hex) else { return false }
+                }
+            case 63:
+                continue
+            case 47, 48...57, 65...90, 97...122:
+                continue
+            default:
+                guard "-._~!$&'()*+,;=:@".utf8.contains(byte) else { return false }
+            }
+        }
+        return true
+    }
+
+    fileprivate static func isTokenByte(_ byte: UInt8) -> Bool {
         (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
             || "!#$%&'*+-.^`_|~".utf8.contains(byte)
     }

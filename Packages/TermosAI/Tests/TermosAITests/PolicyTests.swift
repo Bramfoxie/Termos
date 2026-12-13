@@ -132,6 +132,9 @@ private func head(_ text: String) -> Data { Data(text.utf8) }
     #expect(AIRequestPolicy.acceptsJSON("*/*"))
     #expect(!AIRequestPolicy.acceptsJSON("text/html"))
     #expect(!AIRequestPolicy.acceptsJSON("text/event-stream"))
+    #expect(AIRequestPolicy.acceptsJSON(#"text/html; profile="a,b;c", application/json"#))
+    #expect(!AIRequestPolicy.acceptsJSON(#"application/json, text/html; profile="unfinished"#))
+    #expect(!AIRequestPolicy.acceptsJSON("application/json, */json"))
 }
 
 @Test func strictHTTPFramingAndAuthorities() {
@@ -175,4 +178,16 @@ private func head(_ text: String) -> Data { Data(text.utf8) }
     #expect(AIRPCDispatcher.negotiatedVersion(requested: "2025-06-18") == "2025-06-18")
     #expect(AIRPCDispatcher.negotiatedVersion(requested: "1999-01-01") == AIRPCDispatcher.latestVersion)
     #expect(AIRPCDispatcher.negotiatedVersion(requested: nil) == AIRPCDispatcher.latestVersion)
+}
+
+@Test func originFormRequiresValidPathAndQueryBytes() {
+    for target in ["/mcp?x=%", "/mcp?x=%A", "/mcp?x=%AZ", "/mcp?x=[a]"] {
+        let response = AIHTTPParser.parseHead(from: head("POST \(target) HTTP/1.1\r\n\r\n"))
+        guard case .failure(status: 400, message: _) = response else {
+            Issue.record("Expected rejection for \(target)")
+            continue
+        }
+    }
+    let good = AIHTTPParser.parseHead(from: head("POST /mcp?x=%3F+hello HTTP/1.1\r\n\r\n"))
+    if case .head = good {} else { Issue.record("Expected valid query") }
 }
