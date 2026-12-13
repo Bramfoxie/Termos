@@ -33,15 +33,16 @@ struct LocalFileID: Hashable, Sendable {
     var inode: UInt64
 }
 
-/// The files and directories one pass of a transfer created in a directory.
+/// The files a walk created and the directories it accepted.
 /// A name that a later entry resolves to one of them is a collision, whatever
 /// the volume's rules about case and Unicode make of the two names.
 final class CreatedInodes: @unchecked Sendable {
     private let lock = NSLock()
     private var identities = Set<LocalFileID>()
 
-    func insert(_ id: LocalFileID) {
-        _ = lock.withLock { identities.insert(id) }
+    @discardableResult
+    func insert(_ id: LocalFileID) -> Bool {
+        lock.withLock { identities.insert(id).inserted }
     }
 
     func contains(_ id: LocalFileID) -> Bool {

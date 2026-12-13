@@ -10,8 +10,8 @@ private struct TreeContext {
 extension SFTPClient {
     /// Downloads a directory tree below localURL. The server is not trusted:
     /// every local path is created relative to a directory descriptor without
-    /// following links, and a name that resolves to an inode this run created
-    /// earlier is refused, whatever the volume does with case or Unicode form.
+    /// following links, and a name that resolves to a destination already used
+    /// by the walk is refused, whatever the volume does with case or Unicode form.
     /// A failed entry is recorded in the summary and the others go on, unless
     /// options.stopOnError is set.
     @discardableResult
@@ -227,9 +227,11 @@ extension SFTPClient {
             throw SFTPError.directoryTooDeep(path: display)
         }
         let io = context.io
-        let created = try await io.run { () -> Bool in
+        let (child, created) = try await io.run { () -> (LocalDirectory, Bool) in
+            let made: Bool
             do {
                 try directory.makeDirectory(name, mode: 0o700)
+                made = true
             } catch let error as SFTPError {
                 guard case .localFailure(_, let code) = error, code == EEXIST else { throw error }
                 guard let existing = try directory.stat(name) else { throw error }
@@ -239,17 +241,17 @@ extension SFTPClient {
                 guard existing.isDirectory else {
                     throw SFTPError.typeMismatch(path: display)
                 }
-                return false
+                made = false
             }
-            if let made = try directory.stat(name) {
-                siblings.insert(made.id)
+            let child = try directory.openDirectory(name)
+            guard try siblings.insert(child.stat().id) else {
+                throw SFTPError.nameCollision(path: display)
             }
-            return true
+            return (child, made)
         }
         if created {
             context.tracker.directoryCreated()
         }
-        let child = try await io.run { try directory.openDirectory(name) }
         try await downloadTree(
             remote: remote, into: child, relative: display, depth: depth + 1,
             ancestors: ancestors, context: context

@@ -137,6 +137,30 @@ import Testing
         }
     }
 
+    @Test func twoEntriesCannotMergeIntoTheSameExistingDirectory() async throws {
+        try await withTransfer { client, server, dir in
+            let first = "Folder"
+            let second = try aliases(dir, first, "folder") ? "folder" : first
+            server.configure {
+                $0.setDirectory("/t")
+                $0.setDirectory("/t/\(first)")
+                $0.setDirectory("/t/\(second)")
+                $0.setFile("/t/\(first)/one", Data("1".utf8))
+                if second != first {
+                    $0.setFile("/t/\(second)/two", Data("2".utf8))
+                }
+                $0.listingOverrides["/t"] = [entry(first, 0o040755), entry(second, 0o040755)]
+            }
+            let out = dir.appendingPathComponent("out")
+            let existing = out.appendingPathComponent(first)
+            try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)
+            let summary = try await client.downloadDirectory(remotePath: "/t", to: out)
+            #expect(summary.createdDirectories == 0)
+            #expect(summary.failed == [SFTPTransferEntry(path: second, result: .failed(.nameCollision(path: second)))])
+            #expect(try localNames(existing) == ["one"])
+        }
+    }
+
     private func hardLinkInjection(_ conflict: SFTPConflictPolicy) async throws -> (SFTPTransferSummary, String) {
         let server = MemoryServer()
         server.configure {
