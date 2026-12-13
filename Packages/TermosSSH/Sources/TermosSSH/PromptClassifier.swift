@@ -65,6 +65,8 @@ enum PromptPhase: Sendable {
     }
 
     func answer(_ text: String, handler: SSHPromptHandler) async -> String? {
+        // ssh may ask again before the master loop has stopped it.
+        if answers?.gaveUp == true { return nil }
         let prompt: SSHPrompt
         switch self {
         case .addKey(let passphrase, let state, let key):

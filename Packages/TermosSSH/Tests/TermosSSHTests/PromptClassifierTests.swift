@@ -36,13 +36,13 @@ struct PromptClassifierTests {
             return .value("explicit answer")
         }
         #expect(answer == "explicit answer")
-        #expect(await challenge.answer(text) { _ in .accept } == nil)
         let numbers = LockedArray<Int>()
         _ = await challenge.answer("Code: ") { prompt in
             if case .keyboardInteractive(_, _, let number, _) = prompt { numbers.append(number) }
-            return .decline
+            return .value("1")
         }
-        #expect(numbers.all == [3])
+        #expect(numbers.all == [2])
+        #expect(await challenge.answer(text) { _ in .accept } == nil)
     }
 
     @Test func passphraseOutcomeIsRecorded() async {
@@ -95,6 +95,8 @@ struct PromptClassifierTests {
         #expect(await phase.answer(passwordText, handler: handler) == nil)
         #expect(attempts.all == [1, 2, 3])
         #expect(state.gaveUp)
+        #expect(await phase.answer(passwordText, handler: handler) == nil)
+        #expect(attempts.all == [1, 2, 3])
     }
 
     @Test func declinedChallengeGivesUp() async {
@@ -104,6 +106,7 @@ struct PromptClassifierTests {
         #expect(!state.gaveUp)
         #expect(await phase.answer("Code: ") { _ in .decline } == nil)
         #expect(state.gaveUp)
+        #expect(await phase.answer("Code: ") { _ in .value("2") } == nil)
     }
 
     @Test func passphrasePromptNamesTheKey() async {
