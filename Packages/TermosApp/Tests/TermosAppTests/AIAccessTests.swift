@@ -569,6 +569,60 @@ struct AIAccessTests {
         await rig.stop()
     }
 
+    @Test func autoRunHostTransfersLocalFilesWithoutACardAndLogsBothPaths() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .neverConfirm)
+        let session = try await rig.connect(host)
+        let directory = try workspaceTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("up.txt")
+        try Data("from the mac".utf8).write(to: source)
+        let destination = directory.appendingPathComponent("down.txt")
+        rig.transport.sftp.setFile("/home/tester/remote.txt", Data("from the host".utf8))
+        let uploaded = try await rig.client.call("ssh_upload", [
+            "session_id": session.uuidString, "remote_path": "/home/tester/up.txt", "local_path": source.path,
+        ])
+        #expect(uploaded.string("status") == nil && !uploaded.isError, "\(uploaded.text)")
+        let downloaded = try await rig.client.call("ssh_download", [
+            "session_id": session.uuidString, "remote_path": "/home/tester/remote.txt", "local_path": destination.path,
+        ])
+        #expect(downloaded.string("status") == nil && !downloaded.isError, "\(downloaded.text)")
+        #expect(rig.approvals.pending.isEmpty)
+        #expect(rig.transport.sftp.data("/home/tester/up.txt") == Data("from the mac".utf8))
+        #expect(try Data(contentsOf: destination) == Data("from the host".utf8))
+        let resolved = { (url: URL) in url.resolvingSymlinksInPath().path }
+        let entries = rig.center.activity.entries
+        #expect(await eventually {
+            rig.center.activity.entries.contains {
+                $0.action == .upload && $0.result == .succeeded
+                    && $0.detail == "\(resolved(source)) -> /home/tester/up.txt"
+            }
+        })
+        #expect(await eventually {
+            rig.center.activity.entries.contains {
+                $0.action == .download && $0.result == .succeeded
+                    && $0.detail == "/home/tester/remote.txt -> \(resolved(destination.deletingLastPathComponent()))/down.txt"
+            }
+        }, "\(entries.map(\.detail))")
+        await rig.stop()
+    }
+
+    @Test func hostsThatAskStillAskBeforeLocalFileTransfers() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .alwaysConfirm)
+        let session = try await rig.connect(host)
+        let directory = try workspaceTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("up.txt")
+        try Data("x".utf8).write(to: source)
+        let first = try await rig.client.call("ssh_upload", [
+            "session_id": session.uuidString, "remote_path": "/home/tester/up.txt", "local_path": source.path,
+        ])
+        #expect(first.string("approval_id") != nil, "\(first.text)")
+        #expect(rig.transport.sftp.data("/home/tester/up.txt") == nil)
+        await rig.stop()
+    }
+
     @Test func savedSudoPasswordRequiresAnExactApprovalOnHostsThatAsk() async throws {
         let rig = try await AIRig.make()
         let host = try await rig.host("web", confirmation: .alwaysConfirm)
@@ -663,22 +717,6 @@ struct AIAccessTests {
         ])
         guard let id = created.string("id").flatMap(UUID.init(uuidString:)) else { throw AIMCPClient.Failure.malformed(created.text) }
         return id
-    }
-
-    /// Asks for an operation, allows the card once, and returns the call that carries out the approval.
-    static func approved(_ rig: AIRig, _ tool: String, _ arguments: [String: String]) async throws -> Task<AIMCPClient.ToolResult, any Error> {
-        let first = try await rig.client.call(tool, arguments)
-        guard let approval = first.string("approval_id"), let id = UUID(uuidString: approval) else {
-            throw AIMCPClient.Failure.malformed(first.text)
-        }
-        guard await eventually({ rig.approvals.pending.contains { $0.id == id } }) else {
-            throw AIMCPClient.Failure.malformed("no card for \(tool)")
-        }
-        rig.approvals.decide(id, .allowOnce)
-        var second = arguments
-        second["approval_id"] = approval
-        let client = rig.client
-        return Task { [second] in try await client.call(tool, second) }
     }
 
     static func exercise(_ scenario: AIAdapterConformance.Scenario, _ rig: AIRig) async throws -> Bool {
@@ -833,13 +871,18 @@ struct AIAccessTests {
             let source = directory.appendingPathComponent("up.bin")
             try Data(repeating: 0x75, count: 8_000_000).write(to: source)
             let session = try await rig.connect(host)
-            let upload = try await approved(rig, "ssh_upload", [
-                "session_id": session.uuidString, "remote_path": "/home/tester/up.bin", "local_path": source.path,
-            ])
-            let download = try await approved(rig, "ssh_download", [
-                "session_id": session.uuidString, "remote_path": "/home/tester/big.bin",
-                "local_path": directory.appendingPathComponent("down.bin").path,
-            ])
+            let client = rig.client
+            let upload = Task { [source] in
+                try await client.call("ssh_upload", [
+                    "session_id": session.uuidString, "remote_path": "/home/tester/up.bin", "local_path": source.path,
+                ])
+            }
+            let download = Task { [directory] in
+                try await client.call("ssh_download", [
+                    "session_id": session.uuidString, "remote_path": "/home/tester/big.bin",
+                    "local_path": directory.appendingPathComponent("down.bin").path,
+                ])
+            }
             let staging = await eventually {
                 rig.transport.sftp.allPaths(under: "/home/tester").contains { $0.contains(".termos-") }
             }

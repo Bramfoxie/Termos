@@ -136,7 +136,7 @@ enum AIToolCatalogue {
             ]),
         AIToolSchema(
             name: "ssh_upload",
-            description: "Upload a file to the host over SFTP. Provide bytes inline via 'content' (UTF-8 text) or 'content_base64', or set 'local_path' to an absolute file path on this Mac. Same approval flow as ssh_run; a local file transfer always needs approval. Inline content is limited by the 1 MiB request size; use local_path for larger files.",
+            description: "Upload a file to the host over SFTP. Provide bytes inline via 'content' (UTF-8 text) or 'content_base64', or set 'local_path' to an absolute file path on this Mac. Same approval flow as ssh_run; a local file transfer needs approval unless the host runs commands without asking. Inline content is limited by the 1 MiB request size; use local_path for larger files.",
             properties: [
                 uuid("session_id", "Session id from ssh_connect"),
                 AIProperty(name: "remote_path", description: "Absolute destination path on the server",
@@ -152,7 +152,7 @@ enum AIToolCatalogue {
             exactlyOneOf: ["content", "content_base64", "local_path"]),
         AIToolSchema(
             name: "ssh_download",
-            description: "Download a file from the host over SFTP. Omit 'local_path' to get contents back inline (text when valid UTF-8 without control characters, else base64; at most 8 MiB). Set 'local_path' to an absolute path to save there; an existing file is replaced, and a local file transfer always needs approval. Same approval flow as ssh_run.",
+            description: "Download a file from the host over SFTP. Omit 'local_path' to get contents back inline (text when valid UTF-8 without control characters, else base64; at most 8 MiB). Set 'local_path' to an absolute path to save there; an existing file is replaced, and a local file transfer needs approval unless the host runs commands without asking. Same approval flow as ssh_run.",
             properties: [
                 uuid("session_id", "Session id from ssh_connect"),
                 AIProperty(name: "remote_path", description: "Absolute path of the file on the server",

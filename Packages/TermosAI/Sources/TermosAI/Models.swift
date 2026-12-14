@@ -257,16 +257,20 @@ public struct AISessionAuthority: Sendable, Equatable {
     /// True when `.autoRun` also covers a command that gives the saved password to sudo.
     /// When false, such a command is approved one at a time under every policy.
     public var autoRunPrimesSudo: Bool
+    /// True when `.autoRun` also covers an upload or download that reads or writes a file on this Mac.
+    /// When false, such a transfer is approved one at a time under every policy.
+    public var autoRunTransfersLocalFiles: Bool
 
     public init(
         session: AISessionInfo, policy: AICommandPolicy, revision: UInt64, offersSudoPriming: Bool = false,
-        autoRunPrimesSudo: Bool = false
+        autoRunPrimesSudo: Bool = false, autoRunTransfersLocalFiles: Bool = false
     ) {
         self.session = session
         self.policy = policy
         self.revision = revision
         self.offersSudoPriming = offersSudoPriming
         self.autoRunPrimesSudo = autoRunPrimesSudo
+        self.autoRunTransfersLocalFiles = autoRunTransfersLocalFiles
     }
 }
 
@@ -304,12 +308,15 @@ public struct AIUploadRequest: Sendable, Equatable {
     public var remotePath: String
     public var revision: UInt64
     public var byteCount: Int64?
+    /// The resolved path on this Mac when the source is a local file, nil for inline content.
+    public var localPath: String?
 
-    public init(sessionID: UUID, remotePath: String, revision: UInt64, byteCount: Int64?) {
+    public init(sessionID: UUID, remotePath: String, revision: UInt64, byteCount: Int64?, localPath: String? = nil) {
         self.sessionID = sessionID
         self.remotePath = remotePath
         self.revision = revision
         self.byteCount = byteCount
+        self.localPath = localPath
     }
 }
 
@@ -317,11 +324,14 @@ public struct AIDownloadRequest: Sendable, Equatable {
     public var sessionID: UUID
     public var remotePath: String
     public var revision: UInt64
+    /// The resolved path on this Mac when the destination is a local file, nil for inline content.
+    public var localPath: String?
 
-    public init(sessionID: UUID, remotePath: String, revision: UInt64) {
+    public init(sessionID: UUID, remotePath: String, revision: UInt64, localPath: String? = nil) {
         self.sessionID = sessionID
         self.remotePath = remotePath
         self.revision = revision
+        self.localPath = localPath
     }
 }
 

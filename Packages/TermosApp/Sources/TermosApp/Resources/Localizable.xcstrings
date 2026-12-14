@@ -2907,13 +2907,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agents run commands on this host without asking, including sudo with the saved password. Termos still asks before an agent reads or writes a file on this Mac."
+            "value" : "Agents work on this host without asking: they run commands, including sudo with the saved password, read and write files on this Mac, and start port forwards. Turn auto run off for a host where that is too much risk."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Агенты выполняют команды на этом хосте без вопросов, в том числе sudo с сохранённым паролем. Перед чтением или записью файла на этом Mac Termos всё равно спрашивает."
+            "value" : "Агенты работают на этом хосте без вопросов: выполняют команды, в том числе sudo с сохранённым паролем, читают и записывают файлы на этом Mac и запускают проброс портов. Если риск велик, отключите автозапуск для этого хоста."
           }
         }
       }

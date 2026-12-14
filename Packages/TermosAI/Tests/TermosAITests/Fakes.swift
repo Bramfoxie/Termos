@@ -198,6 +198,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     var downloadIgnoresSinkErrors = false
     var downloadReportsBytes: Int64?
     var uploadChunkSize = 64 * 1024
+    var autoRunTransfersLocalFiles = false
     var transferLatch: Latch?
     private(set) var uploads: [(request: AIUploadRequest, data: Data, reads: [Int])] = []
     private(set) var downloads: [AIDownloadRequest] = []
@@ -425,7 +426,8 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         guard let session = sessions[sessionID], let entry = visible(session.hostID) else { return nil }
         return AISessionAuthority(
             session: AISessionInfo(id: sessionID, hostID: entry.host.id, hostLabel: entry.host.label),
-            policy: entry.host.commandPolicy, revision: entry.revision)
+            policy: entry.host.commandPolicy, revision: entry.revision,
+            autoRunTransfersLocalFiles: autoRunTransfersLocalFiles)
     }
 
     func run(

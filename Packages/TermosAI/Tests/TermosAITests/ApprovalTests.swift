@@ -531,18 +531,43 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     await harness.executor.shutdown()
 }
 
-@Test func autoRunStillAsksForLocalFileTransfers() async {
+@Test func autoRunCoversLocalFileTransfersOnlyWhenTheAuthorityAllowsIt() async {
     let harness = Harness.make()
     let (host, session) = await harness.session(policy: .autoRun)
+    let generation = await harness.executor.broker.generation
+    let upload = AIOperation(hostID: host.id, sessionID: session, kind: .upload(
+        remotePath: "/x", source: .localFile(AILocalFile(path: "/tmp/x"))))
+    let download = AIOperation(hostID: host.id, sessionID: session, kind: .download(
+        remotePath: "/x", destination: .localFile(AILocalFile(path: "/tmp/y"))))
+    for operation in [upload, download] {
+        let covered = await harness.executor.broker.authorize(
+            operation, policy: .autoRun, revision: 1, hostLabel: host.label, approvalID: nil, generation: generation,
+            autoRunPrimesSudo: true, autoRunTransfersLocalFiles: true)
+        #expect(covered == .approved)
+        let uncovered = await harness.executor.broker.authorize(
+            operation, policy: .autoRun, revision: 1, hostLabel: host.label, approvalID: nil, generation: generation,
+            autoRunPrimesSudo: true)
+        guard case .awaiting = uncovered else {
+            Issue.record("Expected a card when the authority does not let auto run cover local files")
+            return
+        }
+    }
+    await harness.executor.shutdown()
+}
+
+@Test func hostsThatAskStillAskForLocalFileTransfersEvenWhenTheAuthorityCoversAutoRun() async {
+    let harness = Harness.make()
+    let (host, session) = await harness.session(policy: .confirmEach)
     let generation = await harness.executor.broker.generation
     let local = AIOperation(hostID: host.id, sessionID: session, kind: .upload(
         remotePath: "/x", source: .localFile(AILocalFile(path: "/tmp/x"))))
     let result = await harness.executor.broker.authorize(
-        local, policy: .autoRun, revision: 1, hostLabel: host.label, approvalID: nil, generation: generation,
-        autoRunPrimesSudo: true)
-    guard case .awaiting = result else {
-        Issue.record("Expected a card for a local file transfer")
+        local, policy: .confirmEach, revision: 1, hostLabel: host.label, approvalID: nil, generation: generation,
+        autoRunPrimesSudo: true, autoRunTransfersLocalFiles: true)
+    guard case .awaiting(let request) = result else {
+        Issue.record("Expected a card for a local file transfer on a host that asks")
         return
     }
+    #expect(!request.offersSessionDecision)
     await harness.executor.shutdown()
 }

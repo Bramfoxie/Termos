@@ -53,7 +53,7 @@ private func approve(
     return id
 }
 
-@Test func aLocalUploadAlwaysNeedsApprovalEvenOnAnAutoRunHost() async throws {
+@Test func aLocalUploadNeedsApprovalOnAnAutoRunHostWhoseAuthorityDoesNotCoverIt() async throws {
     let harness = Harness.make()
     let scratch = try Scratch()
     let path = try scratch.write("f", Data("disk".utf8))
@@ -66,6 +66,44 @@ private func approve(
     let done = try await call(harness, "ssh_upload", upload(session, local: path, approval: id))
     #expect(try object(done)["bytes"] as? Int == 4)
     #expect(await harness.app.uploads.first?.data == Data("disk".utf8))
+}
+
+@Test func autoRunTransfersLocalFilesInBothDirectionsWithoutACard() async throws {
+    let harness = Harness.make()
+    await harness.app.configure { $0.autoRunTransfersLocalFiles = true }
+    let scratch = try Scratch()
+    let source = try scratch.write("src", Data("disk".utf8))
+    let (_, session) = await harness.session(policy: .autoRun)
+    let uploaded = try object(try await call(harness, "ssh_upload", upload(session, local: source, remote: "/tmp/up")))
+    #expect(uploaded["bytes"] as? Int == 4)
+    #expect(await harness.app.uploads.first?.data == Data("disk".utf8))
+    #expect(await harness.app.uploads.first?.request.localPath == source)
+    let destination = scratch.path("out")
+    let downloaded = try object(try await call(harness, "ssh_download", download(session, local: destination)))
+    #expect(downloaded["saved_to"] as? String == destination)
+    #expect(scratch.contents("out") == Data("hello".utf8))
+    #expect(await harness.app.downloads.first?.localPath == destination)
+    #expect(await harness.gate.received.isEmpty)
+}
+
+@Test func theLocalPathSafetyChecksApplyWithoutApproval() async throws {
+    let harness = Harness.make()
+    await harness.app.configure { $0.autoRunTransfersLocalFiles = true }
+    let scratch = try Scratch()
+    let target = try scratch.write("real", Data("keep".utf8))
+    try FileManager.default.createSymbolicLink(atPath: scratch.path("link"), withDestinationPath: "real")
+    let (_, session) = await harness.session(policy: .autoRun)
+    let missing = try await call(harness, "ssh_upload", upload(session, local: scratch.path("missing")))
+    #expect(missing.text == "Could not read the local file.")
+    #expect(await harness.app.uploads.isEmpty)
+    let viaLink = try object(try await call(harness, "ssh_download", download(session, local: scratch.path("link"))))
+    #expect(viaLink["saved_to"] as? String == target)
+    #expect(scratch.contents("real") == Data("hello".utf8))
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: scratch.path("link")) == "real")
+    guard case .invalidParams = try await callOutcome(harness, "ssh_download", download(session, local: "relative/out")) else {
+        Issue.record("expected invalid params"); return
+    }
+    #expect(await harness.gate.received.isEmpty)
 }
 
 @Test func theApprovalShowsTheResolvedLocalPath() async throws {

@@ -270,7 +270,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         return AISessionAuthority(
             session: info(watch), policy: policy, revision: watch.authorityRevision,
             offersSudoPriming: watch.command.route?.target.identityKind == .password,
-            autoRunPrimesSudo: true)
+            autoRunPrimesSudo: true, autoRunTransfersLocalFiles: true)
     }
 
     public func run(
@@ -401,7 +401,8 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         guard let shown = await shownPath(request.remotePath, watch: watch) else { return .notFound }
         let entry = watch.begin(.upload, text: shown, at: mark.date)
         let outcome = await performUpload(request, source: source, watch: watch, shown: shown)
-        finishTransfer(watch, entry: entry, action: .upload, path: shown, outcome: outcome, mark: mark)
+        let logged = await loggedPath(shown, local: request.localPath, watch: watch, localIsSource: true)
+        finishTransfer(watch, entry: entry, action: .upload, path: logged, outcome: outcome, mark: mark)
         return outcome
     }
 
@@ -416,7 +417,8 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         guard let shown = await shownPath(request.remotePath, watch: watch) else { return .notFound }
         let entry = watch.begin(.download, text: shown, at: mark.date)
         let outcome = await performDownload(request, sink: sink, watch: watch, shown: shown)
-        finishTransfer(watch, entry: entry, action: .download, path: shown, outcome: outcome, mark: mark)
+        let logged = await loggedPath(shown, local: request.localPath, watch: watch, localIsSource: false)
+        finishTransfer(watch, entry: entry, action: .download, path: logged, outcome: outcome, mark: mark)
         return outcome
     }
 
@@ -698,6 +700,11 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         case .some(.none): nil
         case .none: path
         }
+    }
+
+    private func loggedPath(_ remote: String, local: String?, watch: AIWatchSession, localIsSource: Bool) async -> String {
+        guard let local, let shownLocal = await shownPath(local, watch: watch) else { return remote }
+        return localIsSource ? "\(shownLocal) -> \(remote)" : "\(remote) -> \(shownLocal)"
     }
 
     private func revokeRoute(_ hostID: UUID, current: AIRoutePin?) {

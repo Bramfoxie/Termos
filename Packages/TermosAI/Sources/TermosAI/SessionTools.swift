@@ -16,7 +16,8 @@ extension AIToolExecutor {
         let outcome = await broker.authorize(
             operation, policy: authority.policy, revision: authority.revision,
             hostLabel: authority.session.hostLabel, approvalID: approvalID, generation: generation,
-            autoRunPrimesSudo: authority.autoRunPrimesSudo)
+            autoRunPrimesSudo: authority.autoRunPrimesSudo,
+            autoRunTransfersLocalFiles: authority.autoRunTransfersLocalFiles)
         switch outcome {
         case .approved:
             guard !Task.isCancelled else { return .failure("The request was cancelled.") }
@@ -151,6 +152,7 @@ extension AIToolExecutor {
         }
         let reader: any AIByteSource
         var localReader: AIFileReader?
+        var localPath: String?
         let byteCount: Int64
         switch source {
         case .inline(let data):
@@ -161,6 +163,7 @@ extension AIToolExecutor {
                 let opened = try await AIFileIO.run { try AILocalPaths.openSource(file) }
                 reader = opened
                 localReader = opened
+                localPath = file.path
                 byteCount = file.byteCount ?? 0
             } catch {
                 return .failure((error as? AILocalFileError) == .changed
@@ -172,7 +175,7 @@ extension AIToolExecutor {
         let outcome = await dependencies.transfers.upload(
             AIUploadRequest(
                 sessionID: sessionID, remotePath: remotePath,
-                revision: authority.revision, byteCount: byteCount),
+                revision: authority.revision, byteCount: byteCount, localPath: localPath),
             source: reader)
         switch outcome {
         case .notFound: return Self.notFound("session")
@@ -217,8 +220,10 @@ extension AIToolExecutor {
             operation, authority, approvalID: a.uuid("approval_id"), generation: generation) {
             return response
         }
+        var localPath: String?
+        if case .localFile(let file) = destination { localPath = file.path }
         let request = AIDownloadRequest(
-            sessionID: sessionID, remotePath: remotePath, revision: authority.revision)
+            sessionID: sessionID, remotePath: remotePath, revision: authority.revision, localPath: localPath)
         switch destination {
         case .inline: return await downloadInline(request)
         case .localFile(let file): return await downloadToFile(request, file: file, generation: generation, scope: operation.publicationScope)

@@ -81,7 +81,8 @@ public struct AIOperation: Sendable, Hashable {
         self.primesSudo = primesSudo
     }
 
-    /// Local file transfers are approved one at a time, whatever the host policy.
+    /// Local file transfers are approved one at a time, unless `.autoRun` covers them
+    /// (`AISessionAuthority.autoRunTransfersLocalFiles`).
     public var touchesLocalFile: Bool {
         switch kind {
         case .command: return false
@@ -205,7 +206,8 @@ actor AIApprovalBroker {
 
     func authorize(
         _ operation: AIOperation, policy: AICommandPolicy, revision: UInt64,
-        hostLabel: String, approvalID: UUID?, generation: UInt64, autoRunPrimesSudo: Bool = false
+        hostLabel: String, approvalID: UUID?, generation: UInt64,
+        autoRunPrimesSudo: Bool = false, autoRunTransfersLocalFiles: Bool = false
     ) async -> AIApprovalOutcome {
         guard !Task.isCancelled,
               publicationGate.allows(generation: generation, scope: operation.publicationScope) else { return .revoked }
@@ -217,7 +219,9 @@ actor AIApprovalBroker {
             }
             return await follow(approvalID)
         }
-        if policy == .autoRun, !operation.touchesLocalFile, !operation.primesSudo || autoRunPrimesSudo {
+        if policy == .autoRun,
+           !operation.touchesLocalFile || autoRunTransfersLocalFiles,
+           !operation.primesSudo || autoRunPrimesSudo {
             return .approved
         }
         if !operation.requiresIndividualApproval,
