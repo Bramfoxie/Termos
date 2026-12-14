@@ -87,7 +87,11 @@ struct AIToolSchema: Sendable, Equatable {
             case .command:
                 members["minLength"] = 1
                 stringLimits(AIArgumentRules.maxCommandBytes, pattern: #"^[^\u0000]+$"#, in: &members)
-            case .remotePath, .localPath:
+            case .remotePath:
+                stringLimits(
+                    AIArgumentRules.maxPathBytes, pattern: #"^(/|[A-Za-z]:[\\/])[^\u0000-\u001f\u007f-\u009f]*$"#,
+                    in: &members)
+            case .localPath:
                 stringLimits(AIArgumentRules.maxPathBytes, pattern: #"^/[^\u0000-\u001f\u007f-\u009f]*$"#, in: &members)
             }
         case .integer(let range):
@@ -252,7 +256,11 @@ enum AIArgumentRules {
             if text.isEmpty { return "not empty" }
             if bytes > maxCommandBytes { return "at most \(maxCommandBytes) bytes" }
             if text.unicodeScalars.contains("\0") { return "free of NUL characters" }
-        case .remotePath, .localPath:
+        case .remotePath:
+            if bytes > maxPathBytes { return "at most \(maxPathBytes) bytes" }
+            if !text.hasPrefix("/"), AIRemotePath.drivePath(text) == nil { return "an absolute path" }
+            if hasControlCharacter(text) { return "a path without control characters" }
+        case .localPath:
             if bytes > maxPathBytes { return "at most \(maxPathBytes) bytes" }
             if !text.hasPrefix("/") { return "an absolute path" }
             if hasControlCharacter(text) { return "a path without control characters" }
@@ -269,5 +277,22 @@ enum AIArgumentRules {
         }
         if text.hasPrefix("-") { return "not starting with '-'" }
         return nil
+    }
+}
+
+/// Remote paths as SFTP takes them.
+enum AIRemotePath {
+    /// `C:\Users\a` or `C:/Users/a` in the form OpenSSH for Windows uses over SFTP,
+    /// `/C:/Users/a`. Nil for any other text.
+    static func drivePath(_ text: String) -> String? {
+        let scalars = Array(text.unicodeScalars.prefix(3))
+        guard scalars.count == 3, scalars[0].isASCII, scalars[0].properties.isAlphabetic, scalars[1] == ":",
+              scalars[2] == "\\" || scalars[2] == "/" else { return nil }
+        return "/" + text.replacingOccurrences(of: "\\", with: "/")
+    }
+
+    /// A drive path in SFTP form; any other path unchanged.
+    static func normalized(_ text: String) -> String {
+        drivePath(text) ?? text
     }
 }

@@ -122,7 +122,8 @@ extension AIToolExecutor {
     }
 
     func sshUpload(_ a: AIArguments) async -> AIToolResult {
-        guard let sessionID = a.uuid("session_id"), let remotePath = a.string("remote_path") else {
+        guard let sessionID = a.uuid("session_id"), let remotePath = a.string("remote_path").map(AIRemotePath.normalized)
+        else {
             return .failure("session_id and remote_path are required")
         }
         let generation = await broker.generation
@@ -200,7 +201,8 @@ extension AIToolExecutor {
     }
 
     func sshDownload(_ a: AIArguments) async -> AIToolResult {
-        guard let sessionID = a.uuid("session_id"), let remotePath = a.string("remote_path") else {
+        guard let sessionID = a.uuid("session_id"), let remotePath = a.string("remote_path").map(AIRemotePath.normalized)
+        else {
             return .failure("session_id and remote_path are required")
         }
         let generation = await broker.generation

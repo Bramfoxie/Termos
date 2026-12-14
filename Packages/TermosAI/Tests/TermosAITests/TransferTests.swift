@@ -389,3 +389,15 @@ private func approve(
     #expect(scratch.contents("out") == nil)
     #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.root).isEmpty)
 }
+
+@Test func windowsDrivePathsReachTheHostInTheirSFTPForm() async throws {
+    let harness = Harness.make()
+    let (_, session) = await harness.session(policy: .autoRun)
+    let uploaded = try object(try await call(harness, "ssh_upload", [
+        "session_id": session.uuidString, "remote_path": "C:\\Users\\Иван\\notes.txt", "content": "hi",
+    ]))
+    #expect(uploaded["remote_path"] as? String == "/C:/Users/Иван/notes.txt")
+    #expect(await harness.app.uploads.first?.request.remotePath == "/C:/Users/Иван/notes.txt")
+    _ = try await call(harness, "ssh_download", ["session_id": session.uuidString, "remote_path": "D:/logs/app.log"])
+    #expect(await harness.app.downloads.first?.remotePath == "/D:/logs/app.log")
+}

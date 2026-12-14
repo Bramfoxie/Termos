@@ -90,6 +90,18 @@ private let hostID = "5B7B2E0E-4F54-4E42-9C0E-3B6C3C1B1A11"
     #expect(upload("") != nil)
     #expect(upload("/tmp/a\nb") != nil)
     #expect(upload("/tmp/ok") == nil)
+    #expect(upload("C:\\Users\\a\\f.txt") == nil)
+    #expect(upload("c:/Users/a") == nil)
+    #expect(upload("C:") != nil)
+    #expect(upload("CC:\\x") != nil)
+}
+
+@Test func windowsDrivePathsTakeTheSFTPForm() {
+    #expect(AIRemotePath.normalized("C:\\Users\\Иван\\f.txt") == "/C:/Users/Иван/f.txt")
+    #expect(AIRemotePath.normalized("d:/data") == "/d:/data")
+    #expect(AIRemotePath.normalized("/C:/Users") == "/C:/Users")
+    #expect(AIRemotePath.normalized("/tmp/a\\b") == "/tmp/a\\b")
+    #expect(AIRemotePath.drivePath("Ж:\\x") == nil)
 }
 
 @Test func uploadSourcesAreMutuallyExclusive() {
@@ -162,7 +174,7 @@ private let hostID = "5B7B2E0E-4F54-4E42-9C0E-3B6C3C1B1A11"
     let required = try #require(input["required"]?.arrayValue)
     #expect(Set(required.compactMap(\.stringValue)) == ["session_id", "remote_path"])
     let properties = try #require(input["properties"]?.objectValue)
-    #expect(properties["remote_path"]?.objectValue?["pattern"]?.stringValue?.hasPrefix("^/") == true)
+    #expect(properties["remote_path"]?.objectValue?["pattern"]?.stringValue?.hasPrefix("^(/|[A-Za-z]:") == true)
     #expect(properties["local_path"]?.objectValue?["pattern"]?.stringValue?.hasPrefix("^/") == true)
     #expect(input["oneOf"]?.arrayValue?.count == 3)
     let host = try #require(schema("create_host").descriptor().objectValue?["inputSchema"]?.objectValue)
