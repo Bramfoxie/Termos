@@ -3,11 +3,80 @@ import TermosSSH
 
 /// Why a supervised command did not give an exit status.
 public enum CommandFailure: Error, Sendable, Equatable {
-    /// The host could not start /bin/sh. The command did not run and no secret was sent.
+    /// The host could not start /bin/sh, or PowerShell on Windows. The command did not run and
+    /// no secret was sent.
     case shellUnavailable
+    /// A sudo password was given for a Windows host, which has no sudo that reads one. Nothing
+    /// ran and no secret was sent.
+    case sudoUnsupported
     /// The command was cancelled, but the server did not confirm that its processes ended.
     /// They may still run.
     case stopUnconfirmed
+}
+
+/// How one supervised command reaches its host: the line the login shell runs, the wrapper's
+/// stdin, the stop of a cancelled command and the decoding of its output.
+enum RemoteInvocation: Sendable {
+    case posix(script: String)
+    case windows(input: String, host: WindowsHost)
+
+    static func posix(_ script: String) -> RemoteInvocation { .posix(script: script) }
+
+    static func windows(_ command: String, host: WindowsHost) -> RemoteInvocation {
+        .windows(input: WindowsCommandScript.input(command, host: host), host: host)
+    }
+
+    var execLine: String {
+        switch self {
+        case .posix: RemoteCommandScript.execLine
+        case .windows: WindowsCommandScript.execLine
+        }
+    }
+
+    var input: String {
+        switch self {
+        case .posix(let script): script
+        case .windows(let input, _): input
+        }
+    }
+
+    /// How long a cancellation waits for the wrapper's process report. PowerShell can take
+    /// seconds to start on a busy host.
+    var startLimit: Duration {
+        switch self {
+        case .posix: .seconds(2)
+        case .windows: .seconds(10)
+        }
+    }
+
+    func decoder() -> RemoteOutputDecoder {
+        switch self {
+        case .posix: RemoteOutputDecoder(windows: nil)
+        case .windows(_, let host): RemoteOutputDecoder(windows: WindowsOutputDecoder(codePage: host.oemCodePage))
+        }
+    }
+
+    func stop(_ process: RemoteProcess, on connection: any SSHConnection) async -> RemoteStopResult {
+        switch self {
+        case .posix: await RemoteCommandScript.stop(process, on: connection)
+        case .windows: await WindowsCommandScript.stop(process, on: connection)
+        }
+    }
+}
+
+/// Passes POSIX output through and decodes Windows output to UTF-8.
+struct RemoteOutputDecoder {
+    var windows: WindowsOutputDecoder?
+
+    mutating func feed(_ chunk: Data) -> Data {
+        guard var decoder = windows else { return chunk }
+        defer { windows = decoder }
+        return decoder.feed(chunk)
+    }
+
+    mutating func finish() -> Data {
+        windows?.finish() ?? Data()
+    }
 }
 
 /// The remote process group of a supervised command, as its wrapper reported it.

@@ -776,7 +776,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         case is CancellationError: return .cancelled
         case let failure as CommandFailure:
             switch failure {
-            case .shellUnavailable: return .remoteRejected
+            case .shellUnavailable, .sudoUnsupported: return .remoteRejected
             case .stopUnconfirmed: return .cancelled
             }
         case let failure as SessionFailure:

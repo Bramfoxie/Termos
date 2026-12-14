@@ -201,7 +201,7 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
         guard alive.get() else { throw SSHError.connectionLost }
         if let raw = rawExecHandler.get() { return try raw(command) }
         let stream = execHandler.get()(command)
-        if command == RemoteCommandScript.execLine, stream.startsShell {
+        if command == RemoteCommandScript.execLine || command == WindowsCommandScript.execLine, stream.startsShell {
             stream.report.set(Data("\u{1}termos-pgid \(FakeExecStream.pid) 1\n".utf8))
         }
         streams.update { $0.append((command, stream)) }

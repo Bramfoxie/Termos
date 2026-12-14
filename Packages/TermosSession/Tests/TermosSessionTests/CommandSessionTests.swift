@@ -158,7 +158,7 @@ struct CommandSessionTests {
         command.cancel()
 
         await #expect(throws: CommandFailure.stopUnconfirmed) { _ = try await command.value }
-        #expect(connection.execs.get().isEmpty)
+        #expect(connection.execs.get().map(\.command) == [PlatformProbe.posixCommand])
         session.close()
     }
 

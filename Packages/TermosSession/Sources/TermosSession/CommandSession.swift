@@ -149,15 +149,17 @@ public final class CommandSession: Identifiable {
         try await run(command, sudoPassword: nil) { _, chunk in await output(chunk) }
     }
 
-    /// Runs `command` with the login shell under a /bin/sh wrapper and names the stream of each
-    /// chunk. The command gets no input. With `sudoPassword`, sudo is validated with it first and
-    /// the command runs only if that succeeds; the password is sent only after /bin/sh started,
-    /// and never reaches the command's stdin.
+    /// Runs `command` with the login shell under a /bin/sh wrapper, or on Windows with the
+    /// default shell under a PowerShell wrapper, and names the stream of each chunk. The command
+    /// gets no input. Output of a Windows command arrives as UTF-8. With `sudoPassword`, sudo is
+    /// validated with it first and the command runs only if that succeeds; the password is sent
+    /// only after /bin/sh started, and never reaches the command's stdin. On Windows a
+    /// `sudoPassword` throws `CommandFailure.sudoUnsupported` before anything runs.
     ///
-    /// Cancelling the caller signals the command's remote process group and waits up to about
-    /// 20 seconds for the server to confirm it ended. Throws `CancellationError` once it did,
-    /// `CommandFailure.stopUnconfirmed` when it did not, and `CommandFailure.shellUnavailable`
-    /// when the host could not start /bin/sh.
+    /// Cancelling the caller ends the command's remote process group, or process tree on
+    /// Windows, and waits up to about 20 seconds for the server to confirm it ended. Throws
+    /// `CancellationError` once it did, `CommandFailure.stopUnconfirmed` when it did not, and
+    /// `CommandFailure.shellUnavailable` when the host could not start the wrapper.
     public func run(
         _ command: String, sudoPassword: String? = nil,
         streams output: @escaping @Sendable (CommandOutputStream, Data) async -> Void
@@ -169,12 +171,20 @@ public final class CommandSession: Identifiable {
         _ command: String, sudoPassword: String?, validate: String,
         streams output: @escaping @Sendable (CommandOutputStream, Data) async -> Void
     ) async throws -> Int32 {
+        guard connection != nil, state == .connected else { throw SSHError.connectionLost }
+        let platform = await platform()
         guard let connection, state == .connected else { throw SSHError.connectionLost }
-        let script = sudoPassword == nil
-            ? RemoteCommandScript.plain(command) : RemoteCommandScript.primed(command, validate: validate)
+        let invocation: RemoteInvocation
+        if let host = platform.windows {
+            guard sudoPassword == nil else { throw CommandFailure.sudoUnsupported }
+            invocation = .windows(command, host: host)
+        } else {
+            invocation = .posix(sudoPassword == nil
+                ? RemoteCommandScript.plain(command) : RemoteCommandScript.primed(command, validate: validate))
+        }
         let id = UUID()
         let task = Task {
-            try await Self.execute(script: script, password: sudoPassword, on: connection, output: output)
+            try await Self.execute(invocation, password: sudoPassword, on: connection, output: output)
         }
         commands[id] = task
         defer { commands[id] = nil }
@@ -185,17 +195,29 @@ public final class CommandSession: Identifiable {
         }
     }
 
+    /// The platform of the host, probed once per pooled connection and shared by every user
+    /// of that connection. `.unknown` while the session is not connected.
+    public func platform() async -> RemotePlatform {
+        await platformReport()?.platform ?? .unknown
+    }
+
+    /// The platform and the OS name of the host, or nil while the session is not connected.
+    public func platformReport() async -> PlatformReport? {
+        guard let key, state == .connected else { return nil }
+        return await context.pool.platform(for: key)
+    }
+
     private nonisolated static func execute(
-        script: String, password: String?, on connection: any SSHConnection,
+        _ invocation: RemoteInvocation, password: String?, on connection: any SSHConnection,
         output: @escaping @Sendable (CommandOutputStream, Data) async -> Void
     ) async throws -> Int32 {
         try Task.checkCancellation()
-        let stream = try await connection.execStream(RemoteCommandScript.execLine)
+        let stream = try await connection.execStream(invocation.execLine)
         let run = RemoteRun()
         // Reads go on in a task of their own: a cancelled read would lose the process report
         // that the stop needs.
         let pump = Task.detached {
-            try await pump(stream, run: run, script: script, password: password, output: output)
+            try await pump(stream, run: run, invocation: invocation, password: password, output: output)
         }
         let outcome: Result<Int32, any Error> = await withTaskCancellationHandler {
             do {
@@ -206,8 +228,8 @@ public final class CommandSession: Identifiable {
         } onCancel: {
             run.requestStop {
                 let result: RemoteStopResult
-                switch await run.started(within: .seconds(2)) {
-                case .some(.some(let process)): result = await RemoteCommandScript.stop(process, on: connection)
+                switch await run.started(within: invocation.startLimit) {
+                case .some(.some(let process)): result = await invocation.stop(process, on: connection)
                 case .some(.none): result = .notStarted
                 case .none: result = .unconfirmed
                 }
@@ -225,31 +247,37 @@ public final class CommandSession: Identifiable {
     }
 
     private nonisolated static func pump(
-        _ stream: any SSHExecStream, run: RemoteRun, script: String, password: String?,
+        _ stream: any SSHExecStream, run: RemoteRun, invocation: RemoteInvocation, password: String?,
         output: @escaping @Sendable (CommandOutputStream, Data) async -> Void
     ) async throws -> Int32 {
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                try? await stream.write(Data(script.utf8))
+                try? await stream.write(Data(invocation.input.utf8))
                 if let password, await run.started() != nil {
                     try? await stream.write(Data((password + "\n").utf8))
                 }
                 await stream.closeInput()
             }
             group.addTask {
+                var decoder = invocation.decoder()
                 while let chunk = try await stream.readStdout() {
-                    if !run.isStopping { await output(.stdout, chunk) }
+                    let text = decoder.feed(chunk)
+                    if !text.isEmpty, !run.isStopping { await output(.stdout, text) }
                 }
+                let rest = decoder.finish()
+                if !rest.isEmpty, !run.isStopping { await output(.stdout, rest) }
             }
             group.addTask {
                 defer { run.decide(nil) }
                 var parser = RemoteMarkerParser()
+                var decoder = invocation.decoder()
                 while let chunk = try await stream.readStderr() {
                     let (rest, decided) = parser.feed(chunk)
                     if let decided { run.decide(decided) }
-                    if !rest.isEmpty, !run.isStopping { await output(.stderr, rest) }
+                    let text = decoder.feed(rest)
+                    if !text.isEmpty, !run.isStopping { await output(.stderr, text) }
                 }
-                let rest = parser.end()
+                let rest = decoder.feed(parser.end()) + decoder.finish()
                 if !rest.isEmpty, !run.isStopping { await output(.stderr, rest) }
             }
             try await group.waitForAll()
