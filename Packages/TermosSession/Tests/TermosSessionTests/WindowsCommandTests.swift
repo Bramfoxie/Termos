@@ -22,14 +22,16 @@ struct WindowsCommandTests {
         #expect(WindowsCommandScript.input("x", host: WindowsHost(shell: .pwsh)).hasPrefix("pwsh\n"))
     }
 
-    @Test("The wrapper runs cmd.exe as /s /c and PowerShell with the command on its stdin")
+    @Test("The wrapper runs cmd.exe as /s /c and PowerShell with the command as its script")
     func wrapperText() {
         let wrapper = WindowsCommandScript.wrapper
         #expect(wrapper.contains(#"$i.Arguments='/s /c "'+$c+'"'"#))
-        #expect(wrapper.contains("-NonInteractive -EncodedCommand"))
+        #expect(wrapper.contains("'-NonInteractive -OutputFormat Text -EncodedCommand '"))
+        #expect(wrapper.contains("if($c.Length -le 8000){$b+=';'+$c;$c=''}"))
         #expect(wrapper.contains("termos-pgid "))
-        #expect(wrapper.contains("exit $p.ExitCode"))
-        #expect(!wrapper.contains("-NoProfile -NonInteractive -EncodedCommand '"))
+        #expect(wrapper.contains("'termos-exit '+$p.ExitCode"))
+        #expect(wrapper.hasSuffix("exit $p.ExitCode"))
+        #expect(!wrapper.contains("-NoProfile -NonInteractive -OutputFormat Text -EncodedCommand '"))
     }
 
     @Test("The exit status line is taken off the end of stderr, also when split across chunks")

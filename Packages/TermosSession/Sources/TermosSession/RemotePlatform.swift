@@ -220,6 +220,6 @@ enum PowerShell {
     static func commandLine(_ script: String, readsInput: Bool) -> String {
         let encoded = Data(script.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }).base64EncodedString()
         let input = readsInput ? "" : "-InputFormat None "
-        return "powershell -NoProfile -NonInteractive \(input)-EncodedCommand \(encoded)"
+        return "powershell -NoProfile -NonInteractive \(input)-OutputFormat Text -EncodedCommand \(encoded)"
     }
 }

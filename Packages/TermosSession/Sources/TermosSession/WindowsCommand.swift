@@ -14,8 +14,11 @@ import TermosSSH
 /// The command's exit status follows on stderr as a last line, because a PowerShell login
 /// shell turns every nonzero status of the wrapper into 1.
 public enum WindowsCommandScript {
-    /// PowerShell 5.1 syntax. `$__termos` keeps the bootstrap's variable apart from the
-    /// command's own variables, since the command is dot-sourced into the same scope.
+    /// PowerShell 5.1 syntax. A PowerShell command of up to 8000 characters is the child's
+    /// script, so its exit status follows the rules of `powershell -c` as under sshd; a longer
+    /// one, past the 32767 character command line of Windows, reaches the child on stdin and is
+    /// dot-sourced, which reports 0 when its last statement fails without `exit`. `$__termos`
+    /// keeps the bootstrap's variable apart from the command's variables in that scope.
     static let wrapper = #"""
         $ErrorActionPreference='Stop'
         $u=New-Object Text.UTF8Encoding $false
@@ -33,14 +36,15 @@ public enum WindowsCommandScript {
         $i.FileName=$f
         $i.UseShellExecute=$false
         $i.RedirectStandardInput=$true
-        if($k -eq 'cmd'){$i.Arguments='/s /c "'+$c+'"'}else{
-        $b='try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{};$__termos=(New-Object IO.StreamReader([Console]::OpenStandardInput(),(New-Object Text.UTF8Encoding $false))).ReadToEnd();. ([ScriptBlock]::Create($__termos))'
-        $i.Arguments='-NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($b))}
+        if($k -eq 'cmd'){$i.Arguments='/s /c "'+$c+'"';$c=''}else{
+        $b='try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{}'
+        if($c.Length -le 8000){$b+=';'+$c;$c=''}else{
+        $b+=';$__termos=(New-Object IO.StreamReader([Console]::OpenStandardInput(),(New-Object Text.UTF8Encoding $false))).ReadToEnd();. ([ScriptBlock]::Create($__termos))'}
+        $i.Arguments='-NonInteractive -OutputFormat Text -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($b))}
         $p=[Diagnostics.Process]::Start($i)
-        if($k -eq 'cmd'){$p.StandardInput.Close()}else{
         $w=New-Object IO.StreamWriter($p.StandardInput.BaseStream,$u)
         $w.Write($c)
-        $w.Close()}
+        $w.Close()
         $p.WaitForExit()
         $m=[Text.Encoding]::ASCII.GetBytes([string][char]1+'termos-exit '+$p.ExitCode+"`n")
         $e.Write($m,0,$m.Length)
