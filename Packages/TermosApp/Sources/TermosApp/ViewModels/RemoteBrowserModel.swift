@@ -115,21 +115,39 @@ public final class RemoteBrowserModel {
         await load(path, remember: false, keepSelection: true)
     }
 
-    /// Opens a typed path; "~" is the home folder.
+    /// Opens a typed path; "~" is the home folder. On a Windows host `C:\Users` and
+    /// backslashes are accepted.
     public func go(to text: String) async {
-        var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if text == "~" || text.hasPrefix("~/"), let home = files.home {
-            text = home.string + text.dropFirst()
-        } else if !text.hasPrefix("/"), let path {
-            text = path.appending(text).string
-        }
+        let target = Self.typedPath(text, home: files.home, current: path)
         do {
-            let resolved = try await files.resolve(SFTPPath(text))
+            let resolved = try await files.resolve(SFTPPath(target))
             await navigate(to: resolved)
         } catch {
             show(error)
         }
+    }
+
+    /// The SFTP path for typed `text`. OpenSSH for Windows names a drive `/C:` over SFTP, so a
+    /// home folder of that form marks a Windows host, where `C:\x` means `/C:/x`.
+    static func typedPath(_ text: String, home: SFTPPath?, current: SFTPPath?) -> String {
+        var text = text
+        if let home, isWindowsDrivePath(home.string) {
+            text = text.replacingOccurrences(of: "\\", with: "/")
+            if isWindowsDrivePath("/" + text) { text = "/" + text }
+        }
+        if text == "~" || text.hasPrefix("~/"), let home { return home.string + text.dropFirst() }
+        if !text.hasPrefix("/"), let current { return current.appending(text).string }
+        return text
+    }
+
+    /// True for `/C:` and paths below it.
+    static func isWindowsDrivePath(_ path: String) -> Bool {
+        let scalars = Array(path.unicodeScalars.prefix(4))
+        guard scalars.count >= 3, scalars[0] == "/", scalars[1].isASCII, scalars[1].properties.isAlphabetic,
+              scalars[2] == ":" else { return false }
+        return scalars.count == 3 || scalars[3] == "/"
     }
 
     public func makeFolder(named name: String) async -> Bool {

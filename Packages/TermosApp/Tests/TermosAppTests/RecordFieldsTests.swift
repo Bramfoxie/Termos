@@ -1,5 +1,6 @@
 import Foundation
 import TermosDesign
+import TermosSFTP
 import TermosStore
 import Testing
 
@@ -31,6 +32,23 @@ struct RecordFieldsTests {
 
         #expect(try secrets.load(reference) == "fixture")
         #expect(defaults.data(forKey: LegacyDecorationsMigration.key) == payload)
+    }
+
+    @Test func typedPathsAcceptWindowsDrives() {
+        let home = SFTPPath("/C:/Users/milana")
+        let current = SFTPPath("/C:/Users/milana/Documents")
+        #expect(RemoteBrowserModel.typedPath("D:\\Backups\\2026", home: home, current: current) == "/D:/Backups/2026")
+        #expect(RemoteBrowserModel.typedPath("c:/Windows", home: home, current: current) == "/c:/Windows")
+        #expect(RemoteBrowserModel.typedPath("E:", home: home, current: current) == "/E:")
+        #expect(RemoteBrowserModel.typedPath("sub\\dir", home: home, current: current) == "/C:/Users/milana/Documents/sub/dir")
+        #expect(RemoteBrowserModel.typedPath("~\\Desktop", home: home, current: current) == "/C:/Users/milana/Desktop")
+        #expect(RemoteBrowserModel.typedPath("/C:/Temp", home: home, current: current) == "/C:/Temp")
+        let posixHome = SFTPPath("/home/milana")
+        #expect(RemoteBrowserModel.typedPath("C:\\x", home: posixHome, current: posixHome) == "/home/milana/C:\\x")
+        #expect(RemoteBrowserModel.typedPath("~/src", home: posixHome, current: nil) == "/home/milana/src")
+        #expect(RemoteBrowserModel.isWindowsDrivePath("/C:"))
+        #expect(!RemoteBrowserModel.isWindowsDrivePath("/C:x"))
+        #expect(!RemoteBrowserModel.isWindowsDrivePath("/home"))
     }
 
     @Test func osNamesPickTheirGlyph() {
