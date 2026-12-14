@@ -203,6 +203,7 @@ extension Localizer {
             case .alpine: "Alpine"
             case .macOS: "macOS"
             case .linux: "Linux"
+            case .windows: "Windows"
             }
         case .system(let name):
             symbolName(name)

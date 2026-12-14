@@ -45,6 +45,7 @@ enum Presentation {
         if os.contains("debian") { return .debian }
         if os.contains("alpine") { return .alpine }
         if os.contains("macos") || os.contains("darwin") { return .macOS }
+        if os.hasPrefix("windows") || os.hasPrefix("microsoft windows") { return .windows }
         return .linux
     }
 

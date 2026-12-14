@@ -33,6 +33,15 @@ struct RecordFieldsTests {
         #expect(defaults.data(forKey: LegacyDecorationsMigration.key) == payload)
     }
 
+    @Test func osNamesPickTheirGlyph() {
+        #expect(Presentation.osGlyph(for: "Windows 11 Pro 24H2") == .windows)
+        #expect(Presentation.osGlyph(for: "Windows Server 2022 Datacenter") == .windows)
+        #expect(Presentation.osGlyph(for: "Ubuntu 24.04.1 LTS") == .ubuntu)
+        #expect(Presentation.osGlyph(for: "macOS 26.1") == .macOS)
+        #expect(Presentation.osGlyph(for: "Fedora Linux 41") == .linux)
+        #expect(Presentation.osGlyph(for: "") == nil)
+    }
+
     @Test func everyColorIsSelectableAndKeepsItsName() throws {
         #expect(Presentation.selectableColors == HostColor.allCases)
         #expect(Presentation.selectableColors.count == 10)
