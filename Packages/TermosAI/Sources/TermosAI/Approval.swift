@@ -68,7 +68,8 @@ public struct AIOperation: Sendable, Hashable {
     public var hostID: UUID
     public var sessionID: UUID
     public var kind: Kind
-    /// The saved password goes to sudo. Such an operation is approved one at a time, whatever the host policy.
+    /// The saved password goes to sudo. Such an operation is approved one at a time, unless
+    /// `.autoRun` covers it (`AISessionAuthority.autoRunPrimesSudo`).
     public var primesSudo: Bool
 
     var publicationScope: AIPublicationGate.Scope { .init(hostID: hostID, sessionID: sessionID) }
@@ -204,7 +205,7 @@ actor AIApprovalBroker {
 
     func authorize(
         _ operation: AIOperation, policy: AICommandPolicy, revision: UInt64,
-        hostLabel: String, approvalID: UUID?, generation: UInt64
+        hostLabel: String, approvalID: UUID?, generation: UInt64, autoRunPrimesSudo: Bool = false
     ) async -> AIApprovalOutcome {
         guard !Task.isCancelled,
               publicationGate.allows(generation: generation, scope: operation.publicationScope) else { return .revoked }
@@ -216,9 +217,12 @@ actor AIApprovalBroker {
             }
             return await follow(approvalID)
         }
-        if !operation.requiresIndividualApproval {
-            if policy == .autoRun { return .approved }
-            if let grant = grants[operation.sessionID], grant.revision == revision { return .approved }
+        if policy == .autoRun, !operation.touchesLocalFile, !operation.primesSudo || autoRunPrimesSudo {
+            return .approved
+        }
+        if !operation.requiresIndividualApproval,
+           let grant = grants[operation.sessionID], grant.revision == revision {
+            return .approved
         }
         var existing = byOperation[operation]
         if let id = existing, entries[id]?.revision != revision {

@@ -504,3 +504,45 @@ private func requestCard(_ harness: Harness, _ session: UUID, _ command: String 
     }
     await harness.executor.shutdown()
 }
+
+@Test func autoRunCoversSudoPrimingOnlyWhenTheAuthorityAllowsIt() async {
+    let harness = Harness.make()
+    let (host, session) = await harness.session(policy: .autoRun)
+    let generation = await harness.executor.broker.generation
+    let sudo = AIOperation(hostID: host.id, sessionID: session, kind: .command("sudo true"), primesSudo: true)
+    let covered = await harness.executor.broker.authorize(
+        sudo, policy: .autoRun, revision: 1, hostLabel: host.label, approvalID: nil, generation: generation,
+        autoRunPrimesSudo: true)
+    #expect(covered == .approved)
+    let uncovered = await harness.executor.broker.authorize(
+        sudo, policy: .autoRun, revision: 1, hostLabel: host.label, approvalID: nil, generation: generation)
+    guard case .awaiting = uncovered else {
+        Issue.record("Expected a card when the authority does not let auto run cover sudo")
+        return
+    }
+    let asking = await harness.executor.broker.authorize(
+        AIOperation(hostID: host.id, sessionID: UUID(), kind: .command("sudo id"), primesSudo: true),
+        policy: .confirmEach, revision: 1, hostLabel: host.label, approvalID: nil, generation: generation,
+        autoRunPrimesSudo: true)
+    guard case .awaiting = asking else {
+        Issue.record("Expected a card for sudo on a host that asks")
+        return
+    }
+    await harness.executor.shutdown()
+}
+
+@Test func autoRunStillAsksForLocalFileTransfers() async {
+    let harness = Harness.make()
+    let (host, session) = await harness.session(policy: .autoRun)
+    let generation = await harness.executor.broker.generation
+    let local = AIOperation(hostID: host.id, sessionID: session, kind: .upload(
+        remotePath: "/x", source: .localFile(AILocalFile(path: "/tmp/x"))))
+    let result = await harness.executor.broker.authorize(
+        local, policy: .autoRun, revision: 1, hostLabel: host.label, approvalID: nil, generation: generation,
+        autoRunPrimesSudo: true)
+    guard case .awaiting = result else {
+        Issue.record("Expected a card for a local file transfer")
+        return
+    }
+    await harness.executor.shutdown()
+}

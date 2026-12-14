@@ -254,12 +254,19 @@ public struct AISessionAuthority: Sendable, Equatable {
     public var revision: UInt64
     /// True when the session's login has a saved password that a command may give to sudo.
     public var offersSudoPriming: Bool
+    /// True when `.autoRun` also covers a command that gives the saved password to sudo.
+    /// When false, such a command is approved one at a time under every policy.
+    public var autoRunPrimesSudo: Bool
 
-    public init(session: AISessionInfo, policy: AICommandPolicy, revision: UInt64, offersSudoPriming: Bool = false) {
+    public init(
+        session: AISessionInfo, policy: AICommandPolicy, revision: UInt64, offersSudoPriming: Bool = false,
+        autoRunPrimesSudo: Bool = false
+    ) {
         self.session = session
         self.policy = policy
         self.revision = revision
         self.offersSudoPriming = offersSudoPriming
+        self.autoRunPrimesSudo = autoRunPrimesSudo
     }
 }
 

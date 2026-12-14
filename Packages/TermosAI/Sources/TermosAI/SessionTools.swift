@@ -15,7 +15,8 @@ extension AIToolExecutor {
     ) async -> AIToolResult? {
         let outcome = await broker.authorize(
             operation, policy: authority.policy, revision: authority.revision,
-            hostLabel: authority.session.hostLabel, approvalID: approvalID, generation: generation)
+            hostLabel: authority.session.hostLabel, approvalID: approvalID, generation: generation,
+            autoRunPrimesSudo: authority.autoRunPrimesSudo)
         switch outcome {
         case .approved:
             guard !Task.isCancelled else { return .failure("The request was cancelled.") }

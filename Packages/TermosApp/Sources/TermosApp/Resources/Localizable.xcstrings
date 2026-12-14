@@ -2890,13 +2890,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agents run commands in sessions on this host without asking."
+            "value" : "Agents run commands on this host without asking, including sudo with the saved password. Termos still asks before an agent reads or writes a file on this Mac."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Агенты выполняют команды в сеансах этого хоста без вопросов."
+            "value" : "Агенты выполняют команды на этом хосте без вопросов, в том числе sudo с сохранённым паролем. Перед чтением или записью файла на этом Mac Termos всё равно спрашивает."
           }
         }
       }

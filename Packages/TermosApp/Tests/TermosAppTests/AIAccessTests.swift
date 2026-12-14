@@ -536,16 +536,30 @@ struct AIAccessTests {
         #expect(!AIOperation.mentionsSudo("grep sudo /var/log/auth.log"))
     }
 
-    @Test func savedSudoPasswordRequiresAnExactApprovalOnAutoRunHosts() async throws {
+    @Test func autoRunHostGivesTheSavedPasswordToSudoWithoutACard() async throws {
         let rig = try await AIRig.make()
-        let host = try await rig.host("web")
+        let host = try await rig.host("web", confirmation: .neverConfirm)
         let session = try await rig.connect(host)
+        let result = try await rig.run(session, "sudo true")
+        #expect(result.string("status") == nil, "\(result.text)")
+        #expect(result.isError == false, "\(result.text)")
+        #expect(rig.approvals.pending.isEmpty)
+        let input = rig.transport.connections.get().flatMap { $0.streams.get() }.map(\.stream.input)
+        #expect(input.contains { $0.contains("sudo -S -p ''") })
+        await rig.stop()
+    }
+
+    @Test func savedSudoPasswordRequiresAnExactApprovalOnHostsThatAsk() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .alwaysConfirm)
+        let session = try await rig.connect(host)
+        let granted = try await rig.run(session, "true", deciding: .allowSession)
+        #expect(granted.isError == false, "\(granted.text)")
         let first = try await rig.run(session, "sudo true")
         let id = try #require(first.string("approval_id").flatMap(UUID.init(uuidString:)))
         try #require(await eventually { rig.approvals.card(id) != nil })
         let card = try #require(rig.approvals.card(id))
         #expect(!card.offersSessionDecision)
-        #expect(rig.transport.connections.get().allSatisfy { $0.streams.get().isEmpty })
         rig.approvals.decide(id, .allowOnce)
         #expect(try await rig.run(session, "sudo false", approval: id.uuidString).isError)
         #expect(try await rig.run(session, "sudo true", approval: id.uuidString).isError == false)
