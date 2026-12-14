@@ -109,6 +109,19 @@ struct SessionTests {
         engine.close(session)
     }
 
+    @Test("The liveness probe runs a command that cmd.exe and PowerShell also know")
+    func livenessProbeCommand() async throws {
+        let engine = engine()
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let connection = try #require(transport.last)
+        await engine.pool.probeAll(timeout: 5)
+        #expect(connection.execs.get().map(\.command).contains("exit 0"))
+        #expect(!connection.execs.get().map(\.command).contains("true"))
+        #expect(session.state == .connected)
+        engine.close(session)
+    }
+
     @Test("An answer to an earlier prompt does not answer the next one")
     func staleAnswerIsDropped() async throws {
         let firstKey = SSHPrompt.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "SHA256:one")

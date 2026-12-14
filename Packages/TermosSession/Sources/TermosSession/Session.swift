@@ -393,7 +393,7 @@ public final class Session: Identifiable {
 
     private func probe(_ key: RouteKey) async -> Bool {
         guard let connection = context.pool.connection(for: key) else { return false }
-        let result = try? await connection.exec("true", stdin: nil, timeout: 5)
+        let result = try? await connection.exec(ConnectionPool.livenessCommand, stdin: nil, timeout: 5)
         return result?.exitStatus == 0
     }
 

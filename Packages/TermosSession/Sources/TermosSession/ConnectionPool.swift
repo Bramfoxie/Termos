@@ -101,6 +101,11 @@ public final class ConnectionPool {
         lose(entry, reason: reason)
     }
 
+    /// A command that every login shell runs with status 0: sh and its relatives, csh, fish,
+    /// cmd.exe and PowerShell. `true` is no command in cmd.exe or PowerShell, so it would mark a
+    /// live Windows connection as lost.
+    static let livenessCommand = "exit 0"
+
     /// Runs a cheap command on every open connection and treats the ones that fail to
     /// answer within `timeout` as lost. A result only applies to the entry it probed, so a
     /// connection that replaced it meanwhile stays.
@@ -111,7 +116,7 @@ public final class ConnectionPool {
         await withTaskGroup(of: (RouteKey, Bool).self) { group in
             for (key, connection) in open {
                 group.addTask {
-                    let result = try? await connection.exec("true", stdin: nil, timeout: timeout)
+                    let result = try? await connection.exec(Self.livenessCommand, stdin: nil, timeout: timeout)
                     return (key, result?.exitStatus == 0)
                 }
             }
