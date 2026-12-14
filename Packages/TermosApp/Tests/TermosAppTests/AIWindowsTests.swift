@@ -48,6 +48,21 @@ struct AIWindowsTests {
         await rig.stop()
     }
 
+    @Test func sudoOnAWindowsHostFailsWithoutSendingThePassword() async throws {
+        let rig = try await AIRig.make()
+        rig.transport.windowsProbe.set(Self.probe)
+        let host = try await rig.host("win", password: "hunter2")
+        let session = try await rig.connect(host)
+
+        let result = try await rig.run(session, "sudo whoami")
+        #expect(result.isError)
+        #expect(result.text.contains("Windows"))
+        let connections = rig.transport.connections.get()
+        #expect(connections.allSatisfy { $0.streams.get().isEmpty })
+        #expect(!connections.flatMap { $0.streams.get() }.contains { String(decoding: $0.stream.stdin.get(), as: UTF8.self).contains("hunter2") })
+        await rig.stop()
+    }
+
     @Test func aPOSIXHostReportsItsPlatform() async throws {
         let rig = try await AIRig.make()
         let host = try await rig.host("linux")

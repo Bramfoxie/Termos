@@ -72,6 +72,20 @@ import Testing
     #expect(Set(run.keys) == ["output", "is_error", "exit_code"])
 }
 
+@Test func sudoPrimingOnWindowsFailsBeforeApprovalAndRun() async throws {
+    let harness = Harness.make()
+    await harness.app.configure {
+        $0.sessionPlatform = .windows(.powershell)
+        $0.offersSudoPriming = true
+    }
+    let (_, session) = await harness.session(policy: .confirmEach)
+    let result = try await call(harness, "ssh_run", ["session_id": session.uuidString, "command": "sudo whoami"])
+    #expect(result.isError)
+    #expect(result.text == AIServiceFailure.sudoUnsupported.message)
+    #expect(await harness.app.log.contains("run") == false)
+    #expect(await harness.gate.received.isEmpty)
+}
+
 @Test func createHostUsesDefaultsAndReportsThatItIsNotExposed() async throws {
     let harness = Harness.make()
     let created = try object(try await call(harness, "create_host", ["hostname": "example.com"]))

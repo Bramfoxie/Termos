@@ -1297,6 +1297,23 @@
         }
       }
     },
+    "agent.failureSudoUnsupported" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo with the saved password is not available on Windows"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo с сохранённым паролем недоступен в Windows"
+          }
+        }
+      }
+    },
     "agent.failureTimedOut" : {
       "extractionState" : "manual",
       "localizations" : {

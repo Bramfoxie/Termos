@@ -68,6 +68,7 @@ extension AIToolExecutor {
         let hostID = authority.session.hostID
         let primesSudo = authority.offersSudoPriming && AIOperation.mentionsSudo(command)
         let windows = authority.session.platform?.family == .windows
+        if primesSudo, windows { return Self.failure(.sudoUnsupported) }
         let operation = AIOperation(
             hostID: hostID, sessionID: sessionID, kind: .command(command),
             primesSudo: primesSudo)

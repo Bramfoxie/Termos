@@ -72,6 +72,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case agentFailureHostKey = "agent.failureHostKey"
     case agentFailureLimit = "agent.failureLimit"
     case agentFailureLocal = "agent.failureLocal"
+    case agentFailureSudoUnsupported = "agent.failureSudoUnsupported"
     case agentFailureRemote = "agent.failureRemote"
     case agentFailureTimedOut = "agent.failureTimedOut"
     case agentFailureUnavailable = "agent.failureUnavailable"

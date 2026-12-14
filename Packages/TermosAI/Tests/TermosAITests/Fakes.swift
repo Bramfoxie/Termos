@@ -202,6 +202,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     /// The platform sessions report, as the probe of their connection found it.
     var sessionPlatform: AIRemotePlatform?
     var sessionOS: String?
+    var offersSudoPriming = false
     var transferLatch: Latch?
     private(set) var uploads: [(request: AIUploadRequest, data: Data, reads: [Int])] = []
     private(set) var downloads: [AIDownloadRequest] = []
@@ -433,7 +434,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
             session: AISessionInfo(
                 id: sessionID, hostID: entry.host.id, hostLabel: entry.host.label, platform: sessionPlatform,
                 operatingSystem: sessionOS),
-            policy: entry.host.commandPolicy, revision: entry.revision, 
+            policy: entry.host.commandPolicy, revision: entry.revision, offersSudoPriming: offersSudoPriming,
             autoRunTransfersLocalFiles: autoRunTransfersLocalFiles)
     }
 

@@ -128,7 +128,7 @@ enum AIToolCatalogue {
             properties: [uuid("host_id", "Host UUID")]),
         AIToolSchema(
             name: "ssh_run",
-            description: "Run a command in an open SSH session, in the host's default shell as the SSH server would run it: the login shell on a Unix-like host, cmd.exe or PowerShell on Windows (see 'shell' from ssh_connect). The command gets no input. On Windows output is returned as UTF-8 and the result names 'platform' and 'shell'; cmd.exe runs one line, so join commands with '&'. On a confirm-each host the first call returns status 'awaiting_user_approval' with an 'approval_id'; call again with the same command and that approval_id after the user answers in the app. An approval covers exactly one call.",
+            description: "Run a command in an open SSH session, in the host's default shell as the SSH server would run it: the login shell on a Unix-like host, cmd.exe or PowerShell on Windows (see 'shell' from ssh_connect). The command gets no input. On Windows output is returned as UTF-8 and the result names 'platform' and 'shell'; cmd.exe runs one line, so join commands with '&'. Commands with sudo are not primed on Windows and fail with sudo_unsupported when the host would prime them. On a confirm-each host the first call returns status 'awaiting_user_approval' with an 'approval_id'; call again with the same command and that approval_id after the user answers in the app. An approval covers exactly one call.",
             properties: [
                 uuid("session_id", "Session id from ssh_connect"),
                 AIProperty(name: "command", description: "Shell command", kind: .string(.command), required: true),

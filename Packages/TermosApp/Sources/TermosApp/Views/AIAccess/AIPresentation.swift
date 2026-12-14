@@ -227,6 +227,7 @@ enum AIPresentation {
         case .remoteRejected: l(.agentFailureRemote)
         case .limitExceeded: l(.agentFailureLimit)
         case .localIO: l(.agentFailureLocal)
+        case .sudoUnsupported: l(.agentFailureSudoUnsupported)
         }
     }
 

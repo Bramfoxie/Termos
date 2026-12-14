@@ -12,6 +12,8 @@ public enum AIServiceFailure: Error, Sendable, Equatable {
     case remoteRejected
     case limitExceeded
     case localIO
+    /// The host runs Windows, where the saved password cannot be given to sudo.
+    case sudoUnsupported
 
     /// Fixed text shown to the AI client.
     var message: String {
@@ -25,6 +27,8 @@ public enum AIServiceFailure: Error, Sendable, Equatable {
         case .remoteRejected: return "The remote host refused the operation."
         case .limitExceeded: return "The size limit was exceeded."
         case .localIO: return "A local file operation failed."
+        case .sudoUnsupported:
+            return "This host runs Windows, where the saved password cannot be given to sudo. Nothing was run. Run the command without sudo."
         }
     }
 
@@ -39,6 +43,7 @@ public enum AIServiceFailure: Error, Sendable, Equatable {
         case .remoteRejected: return "remote_rejected"
         case .limitExceeded: return "limit_exceeded"
         case .localIO: return "local_io"
+        case .sudoUnsupported: return "sudo_unsupported"
         }
     }
 }
