@@ -6,6 +6,7 @@ struct SettingsWindow: View {
     let environment: AppEnvironment
     @State private var pane: SettingsPane
     @State private var search = ""
+    @State private var placer = AuxiliaryWindowPlacer()
     @Environment(\.localizer) private var l
 
     init(environment: AppEnvironment) {
@@ -36,6 +37,7 @@ struct SettingsWindow: View {
             .id(pane)
         }
         .frame(width: 940, height: 680)
+        .background(AuxiliaryWindowReader(placer: placer))
         .background(WindowBackdrop(colors: [.violet, .teal], intensity: 0.7))
         .navigationTitle(Text(verbatim: l(pane.title)))
         .toolbar(removing: .title)
