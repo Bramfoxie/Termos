@@ -7,6 +7,7 @@ public enum OSGlyph: String, CaseIterable, Sendable, Codable {
     case alpine
     case macOS
     case linux
+    case windows
 
     struct Part {
         var path: Path
@@ -50,6 +51,11 @@ public enum OSGlyph: String, CaseIterable, Sendable, Codable {
                     lineWidth: nil,
                     evenOdd: true
                 )
+            ]
+        case .windows:
+            [
+                Part(path: Path(roundedRect: CGRect(x: 4, y: 4.5, width: 16, height: 15), cornerRadius: 2.2), lineWidth: 1.8),
+                Part(path: SVGPath.parse("M12 4.5V19.5M4 12H20"), lineWidth: 1.8),
             ]
         }
     }
