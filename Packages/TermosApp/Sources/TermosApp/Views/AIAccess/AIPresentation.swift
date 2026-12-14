@@ -249,6 +249,23 @@ enum AIPresentation {
         }
     }
 
+    static func defaultConfirmationNote(localizer l: Localizer) -> String {
+        l(.aiConfirmationDefaultNote, l(.aiPolicyShortDefault), l(.aiPolicyShortConfirm), l(.aiPolicyShortAutoRun))
+    }
+
+    /// The note under a host's policy. A host that follows the default names the setting it follows.
+    static func hostConfirmationNote(
+        _ policy: HostCommandConfirmation, default confirmation: AICommandConfirmation, localizer l: Localizer
+    ) -> String {
+        let effective: AICommandConfirmation = switch policy {
+        case .followDefault: confirmation
+        case .alwaysConfirm: .confirmEach
+        case .neverConfirm: .autoRun
+        }
+        let note = effective == .confirmEach ? l(.aiPolicyConfirmNote) : l(.aiPolicyAutoRunNote)
+        return policy == .followDefault ? l(.aiPolicyFromSettings, note) : note
+    }
+
     static func confirmationName(_ policy: HostCommandConfirmation, localizer l: Localizer) -> String {
         switch policy {
         case .followDefault: l(.aiPolicyDefault)

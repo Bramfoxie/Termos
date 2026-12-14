@@ -118,6 +118,26 @@ struct LocalizationTests {
         #expect(Localizer(language: .system, preferredLanguages: ["fr"]).languageCode == "en")
     }
 
+    @MainActor
+    @Test(arguments: [AppLanguage.english, .russian])
+    func globalAutoRunDefaultUsesTheHostEditorNameAndSaysWhichChoiceWins(language: AppLanguage) {
+        let l = Localizer(language: language)
+        #expect(l(.aiPolicyAutoRun).hasPrefix(l(.aiPolicyShortAutoRun)))
+        let note = AIPresentation.defaultConfirmationNote(localizer: l)
+        for name in [l(.aiPolicyShortDefault), l(.aiPolicyShortConfirm), l(.aiPolicyShortAutoRun)] {
+            #expect(note.contains(name), "\(name) in \(note)")
+        }
+        let following = AIPresentation.hostConfirmationNote(.followDefault, default: .autoRun, localizer: l)
+        #expect(following == l(.aiPolicyFromSettings, l(.aiPolicyAutoRunNote)))
+        let own = AIPresentation.hostConfirmationNote(.alwaysConfirm, default: .autoRun, localizer: l)
+        #expect(own == l(.aiPolicyConfirmNote))
+    }
+
+    @Test func autoRunIsNamedTheSameInSettingsAndTheHostEditor() {
+        #expect(Localizer(language: .english)(.aiPolicyAutoRun) == "Auto run")
+        #expect(Localizer(language: .russian)(.aiPolicyAutoRun) == "Автозапуск")
+    }
+
     @Test func storeErrorsHaveMessages() {
         let l = Localizer(language: .russian)
         #expect(l(StoreError.emptyLabel) == "Введите название.")

@@ -2731,6 +2731,23 @@
         }
       }
     },
+    "ai.confirmationDefaultNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies to hosts set to %1$@. A host set to %2$@ or %3$@ keeps its own choice."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Действует для хостов с вариантом «%1$@». Хост с вариантом «%2$@» или «%3$@» сохраняет свой выбор."
+          }
+        }
+      }
+    },
     "ai.copied" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2873,13 +2890,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Run without asking"
+            "value" : "Auto run"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Без вопросов"
+            "value" : "Автозапуск"
           }
         }
       }
@@ -2952,6 +2969,23 @@
         }
       }
     },
+    "ai.policyFromSettings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From settings: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Из настроек: %@"
+          }
+        }
+      }
+    },
     "ai.policyShortAutoRun" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2964,7 +2998,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сразу"
+            "value" : "Авто"
           }
         }
       }

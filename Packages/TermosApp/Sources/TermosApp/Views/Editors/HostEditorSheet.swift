@@ -477,12 +477,7 @@ struct HostEditorSheet: View {
     }
 
     private var aiPolicyNote: String {
-        let effective: AICommandConfirmation = switch editor.aiConfirmation {
-        case .followDefault: environment.settings.aiConfirmation
-        case .alwaysConfirm: .confirmEach
-        case .neverConfirm: .autoRun
-        }
-        return effective == .confirmEach ? l(.aiPolicyConfirmNote) : l(.aiPolicyAutoRunNote)
+        AIPresentation.hostConfirmationNote(editor.aiConfirmation, default: environment.settings.aiConfirmation, localizer: l)
     }
 
     private var advancedTab: some View {

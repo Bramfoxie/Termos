@@ -307,6 +307,11 @@ struct AIDefaultsSection: View {
                     PrismSegment(AICommandConfirmation.confirmEach, title: l(.aiPolicyConfirm)),
                     PrismSegment(AICommandConfirmation.autoRun, title: l(.aiPolicyAutoRun)),
                 ], fillsWidth: true)
+                Text(verbatim: AIPresentation.defaultConfirmationNote(localizer: l))
+                    .font(PrismTextStyle.caption.font)
+                    .lineSpacing(2)
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(12)
             SettingsRow(title: l(.agentShowTabs), subtitle: l(.agentShowTabsNote), systemImage: "rectangle.stack") {
