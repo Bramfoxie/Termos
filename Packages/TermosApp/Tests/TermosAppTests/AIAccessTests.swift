@@ -549,6 +549,26 @@ struct AIAccessTests {
         await rig.stop()
     }
 
+    @Test func autoRunChosenInTheHostEditorRunsCommandsWithoutACard() async throws {
+        let rig = try await AIRig.make()
+        rig.environment.settings.aiConfirmation = .confirmEach
+        let host = try await rig.host("web", confirmation: .alwaysConfirm)
+        let editor = HostEditorModel(editing: host, environment: rig.environment)
+        editor.aiConfirmation = .neverConfirm
+        #expect(await editor.save() != nil)
+        let session = try await rig.connect(host)
+        for command in ["uptime", "sudo systemctl restart nginx"] {
+            let result = try await rig.run(session, command)
+            #expect(result.string("status") == nil, "\(command): \(result.text)")
+        }
+        let uploaded = try await rig.client.call("ssh_upload", [
+            "session_id": session.uuidString, "remote_path": "/tmp/a.txt", "content": "x",
+        ])
+        #expect(uploaded.string("status") == nil, "\(uploaded.text)")
+        #expect(rig.approvals.pending.isEmpty)
+        await rig.stop()
+    }
+
     @Test func savedSudoPasswordRequiresAnExactApprovalOnHostsThatAsk() async throws {
         let rig = try await AIRig.make()
         let host = try await rig.host("web", confirmation: .alwaysConfirm)
