@@ -97,6 +97,7 @@ enum PlatformProbe {
         """
 
     /// PowerShell 5.1 syntax. The parent process is the shell sshd started for the command.
+    /// Without CIM, PowerShell 7 still names the parent through Process.Parent.
     static let windowsScript = #"""
         $ErrorActionPreference='SilentlyContinue'
         [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false
@@ -104,6 +105,7 @@ enum PlatformProbe {
         $me=Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
         $up=$null
         if($me){$up=Get-CimInstance Win32_Process -Filter "ProcessId=$($me.ParentProcessId)"}
+        if(-not $up){$gp=(Get-Process -Id $PID).Parent;if($gp){$up=[pscustomobject]@{Name=$gp.ProcessName;ExecutablePath=$gp.Path}}}
         $cp=Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage'
         $ds=(Get-ItemProperty 'HKLM:\SOFTWARE\OpenSSH').DefaultShell
         'termos-windows'

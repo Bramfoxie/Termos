@@ -63,12 +63,14 @@ public enum WindowsCommandScript {
     }
 
     /// Ends the wrapper and every process below it with `taskkill /T /F`, then any process of
-    /// that tree that outlived its parent. Exits 0 only when all of them are gone.
+    /// that tree that outlived its parent. Exits 0 only when all of them are gone. Without CIM,
+    /// PowerShell 7 still finds the tree through Process.Parent.
     static func stop(_ process: RemoteProcess) -> String {
         """
         $ErrorActionPreference='SilentlyContinue'
         $t=\(process.pid)
         $all=@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId)
+        if($all.Count -eq 0){$all=@(Get-Process | ForEach-Object {[pscustomobject]@{ProcessId=$_.Id;ParentProcessId=$_.Parent.Id}})}
         $ids=New-Object 'Collections.Generic.List[int]'
         $ids.Add($t)
         for($n=0;$n -lt $ids.Count;$n++){foreach($q in $all){$x=[int]$q.ProcessId;if([int]$q.ParentProcessId -eq $ids[$n] -and -not $ids.Contains($x)){$ids.Add($x)}}}
