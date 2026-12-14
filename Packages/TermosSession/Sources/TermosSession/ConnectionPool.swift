@@ -15,14 +15,17 @@ enum PoolEvent: Sendable, Equatable {
 public final class ConnectionPool {
     private final class Entry {
         let key: RouteKey
+        let hostID: UUID?
         let attempt: ConnectAttempt
         var task: Task<any SSHConnection, any Error>?
         var connection: (any SSHConnection)?
         var users: [UUID: (PoolEvent) -> Void] = [:]
         var monitor: Task<Void, Never>?
+        var platform: Task<PlatformReport, Never>?
 
-        init(key: RouteKey, attempt: ConnectAttempt) {
+        init(key: RouteKey, hostID: UUID?, attempt: ConnectAttempt) {
             self.key = key
+            self.hostID = hostID
             self.attempt = attempt
         }
     }
@@ -34,6 +37,8 @@ public final class ConnectionPool {
     /// Connections being closed, so a shutdown can wait for them.
     private var closing: [UUID: Task<Void, Never>] = [:]
     private let log = AppLog(category: .ssh)
+    /// The platform last probed for each saved host.
+    public let platforms = RemotePlatformBook()
 
     public init(transport: any SSHTransport, resolver: any RouteResolving, saver: (any SecretSaving)? = nil) {
         self.transport = transport
@@ -73,6 +78,23 @@ public final class ConnectionPool {
         entries[key]?.connection
     }
 
+    /// The platform and OS name of the open connection of `key`, probed on the first request
+    /// and kept for the life of the connection. Nil when no connection is open. The probe runs
+    /// only on request, so a connection that only carries forwards runs no command.
+    func platform(for key: RouteKey) async -> PlatformReport? {
+        guard let entry = entries[key], let connection = entry.connection else { return nil }
+        let probe: Task<PlatformReport, Never>
+        if let running = entry.platform {
+            probe = running
+        } else {
+            probe = Task { await PlatformProbe.detect(on: connection) }
+            entry.platform = probe
+        }
+        let report = await probe.value
+        if let hostID = entry.hostID { platforms.record(report.platform, forHost: hostID) }
+        return report
+    }
+
     func answer(_ answer: PromptAnswer, to prompt: SessionPrompt, key: RouteKey) {
         entries[key]?.attempt.answer(answer, to: prompt)
     }
@@ -90,6 +112,7 @@ public final class ConnectionPool {
         entry.attempt.cancelPrompt()
         entry.task?.cancel()
         entry.monitor?.cancel()
+        entry.platform?.cancel()
         if let connection = entry.connection {
             retire(connection)
         }
@@ -134,6 +157,8 @@ public final class ConnectionPool {
             entry.attempt.cancelPrompt()
             entry.task?.cancel()
             entry.monitor?.cancel()
+            entry.platform?.cancel()
+        entry.platform?.cancel()
             if let connection = entry.connection {
                 retire(connection)
             }
@@ -167,7 +192,7 @@ public final class ConnectionPool {
     private func makeEntry(_ route: ConnectionRoute) -> Entry {
         let key = route.key
         let attempt = ConnectAttempt(route: route)
-        let entry = Entry(key: key, attempt: attempt)
+        let entry = Entry(key: key, hostID: route.target.hostID, attempt: attempt)
         entries[key] = entry
         attempt.onChange = { [weak entry] in
             guard let entry else { return }
@@ -248,6 +273,7 @@ public final class ConnectionPool {
         guard entries[entry.key] === entry else { return }
         entries[entry.key] = nil
         entry.monitor?.cancel()
+        entry.platform?.cancel()
         if let connection = entry.connection {
             retire(connection)
         }

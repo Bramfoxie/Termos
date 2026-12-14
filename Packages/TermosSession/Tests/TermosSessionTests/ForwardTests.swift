@@ -207,9 +207,9 @@ struct PolicyTests {
 
     @Test("OS names are cleaned and bounded")
     func osParse() {
-        #expect(OSDetection.parse("Ubuntu 24.04.1 LTS\n") == "Ubuntu 24.04.1 LTS")
-        #expect(OSDetection.parse("\u{1B}[31mx\n") == "[31mx")
-        #expect(OSDetection.parse("\n") == nil)
+        #expect(PlatformProbe.osName("Ubuntu 24.04.1 LTS\n") == "Ubuntu 24.04.1 LTS")
+        #expect(PlatformProbe.osName("\u{1B}[31mx\n") == "[31mx")
+        #expect(PlatformProbe.osName("\n") == nil)
     }
 
     @Test("Credentials keep saved secrets first and fall back to prompts")

@@ -294,14 +294,21 @@ public final class Session: Identifiable {
     }
 
     private func afterConnect(connection: any SSHConnection, shell: any SSHShell) {
-        guard let hostID, let hosts = context.hosts else { return }
+        guard let hostID, let hosts = context.hosts, let key else { return }
         let detect = detectedOS == nil
+        let pool = context.pool
         Task { [weak self, log] in
             do {
                 let host = try await hosts.get(hostID)
                 let command = host.startupCommand.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !command.isEmpty {
-                    try? await shell.write(Data((command + "\n").utf8))
+                    let windows: Bool
+                    if host.detectedOS.isEmpty {
+                        windows = await pool.platform(for: key)?.platform.windows != nil
+                    } else {
+                        windows = Self.namesWindows(host.detectedOS)
+                    }
+                    try? await shell.write(Data((command + Self.lineEnd(windows: windows)).utf8))
                 }
                 _ = try await hosts.markConnected(hostID)
                 if let self { self.onHostRecordChanged?(self) }
@@ -309,13 +316,24 @@ public final class Session: Identifiable {
                 log.logger.error("Recording the connection failed: \(String(describing: error), privacy: .public)")
             }
             guard detect else { return }
-            if let os = await OSDetection.detect(on: connection) {
+            if let os = await pool.platform(for: key)?.osName {
                 self?.detectedOS = os
                 if (try? await hosts.recordDetectedOS(os, for: hostID)) != nil, let self {
                     self.onHostRecordChanged?(self)
                 }
             }
         }
+    }
+
+    /// True for an OS name that the platform probe gives a Windows host.
+    static func namesWindows(_ os: String) -> Bool {
+        os.hasPrefix("Windows")
+    }
+
+    /// The key that submits a typed line. A Unix pty turns CR into LF, but a Windows console
+    /// reads LF as Ctrl+Enter, which PSReadLine and cmd.exe do not take as the end of a line.
+    static func lineEnd(windows: Bool) -> String {
+        windows ? "\r" : "\n"
     }
 
     private func poolEvent(_ event: PoolEvent) {

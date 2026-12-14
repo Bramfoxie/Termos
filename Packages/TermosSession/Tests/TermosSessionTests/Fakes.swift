@@ -148,6 +148,9 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     let execs = Locked<[(command: String, stdin: String)]>([])
     /// Exit status of a /bin/sh script run through exec, as the stop of a command.
     let scriptStatus = Locked<Int32>(0)
+    /// Output of the Windows platform probe. When set, the host behaves as Windows: `sh` is
+    /// missing and the probe answers with this text.
+    let windowsProbe = Locked<String?>(nil)
     /// Awaited by exec before it answers, as a slow liveness probe.
     let beforeExec = Locked<(@Sendable () async -> Void)?>(nil)
     /// Awaited by addForward after the forward is registered, as a slow transport reply.
@@ -178,8 +181,18 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
         if command == RemoteCommandScript.execLine {
             return ExecResult(stdout: Data(), stderr: Data(), exitStatus: scriptStatus.get())
         }
-        if command.contains("os-release") {
-            return ExecResult(stdout: Data("Fake OS 1.0\n".utf8), stderr: Data(), exitStatus: 0)
+        let windows = windowsProbe.get()
+        if command == PlatformProbe.posixCommand {
+            if windows != nil {
+                return ExecResult(stdout: Data(), stderr: Data("'sh' is not recognized\r\n".utf8), exitStatus: 1)
+            }
+            return ExecResult(stdout: Data("termos-posix Linux\nFake OS 1.0\n".utf8), stderr: Data(), exitStatus: 0)
+        }
+        if command == PlatformProbe.windowsCommand {
+            return ExecResult(stdout: Data((windows ?? "").utf8), stderr: Data(), exitStatus: windows == nil ? 127 : 0)
+        }
+        if command.hasPrefix("powershell ") {
+            return ExecResult(stdout: Data(), stderr: Data(), exitStatus: scriptStatus.get())
         }
         return ExecResult(stdout: Data(), stderr: Data(), exitStatus: 0)
     }
@@ -261,6 +274,15 @@ final class FakeExecStream: SSHExecStream, @unchecked Sendable {
         held = Locked(hold)
     }
 
+    /// Output given as raw bytes, such as text in a Windows code page.
+    init(stdoutBytes: [Data], stderrBytes: [Data] = [], status: Int32 = 0) {
+        startsShell = true
+        stdout = Locked(stdoutBytes)
+        stderr = Locked(stderrBytes)
+        self.status = status
+        held = Locked(false)
+    }
+
     func release() {
         held.set(false)
         let pending = waiters.update { list in defer { list = [] }; return list }
@@ -315,6 +337,8 @@ final class FakeTransport: SSHTransport, @unchecked Sendable {
     let holdConnects = Locked(false)
     /// The SFTP server every new connection offers.
     let sftp = Locked<FakeSFTPServer?>(nil)
+    /// The Windows probe output every new connection answers with; nil for a POSIX host.
+    let windowsProbe = Locked<String?>(nil)
 
     init(busyPorts: Set<Int> = []) {
         self.busyPorts = busyPorts
@@ -355,6 +379,7 @@ final class FakeTransport: SSHTransport, @unchecked Sendable {
             }
         }
         let connection = FakeConnection(endpoint: endpoint, busyPorts: busyPorts, sftp: sftp.get())
+        connection.windowsProbe.set(windowsProbe.get())
         connections.update { $0.append(connection) }
         return connection
     }
