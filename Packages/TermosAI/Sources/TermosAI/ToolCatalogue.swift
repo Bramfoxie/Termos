@@ -30,11 +30,11 @@ enum AIToolCatalogue {
     static let schemas: [AIToolSchema] = [
         AIToolSchema(
             name: "list_hosts",
-            description: "List saved hosts exposed to AI. Hidden hosts never appear. Paginated results use items, truncated and next_offset.",
+            description: "List saved hosts exposed to AI. Hidden hosts never appear. Each host has 'platform' (posix, windows or unknown) and 'shell' (posix, cmd, powershell, pwsh or unknown) once a connection or the detected OS showed them. Paginated results use items, truncated and next_offset.",
             properties: page),
         AIToolSchema(
             name: "get_host",
-            description: "Get one host by id. Hidden hosts report as not found.",
+            description: "Get one host by id, with its 'os', 'platform' and 'shell' when known. Hidden hosts report as not found.",
             properties: [uuid("host_id", "Host UUID")]),
         AIToolSchema(
             name: "create_host",
@@ -124,11 +124,11 @@ enum AIToolCatalogue {
             ]),
         AIToolSchema(
             name: "ssh_connect",
-            description: "Open an SSH session to a host. Returns a session_id.",
+            description: "Open an SSH session to a host. Returns a session_id, the host's 'os', its 'platform' (posix or windows) and the 'shell' that ssh_run uses: posix (the login shell of a Unix-like host), cmd (cmd.exe), powershell (Windows PowerShell 5.1) or pwsh (PowerShell 7). Write commands in that shell's syntax.",
             properties: [uuid("host_id", "Host UUID")]),
         AIToolSchema(
             name: "ssh_run",
-            description: "Run a shell command in an open SSH session. On a confirm-each host the first call returns status 'awaiting_user_approval' with an 'approval_id'; call again with the same command and that approval_id after the user answers in the app. An approval covers exactly one call.",
+            description: "Run a command in an open SSH session, in the host's default shell as the SSH server would run it: the login shell on a Unix-like host, cmd.exe or PowerShell on Windows (see 'shell' from ssh_connect). The command gets no input. On Windows output is returned as UTF-8 and the result names 'platform' and 'shell'; cmd.exe runs one line, so join commands with '&'. On a confirm-each host the first call returns status 'awaiting_user_approval' with an 'approval_id'; call again with the same command and that approval_id after the user answers in the app. An approval covers exactly one call.",
             properties: [
                 uuid("session_id", "Session id from ssh_connect"),
                 AIProperty(name: "command", description: "Shell command", kind: .string(.command), required: true),

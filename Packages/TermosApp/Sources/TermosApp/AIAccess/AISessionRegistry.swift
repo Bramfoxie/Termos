@@ -61,6 +61,8 @@ public final class AIWatchSession: Identifiable {
     @ObservationIgnored var pin: AIRoutePin?
     /// Order in which sessions lost their connection, for dropping the oldest ended ones.
     @ObservationIgnored var endedSequence: UInt64?
+    /// The platform and OS name the connection reported once it was up.
+    @ObservationIgnored var platform: PlatformReport?
 
     init(id: UUID, hostID: UUID, hostLabel: String, owner: UUID, command: CommandSession, terminal: TerminalSession,
          feed: AIWatchFeed, startedAt: Date) {
@@ -250,6 +252,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             return .failed(failure)
         }
         command.onLost = { [weak self] lost in self?.connectionLost(lost.id) }
+        watch.platform = await command.platformReport()
         guard session(id) != nil, await admittedHost(watch) != nil, session(id) != nil else {
             end(watch, notify: true)
             recorder.record(.connect, from: mark, hostID: hostID, hostLabel: host.label, result: .notFound)
@@ -768,7 +771,9 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         case .closed: "closed"
         case .failed: "failed"
         }
-        return AISessionInfo(id: watch.id, hostID: watch.hostID, hostLabel: watch.hostLabel, state: state)
+        return AISessionInfo(
+            id: watch.id, hostID: watch.hostID, hostLabel: watch.hostLabel, state: state,
+            platform: AIRemotePlatform(watch.platform?.platform), operatingSystem: watch.platform?.osName)
     }
 
     static func category(_ error: any Error) -> AIServiceFailure {

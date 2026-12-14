@@ -199,6 +199,9 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     var downloadReportsBytes: Int64?
     var uploadChunkSize = 64 * 1024
     var autoRunTransfersLocalFiles = false
+    /// The platform sessions report, as the probe of their connection found it.
+    var sessionPlatform: AIRemotePlatform?
+    var sessionOS: String?
     var transferLatch: Latch?
     private(set) var uploads: [(request: AIUploadRequest, data: Data, reads: [Int])] = []
     private(set) var downloads: [AIDownloadRequest] = []
@@ -212,11 +215,12 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     @discardableResult
     func addHost(
         label: String = "web", policy: AICommandPolicy = .confirmEach, exposed: Bool = true,
-        group: UUID? = nil
+        group: UUID? = nil, os: String = "", platform: AIRemotePlatform? = nil
     ) -> AIHost {
         let host = AIHost(
             label: label, hostname: "example.com", groupID: group,
-            groupName: group.flatMap { groupEntries[$0]?.group.name }, commandPolicy: policy)
+            groupName: group.flatMap { groupEntries[$0]?.group.name }, operatingSystem: os, commandPolicy: policy,
+            platform: platform)
         hostEntries[host.id] = HostEntry(host: host, exposed: exposed)
         return host
     }
@@ -416,7 +420,8 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         log.append("connect")
         guard let entry = visible(hostID) else { return .hostNotFound }
         if let connectFailure { return .failed(connectFailure) }
-        let info = AISessionInfo(hostID: hostID, hostLabel: entry.host.label)
+        let info = AISessionInfo(
+            hostID: hostID, hostLabel: entry.host.label, platform: sessionPlatform, operatingSystem: sessionOS)
         sessions[info.id] = Session(hostID: hostID, owner: owner)
         return .connected(info)
     }
@@ -425,8 +430,10 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         log.append("authority")
         guard let session = sessions[sessionID], let entry = visible(session.hostID) else { return nil }
         return AISessionAuthority(
-            session: AISessionInfo(id: sessionID, hostID: entry.host.id, hostLabel: entry.host.label),
-            policy: entry.host.commandPolicy, revision: entry.revision,
+            session: AISessionInfo(
+                id: sessionID, hostID: entry.host.id, hostLabel: entry.host.label, platform: sessionPlatform,
+                operatingSystem: sessionOS),
+            policy: entry.host.commandPolicy, revision: entry.revision, 
             autoRunTransfersLocalFiles: autoRunTransfersLocalFiles)
     }
 
@@ -456,7 +463,9 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     func listSessions() async -> [AISessionInfo] {
         log.append("listSessions")
         return sessions.compactMap { id, session in
-            visible(session.hostID).map { AISessionInfo(id: id, hostID: session.hostID, hostLabel: $0.host.label) }
+            visible(session.hostID).map {
+                AISessionInfo(id: id, hostID: session.hostID, hostLabel: $0.host.label, platform: sessionPlatform)
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 import Foundation
 import Synchronization
 import TermosAI
+import TermosSession
 import TermosStore
 
 /// Hosts and host folders as agents see them, on the store.
@@ -16,17 +17,21 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
     private let recorder: AIActivityRecorder
     private let approveDeletion: @Sendable (AIHostDeletionApproval) async -> Bool
     private let changed: @Sendable () -> Void
+    private let platforms: RemotePlatformBook?
     /// Folders created through this API. They stay assignable while they exist.
     private let createdGroups = Mutex<Set<UUID>>([])
 
     /// `approveDeletion` asks the user before every host deletion. `changed` runs after every
-    /// write, so the app can reload what it shows.
+    /// write, so the app can reload what it shows. `platforms` gives the platform a connection
+    /// last found for a host.
     public init(
         hosts: any HostRepository, identities: any IdentityRepository, folders: any FolderRepository,
         forwards: any ForwardRepository, defaults: AIPolicyDefaults, recorder: AIActivityRecorder,
+        platforms: RemotePlatformBook? = nil,
         approveDeletion: @escaping @Sendable (AIHostDeletionApproval) async -> Bool,
         changed: @escaping @Sendable () -> Void
     ) {
+        self.platforms = platforms
         self.hosts = hosts
         self.identities = identities
         self.folders = folders
@@ -298,7 +303,8 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         return AIHost(
             id: host.id, label: host.label, hostname: host.hostname, port: host.port, username: username,
             groupID: host.folderID, groupName: host.folderName, operatingSystem: host.detectedOS,
-            commandPolicy: AIPolicy.commandPolicy(host, defaults: defaults))
+            commandPolicy: AIPolicy.commandPolicy(host, defaults: defaults),
+            platform: AIRemotePlatform(platforms?.platform(forHost: host.id)) ?? AIRemotePlatform(os: host.detectedOS))
     }
 
     static func edit(_ host: HostSnapshot, folderID: UUID?) -> HostEdit {
@@ -321,5 +327,30 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         } catch {
             throw .unavailable
         }
+    }
+}
+
+extension AIRemotePlatform {
+    /// Nil for an unknown platform.
+    init?(_ platform: RemotePlatform?) {
+        switch platform {
+        case .posix: self = .posix
+        case .windows(let host):
+            let shell: AIRemoteShell = switch host.shell {
+            case .cmd: .cmd
+            case .powershell: .powershell
+            case .pwsh: .pwsh
+            }
+            self = .windows(shell)
+        case .unknown, nil: return nil
+        }
+    }
+
+    /// The family a detected OS name implies, without the shell of a Windows host. Nil for an
+    /// empty name.
+    init?(os: String) {
+        let name = os.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+        self = name.hasPrefix("Windows") ? .windows(nil) : .posix
     }
 }

@@ -20,9 +20,56 @@ import Testing
     #expect(fields["port"] as? Int == 22)
     #expect(fields["os"] as? String == "unknown")
     #expect(fields["command_policy"] as? String == "confirm_each")
+    #expect(fields["platform"] as? String == "unknown")
+    #expect(fields["shell"] as? String == "unknown")
     #expect(Set(fields.keys) == [
-        "id", "label", "hostname", "port", "username", "group_id", "group", "os", "command_policy",
+        "id", "label", "hostname", "port", "username", "group_id", "group", "os", "command_policy", "platform",
+        "shell",
     ])
+}
+
+@Test func hostsNameTheirPlatformAndShell() async throws {
+    let harness = Harness.make()
+    let windows = await harness.app.addHost(label: "a", os: "Windows 11 Pro 24H2", platform: .windows(.powershell))
+    await harness.app.addHost(label: "b", os: "Windows Server 2022", platform: .windows(nil))
+    await harness.app.addHost(label: "c", os: "Ubuntu 24.04", platform: .posix)
+    let fields = try object(try await call(harness, "get_host", ["host_id": windows.id.uuidString]))
+    #expect(fields["os"] as? String == "Windows 11 Pro 24H2")
+    #expect(fields["platform"] as? String == "windows")
+    #expect(fields["shell"] as? String == "powershell")
+    let hosts = try array(try await call(harness, "list_hosts"))
+    #expect(hosts.compactMap { $0["shell"] as? String } == ["powershell", "unknown", "posix"])
+    #expect(hosts.compactMap { $0["platform"] as? String } == ["windows", "windows", "posix"])
+}
+
+@Test func windowsSessionsTellTheAgentWhichShellRunsCommands() async throws {
+    let harness = Harness.make()
+    await harness.app.configure {
+        $0.sessionPlatform = .windows(.cmd)
+        $0.sessionOS = "Windows 11 Pro 24H2"
+        $0.exitCode = 1
+    }
+    let host = await harness.app.addHost(policy: .autoRun)
+    let connected = try object(try await call(harness, "ssh_connect", ["host_id": host.id.uuidString]))
+    #expect(connected["platform"] as? String == "windows")
+    #expect(connected["shell"] as? String == "cmd")
+    #expect(connected["os"] as? String == "Windows 11 Pro 24H2")
+    let sessionID = try #require(connected["session_id"] as? String)
+    let result = try await call(harness, "ssh_run", ["session_id": sessionID, "command": "ls -la"])
+    #expect(result.isError)
+    let run = try object(result)
+    #expect(run["shell"] as? String == "cmd")
+    #expect(run["platform"] as? String == "windows")
+    let sessions = try array(try await call(harness, "list_ssh_sessions"))
+    #expect(sessions.first?["shell"] as? String == "cmd")
+}
+
+@Test func posixRunResultsKeepTheirFields() async throws {
+    let harness = Harness.make()
+    await harness.app.configure { $0.sessionPlatform = .posix }
+    let (_, session) = await harness.session(policy: .autoRun)
+    let run = try object(try await call(harness, "ssh_run", ["session_id": session.uuidString, "command": "uptime"]))
+    #expect(Set(run.keys) == ["output", "is_error", "exit_code"])
 }
 
 @Test func createHostUsesDefaultsAndReportsThatItIsNotExposed() async throws {

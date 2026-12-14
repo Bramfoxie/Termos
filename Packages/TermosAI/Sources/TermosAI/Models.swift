@@ -5,6 +5,40 @@ public enum AICommandPolicy: String, Sendable, Codable, Equatable, CaseIterable 
     case autoRun
 }
 
+/// The shell that runs an agent's commands on a host.
+public enum AIRemoteShell: String, Sendable, Equatable, CaseIterable {
+    /// The user's login shell on a Unix-like host: sh, bash, zsh, fish or another.
+    case posix
+    case cmd
+    /// Windows PowerShell 5.1.
+    case powershell
+    /// PowerShell 7 or later.
+    case pwsh
+}
+
+/// What kind of system a host runs, so the agent can write commands and paths for it.
+public struct AIRemotePlatform: Sendable, Equatable {
+    public enum Family: String, Sendable, Equatable {
+        case posix
+        case windows
+    }
+
+    public var family: Family
+    /// Nil when the family is known only from the OS name and no connection has shown the shell.
+    public var shell: AIRemoteShell?
+
+    public init(family: Family, shell: AIRemoteShell? = nil) {
+        self.family = family
+        self.shell = shell
+    }
+
+    public static let posix = AIRemotePlatform(family: .posix, shell: .posix)
+
+    public static func windows(_ shell: AIRemoteShell?) -> AIRemotePlatform {
+        AIRemotePlatform(family: .windows, shell: shell)
+    }
+}
+
 /// A host as the AI sees it. It carries no credential field of any kind.
 public struct AIHost: Sendable, Equatable, Identifiable {
     public let id: UUID
@@ -16,6 +50,8 @@ public struct AIHost: Sendable, Equatable, Identifiable {
     public var groupName: String?
     public var operatingSystem: String
     public var commandPolicy: AICommandPolicy
+    /// Nil when neither a connection nor the OS name showed it.
+    public var platform: AIRemotePlatform?
 
     public init(
         id: UUID = UUID(),
@@ -26,7 +62,8 @@ public struct AIHost: Sendable, Equatable, Identifiable {
         groupID: UUID? = nil,
         groupName: String? = nil,
         operatingSystem: String = "",
-        commandPolicy: AICommandPolicy = .confirmEach
+        commandPolicy: AICommandPolicy = .confirmEach,
+        platform: AIRemotePlatform? = nil
     ) {
         self.id = id
         self.label = label
@@ -37,6 +74,7 @@ public struct AIHost: Sendable, Equatable, Identifiable {
         self.groupName = groupName
         self.operatingSystem = operatingSystem
         self.commandPolicy = commandPolicy
+        self.platform = platform
     }
 }
 
@@ -236,12 +274,20 @@ public struct AISessionInfo: Sendable, Equatable, Identifiable {
     public var hostID: UUID
     public var hostLabel: String
     public var state: String
+    /// The platform the session's connection reported. Nil until it is known.
+    public var platform: AIRemotePlatform?
+    public var operatingSystem: String?
 
-    public init(id: UUID = UUID(), hostID: UUID, hostLabel: String = "", state: String = "connected") {
+    public init(
+        id: UUID = UUID(), hostID: UUID, hostLabel: String = "", state: String = "connected",
+        platform: AIRemotePlatform? = nil, operatingSystem: String? = nil
+    ) {
         self.id = id
         self.hostID = hostID
         self.hostLabel = hostLabel
         self.state = state
+        self.platform = platform
+        self.operatingSystem = operatingSystem
     }
 }
 

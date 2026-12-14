@@ -50,9 +50,12 @@ extension AIToolExecutor {
                 "error": .string(failure.message),
             ]).encodedString, isError: true)
         case .connected(let info):
-            return Self.ok([
+            var fields: [String: AIJSONValue] = [
                 "session_id": .string(info.id.uuidString), "connected": true, "state": .string(info.state),
-            ])
+            ]
+            fields.merge(Self.platformFields(info.platform)) { first, _ in first }
+            if let os = info.operatingSystem { fields["os"] = .string(os) }
+            return Self.ok(.object(fields))
         }
     }
 
@@ -64,6 +67,7 @@ extension AIToolExecutor {
         guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
         let hostID = authority.session.hostID
         let primesSudo = authority.offersSudoPriming && AIOperation.mentionsSudo(command)
+        let windows = authority.session.platform?.family == .windows
         let operation = AIOperation(
             hostID: hostID, sessionID: sessionID, kind: .command(command),
             primesSudo: primesSudo)
@@ -93,6 +97,7 @@ extension AIToolExecutor {
                 payload["truncated"] = true
                 payload["omitted_bytes"] = .integer(Int64(output.omittedBytes))
             }
+            if windows { payload.merge(Self.platformFields(authority.session.platform)) { first, _ in first } }
             return AIToolResult(AIJSONValue.object(payload).encodedString, isError: isError)
         }
     }
@@ -312,10 +317,11 @@ extension AIToolExecutor {
         let sessions = await dependencies.sessions.listSessions()
             .sorted { $0.id.uuidString < $1.id.uuidString }
         return Self.listing(sessions, arguments: a) { session in
-            [
+            let fields: [String: AIJSONValue] = [
                 "session_id": .string(session.id.uuidString), "host": .string(session.hostLabel),
                 "state": .string(session.state),
             ]
+            return .object(fields.merging(Self.platformFields(session.platform)) { first, _ in first })
         }
     }
 }

@@ -67,7 +67,7 @@ public final class AIAccessCenter {
         approvals = AIApprovalCenter(sleeper: sleeper, forwardTimeout: approvalTimeout)
         directory = AIStoreDirectory(
             hosts: hosts, identities: identities, folders: folders, forwards: forwardRepository, defaults: defaults,
-            recorder: recorder,
+            recorder: recorder, platforms: sessionCenter.engine.pool.platforms,
             approveDeletion: { [weak approvals] approval in await approvals?.approveHostDeletion(approval) ?? false },
             changed: { [weak library] in Task { await library?.reload() } })
         sessions = AISessionRegistry(

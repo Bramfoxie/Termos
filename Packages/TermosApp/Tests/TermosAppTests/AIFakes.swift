@@ -35,6 +35,8 @@ final class FakeAITransport: SSHTransport, @unchecked Sendable {
     let execHandler = Locked<@Sendable (String) -> FakeExecStream>({ _ in FakeExecStream() })
     /// Local ports whose forwards fail as in use.
     let busyPorts = Locked<Set<Int>>([])
+    /// Output of the Windows platform probe. When set, new connections behave as a Windows host.
+    let windowsProbe = Locked<String?>(nil)
 
     static func key(_ endpoint: SSHEndpoint) -> String { "\(endpoint.host):\(endpoint.port)" }
 
@@ -77,6 +79,7 @@ final class FakeAITransport: SSHTransport, @unchecked Sendable {
         }
         deliveries.update { $0.append(Delivery(endpoint: endpoint, passwords: passwords)) }
         let connection = FakeAIConnection(endpoint: endpoint, sftp: sftp, execHandler: execHandler, busyPorts: busyPorts)
+        connection.windowsProbe.set(windowsProbe.get())
         connections.update { $0.append(connection) }
         return connection
     }
@@ -93,6 +96,7 @@ final class FakeAIConnection: SSHConnection, @unchecked Sendable {
     let scripts = Locked<[String]>([])
     /// Exit status of those scripts; nonzero leaves a stop unconfirmed.
     let scriptStatus = Locked<Int32>(0)
+    let windowsProbe = Locked<String?>(nil)
     let forwards = Locked<[SSHPortForward]>([])
     let alive = Locked(true)
     let busyPorts: Locked<Set<Int>>
@@ -112,15 +116,34 @@ final class FakeAIConnection: SSHConnection, @unchecked Sendable {
 
     func exec(_ command: String, stdin: Data?, timeout: TimeInterval?) async throws -> ExecResult {
         guard alive.get() else { throw SSHError.connectionLost }
+        let windows = windowsProbe.get()
+        if command == "sh -s" {
+            if windows != nil { return ExecResult(stdout: Data(), stderr: Data("'sh' is not recognized".utf8), exitStatus: 1) }
+            return ExecResult(stdout: Data("termos-posix Linux\nTest Linux 1\n".utf8), stderr: Data(), exitStatus: 0)
+        }
+        if let script = Self.powershellScript(command) {
+            if script.contains("'termos-windows'") {
+                return ExecResult(stdout: Data((windows ?? "").utf8), stderr: Data(), exitStatus: windows == nil ? 127 : 0)
+            }
+            scripts.update { $0.append(script) }
+            return ExecResult(stdout: Data(), stderr: Data(), exitStatus: scriptStatus.get())
+        }
         guard command == RemoteCommandScript.execLine else { return ExecResult(stdout: Data(), stderr: Data(), exitStatus: 0) }
         scripts.update { $0.append(String(decoding: stdin ?? Data(), as: UTF8.self)) }
         return ExecResult(stdout: Data(), stderr: Data(), exitStatus: scriptStatus.get())
     }
 
+    /// The script of a `powershell -EncodedCommand` command line.
+    static func powershellScript(_ command: String) -> String? {
+        guard command.hasPrefix("powershell "), let encoded = command.split(separator: " ").last,
+              let bytes = Data(base64Encoded: String(encoded)) else { return nil }
+        return String(data: bytes, encoding: .utf16LittleEndian)
+    }
+
     func execStream(_ command: String) async throws -> any SSHExecStream {
         guard alive.get() else { throw SSHError.connectionLost }
         let stream = execHandler.get()(command)
-        if command == RemoteCommandScript.execLine {
+        if command == RemoteCommandScript.execLine || command == WindowsCommandScript.execLine {
             stream.report.set(Data("\u{1}termos-pgid 4242 1\n".utf8))
         }
         streams.update { $0.append((command, stream)) }

@@ -161,8 +161,17 @@ public final class AIToolExecutor: Sendable {
 
     // MARK: Hosts and groups
 
-    static func encode(_ host: AIHost) -> AIJSONValue {
+    /// `platform` is posix, windows or unknown. `shell` names what runs commands: posix for
+    /// the login shell of a Unix-like host, cmd, powershell or pwsh on Windows, else unknown.
+    static func platformFields(_ platform: AIRemotePlatform?) -> [String: AIJSONValue] {
         [
+            "platform": .string(platform?.family.rawValue ?? "unknown"),
+            "shell": .string(platform?.shell?.rawValue ?? "unknown"),
+        ]
+    }
+
+    static func encode(_ host: AIHost) -> AIJSONValue {
+        let fields: [String: AIJSONValue] = [
             "id": .string(host.id.uuidString),
             "label": .string(host.label),
             "hostname": .string(host.hostname),
@@ -173,6 +182,7 @@ public final class AIToolExecutor: Sendable {
             "os": .string(host.operatingSystem.isEmpty ? "unknown" : host.operatingSystem),
             "command_policy": .string(host.commandPolicy == .confirmEach ? "confirm_each" : "auto_run"),
         ]
+        return .object(fields.merging(platformFields(host.platform)) { first, _ in first })
     }
 
     private func listHosts(_ a: AIArguments) async -> AIToolResult {
