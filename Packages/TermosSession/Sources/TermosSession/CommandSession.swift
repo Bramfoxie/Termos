@@ -270,21 +270,31 @@ public final class CommandSession: Identifiable {
             group.addTask {
                 defer { run.decide(nil) }
                 var parser = RemoteMarkerParser()
+                var trailer = invocation.exitTrailer()
                 var decoder = invocation.decoder()
                 while let chunk = try await stream.readStderr() {
-                    let (rest, decided) = parser.feed(chunk)
+                    var (rest, decided) = parser.feed(chunk)
                     if let decided { run.decide(decided) }
+                    if var current = trailer {
+                        rest = current.feed(rest)
+                        trailer = current
+                    }
                     let text = decoder.feed(rest)
                     if !text.isEmpty, !run.isStopping { await output(.stderr, text) }
                 }
-                let rest = decoder.feed(parser.end()) + decoder.finish()
+                var held = parser.end()
+                if var last = trailer {
+                    held = last.feed(held) + last.finish()
+                    run.reportedExit = last.status
+                }
+                let rest = decoder.feed(held) + decoder.finish()
                 if !rest.isEmpty, !run.isStopping { await output(.stderr, rest) }
             }
             try await group.waitForAll()
         }
         let status = try await stream.exitStatus()
         guard run.reported != nil else { throw CommandFailure.shellUnavailable }
-        return status
+        return run.reportedExit ?? status
     }
 
     /// A new SFTP client on the session's connection. The caller closes it.

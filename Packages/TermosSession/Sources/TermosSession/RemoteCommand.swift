@@ -49,6 +49,14 @@ enum RemoteInvocation: Sendable {
         }
     }
 
+    /// A wrapper that reports the command's exit status at the end of stderr.
+    func exitTrailer() -> WindowsExitTrailer? {
+        switch self {
+        case .posix: nil
+        case .windows: WindowsExitTrailer()
+        }
+    }
+
     func decoder() -> RemoteOutputDecoder {
         switch self {
         case .posix: RemoteOutputDecoder(windows: nil)
@@ -233,11 +241,17 @@ final class RemoteRun: @unchecked Sendable {
     private var process: RemoteProcess?
     private var waiters: [CheckedContinuation<RemoteProcess?, Never>] = []
     private var stopTask: Task<RemoteStopResult, Never>?
+    private var trailerStatus: Int32?
 
     /// True once a stop was requested: later output is dropped.
     var isStopping: Bool { lock.withLock { stopTask != nil } }
     var stop: Task<RemoteStopResult, Never>? { lock.withLock { stopTask } }
     var reported: RemoteProcess? { lock.withLock { process } }
+    /// The exit status the wrapper reported on stderr, which wins over the channel's status.
+    var reportedExit: Int32? {
+        get { lock.withLock { trailerStatus } }
+        set { lock.withLock { trailerStatus = newValue } }
+    }
 
     func decide(_ found: RemoteProcess?) {
         let pending: [CheckedContinuation<RemoteProcess?, Never>] = lock.withLock {

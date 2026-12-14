@@ -32,6 +32,28 @@ struct WindowsCommandTests {
         #expect(!wrapper.contains("-NoProfile -NonInteractive -EncodedCommand '"))
     }
 
+    @Test("The exit status line is taken off the end of stderr, also when split across chunks")
+    func exitTrailer() {
+        var trailer = WindowsExitTrailer()
+        #expect(trailer.feed(Data("error\r\n\u{1}termos-ex".utf8)) == Data("error\r\n".utf8))
+        #expect(trailer.feed(Data("it -1073741510".utf8)) == Data())
+        #expect(trailer.feed(Data("\n".utf8)) == Data())
+        #expect(trailer.finish() == Data())
+        #expect(trailer.status == -1073741510)
+
+        var plain = WindowsExitTrailer()
+        #expect(plain.feed(Data("a\u{1}b\n".utf8)) == Data("a\u{1}b\n".utf8))
+        #expect(plain.feed(Data("\u{1}termos-exit 3".utf8)) == Data())
+        #expect(plain.feed(Data(" more\n".utf8)) == Data("\u{1}termos-exit 3 more\n".utf8))
+        #expect(plain.finish() == Data())
+        #expect(plain.status == nil)
+
+        var unfinished = WindowsExitTrailer()
+        #expect(unfinished.feed(Data("\u{1}termos-exit 7".utf8)) == Data())
+        #expect(unfinished.finish() == Data("\u{1}termos-exit 7".utf8))
+        #expect(unfinished.status == nil)
+    }
+
     @Test("The stop ends the process tree with taskkill and checks every process of it")
     func stop() {
         let script = WindowsCommandScript.stop(RemoteProcess(pid: 5120, leadsGroup: true))
@@ -131,6 +153,22 @@ struct WindowsCommandSessionTests {
         #expect(await session.platform() == .windows(host))
         #expect(await session.platformReport()?.osName == "Windows 11 Pro 24H2")
         #expect(engine.pool.platforms.platform(forHost: Fixture.hostID) == .windows(host))
+        session.close()
+    }
+
+    @Test("The exit status the wrapper reports wins over the status of the channel")
+    func reportedExitStatus() async throws {
+        let (_, session, connection) = try await windowsSession()
+        let stream = FakeExecStream(
+            stdoutBytes: [Data("out".utf8)],
+            stderrBytes: [Data("warn\n\u{1}termos-".utf8), Data("exit 3\n".utf8)], status: 1)
+        connection.execHandler.set { _ in stream }
+        let collected = Locked<[CommandOutputStream: Data]>([:])
+        let status = try await session.run("exit 3", sudoPassword: nil) { kind, chunk in
+            collected.update { $0[kind, default: Data()].append(chunk) }
+        }
+        #expect(status == 3)
+        #expect(collected.get()[.stderr] == Data("warn\n".utf8))
         session.close()
     }
 

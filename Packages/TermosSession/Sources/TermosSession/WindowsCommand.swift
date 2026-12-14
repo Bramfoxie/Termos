@@ -11,6 +11,8 @@ import TermosSSH
 /// would: `cmd.exe /s /c "<command>"`, or PowerShell with the command as its script. The
 /// command inherits stdout and stderr and gets no input. Console output is switched to UTF-8
 /// first; programs that still write in the OEM code page are decoded by `WindowsOutputDecoder`.
+/// The command's exit status follows on stderr as a last line, because a PowerShell login
+/// shell turns every nonzero status of the wrapper into 1.
 public enum WindowsCommandScript {
     /// PowerShell 5.1 syntax. `$__termos` keeps the bootstrap's variable apart from the
     /// command's own variables, since the command is dot-sourced into the same scope.
@@ -40,6 +42,9 @@ public enum WindowsCommandScript {
         $w.Write($c)
         $w.Close()}
         $p.WaitForExit()
+        $m=[Text.Encoding]::ASCII.GetBytes([string][char]1+'termos-exit '+$p.ExitCode+"`n")
+        $e.Write($m,0,$m.Length)
+        $e.Flush()
         exit $p.ExitCode
         """#
 
@@ -81,6 +86,47 @@ public enum WindowsCommandScript {
         } catch {
             return .unconfirmed
         }
+    }
+}
+
+/// Takes the wrapper's exit status line off the end of stderr. Bytes from the last SOH on are
+/// held back while they can still become that line, so other output is not delayed.
+struct WindowsExitTrailer {
+    static let prefix = Array("\u{1}termos-exit ".utf8)
+    private var held: [UInt8] = []
+    private(set) var status: Int32?
+
+    mutating func feed(_ chunk: Data) -> Data {
+        var bytes = held
+        bytes.append(contentsOf: chunk)
+        held = []
+        guard let start = bytes.lastIndex(of: 0x01), Self.couldBecomeTrailer(bytes[start...]) else {
+            return Data(bytes)
+        }
+        held = Array(bytes[start...])
+        return Data(bytes[..<start])
+    }
+
+    /// The bytes still held when stderr ended. A complete status line is consumed.
+    mutating func finish() -> Data {
+        defer { held = [] }
+        let text = String(decoding: held.dropFirst(Self.prefix.count), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if held.starts(with: Self.prefix), held.last == 0x0A, let code = Int32(text) {
+            status = code
+            return Data()
+        }
+        return Data(held)
+    }
+
+    private static func couldBecomeTrailer(_ bytes: ArraySlice<UInt8>) -> Bool {
+        guard bytes.count <= prefix.count + 14 else { return false }
+        let head = bytes.prefix(prefix.count)
+        guard prefix.starts(with: head) else { return false }
+        let rest = bytes.dropFirst(prefix.count)
+        let body = rest.last == 0x0A ? rest.dropLast() : rest
+        return body.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2D || $0 == 0x0D }
+            && !(rest.dropLast().contains(0x0A))
     }
 }
 
