@@ -279,9 +279,13 @@ import Testing
         try await withTransfer(server) { client, server, dir in
             let (local, _) = try writeLocal(dir, bytes)
             let upload = Task { try await client.upload(localURL: local, to: "/up", options: options()) }
+            // All four pipeline slots must be held on the server: a write still
+            // queued in the client when the task is cancelled fails with
+            // CancellationError, and the upload rethrows whichever slot ends first.
             await server.waitUntil { server in
                 let offsets = Set(server.writeRequests.filter { $0.path.string.hasSuffix(".sftp-resume") }.map(\.offset))
-                return offsets.contains(gap + 1024) && (0..<16).allSatisfy { offsets.contains(UInt64($0 * 1024)) }
+                return server.heldCount == 4 && offsets.contains(gap + 1024)
+                    && (0..<16).allSatisfy { offsets.contains(UInt64($0 * 1024)) }
             }
             upload.cancel()
             await expectError(.cancelledAfterSend) { _ = try await upload.value }
