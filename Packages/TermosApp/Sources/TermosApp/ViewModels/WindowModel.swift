@@ -285,6 +285,7 @@ public final class WindowModel {
 
     /// Opens the route editor; with a host, the route goes to that saved host.
     public func newRoute(toHost host: UUID? = nil) {
+        showsTerminal = false
         selection = .routes
         forwardEditor = nil
         routeEditor = RouteEditorModel(newTo: host, environment: environment)
