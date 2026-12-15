@@ -1,0 +1,138 @@
+import AppKit
+import SwiftUI
+import TermosSSH
+import Testing
+
+@testable import TermosApp
+
+/// A main window as the app shows it: full size content under a unified toolbar.
+@MainActor
+private final class TitleBarWindow {
+    let window: NSWindow
+    let host: NSView
+
+    init(model: WindowModel) {
+        window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 1280, height: 820),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
+        let hosting = NSHostingView(rootView: MainWindow(model: model).environment(\.localizer, Localizer(language: .english)))
+        hosting.sceneBridgingOptions = [.toolbars, .title]
+        window.contentView = hosting
+        host = hosting
+        // Key and on screen, so controls take clicks, but outside every display.
+        window.setFrameOrigin(CGPoint(x: -30000, y: -30000))
+        window.orderFrontRegardless()
+        window.makeKey()
+    }
+
+    func settle() async {
+        for _ in 0..<40 {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        window.layoutIfNeeded()
+    }
+
+    /// The view that gets a click at `point`, in points from the top leading window corner.
+    func hitView(at point: CGPoint) -> NSView? {
+        host.superview?.hitTest(CGPoint(x: point.x, y: window.frame.height - point.y))
+    }
+
+    /// The first point of `points` where a click reaches the SwiftUI view of a toolbar item,
+    /// instead of the window content, the title bar or an empty part of the toolbar.
+    ///
+    /// AppKit has no public type for a toolbar item's hosting view, so its name is matched.
+    func firstToolbarItemPoint(in points: [CGPoint]) -> CGPoint? {
+        points.first { point in
+            guard let view = hitView(at: point), !view.isDescendant(of: host) else { return false }
+            return String(describing: type(of: view)).contains("HostingView")
+        }
+    }
+
+    func reachesContent(at point: CGPoint) -> Bool {
+        hitView(at: point)?.isDescendant(of: host) ?? false
+    }
+
+    /// Delivers a mouse down and up at `point` through the window, as a click would arrive.
+    func click(at point: CGPoint) async {
+        let location = CGPoint(x: point.x, y: window.frame.height - point.y)
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        window.sendEvent(event(.leftMouseDown))
+        window.sendEvent(event(.leftMouseUp))
+        await settle()
+    }
+
+    func close() {
+        window.contentView = nil
+        window.close()
+    }
+}
+
+@MainActor
+@Suite("Title bar hit testing", .removesDefaultsSuites)
+struct TitleBarHitTests {
+    /// Where the sidebar toggle has to be: right of the window buttons, inside the sidebar panel.
+    private static let toggleStrip = stride(from: 90.0, through: 240.0, by: 4.0).map { CGPoint(x: $0, y: 26) }
+
+    @Test func sidebarToggleTakesClicksInBothStates() async throws {
+        let environment = try await makeEnvironment()
+        let model = WindowModel(environment: environment)
+        let window = TitleBarWindow(model: model)
+        defer { window.close() }
+        await window.settle()
+        #expect(model.showsSidebar)
+        // The toolbar lies over the content in the title bar: a view of the sidebar drawn there,
+        // as the toggle once was, gets no clicks.
+        #expect(!window.reachesContent(at: CGPoint(x: 222, y: 30)))
+
+        let point = try #require(window.firstToolbarItemPoint(in: Self.toggleStrip), "No control in the title bar strip")
+        await window.click(at: point)
+        #expect(!model.showsSidebar, "A click on the toggle hides the sidebar")
+        #expect(window.firstToolbarItemPoint(in: Self.toggleStrip) == point)
+        await window.click(at: point)
+        #expect(model.showsSidebar, "The toggle at the same place shows the sidebar again")
+        await window.click(at: point)
+        #expect(!model.showsSidebar)
+    }
+
+    @Test func emptyTitleBarStillMovesTheWindow() async throws {
+        let environment = try await makeEnvironment()
+        let window = TitleBarWindow(model: WindowModel(environment: environment))
+        defer { window.close() }
+        await window.settle()
+        for point in [CGPoint(x: 400, y: 20), CGPoint(x: 700, y: 26)] {
+            let view = try #require(window.hitView(at: point))
+            #expect(view.mouseDownCanMoveWindow, "\(type(of: view)) at \(point)")
+        }
+    }
+
+    @Test func terminalTitleBarControlsTakeClicks() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "api-eu-1")
+        let model = WindowModel(environment: environment)
+        let handle = model.openSession(.host(host.id))
+        let window = TitleBarWindow(model: model)
+        defer { window.close() }
+        await window.settle()
+        #expect(model.showsTerminal)
+        #expect(!handle.showsFiles)
+        // The files toggle is the last control of the bar: 16 points from the edge, 30 wide.
+        let files = CGPoint(x: 1280 - 16 - 15, y: 26)
+        #expect(window.reachesContent(at: files))
+        await window.click(at: files)
+        #expect(handle.showsFiles)
+        // The home button follows the 84 point room for the window buttons.
+        let home = CGPoint(x: 84 + 15, y: 26)
+        #expect(window.reachesContent(at: home))
+        await window.click(at: home)
+        #expect(!model.showsTerminal)
+    }
+}

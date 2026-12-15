@@ -222,24 +222,16 @@ struct SidebarView: View {
 struct SidebarPanel: View {
     static let width: CGFloat = 240
     static let inset = PrismRadius.windowPanelInset
-    /// Leaves room for the window buttons, which sit inside the panel.
+    /// Leaves room for the window buttons and the sidebar toggle of the toolbar, which sit
+    /// over the panel.
     private static let headerHeight: CGFloat = 44
 
     @Bindable var model: WindowModel
-    @Environment(\.localizer) private var l
 
     var body: some View {
         GlassPanel(padding: 0) {
             VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    PrismIconButton(systemImage: "sidebar.leading", accessibilityLabel: l(.menuHideSidebar), style: .toolbar, diameter: 28) {
-                        model.showsSidebar = false
-                    }
-                    .help(Text(verbatim: l(.menuHideSidebar)))
-                }
-                .padding(.horizontal, 10)
-                .frame(height: Self.headerHeight)
+                Color.clear.frame(height: Self.headerHeight)
                 SidebarView(model: model)
             }
         }

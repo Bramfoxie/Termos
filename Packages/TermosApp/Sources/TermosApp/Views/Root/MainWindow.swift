@@ -13,7 +13,11 @@ struct MainWindow: View {
     @Environment(\.controlActiveState) private var controlActiveState
 
     init(environment: AppEnvironment) {
-        _model = State(initialValue: WindowModel(environment: environment))
+        self.init(model: WindowModel(environment: environment))
+    }
+
+    init(model: WindowModel) {
+        _model = State(initialValue: model)
     }
 
     private var environment: AppEnvironment { model.environment }
@@ -99,14 +103,15 @@ struct MainWindow: View {
             }
         }
         .animation(.smooth(duration: 0.25), value: model.showsSidebar)
+        // The toggle is a toolbar item in both states. A button drawn by the sidebar under the
+        // title bar gets no clicks: the toolbar view lies above the content there.
         .toolbar {
-            if !model.showsSidebar {
-                ToolbarItem(placement: .navigation) {
-                    Button { model.showsSidebar = true } label: {
-                        Label(l(.menuShowSidebar), systemImage: "sidebar.leading")
-                    }
-                    .help(Text(verbatim: l(.menuShowSidebar)))
+            ToolbarItem(placement: .navigation) {
+                let title = l(model.showsSidebar ? .menuHideSidebar : .menuShowSidebar)
+                Button { model.showsSidebar.toggle() } label: {
+                    Label(title, systemImage: "sidebar.leading")
                 }
+                .help(Text(verbatim: title))
             }
         }
         .navigationTitle(Text(verbatim: title))
