@@ -74,7 +74,7 @@ public func makeStoreContainer(inMemory: Bool = false) throws -> ModelContainer 
 
 /// Opens the store file in `directory`, creating the directory and the file when they are
 /// missing and migrating a file of an older schema version. Before the first migration of a
-/// file, its files are copied next to it, see `StoreBackup`.
+/// file, it is copied next to it, see `StoreBackup`.
 public func makeStoreContainer(directory: URL) throws -> ModelContainer {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let url = directory.appendingPathComponent(storeFileName)
@@ -85,48 +85,60 @@ public func makeStoreContainer(directory: URL) throws -> ModelContainer {
 /// A copy of a store file taken before a migration changes it, so a bad migration can be undone
 /// by replacing the store files with the copy.
 public enum StoreBackup {
-    static let suffixes = ["", "-wal", "-shm"]
-
-    /// The copy of a store of schema version `major`: `Termos-backup-v2.store` and its
-    /// `-wal` and `-shm` files next to `storeURL`.
+    /// The copy of a store of schema version `major`: `Termos-backup-v2.store` next to `storeURL`.
+    /// It is a single file without `-wal` or `-shm`.
     public static func backupURL(for storeURL: URL, major: Int) -> URL {
         storeURL.deletingLastPathComponent().appendingPathComponent("Termos-backup-v\(major).store")
     }
 
-    /// Copies the store files when the store needs a migration and no copy of its version exists.
-    /// Returns the copy, or nil when nothing was copied. A failed copy throws, so the store is not
-    /// migrated without one.
-    @discardableResult
-    public static func preserveBeforeMigration(of storeURL: URL) throws -> URL? {
-        let files = FileManager.default
-        guard files.fileExists(atPath: storeURL.path) else { return nil }
-        let metadata: [String: Any]
-        do {
-            metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(type: .sqlite, at: storeURL)
-        } catch {
-            return nil
-        }
+    /// The schema major version of a store file that needs a migration, or nil for a missing,
+    /// current or unknown file.
+    static func versionNeedingMigration(of storeURL: URL) -> Int? {
+        guard FileManager.default.fileExists(atPath: storeURL.path),
+              let metadata = try? NSPersistentStoreCoordinator.metadataForPersistentStore(type: .sqlite, at: storeURL)
+        else { return nil }
         if isCompatible(TermosStoreSchemaV3.self, metadata) { return nil }
         let older: [any VersionedSchema.Type] = [TermosStoreSchemaV2.self, TermosStoreSchemaV1.self]
-        guard let version = older.first(where: { isCompatible($0, metadata) }) else { return nil }
-        let backup = backupURL(for: storeURL, major: version.versionIdentifier.major)
+        return older.first(where: { isCompatible($0, metadata) })?.versionIdentifier.major
+    }
+
+    /// Copies the store when it needs a migration and no finished copy of its version exists.
+    /// Returns the copy, or nil when nothing was copied. A failed copy throws, so the store is not
+    /// migrated without one.
+    ///
+    /// The copy is a consistent snapshot through the SQLite backup API, written under a temporary
+    /// name, checked with `integrity_check` and per-table row counts, then renamed. Leftovers of an
+    /// interrupted copy are removed first; a finished copy is never overwritten.
+    @discardableResult
+    public static func preserveBeforeMigration(of storeURL: URL) throws -> URL? {
+        guard let major = versionNeedingMigration(of: storeURL) else { return nil }
+        let backup = backupURL(for: storeURL, major: major)
+        let files = FileManager.default
         guard !files.fileExists(atPath: backup.path) else { return nil }
+        removeLeftovers(of: backup)
+        let staging = backup.deletingLastPathComponent()
+            .appendingPathComponent(".\(backup.lastPathComponent).partial-\(UUID().uuidString)")
         do {
-            // Every file goes to a temporary name first, so an interrupted copy never looks complete.
-            let staging = backup.deletingLastPathComponent().appendingPathComponent(".\(backup.lastPathComponent).partial")
-            for suffix in suffixes {
-                try? files.removeItem(atPath: staging.path + suffix)
-            }
-            for suffix in suffixes where files.fileExists(atPath: storeURL.path + suffix) {
-                try files.copyItem(atPath: storeURL.path + suffix, toPath: staging.path + suffix)
-            }
-            for suffix in suffixes.reversed() where files.fileExists(atPath: staging.path + suffix) {
-                try files.moveItem(atPath: staging.path + suffix, toPath: backup.path + suffix)
-            }
+            try SQLiteSnapshot.copy(from: storeURL, to: staging)
+            try files.moveItem(at: staging, to: backup)
         } catch {
+            for suffix in ["", "-wal", "-shm"] { try? files.removeItem(atPath: staging.path + suffix) }
             throw StoreError.saveFailed
         }
         return backup
+    }
+
+    /// Removes partial copies and the `-wal` and `-shm` files of a copy that does not exist.
+    private static func removeLeftovers(of backup: URL) {
+        let files = FileManager.default
+        let directory = backup.deletingLastPathComponent()
+        let partialPrefix = ".\(backup.lastPathComponent).partial"
+        for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? [] where name.hasPrefix(partialPrefix) {
+            try? files.removeItem(at: directory.appendingPathComponent(name))
+        }
+        for suffix in ["-wal", "-shm"] {
+            try? files.removeItem(atPath: backup.path + suffix)
+        }
     }
 
     private static func isCompatible(_ version: any VersionedSchema.Type, _ metadata: [String: Any]) -> Bool {
