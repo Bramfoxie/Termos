@@ -149,6 +149,18 @@ struct SettingsTests {
         #expect(AppSettings(defaults: AppEnvironment.directoryDefaults(directory)).fontSize == 15)
         defaults.removePersistentDomain(forName: directory.appendingPathComponent("Preferences").path)
     }
+
+    @Test func systemVersionIsTheSameInEveryLanguage() {
+        let version = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1)
+        #expect(SystemVersion.text(version, build: "26B131") == "27.2.1 (26B131)")
+        #expect(SystemVersion.text(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0), build: "26A100") == "27.0 (26A100)")
+        #expect(SystemVersion.text(version, build: nil) == "27.2.1")
+        for language in [AppLanguage.english, .russian] {
+            let text = Localizer(language: language)(.aboutSystem, SystemVersion.text(version, build: "26B131"))
+            #expect(text == "macOS 27.2.1 (26B131)")
+        }
+        #expect(SystemVersion.buildNumber()?.isEmpty == false)
+    }
 }
 
 private func debugOptions(_ arguments: [String]) -> LaunchOptions {

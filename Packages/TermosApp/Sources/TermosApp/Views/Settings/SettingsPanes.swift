@@ -207,7 +207,7 @@ struct AboutSettingsPane: View {
                 .foregroundStyle(PrismColorToken.inkSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
-            Text(verbatim: l(.aboutSystem, ProcessInfo.processInfo.operatingSystemVersionString))
+            Text(verbatim: l(.aboutSystem, SystemVersion.current))
                 .font(PrismTextStyle.caption.font)
                 .foregroundStyle(PrismColorToken.inkTertiary)
         }
@@ -220,5 +220,31 @@ struct AboutSettingsPane: View {
 
     private var build: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+    }
+}
+
+/// The macOS version as the About pane shows it, such as "27.2.1 (26B131)".
+///
+/// `operatingSystemVersionString` is localized by the system in its own language only, so the
+/// text is built from the version numbers and the build number instead.
+enum SystemVersion {
+    static var current: String {
+        text(ProcessInfo.processInfo.operatingSystemVersion, build: buildNumber())
+    }
+
+    /// The patch number is left out when it is zero, as macOS does.
+    static func text(_ version: OperatingSystemVersion, build: String?) -> String {
+        var number = "\(version.majorVersion).\(version.minorVersion)"
+        if version.patchVersion != 0 { number += ".\(version.patchVersion)" }
+        guard let build, !build.isEmpty else { return number }
+        return "\(number) (\(build))"
+    }
+
+    static func buildNumber() -> String? {
+        var size = 0
+        guard sysctlbyname("kern.osversion", nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.osversion", &bytes, &size, nil, 0) == 0 else { return nil }
+        return String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 }
