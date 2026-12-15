@@ -41,6 +41,17 @@ struct CommandBuilderTests {
         #expect(argv.last == "target")
     }
 
+    @Test("A shell with an end log sends ssh debug output to that file")
+    func shellArgumentsWithLog() {
+        let argv = SSHCommandBuilder.shellArguments(
+            sshPath: "/usr/bin/ssh", configFile: "cfg", controlSocket: "cm", alias: "target", log: "shell.log")
+        let flag = argv.firstIndex(of: "-E")!
+        #expect(argv[flag + 1] == "shell.log")
+        #expect(argv.contains("LogLevel=DEBUG2"))
+        #expect(argv.firstIndex(of: "--")! > flag)
+        #expect(argv.last == "target")
+    }
+
     @Test("Environment is hermetic and English")
     func environment() {
         let base = SSHCommandBuilder.baseEnvironment(home: "/tmp/state", sshDirectory: "/usr/bin")

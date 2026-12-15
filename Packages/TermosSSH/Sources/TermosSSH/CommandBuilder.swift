@@ -133,13 +133,17 @@ enum SSHCommandBuilder {
         ]
     }
 
+    /// With `log`, ssh writes its debug output to that file instead of the terminal, where
+    /// `ShellEndLog` finds out how the shell ended.
     static func shellArguments(
-        sshPath: String, configFile: String, controlSocket: String, alias: String
+        sshPath: String, configFile: String, controlSocket: String, alias: String, log: String? = nil
     ) -> [String] {
-        [
+        var arguments = [
             sshPath, "-F", configFile, "-S", controlSocket, "-o",
-            "ControlMaster=no", "-o", "BatchMode=yes", "-tt", "--", alias,
+            "ControlMaster=no", "-o", "BatchMode=yes", "-tt",
         ]
+        if let log { arguments += ["-o", "LogLevel=DEBUG2", "-E", log] }
+        return arguments + ["--", alias]
     }
 
     static func baseEnvironment(home: String, sshDirectory: String) -> [String: String] {

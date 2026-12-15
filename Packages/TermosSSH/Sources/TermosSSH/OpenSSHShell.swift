@@ -9,14 +9,16 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     var hasPendingRead: Bool { lock.withLock { inFlightRead } }
     var ownsDescriptor: Bool { lock.withLock { !closed } }
     var queuedWriteCount: Int { writeGate.waitingCount }
+    private let endLog: String?
     private var inFlightRead = false
     private var readWaiter: DescriptorWaiter?
     private let writeGate = AsyncGate(capacity: 1, maximumWaiting: 64)
 
     init(
         argv: [String], environment: [String: String], cols: Int, rows: Int,
-        supervision: ChildSupervision? = nil
+        supervision: ChildSupervision? = nil, endLog: String? = nil
     ) throws {
+        self.endLog = endLog
         guard (1...65535).contains(cols), (1...65535).contains(rows),
             !argv.isEmpty, !argv.contains(where: { $0.utf8.contains(0) })
         else {
@@ -52,6 +54,7 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     }
 
     deinit {
+        removeEndLog()
         releaseLocked()?.finish(.success(()))
         Task.detached { [child] in _ = await child.terminate() }
     }
@@ -158,6 +161,18 @@ public final class OpenSSHShell: SSHShell, @unchecked Sendable {
     public func close() async {
         lock.withLock { releaseLocked() }?.finish(.success(()))
         _ = await child.terminate()
+        removeEndLog()
+    }
+
+    public func waitForEnd() async -> SSHShellEnd {
+        let status = await waitForExit()
+        guard status == 255, let endLog else { return ShellEndLog.classify(status: status, log: nil) }
+        let text = try? String(contentsOfFile: endLog, encoding: .utf8)
+        return ShellEndLog.classify(status: status, log: text)
+    }
+
+    private func removeEndLog() {
+        if let endLog { try? FileManager.default.removeItem(atPath: endLog) }
     }
 
     public func waitForExit() async -> Int32 {
@@ -186,14 +201,17 @@ extension OpenSSHConnection {
                 guard alive && !finished && !closing, let lease else { throw SSHError.connectionLost }
                 var environment = baseEnvironment
                 environment["TERM"] = term
+                // The stale sweep removes only log names of this form.
+                let logName = "x-\(UUID().uuidString).log"
                 let shell = try OpenSSHShell(
                     argv: SSHCommandBuilder.shellArguments(
                         sshPath: configuration.sshPath, configFile: SSHConnectionPaths.slaveConfigName,
-                        controlSocket: SSHConnectionPaths.controlSocketName, alias: "target"),
+                        controlSocket: SSHConnectionPaths.controlSocketName, alias: "target", log: logName),
                     environment: environment,
                     cols: cols,
                     rows: rows,
-                    supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease))
+                    supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease),
+                    endLog: lease.directory + "/" + logName)
                 shells.removeAll { $0.value == nil }
                 shells.append(ShellReference(shell))
                 return shell

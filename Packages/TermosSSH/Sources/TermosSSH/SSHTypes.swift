@@ -303,6 +303,24 @@ public protocol SSHShell: Sendable {
     func close() async
     /// Returns -1 if the wait is cancelled. The shell continues running.
     func waitForExit() async -> Int32
+    /// Waits like `waitForExit()` and tells how the shell ended, where the transport can.
+    func waitForEnd() async -> SSHShellEnd
+}
+
+extension SSHShell {
+    public func waitForEnd() async -> SSHShellEnd { .status(await waitForExit()) }
+}
+
+/// How a shell ended.
+public enum SSHShellEnd: Sendable, Equatable {
+    /// The remote shell reported this exit status.
+    case exited(Int32)
+    /// The channel closed without an exit status: a signal killed the remote shell, or the
+    /// connection was lost. The two are told apart by whether the connection still answers.
+    case terminated
+    /// The transport can tell no more than the status of its local process. 255 and -1 do not
+    /// say whether the remote shell exited or the connection dropped.
+    case status(Int32)
 }
 
 public enum SSHError: Error, Sendable, Equatable {
