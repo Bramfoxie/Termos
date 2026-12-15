@@ -1,0 +1,119 @@
+import Foundation
+import SwiftData
+import Testing
+
+@testable import TermosStore
+
+private let vpn = RouteInterfaceIdentity(
+    name: "utun4", kind: "vpn", serviceID: "service-1", vpnID: "vpn-1", displayName: "Office VPN", networks: ["10.8.0.2/24"])
+
+@Test func routesAreCreatedInOrderWithTheirFields() async throws {
+    let store = try StoreFixture()
+    let host = try await store.hosts.create(NewHost(label: "nas", hostname: "nas.example.net"))
+    let created = try await store.routes.create([
+        NewNetworkRoute(name: " NAS ", destinationKind: .host, hostID: host.id, via: .interface, interface: vpn),
+        NewNetworkRoute(destinationKind: .address, address: "203.0.113.0/24", via: .direct),
+    ])
+    #expect(created.map(\.sortIndex) == [0, 1])
+    let routes = try await store.routes.list()
+    #expect(routes.map(\.id) == created.map(\.id))
+    #expect(routes[0].name == "NAS")
+    #expect(routes[0].hostID == host.id)
+    #expect(routes[0].hostLabel == "nas")
+    #expect(routes[0].hostAddress == "nas.example.net")
+    #expect(routes[0].address.isEmpty)
+    #expect(routes[0].interface == vpn)
+    #expect(routes[0].enabled)
+    #expect(routes[1].destinationKind == .address)
+    #expect(routes[1].address == "203.0.113.0/24")
+    #expect(routes[1].via == .direct)
+    #expect(routes[1].interface == nil)
+}
+
+@Test func creatingSeveralRoutesIsAllOrNothing() async throws {
+    let store = try StoreFixture()
+    await #expect(throws: StoreError.invalidRouteDestination) {
+        try await store.routes.create([
+            NewNetworkRoute(destinationKind: .address, address: "192.0.2.1", via: .direct),
+            NewNetworkRoute(destinationKind: .address, address: "not an address", via: .direct),
+        ])
+    }
+    #expect(try await store.routes.list().isEmpty)
+}
+
+@Test func routeFieldsAreValidated() async throws {
+    let store = try StoreFixture()
+    await #expect(throws: StoreError.unknownHost) {
+        try await store.routes.create([NewNetworkRoute(destinationKind: .host, hostID: UUID(), via: .direct)])
+    }
+    await #expect(throws: StoreError.invalidRouteInterface) {
+        try await store.routes.create([NewNetworkRoute(destinationKind: .address, address: "192.0.2.1", via: .interface)])
+    }
+    await #expect(throws: StoreError.invalidRouteInterface) {
+        try await store.routes.create([NewNetworkRoute(
+            destinationKind: .address, address: "192.0.2.1", via: .interface,
+            interface: RouteInterfaceIdentity(name: "utun4; rm"))])
+    }
+    await #expect(throws: StoreError.invalidRouteName) {
+        try await store.routes.create([NewNetworkRoute(
+            name: "a\u{7}b", destinationKind: .address, address: "192.0.2.1", via: .direct)])
+    }
+    await #expect(throws: StoreError.invalidRouteDestination) {
+        try await store.routes.create([NewNetworkRoute(destinationKind: .address, address: "", via: .direct)])
+    }
+}
+
+@Test func updatingTheTargetClearsThePermissionToReplace() async throws {
+    let store = try StoreFixture()
+    let route = try #require(try await store.routes.create([
+        NewNetworkRoute(destinationKind: .address, address: "192.0.2.10", via: .interface, interface: vpn),
+    ]).first)
+    #expect(try await store.routes.setReplacesExisting(true, for: route.id).replacesExisting)
+    let renamed = try await store.routes.update(route.id, NetworkRouteEdit(
+        name: "Printer", destinationKind: .address, address: "192.0.2.10", via: .interface, interface: vpn))
+    #expect(renamed.replacesExisting)
+    #expect(renamed.name == "Printer")
+    let moved = try await store.routes.update(route.id, NetworkRouteEdit(
+        name: "Printer", destinationKind: .address, address: "192.0.2.10", via: .direct))
+    #expect(!moved.replacesExisting)
+    #expect(moved.interface == nil)
+}
+
+@Test func routesFollowEditsOfTheirHost() async throws {
+    let store = try StoreFixture()
+    let host = try await store.hosts.create(NewHost(label: "nas", hostname: "192.0.2.50"))
+    let route = try #require(try await store.routes.create([
+        NewNetworkRoute(destinationKind: .host, hostID: host.id, via: .direct),
+    ]).first)
+    _ = try await store.hosts.update(host.id, HostEdit(label: "nas", hostname: "192.0.2.51"))
+    #expect(try await store.routes.get(route.id).hostAddress == "192.0.2.51")
+}
+
+@Test func deletingAHostDeletesItsRoutesOnly() async throws {
+    let store = try StoreFixture()
+    let nas = try await store.hosts.create(NewHost(label: "nas", hostname: "192.0.2.50"))
+    let other = try await store.hosts.create(NewHost(label: "other", hostname: "192.0.2.60"))
+    _ = try await store.routes.create([
+        NewNetworkRoute(destinationKind: .host, hostID: nas.id, via: .direct),
+        NewNetworkRoute(destinationKind: .host, hostID: other.id, via: .direct),
+        NewNetworkRoute(destinationKind: .address, address: "198.51.100.7", via: .direct),
+    ])
+    try await store.hosts.delete(nas.id)
+    let routes = try await store.routes.list()
+    #expect(routes.count == 2)
+    #expect(routes.map(\.hostID) == [other.id, nil])
+}
+
+@Test func routesReorderToggleAndDelete() async throws {
+    let store = try StoreFixture()
+    let created = try await store.routes.create([
+        NewNetworkRoute(destinationKind: .address, address: "192.0.2.1", via: .direct),
+        NewNetworkRoute(destinationKind: .address, address: "192.0.2.2", via: .direct),
+    ])
+    let reordered = try await store.routes.reorder(created.map(\.id).reversed())
+    #expect(reordered.map(\.address) == ["192.0.2.2", "192.0.2.1"])
+    #expect(!(try await store.routes.setEnabled(false, for: created[0].id).enabled))
+    try await store.routes.delete(created[0].id)
+    #expect(try await store.routes.list().map(\.address) == ["192.0.2.2"])
+    await #expect(throws: StoreError.recordNotFound) { try await store.routes.get(created[0].id) }
+}

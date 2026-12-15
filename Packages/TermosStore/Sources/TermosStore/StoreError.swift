@@ -37,6 +37,9 @@ public enum StoreError: DomainError, Equatable {
     case invalidPalette
     case reorderMismatch
     case rulesCorrupt
+    case invalidRouteName
+    case invalidRouteDestination
+    case invalidRouteInterface
 
     public var code: String {
         switch self {
@@ -76,6 +79,9 @@ public enum StoreError: DomainError, Equatable {
         case .invalidPalette: return "store.invalidPalette"
         case .reorderMismatch: return "store.reorderMismatch"
         case .rulesCorrupt: return "store.rulesCorrupt"
+        case .invalidRouteName: return "store.invalidRouteName"
+        case .invalidRouteDestination: return "store.invalidRouteDestination"
+        case .invalidRouteInterface: return "store.invalidRouteInterface"
         }
     }
 
@@ -117,6 +123,9 @@ public enum StoreError: DomainError, Equatable {
         case .invalidPalette: return "store.error.invalidPalette"
         case .reorderMismatch: return "store.error.reorderMismatch"
         case .rulesCorrupt: return "store.error.rulesCorrupt"
+        case .invalidRouteName: return "store.error.invalidRouteName"
+        case .invalidRouteDestination: return "store.error.invalidRouteDestination"
+        case .invalidRouteInterface: return "store.error.invalidRouteInterface"
         }
     }
 }

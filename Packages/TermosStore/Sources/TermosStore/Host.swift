@@ -35,6 +35,9 @@ public final class Host {
     @Relationship(deleteRule: .cascade, inverse: \Forward.host)
     public var forwards: [Forward] = []
 
+    @Relationship(deleteRule: .cascade, inverse: \NetworkRoute.host)
+    public var networkRoutes: [NetworkRoute] = []
+
     public var sortIndex: Int = 0
     public var createdAt: Date = Date()
     public var lastConnectedAt: Date? = nil

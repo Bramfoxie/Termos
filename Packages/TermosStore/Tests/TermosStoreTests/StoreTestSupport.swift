@@ -11,6 +11,7 @@ struct StoreFixture {
     let identities: LiveIdentityRepository
     let hosts: LiveHostRepository
     let forwards: LiveForwardRepository
+    let routes: LiveNetworkRouteRepository
 
     init(secrets: any SecretStore = InMemorySecretStore()) throws {
         try self.init(container: makeStoreContainer(inMemory: true), secrets: secrets)
@@ -23,6 +24,7 @@ struct StoreFixture {
         self.identities = LiveIdentityRepository(container: container, secretStore: secrets)
         self.hosts = LiveHostRepository(container: container, secretStore: secrets)
         self.forwards = LiveForwardRepository(container: container, secretStore: secrets)
+        self.routes = LiveNetworkRouteRepository(container: container)
     }
 }
 

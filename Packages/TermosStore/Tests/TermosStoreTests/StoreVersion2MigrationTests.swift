@@ -96,3 +96,27 @@ private func fixture(in directory: URL) throws -> StoreFixture {
     #expect(ledger.map(\.ref) == [uuid("6", 1), uuid("6", 2)])
     #expect(ledger.map(\.state) == [.retired, .staged])
 }
+
+@Test func version2StoreGainsRoutesAndKeepsThemAfterReopening() async throws {
+    let directory = try copyVersion2Store()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    do {
+        let store = try fixture(in: directory)
+        #expect(try await store.routes.list().isEmpty)
+        _ = try await store.routes.create([
+            NewNetworkRoute(name: "NAS", destinationKind: .host, hostID: uuid("3", 5), via: .interface,
+                            interface: RouteInterfaceIdentity(name: "utun4", kind: "vpn", networks: ["10.8.0.2/24"])),
+            NewNetworkRoute(destinationKind: .address, address: "198.51.100.0/24", via: .direct),
+        ])
+    }
+    let reopened = try fixture(in: directory)
+    let routes = try await reopened.routes.list()
+    #expect(routes.map(\.name) == ["NAS", ""])
+    #expect(routes[0].hostLabel == "host-5")
+    #expect(routes[0].interface?.networks == ["10.8.0.2/24"])
+    #expect(try await reopened.hosts.list(folderID: nil).count == 6)
+    #expect(try await reopened.forwards.list(folderID: nil).count == 3)
+    try await reopened.hosts.delete(uuid("3", 5))
+    #expect(try await reopened.routes.list().map(\.address) == ["198.51.100.0/24"])
+    #expect(try await reopened.forwards.list(folderID: nil).map(\.name) == ["Postgres", "Webhook"])
+}

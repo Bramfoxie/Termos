@@ -1,23 +1,24 @@
 import Foundation
 import SwiftData
 
-public enum TermosStoreSchemaV2: VersionedSchema {
+/// The current schema. Version 3 adds network routes to version 2.
+public enum TermosStoreSchemaV3: VersionedSchema {
     public static var versionIdentifier: Schema.Version {
-        Schema.Version(2, 0, 0)
+        Schema.Version(3, 0, 0)
     }
 
     public static var models: [any PersistentModel.Type] {
-        [Folder.self, Identity.self, Host.self, Forward.self, SecretLedgerEntry.self]
+        [Folder.self, Identity.self, Host.self, Forward.self, SecretLedgerEntry.self, NetworkRoute.self]
     }
 }
 
 public enum TermosStoreMigrationPlan: SchemaMigrationPlan {
     public static var schemas: [any VersionedSchema.Type] {
-        [TermosStoreSchemaV1.self, TermosStoreSchemaV2.self]
+        [TermosStoreSchemaV1.self, TermosStoreSchemaV2.self, TermosStoreSchemaV3.self]
     }
 
     public static var stages: [MigrationStage] {
-        [migrateV1toV2]
+        [migrateV1toV2, migrateV2toV3]
     }
 
     /// Version 2 keeps the index columns of version 1 as `legacyTint` and `legacyPalette`.
@@ -28,18 +29,24 @@ public enum TermosStoreMigrationPlan: SchemaMigrationPlan {
         toVersion: TermosStoreSchemaV2.self,
         willMigrate: nil,
         didMigrate: { context in
-            for host in try context.fetch(FetchDescriptor<Host>()) {
+            for host in try context.fetch(FetchDescriptor<TermosStoreSchemaV2.Host>()) {
                 host.tintName = TintName(schemaV1Index: host.legacyTint)?.rawValue
                 host.paletteID = LegacyPalette.identifier(for: host.legacyPalette)
                 host.legacyTint = nil
                 host.legacyPalette = nil
             }
-            for forward in try context.fetch(FetchDescriptor<Forward>()) {
+            for forward in try context.fetch(FetchDescriptor<TermosStoreSchemaV2.Forward>()) {
                 forward.tintName = TintName(schemaV1Index: forward.legacyTint)?.rawValue
                 forward.legacyTint = nil
             }
             try context.save()
         }
+    )
+
+    /// Adds the route entity and the inverse relationship from hosts to it.
+    static let migrateV2toV3 = MigrationStage.lightweight(
+        fromVersion: TermosStoreSchemaV2.self,
+        toVersion: TermosStoreSchemaV3.self
     )
 }
 
@@ -83,7 +90,7 @@ public func defaultStoreDirectory() throws -> URL {
 
 private func makeStoreContainer(configuration: ModelConfiguration) throws -> ModelContainer {
     try ModelContainer(
-        for: Schema(versionedSchema: TermosStoreSchemaV2.self),
+        for: Schema(versionedSchema: TermosStoreSchemaV3.self),
         migrationPlan: TermosStoreMigrationPlan.self,
         configurations: [configuration]
     )
