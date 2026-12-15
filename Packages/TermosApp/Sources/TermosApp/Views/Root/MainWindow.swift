@@ -39,6 +39,15 @@ struct MainWindow: View {
                 }
             }
         }
+        .sheet(item: $model.sheet) { sheet in
+            switch sheet {
+            case .host(let editor): HostEditorSheet(editor: editor, window: model)
+            case .folder(let editor): FolderEditorSheet(editor: editor, window: model)
+            case .identity(let editor): IdentityEditorSheet(editor: editor, onDone: { _ in model.sheet = nil })
+            }
+        }
+        .deletionConfirmation(model: model)
+        .failureAlert(Binding(get: { model.actions.failure }, set: { model.actions.failure = $0 }), localizer: l)
         .tabCloseConfirmation(model: model)
         .focusedSceneValue(\.windowActions, WindowActions(model: model))
         .frame(minWidth: 900, minHeight: 600)
@@ -102,15 +111,6 @@ struct MainWindow: View {
                     .inspectorColumnWidth(min: 360, ideal: 400, max: 480)
             }
         }
-        .sheet(item: $model.sheet) { sheet in
-            switch sheet {
-            case .host(let editor): HostEditorSheet(editor: editor, window: model)
-            case .folder(let editor): FolderEditorSheet(editor: editor, window: model)
-            case .identity(let editor): IdentityEditorSheet(editor: editor, onDone: { _ in model.sheet = nil })
-            }
-        }
-        .deletionConfirmation(model: model)
-        .failureAlert(Binding(get: { model.actions.failure }, set: { model.actions.failure = $0 }), localizer: l)
         .onAppear(perform: restoreSelection)
         .onChange(of: model.selection) { _, selection in
             storedSelection = try? JSONEncoder().encode(selection)
