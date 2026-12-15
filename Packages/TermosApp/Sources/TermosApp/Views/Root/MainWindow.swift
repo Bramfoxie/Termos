@@ -105,14 +105,22 @@ struct MainWindow: View {
         .animation(.smooth(duration: 0.25), value: model.showsSidebar)
         // The toggle is a toolbar item in both states. A button drawn by the sidebar under the
         // title bar gets no clicks: the toolbar view lies above the content there.
+        // Over the panel the toggle has no glass circle of its own, which would touch the panel
+        // edge; with the sidebar hidden it is a regular glass toolbar button.
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                let title = l(model.showsSidebar ? .menuHideSidebar : .menuShowSidebar)
-                Button { model.showsSidebar.toggle() } label: {
-                    Label(title, systemImage: "sidebar.leading")
+                if model.showsSidebar {
+                    PrismIconButton(systemImage: "sidebar.leading", accessibilityLabel: l(.menuHideSidebar), style: .toolbar, diameter: 30) {
+                        model.showsSidebar = false
+                    }
+                } else {
+                    Button { model.showsSidebar = true } label: {
+                        Label(l(.menuShowSidebar), systemImage: "sidebar.leading")
+                    }
+                    .help(Text(verbatim: l(.menuShowSidebar)))
                 }
-                .help(Text(verbatim: title))
             }
+            .sharedBackgroundVisibility(model.showsSidebar ? .hidden : .automatic)
         }
         .navigationTitle(Text(verbatim: title))
         .toolbar(removing: .title)

@@ -42,15 +42,20 @@ private final class TitleBarWindow {
         host.superview?.hitTest(CGPoint(x: point.x, y: window.frame.height - point.y))
     }
 
-    /// The first point of `points` where a click reaches the SwiftUI view of a toolbar item,
-    /// instead of the window content, the title bar or an empty part of the toolbar.
+    /// The horizontal span of the first toolbar item along `points`.
+    func firstToolbarItemSpan(in points: [CGPoint]) -> ClosedRange<CGFloat>? {
+        guard let start = points.firstIndex(where: isToolbarItem) else { return nil }
+        let end = points[start...].firstIndex { !isToolbarItem($0) } ?? points.endIndex
+        return points[start].x...points[end - 1].x
+    }
+
+    /// Whether a click at `point` reaches the SwiftUI view of a toolbar item, instead of the
+    /// window content, the title bar or an empty part of the toolbar.
     ///
     /// AppKit has no public type for a toolbar item's hosting view, so its name is matched.
-    func firstToolbarItemPoint(in points: [CGPoint]) -> CGPoint? {
-        points.first { point in
-            guard let view = hitView(at: point), !view.isDescendant(of: host) else { return false }
-            return String(describing: type(of: view)).contains("HostingView")
-        }
+    private func isToolbarItem(_ point: CGPoint) -> Bool {
+        guard let view = hitView(at: point), !view.isDescendant(of: host) else { return false }
+        return String(describing: type(of: view)).contains("HostingView")
     }
 
     func reachesContent(at point: CGPoint) -> Bool {
@@ -80,7 +85,7 @@ private final class TitleBarWindow {
 @Suite("Title bar hit testing", .removesDefaultsSuites)
 struct TitleBarHitTests {
     /// Where the sidebar toggle has to be: right of the window buttons, inside the sidebar panel.
-    private static let toggleStrip = stride(from: 90.0, through: 240.0, by: 4.0).map { CGPoint(x: $0, y: 26) }
+    private static let toggleStrip = stride(from: 90.0, through: 240.0, by: 1.0).map { CGPoint(x: $0, y: 26) }
 
     @Test func sidebarToggleTakesClicksInBothStates() async throws {
         let environment = try await makeEnvironment()
@@ -93,13 +98,16 @@ struct TitleBarHitTests {
         // as the toggle once was, gets no clicks.
         #expect(!window.reachesContent(at: CGPoint(x: 222, y: 30)))
 
-        let point = try #require(window.firstToolbarItemPoint(in: Self.toggleStrip), "No control in the title bar strip")
-        await window.click(at: point)
+        let shown = try #require(window.firstToolbarItemSpan(in: Self.toggleStrip), "No control in the title bar strip")
+        #expect(shown.upperBound - shown.lowerBound >= 28, "The toggle is at least 28 points wide")
+        await window.click(at: CGPoint(x: (shown.lowerBound + shown.upperBound) / 2, y: 26))
         #expect(!model.showsSidebar, "A click on the toggle hides the sidebar")
-        #expect(window.firstToolbarItemPoint(in: Self.toggleStrip) == point)
-        await window.click(at: point)
-        #expect(model.showsSidebar, "The toggle at the same place shows the sidebar again")
-        await window.click(at: point)
+
+        let hidden = try #require(window.firstToolbarItemSpan(in: Self.toggleStrip), "No control after hiding the sidebar")
+        #expect(hidden.overlaps(shown), "The toggle stays at about the same place")
+        await window.click(at: CGPoint(x: (hidden.lowerBound + hidden.upperBound) / 2, y: 26))
+        #expect(model.showsSidebar, "The toggle shows the sidebar again")
+        await window.click(at: CGPoint(x: (shown.lowerBound + shown.upperBound) / 2, y: 26))
         #expect(!model.showsSidebar)
     }
 
