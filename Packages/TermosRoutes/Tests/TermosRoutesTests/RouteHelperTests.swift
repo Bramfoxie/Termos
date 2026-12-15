@@ -77,7 +77,16 @@ private func add(_ network: IPNetwork, _ target: RouteTarget, replace: Bool = fa
     let backend = MemoryRouteBackend()
     backend.seed(nas, target: .interface("en0"), flags: RTF_UP | RTF_STATIC | RTF_REJECT)
     let helper = RouteHelper(backend: backend)
-    #expect(helper.handle(line: add(nas, .interface("utun4"), replace: true)) == [.error(seq: 1, code: .conflict, detail: "if:en0")])
+    #expect(helper.handle(line: add(nas, .interface("utun4"), replace: true)) == [.error(seq: 1, code: .conflictLocked, detail: "if:en0")])
+}
+
+@Test func onlyStaticRoutesAreReplaced() {
+    let backend = MemoryRouteBackend()
+    backend.seed(subnet, target: .interface("en0"), flags: RTF_UP | RTF_CLONING)
+    let helper = RouteHelper(backend: backend)
+    #expect(helper.handle(line: add(subnet, .interface("utun4"), replace: true)) == [.error(seq: 1, code: .conflictLocked, detail: "if:en0")])
+    #expect(backend.entries[subnet]?.flags == RTF_UP | RTF_CLONING)
+    #expect(helper.owned.isEmpty)
 }
 
 @Test func clonedEntriesAreNotConflicts() {

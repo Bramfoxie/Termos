@@ -115,9 +115,13 @@ enum RoutePresentation {
         case .duplicate(let other):
             let name = library.route(other).map(title) ?? ""
             return RouteStatusText(text: l(.routeStatusDuplicate), status: .failed, detail: l(.routeDuplicateDetail, name), isProblem: true)
-        case .conflict(let existing):
-            let detail = existing.map { l(.routeConflictDetail, target($0)) } ?? l(.routeConflictDetailUnknown)
-            return RouteStatusText(text: l(.routeStatusConflict), status: .failed, detail: detail, isProblem: true, canReplace: true)
+        case .conflict(let existing, let replaceable):
+            let detail = if replaceable {
+                existing.map { l(.routeConflictDetail, target($0)) } ?? l(.routeConflictDetailUnknown)
+            } else {
+                existing.map { l(.routeConflictLockedDetail, target($0)) } ?? l(.routeConflictLockedDetailUnknown)
+            }
+            return RouteStatusText(text: l(.routeStatusConflict), status: .failed, detail: detail, isProblem: true, canReplace: replaceable)
         case .failed(let failure):
             return RouteStatusText(text: l(.routeStatusFailed), status: .failed, detail: describe(failure, l), isProblem: true)
         case .applied(let routes):

@@ -10731,6 +10731,40 @@
         }
       }
     },
+    "route.conflictLockedDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A route that Termos did not add already sends this through %@. It is not a static route, or it blocks traffic, so Termos cannot put it back as it was and does not replace it. Remove it with the program that added it, or choose another destination."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Маршрут, добавленный не Termos, уже направляет этот адрес через %@. Это не статический маршрут или он блокирует трафик, поэтому Termos не сможет вернуть его в прежнем виде и не заменяет его. Удалите его в программе, которая его добавила, или выберите другой адрес."
+          }
+        }
+      }
+    },
+    "route.conflictLockedDetailUnknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A route that Termos did not add already covers this destination. It is not a static route, or it blocks traffic, so Termos does not replace it. Remove it with the program that added it, or choose another destination."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Маршрут, добавленный не Termos, уже охватывает этот адрес. Это не статический маршрут или он блокирует трафик, поэтому Termos не заменяет его. Удалите его в программе, которая его добавила, или выберите другой адрес."
+          }
+        }
+      }
+    },
     "route.delete" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -36,15 +36,16 @@ public enum RuleStatus: Sendable, Equatable {
     case waitingForInterface(InterfaceMatcher.Match)
     case waitingForNetwork
     case duplicate(of: UUID)
-    /// A route that Termos did not add has the destination; its target.
-    case conflict(RouteTarget?)
+    /// A route that Termos did not add has the destination; its target, and whether Replace may
+    /// take its place. Only static routes can be replaced.
+    case conflict(RouteTarget?, replaceable: Bool)
     case failed(RouteFailure)
     case applied([AppliedRoute])
 }
 
 enum RouteOutcome: Sendable, Equatable {
     case added
-    case conflict(RouteTarget?)
+    case conflict(RouteTarget?, replaceable: Bool)
     case failed(HelperErrorCode, String?)
     case elsewhere(String?)
 }
@@ -233,7 +234,7 @@ public final class RouteController {
             for route in changes.add {
                 switch try await connection.add(route.network, target: route.target, replace: route.replace) {
                 case .added: outcomes[route.network] = .added
-                case .conflict(let existing): outcomes[route.network] = .conflict(existing)
+                case .conflict(let existing, let replaceable): outcomes[route.network] = .conflict(existing, replaceable: replaceable)
                 case .failed(let code, let detail): outcomes[route.network] = .failed(code, detail)
                 }
             }
@@ -306,8 +307,8 @@ public final class RouteController {
             switch outcomes[route.network] {
             case nil:
                 pending = true
-            case .conflict(let existing):
-                return .conflict(existing)
+            case .conflict(let existing, let replaceable):
+                return .conflict(existing, replaceable: replaceable)
             case .failed(let code, let detail):
                 return .failed(.helper(code, detail: detail))
             case .elsewhere(let actual):

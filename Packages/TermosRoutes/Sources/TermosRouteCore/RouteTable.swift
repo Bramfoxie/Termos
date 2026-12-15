@@ -21,6 +21,9 @@ public struct RouteTableEntry: Equatable, Sendable {
     public var isCloned: Bool { flags & (RTF_WASCLONED | RTF_LLINFO) != 0 && flags & RTF_STATIC == 0 }
     public var rejects: Bool { flags & (RTF_REJECT | RTF_BLACKHOLE) != 0 }
     public var isInterfaceScoped: Bool { flags & RTF_IFSCOPE != 0 }
+    /// A static route that passes traffic. Only such a route can be put back as it was after it
+    /// was replaced, since `route add` makes static routes.
+    public var isReplaceable: Bool { isStatic && !rejects }
 
     /// The target this entry sends to: its gateway, or else its interface.
     public var target: RouteTarget? {

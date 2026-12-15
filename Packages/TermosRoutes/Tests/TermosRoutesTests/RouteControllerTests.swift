@@ -94,7 +94,7 @@ private struct CancelledLauncher: RouteHelperLaunching {
         var nas = RouteRule(id: UUID(), destination: .network(IPNetwork("192.168.1.100")!), via: .interface(officeVPN.identity))
         routes.setRules([nas])
         await routes.turnOn(prompt: "test")
-        #expect(routes.statuses[nas.id] == .conflict(.interface("en0")))
+        #expect(routes.statuses[nas.id] == .conflict(.interface("en0"), replaceable: true))
         nas = RouteRule(id: nas.id, destination: nas.destination, via: nas.via, replacesExisting: true)
         routes.setRules([nas])
         try await waitFor { if case .applied = routes.statuses[nas.id] { true } else { false } }

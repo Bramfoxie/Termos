@@ -88,8 +88,12 @@ public enum HelperErrorCode: String, Sendable, Equatable {
     case forbidden
     /// The interface or gateway of the target does not exist.
     case noTarget = "no-target"
-    /// A route that the helper did not add has the destination. Detail: its target.
+    /// A static route that the helper did not add has the destination; ADD with replace may
+    /// replace it. Detail: its target.
     case conflict
+    /// A route that the helper did not add has the destination and is not replaced: it is not
+    /// static, or it rejects traffic. Detail: its target.
+    case conflictLocked = "conflict-locked"
     case limit
     /// The route command failed. Detail: `exists`, `unreachable`, `not-found` or `failed`.
     /// After a failed delete the route stays with the helper and is deleted at withdrawal.

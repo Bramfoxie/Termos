@@ -149,7 +149,7 @@ struct RouteAppTests {
         #expect(await eventually {
             if case .applied = routing.statuses[routes[0].id] { true } else { false }
         })
-        #expect(routing.statuses[routes[1].id] == .conflict(.interface("en0")))
+        #expect(routing.statuses[routes[1].id] == .conflict(.interface("en0"), replaceable: true))
         #expect(await eventually {
             if case .applied(let applied) = routing.statuses[routes[2].id] { applied.first?.gateway != nil } else { false }
         })
@@ -166,6 +166,21 @@ struct RouteAppTests {
         await routing.turnOff()
         #expect(routing.statuses[routes[0].id] == .inactive)
         routing.stop()
+    }
+
+    @Test func aRouteThatIsNotStaticIsNotOfferedForReplacing() async throws {
+        let environment = try demoEnvironment()
+        let routes = try await environment.routes.create([
+            NewNetworkRoute(destinationKind: .address, address: "172.20.0.0/16", via: .direct),
+        ])
+        let l = Localizer(language: .english)
+        let locked = RoutePresentation.status(
+            .conflict(.interface("en0"), replaceable: false), route: routes[0], library: environment.library, l)
+        #expect(!locked.canReplace)
+        #expect(locked.detail == l(.routeConflictLockedDetail, "en0"))
+        let open = RoutePresentation.status(
+            .conflict(.interface("en0"), replaceable: true), route: routes[0], library: environment.library, l)
+        #expect(open.canReplace)
     }
 
     @Test func routesDemoIsADevelopmentOption() {

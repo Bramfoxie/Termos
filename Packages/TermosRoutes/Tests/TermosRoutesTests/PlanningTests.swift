@@ -147,8 +147,8 @@ private func rule(_ index: Int, _ destination: RouteRule.Destination, _ via: Rou
     #expect(RouteController.statuses(rules: [nas], plan: plan, access: .on, outcomes: [:])[nas.id] == .working)
     #expect(RouteController.statuses(rules: [nas], plan: plan, access: .on, outcomes: [network: .added])[nas.id]
         == .applied([AppliedRoute(network: network, interfaceName: "utun4", gateway: nil)]))
-    #expect(RouteController.statuses(rules: [nas], plan: plan, access: .on, outcomes: [network: .conflict(.interface("en0"))])[nas.id]
-        == .conflict(.interface("en0")))
+    #expect(RouteController.statuses(rules: [nas], plan: plan, access: .on, outcomes: [network: .conflict(.interface("en0"), replaceable: true)])[nas.id]
+        == .conflict(.interface("en0"), replaceable: true))
     #expect(RouteController.statuses(rules: [nas], plan: plan, access: .on, outcomes: [network: .elsewhere("en0")])[nas.id]
         == .failed(.trafficElsewhere(actual: "en0")))
 }

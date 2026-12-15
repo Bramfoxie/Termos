@@ -72,6 +72,7 @@ func malformedRequestsAreRefusedWithTheirSequence(_ line: String) {
         .ok(seq: 2, detail: "utun4"),
         .error(seq: 3, code: .conflict, detail: "gw:192.0.2.1"),
         .error(seq: 4, code: .malformed, detail: nil),
+        .error(seq: 7, code: .conflictLocked, detail: "if:en0"),
         .route(seq: 5, network: IPNetwork("192.168.1.100")!, target: .interface("utun4"), displaced: nil),
         .route(seq: 6, network: IPNetwork("10.0.0.0/8")!, target: .interface("utun4"), displaced: .interface("en0")),
     ]

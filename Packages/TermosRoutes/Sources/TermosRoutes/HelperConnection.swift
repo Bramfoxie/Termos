@@ -12,8 +12,8 @@ public enum HelperConnectionError: Error, Equatable, Sendable {
 public enum AddOutcome: Sendable, Equatable {
     /// Added; the interface the table now shows for it.
     case added(interface: String?)
-    /// A route that Termos did not add is in the way; its target.
-    case conflict(RouteTarget?)
+    /// A route that Termos did not add is in the way; its target, and whether Replace may take its place.
+    case conflict(RouteTarget?, replaceable: Bool)
     case failed(code: HelperErrorCode, detail: String?)
 }
 
@@ -84,7 +84,8 @@ public final class HelperConnection: RouteHelperConnecting, @unchecked Sendable 
         let responses = try await send { .add(seq: $0, network: network, target: target, replace: replace) }
         switch responses.last {
         case .ok(_, let detail): return .added(interface: detail)
-        case .error(_, .conflict, let detail): return .conflict(detail.flatMap(RouteTarget.init))
+        case .error(_, .conflict, let detail): return .conflict(detail.flatMap(RouteTarget.init), replaceable: true)
+        case .error(_, .conflictLocked, let detail): return .conflict(detail.flatMap(RouteTarget.init), replaceable: false)
         case .error(_, let code, let detail): return .failed(code: code, detail: detail)
         default: throw .badAnswer
         }

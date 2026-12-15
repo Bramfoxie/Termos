@@ -45,7 +45,7 @@ final class DemoTable: @unchecked Sendable {
 
     func add(_ network: IPNetwork, _ target: RouteTarget, replace: Bool) -> AddOutcome {
         lock.withLock {
-            if let existing = foreign[network], !replace { return .conflict(existing) }
+            if let existing = foreign[network], !replace { return .conflict(existing, replaceable: true) }
             entries[network] = target
             return .added(interface: Self.interface(of: target))
         }

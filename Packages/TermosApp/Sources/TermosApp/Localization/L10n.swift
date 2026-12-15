@@ -575,6 +575,8 @@ public enum L10n: String, CaseIterable, Sendable {
     case routeAppliedViaGateway = "route.appliedViaGateway"
     case routeConflictDetail = "route.conflictDetail"
     case routeConflictDetailUnknown = "route.conflictDetailUnknown"
+    case routeConflictLockedDetail = "route.conflictLockedDetail"
+    case routeConflictLockedDetailUnknown = "route.conflictLockedDetailUnknown"
     case routeDelete = "route.delete"
     case routeDirect = "route.direct"
     case routeDisable = "route.disable"

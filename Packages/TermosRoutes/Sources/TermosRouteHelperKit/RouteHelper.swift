@@ -86,7 +86,7 @@ public final class RouteHelper {
             } else if existing.matches(target), existing.isStatic, !existing.rejects {
                 owned.append(OwnedRoute(network: network, target: target, displaced: displaced))
                 return .ok(seq: seq, detail: interfaceDetail(network))
-            } else if replace, !existing.rejects, let existingTarget = existing.target {
+            } else if replace, existing.isReplaceable, let existingTarget = existing.target {
                 do {
                     try backend.delete(network)
                 } catch {
@@ -96,7 +96,8 @@ public final class RouteHelper {
                 displaced = existingTarget
             } else {
                 restore(network, displaced)
-                return .error(seq: seq, code: .conflict, detail: existing.target?.description)
+                let code: HelperErrorCode = existing.isReplaceable ? .conflict : .conflictLocked
+                return .error(seq: seq, code: code, detail: existing.target?.description)
             }
         }
 
