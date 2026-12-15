@@ -99,7 +99,9 @@ public final class AIForwardService: AIForwardDirectory {
         }
         guard let deleted else { return false }
         engine.stop(id)
-        engine.sync((try? await Self.read(hosts: hosts, forwards: forwards).forwards) ?? [])
+        if let current = try? await Self.read(hosts: hosts, forwards: forwards).forwards {
+            engine.sync(current)
+        }
         changed()
         recorder.record(.deleteForward, from: mark, hostID: deleted.hostID, hostLabel: deleted.hostLabel,
                         detail: deleted.name, result: .succeeded)
