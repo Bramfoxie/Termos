@@ -19,6 +19,10 @@ public enum PrismRadius {
     public static let hero: CGFloat = 20
     public static let panel: CGFloat = 18
     public static let card: CGFloat = 16
+    /// The gap between a row highlight of a glass list and the list edge or the separators.
+    public static let listRowInset: CGFloat = 4
+    /// A row highlight of a glass list, concentric with the card around the list.
+    public static let listRow: CGFloat = concentric(card, inset: listRowInset)
     public static let preview: CGFloat = 14
     public static let group: CGFloat = 12
     public static let symbolCell: CGFloat = 11

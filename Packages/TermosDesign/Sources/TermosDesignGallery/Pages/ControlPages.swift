@@ -109,6 +109,28 @@ struct NavigationPage: View {
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous).fill(PrismColorToken.glassFill))
             }
+            CatalogSection(title: "List rows", note: "The highlight keeps the same gap to the list edge and the separators, with corners concentric with the list.") {
+                Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 28) {
+                    ForEach([DemoState.hover, .pressed, .focused]) { state in
+                        GridRow {
+                            listRowDemo("\(listRowPositionName(state)) row, \(state.title.lowercased())") {
+                                GlassList {
+                                    ForEach(Array([Sample.ciRunner, Sample.grafana, Sample.acmeShop].enumerated()), id: \.offset) { index, host in
+                                        HostListRow(host: host, status: .idle, statusText: "Idle", lastSeen: "3 h ago", action: {})
+                                            .prismForcedInteraction(index == listRowPosition(state) ? state.forced : nil)
+                                    }
+                                }
+                            }
+                            listRowDemo("Only row, \(state.title.lowercased())") {
+                                GlassList {
+                                    HostListRow(host: Sample.k8sNode, status: .idle, statusText: "Idle", lastSeen: "8 Dec", action: {})
+                                        .prismForcedInteraction(state.forced)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             HStack(alignment: .top, spacing: 40) {
                 CatalogSection(title: "Sidebar rows") {
                     VStack(alignment: .leading, spacing: 18) {
@@ -166,4 +188,27 @@ struct NavigationPage: View {
             }
         }
     }
+}
+
+private func listRowDemo(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+        Text(verbatim: title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(PrismColorToken.inkSecondary)
+        content()
+            .frame(width: 520)
+    }
+}
+
+/// The row of a three-row list that shows the state: first for hover, middle for pressed, last for focus.
+private func listRowPosition(_ state: DemoState) -> Int {
+    switch state {
+    case .hover: 0
+    case .pressed: 1
+    default: 2
+    }
+}
+
+private func listRowPositionName(_ state: DemoState) -> String {
+    ["First", "Middle", "Last"][listRowPosition(state)]
 }

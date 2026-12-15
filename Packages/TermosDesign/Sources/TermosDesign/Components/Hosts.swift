@@ -315,16 +315,26 @@ struct ListRowBody: View {
 
     var body: some View {
         let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        // The highlight keeps the same gap to the list edge and to the separators, so the
+        // first and last rows stay concentric with the list corners.
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.listRow, style: .continuous)
+        let inset = PrismRadius.listRowInset
         configuration.label
             .background {
                 if flags.isPressed {
-                    shape.fill(PrismColorToken.hairlineStrong).padding(.horizontal, 4)
+                    shape.fill(PrismColorToken.hairlineStrong).padding(inset)
                 } else if flags.isHovered {
-                    shape.fill(PrismColorToken.hairline).padding(.horizontal, 4)
+                    shape.fill(PrismColorToken.hairline).padding(inset)
                 }
             }
-            .prismFocusRing(flags.isFocused, in: shape.inset(by: 4))
+            .overlay {
+                // Inside the highlight: the usual ring outside the shape would cover the separators.
+                if flags.isFocused {
+                    shape.strokeBorder(PrismFocusRingStyle(), lineWidth: 2.5)
+                        .padding(inset)
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
             .onHover { isHovering = $0 }
             .focusEffectDisabled()

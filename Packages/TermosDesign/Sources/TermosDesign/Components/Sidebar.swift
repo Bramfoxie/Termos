@@ -320,7 +320,6 @@ public struct GlassList<Content: View>: View {
                 }
             }
         }
-        .padding(.vertical, 4)
         .prismGlass(in: shape)
         .containerShape(shape)
     }
