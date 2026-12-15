@@ -40,6 +40,18 @@ public enum HostColor: String, CaseIterable, Sendable, Codable, Identifiable {
 
     /// The color at `opacity`, for washes, glows and tinted fills.
     public func wash(_ opacity: Double) -> Color { rgba.withAlpha(opacity).color }
+
+    /// A wash from the top that fades out along a smoothstep curve. A linear fade stops with a
+    /// visible crease where it reaches zero; this one meets zero with a flat slope.
+    public func fadingWash(_ opacity: Double, endingAt end: UnitPoint) -> LinearGradient {
+        let steps = 16
+        let stops = (0...steps).map { index in
+            let t = Double(index) / Double(steps)
+            let smooth = t * t * (3 - 2 * t)
+            return Gradient.Stop(color: wash(opacity * (1 - smooth)), location: t)
+        }
+        return LinearGradient(stops: stops, startPoint: UnitPoint(x: end.x, y: 0), endPoint: end)
+    }
 }
 
 public enum PrismGradient {

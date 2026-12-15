@@ -78,7 +78,7 @@ struct HostEditorSheet: View {
         .padding(EdgeInsets(top: 28, leading: 28, bottom: 24, trailing: 28))
         .frame(maxHeight: .infinity, alignment: .top)
         .background {
-            LinearGradient(colors: [color.wash(0.2), color.wash(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.55))
+            color.fadingWash(0.22, endingAt: UnitPoint(x: 0.5, y: 0.7))
         }
     }
 

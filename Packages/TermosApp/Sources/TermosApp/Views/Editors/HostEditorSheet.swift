@@ -21,6 +21,11 @@ struct HostEditorSheet: View {
     var body: some View {
         HStack(spacing: 0) {
             identityColumn.frame(width: 300)
+                // Outside the scroll view: a background set on it draws 16 pt past its trailing edge.
+                .background {
+                    editor.color.fadingWash(0.22, endingAt: UnitPoint(x: 0.5, y: 0.7))
+                        .accessibilityHidden(true)
+                }
             Rectangle().fill(PrismColorToken.hairline).frame(width: 0.5)
             formColumn
         }
@@ -96,10 +101,6 @@ struct HostEditorSheet: View {
             .padding(EdgeInsets(top: 24, leading: 24, bottom: 20, trailing: 24))
         }
         .scrollIndicators(.never)
-        .background {
-            LinearGradient(colors: [editor.color.wash(0.2), editor.color.wash(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.55))
-                .accessibilityHidden(true)
-        }
     }
 
     private var previewLines: [AttributedString] {

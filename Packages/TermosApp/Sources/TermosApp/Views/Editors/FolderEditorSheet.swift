@@ -78,7 +78,7 @@ struct FolderEditorSheet: View {
         .background {
             ZStack(alignment: .top) {
                 Rectangle().fill(PrismColorToken.sheetFill)
-                LinearGradient(colors: [editor.color.wash(0.16), editor.color.wash(0)], startPoint: .top, endPoint: .center)
+                editor.color.fadingWash(0.18, endingAt: UnitPoint(x: 0.5, y: 0.6))
             }
             .accessibilityHidden(true)
         }
