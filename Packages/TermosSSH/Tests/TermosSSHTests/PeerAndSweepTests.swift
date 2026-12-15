@@ -285,7 +285,14 @@ extension StaleSweepTests {
         SSHStaleSweep.sweep(stateDirectory: state)
         #expect(FileManager.default.fileExists(atPath: marker), "a live child keeps the directory")
         try JSONEncoder().encode(recycled).write(to: URL(fileURLWithPath: directory + "/child-\(live.pid)"))
-        SSHStaleSweep.sweep(stateDirectory: state)
+        // A child that another test forks can hold the marker lock until it execs, and the sweep
+        // then skips the directory.
+        let sweptBy = ContinuousClock.now + .seconds(3)
+        repeat {
+            SSHStaleSweep.sweep(stateDirectory: state)
+            guard FileManager.default.fileExists(atPath: directory) else { break }
+            try await Task.sleep(for: .milliseconds(5))
+        } while ContinuousClock.now < sweptBy
         #expect(!FileManager.default.fileExists(atPath: directory))
     }
 
