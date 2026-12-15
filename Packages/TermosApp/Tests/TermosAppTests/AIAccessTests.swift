@@ -480,6 +480,28 @@ struct AIAccessTests {
         await rig.stop()
     }
 
+    @Test func theDefaultTabSettingDecidesTheNextConnection() async throws {
+        let rig = try await AIRig.make()
+        let window = WindowModel(environment: rig.environment)
+        rig.environment.sessions.registerWindow(window.id)
+        let host = try await rig.host("web")
+        #expect(host.aiTab == .followDefault)
+
+        // The center reads the setting when its observation fires, on a later main actor turn.
+        rig.environment.settings.aiShowsTabs = false
+        _ = await settle { false }
+        let hidden = try await rig.connect(host)
+        #expect(rig.center.sessions.session(hidden)?.windowID == nil)
+        #expect(window.watchTabs.isEmpty)
+
+        rig.environment.settings.aiShowsTabs = true
+        _ = await settle { false }
+        let shown = try await rig.connect(host)
+        #expect(rig.center.sessions.session(shown)?.windowID == window.id)
+        #expect(window.watchTabs.map(\.id) == [shown])
+        await rig.stop()
+    }
+
     @Test func tokenIsShownAndCopiedOnlyAfterTheOwnerConfirms() async throws {
         let rig = try await AIRig.make()
         let model = AIAccessModel(environment: rig.environment)

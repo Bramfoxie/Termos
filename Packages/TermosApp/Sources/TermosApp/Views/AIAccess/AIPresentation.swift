@@ -267,6 +267,27 @@ enum AIPresentation {
         return policy == .followDefault ? l(.aiPolicyFromSettings, note) : note
     }
 
+    /// The note under a host's tab setting. A host that follows the default names the setting it follows.
+    static func hostTabNote(_ visibility: HostAITabVisibility, default showsTabs: Bool, localizer l: Localizer) -> String {
+        let shows = switch visibility {
+        case .followDefault: showsTabs
+        case .on: true
+        case .off: false
+        }
+        let note = tabNote(shows: shows, localizer: l)
+        return visibility == .followDefault ? l(.aiPolicyFromSettings, note) : note
+    }
+
+    /// The note under the default tab setting: the same text as on a host, and which hosts follow it.
+    static func defaultTabNote(showsTabs: Bool, localizer l: Localizer) -> String {
+        tabNote(shows: showsTabs, localizer: l) + " "
+            + l(.aiConfirmationDefaultNote, l(.aiPolicyShortDefault), l(.agentTabShow), l(.agentTabHide))
+    }
+
+    private static func tabNote(shows: Bool, localizer l: Localizer) -> String {
+        shows ? l(.agentTabShowNote) : l(.agentTabHideNote)
+    }
+
     static func confirmationName(_ policy: HostCommandConfirmation, localizer l: Localizer) -> String {
         switch policy {
         case .followDefault: l(.aiPolicyDefault)

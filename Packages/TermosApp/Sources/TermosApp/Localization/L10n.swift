@@ -117,7 +117,6 @@ public enum L10n: String, CaseIterable, Sendable {
     case agentSessionsTitle = "agent.sessionsTitle"
     case agentShowTab = "agent.showTab"
     case agentShowTabs = "agent.showTabs"
-    case agentShowTabsNote = "agent.showTabsNote"
     case agentSnippetLabel = "agent.snippetLabel"
     case agentStateApproval = "agent.stateApproval"
     case agentStateClosed = "agent.stateClosed"

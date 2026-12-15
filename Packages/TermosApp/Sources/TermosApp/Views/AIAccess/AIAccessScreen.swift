@@ -314,12 +314,22 @@ struct AIDefaultsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(12)
-            SettingsRow(title: l(.agentShowTabs), subtitle: l(.agentShowTabsNote), systemImage: "rectangle.stack") {
-                Toggle(isOn: $settings.aiShowsTabs) { EmptyView() }
-                    .toggleStyle(PrismSwitchToggleStyle())
-                    .fixedSize()
-                    .accessibilityLabel(Text(verbatim: l(.agentShowTabs)))
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: l(.agentShowTabs))
+                    .font(PrismTextStyle.body.font)
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                PrismSegmentedControl(selection: $settings.aiShowsTabs, segments: [
+                    PrismSegment(true, title: l(.agentTabShow)),
+                    PrismSegment(false, title: l(.agentTabHide)),
+                ], fillsWidth: true)
+                .accessibilityLabel(Text(verbatim: l(.agentShowTabs)))
+                Text(verbatim: AIPresentation.defaultTabNote(showsTabs: settings.aiShowsTabs, localizer: l))
+                    .font(PrismTextStyle.caption.font)
+                    .lineSpacing(2)
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(12)
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: l(.aiCloseBehavior))
                     .font(PrismTextStyle.body.font)

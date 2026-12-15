@@ -468,12 +468,7 @@ struct HostEditorSheet: View {
     }
 
     private var aiTabNote: String {
-        let shows = switch editor.aiTab {
-        case .followDefault: environment.settings.aiShowsTabs
-        case .on: true
-        case .off: false
-        }
-        return shows ? l(.agentTabShowNote) : l(.agentTabHideNote)
+        AIPresentation.hostTabNote(editor.aiTab, default: environment.settings.aiShowsTabs, localizer: l)
     }
 
     private var aiPolicyNote: String {

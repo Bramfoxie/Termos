@@ -2142,30 +2142,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show agent sessions as tabs"
+            "value" : "Tab when an agent connects"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Показывать сеансы агентов во вкладках"
-          }
-        }
-      }
-    },
-    "agent.showTabsNote" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A tab shows the agent commands live. You can only watch until you take over."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вкладка показывает команды агента в реальном времени. До перехвата её можно только смотреть."
+            "value" : "Вкладка при подключении агента"
           }
         }
       }
@@ -2448,13 +2431,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agent sessions on this host run without a tab."
+            "value" : "Agents connect without a tab. Their sessions are listed under AI access."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сеансы агентов на этом хосте идут без вкладки."
+            "value" : "Агенты подключаются без вкладки. Их сеансы видны в разделе «Доступ для ИИ»."
           }
         }
       }
@@ -2482,13 +2465,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agent sessions on this host open a tab you can watch."
+            "value" : "When an agent connects, a tab opens with its commands live, and you can take over."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сеансы агентов на этом хосте открывают вкладку для наблюдения."
+            "value" : "Когда агент подключается, открывается вкладка с его командами в реальном времени, и сеанс можно перехватить."
           }
         }
       }
