@@ -27,7 +27,10 @@ let package = Package(
         ),
         .testTarget(
             name: "TermosSessionTests",
-            dependencies: ["TermosSession"]
+            dependencies: [
+                "TermosSession",
+                .product(name: "TermosTerminal", package: "TermosTerminal"),
+            ]
         ),
     ],
     swiftLanguageModes: [.v6]

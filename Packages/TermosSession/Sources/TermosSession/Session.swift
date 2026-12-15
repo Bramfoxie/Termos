@@ -89,6 +89,28 @@ public final class Session: Identifiable {
         return nil
     }
 
+    /// The `user@host` whose saved password `savedPassword()` reads, or nil when this tab's
+    /// login has no saved password: a key login, a quick connect, or no connection yet.
+    public var passwordLogin: String? {
+        guard let hop = route?.target, hop.identityKind == .password, hop.hostID != nil else { return nil }
+        return hop.address
+    }
+
+    /// The saved password of the login this tab connected with, read from the secret store
+    /// on every call and never kept. It is the password of the target host, as for agent
+    /// commands. Nil when the host or its login changed since the connection was made, so a
+    /// password is never sent to a machine it was not saved for. Throws what the store throws.
+    public func savedPassword() async throws -> String? {
+        guard let hop = route?.target, hop.identityKind == .password, let hostID = hop.hostID,
+            let hosts = context.hosts
+        else { return nil }
+        let secrets = try await hosts.connectionSecrets(for: hostID)
+        guard secrets.host.identityID == hop.identityID, secrets.host.hostname == hop.endpoint.host,
+            secrets.host.port == hop.endpoint.port, let password = secrets.password, !password.isEmpty
+        else { return nil }
+        return password
+    }
+
     func start() {
         guard task == nil, !closed else { return }
         task = Task { [weak self] in await self?.connectFirst() }

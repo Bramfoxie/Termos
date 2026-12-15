@@ -16,8 +16,8 @@ public final class SessionEngine {
     @ObservationIgnored private var events: (any SystemEventSource)?
     /// Asked on screen lock; true disconnects sessions and stops forwards until unlock.
     @ObservationIgnored public var disconnectsOnLock: () -> Bool = { false }
-    /// Called when a session ended by itself: its shell exited with status 0, or its
-    /// terminal closed the IO. The owner closes the tab.
+    /// Called when a session ended by itself: the user ended its shell, or its terminal
+    /// closed the IO. The owner closes the tab.
     @ObservationIgnored public var onSessionFinished: ((Session) -> Void)?
     /// Called after a session stored its connection time or detected OS in the host record.
     @ObservationIgnored public var onHostRecordChanged: ((Session) -> Void)?
