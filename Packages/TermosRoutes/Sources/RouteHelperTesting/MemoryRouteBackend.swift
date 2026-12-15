@@ -12,6 +12,11 @@ public final class MemoryRouteBackend: RouteBackend {
     public var failures: [IPNetwork: (target: RouteTarget, error: RouteCommandError)] = [:]
     /// The table reports this target for the network after an add, instead of the requested one.
     public var rewrites: [IPNetwork: RouteTarget] = [:]
+    /// Adding this network installs the route and then fails with the error, as a command that
+    /// timed out after the kernel took the route.
+    public var failuresAfterInstall: [IPNetwork: RouteCommandError] = [:]
+    /// Deleting this network fails and leaves the entry.
+    public var failingDeletes: Set<IPNetwork> = []
     private let journal: Int32?
 
     public init(interfaces: Set<String> = ["en0", "utun4"], journal: Int32? = nil) {
@@ -34,9 +39,11 @@ public final class MemoryRouteBackend: RouteBackend {
         if case .interface(let name) = target, !interfaces.contains(name) { throw .failed }
         entries[network] = Self.entry(network, rewrites[network] ?? target, flags: RTF_UP | RTF_STATIC)
         record("ADD \(network.cidr) \(target)")
+        if let error = failuresAfterInstall[network] { throw error }
     }
 
     public func delete(_ network: IPNetwork) throws(RouteCommandError) {
+        if failingDeletes.contains(network), entries[network] != nil { throw .failed }
         guard entries.removeValue(forKey: network) != nil else { throw .notFound }
         record("DEL \(network.cidr)")
     }

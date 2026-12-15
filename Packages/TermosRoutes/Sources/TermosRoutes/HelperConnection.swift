@@ -20,7 +20,9 @@ public enum AddOutcome: Sendable, Equatable {
 /// The app side of the channel to a running helper.
 public protocol RouteHelperConnecting: AnyObject, Sendable {
     func add(_ network: IPNetwork, target: RouteTarget, replace: Bool) async throws(HelperConnectionError) -> AddOutcome
-    func remove(_ network: IPNetwork) async throws(HelperConnectionError)
+    /// Returns false when the delete failed; the helper then keeps the route and deletes it at withdrawal.
+    @discardableResult
+    func remove(_ network: IPNetwork) async throws(HelperConnectionError) -> Bool
     func list() async throws(HelperConnectionError) -> [HelperRoute]
     /// Called once, on any queue, when the channel closes for any reason.
     func onClose(_ handler: @escaping @Sendable () -> Void)
@@ -88,9 +90,14 @@ public final class HelperConnection: RouteHelperConnecting, @unchecked Sendable 
         }
     }
 
-    public func remove(_ network: IPNetwork) async throws(HelperConnectionError) {
+    @discardableResult
+    public func remove(_ network: IPNetwork) async throws(HelperConnectionError) -> Bool {
         let responses = try await send { .remove(seq: $0, network: network) }
-        guard case .ok = responses.last else { throw .badAnswer }
+        switch responses.last {
+        case .ok: return true
+        case .error(_, .system, _): return false
+        default: throw .badAnswer
+        }
     }
 
     public func list() async throws(HelperConnectionError) -> [HelperRoute] {

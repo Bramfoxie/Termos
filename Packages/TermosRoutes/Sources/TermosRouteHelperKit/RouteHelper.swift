@@ -39,9 +39,11 @@ public final class RouteHelper {
             return owned.map { .route(seq: seq, network: $0.network, target: $0.target, displaced: $0.displaced) }
                 + [.ok(seq: seq, detail: nil)]
         case .remove(let seq, let network):
-            if let index = owned.firstIndex(where: { $0.network == network }) {
-                withdraw(owned.remove(at: index))
+            guard let index = owned.firstIndex(where: { $0.network == network }) else { return [.ok(seq: seq, detail: nil)] }
+            if let error = withdraw(owned[index]) {
+                return [.error(seq: seq, code: .system, detail: error.detail)]
             }
+            owned.remove(at: index)
             return [.ok(seq: seq, detail: nil)]
         case .add(let seq, let network, let target, let replace):
             return [add(seq: seq, network: network, target: target, replace: replace)]
@@ -49,24 +51,30 @@ public final class RouteHelper {
     }
 
     /// Removes every route the helper added and puts back what they replaced, newest first.
+    /// A route whose delete fails stays in `owned`.
     public func withdrawAll() {
+        var kept: [OwnedRoute] = []
         while let route = owned.popLast() {
-            withdraw(route)
+            if withdraw(route) != nil { kept.insert(route, at: 0) }
         }
+        owned = kept
     }
 
+    /// A static entry that already sends where Termos wants is taken over as Termos's own route
+    /// and removed at withdrawal. Such entries are left by a helper that was killed or by a delete
+    /// that failed; a foreign route with the same target is taken over the same way.
     private func add(seq: Int, network: IPNetwork, target: RouteTarget, replace: Bool) -> HelperResponse {
         guard targetExists(target) else { return .error(seq: seq, code: .noTarget, detail: nil) }
         var displaced: RouteTarget?
         if let index = owned.firstIndex(where: { $0.network == network }) {
             let current = owned[index]
-            if current.target == target, backend.exactEntry(network)?.matches(target) == true {
-                return .ok(seq: seq, detail: interfaceDetail(network, target))
+            if current.target == target, isInstalled(network, target) {
+                return .ok(seq: seq, detail: interfaceDetail(network))
+            }
+            if let error = withdrawEntry(network, current.target) {
+                return .error(seq: seq, code: .system, detail: error.detail)
             }
             owned.remove(at: index)
-            if backend.exactEntry(network)?.matches(current.target) == true {
-                try? backend.delete(network)
-            }
             displaced = current.displaced
         } else {
             guard owned.count < HelperProtocol.maxRoutes else { return .error(seq: seq, code: .limit, detail: nil) }
@@ -75,6 +83,9 @@ public final class RouteHelper {
         if let existing = backend.exactEntry(network) {
             if existing.isCloned {
                 try? backend.delete(network)
+            } else if existing.matches(target), existing.isStatic, !existing.rejects {
+                owned.append(OwnedRoute(network: network, target: target, displaced: displaced))
+                return .ok(seq: seq, detail: interfaceDetail(network))
             } else if replace, !existing.rejects, let existingTarget = existing.target {
                 do {
                     try backend.delete(network)
@@ -92,24 +103,46 @@ public final class RouteHelper {
         do {
             try backend.add(network, target: target)
         } catch {
-            restore(network, displaced)
+            // The kernel may have taken the route before the command failed or timed out.
+            if withdrawEntry(network, target) != nil {
+                owned.append(OwnedRoute(network: network, target: target, displaced: displaced))
+            } else {
+                restore(network, displaced)
+            }
             return .error(seq: seq, code: .system, detail: error.detail)
         }
-        guard let installed = backend.exactEntry(network), installed.matches(target) else {
+        guard isInstalled(network, target) else {
+            // The entry in the slot now is not the one asked for and may belong to someone else.
             let actual = backend.exactEntry(network)
-            if actual != nil { try? backend.delete(network) }
             restore(network, displaced)
             return .error(seq: seq, code: .mismatch, detail: actual?.target?.description)
         }
         owned.append(OwnedRoute(network: network, target: target, displaced: displaced))
-        return .ok(seq: seq, detail: installed.interfaceName.flatMap { InterfaceName.isValid($0) ? $0 : nil })
+        return .ok(seq: seq, detail: interfaceDetail(network))
     }
 
-    private func withdraw(_ route: OwnedRoute) {
-        if backend.exactEntry(route.network)?.matches(route.target) == true {
-            try? backend.delete(route.network)
-        }
+    /// Deletes the entry of a route and puts back what it replaced. Returns the error when the
+    /// table still holds the entry afterwards.
+    private func withdraw(_ route: OwnedRoute) -> RouteCommandError? {
+        if let error = withdrawEntry(route.network, route.target) { return error }
         restore(route.network, route.displaced)
+        return nil
+    }
+
+    /// Deletes the entry for `network` when it sends to `target`. Returns the error when the
+    /// table still holds such an entry afterwards.
+    private func withdrawEntry(_ network: IPNetwork, _ target: RouteTarget) -> RouteCommandError? {
+        guard isInstalled(network, target) else { return nil }
+        do {
+            try backend.delete(network)
+            return nil
+        } catch {
+            return isInstalled(network, target) ? error : nil
+        }
+    }
+
+    private func isInstalled(_ network: IPNetwork, _ target: RouteTarget) -> Bool {
+        backend.exactEntry(network)?.matches(target) == true
     }
 
     /// Puts back a replaced route when its interface or gateway is still there and the slot is free.
@@ -125,7 +158,7 @@ public final class RouteHelper {
         }
     }
 
-    private func interfaceDetail(_ network: IPNetwork, _ target: RouteTarget) -> String? {
+    private func interfaceDetail(_ network: IPNetwork) -> String? {
         backend.exactEntry(network)?.interfaceName.flatMap { InterfaceName.isValid($0) ? $0 : nil }
     }
 }

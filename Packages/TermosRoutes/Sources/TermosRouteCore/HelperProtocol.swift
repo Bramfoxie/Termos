@@ -5,7 +5,7 @@
 ///
 ///     PING <seq>                        -> OK <seq>
 ///     ADD <seq> <cidr> <target> <0|1>   -> OK <seq> <interface> | ERR <seq> <code> [<detail>]
-///     DEL <seq> <cidr>                  -> OK <seq> | ERR ...
+///     DEL <seq> <cidr>                  -> OK <seq> | ERR <seq> system <detail> (the route stays)
 ///     LIST <seq>                        -> ROUTE <seq> <cidr> <target> <displaced|-> ... then OK <seq>
 ///
 /// The last field of ADD allows the helper to replace a static route that it did not add.
@@ -92,8 +92,9 @@ public enum HelperErrorCode: String, Sendable, Equatable {
     case conflict
     case limit
     /// The route command failed. Detail: `exists`, `unreachable`, `not-found` or `failed`.
+    /// After a failed delete the route stays with the helper and is deleted at withdrawal.
     case system
-    /// The route was added but the table shows another target. Detail: that target.
+    /// The route was added but the table shows another entry, which is left alone. Detail: its target.
     case mismatch
 }
 

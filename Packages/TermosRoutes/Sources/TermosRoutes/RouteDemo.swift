@@ -74,7 +74,7 @@ final class DemoConnection: RouteHelperConnecting, @unchecked Sendable {
     func add(_ network: IPNetwork, target: RouteTarget, replace: Bool) async throws(HelperConnectionError) -> AddOutcome {
         table.add(network, target, replace: replace)
     }
-    func remove(_ network: IPNetwork) async throws(HelperConnectionError) { table.remove(network) }
+    func remove(_ network: IPNetwork) async throws(HelperConnectionError) -> Bool { table.remove(network); return true }
     func list() async throws(HelperConnectionError) -> [HelperRoute] { table.list() }
     func onClose(_ handler: @escaping @Sendable () -> Void) {}
 }

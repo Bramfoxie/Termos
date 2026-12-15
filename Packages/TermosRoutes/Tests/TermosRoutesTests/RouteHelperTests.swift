@@ -116,11 +116,70 @@ private func add(_ network: IPNetwork, _ target: RouteTarget, replace: Bool = fa
     #expect(helper.owned.isEmpty)
 }
 
-@Test func aRouteThatLandsElsewhereIsRemovedAgain() {
+@Test func anEntryThatIsNotTheAddedRouteIsLeftAlone() {
     let backend = MemoryRouteBackend()
     backend.rewrites[nas] = .interface("en0")
     let helper = RouteHelper(backend: backend)
     #expect(helper.handle(line: add(nas, .interface("utun4"))) == [.error(seq: 1, code: .mismatch, detail: "if:en0")])
+    #expect(backend.entries[nas]?.interfaceName == "en0")
+    #expect(helper.owned.isEmpty)
+}
+
+@Test func aFailedDeleteIsAnErrorAndTheRouteStaysUntilWithdrawal() {
+    let backend = MemoryRouteBackend()
+    let helper = RouteHelper(backend: backend)
+    _ = helper.handle(line: add(nas, .interface("utun4")))
+    backend.failingDeletes = [nas]
+    #expect(helper.handle(line: "DEL 2 \(nas.cidr)") == [.error(seq: 2, code: .system, detail: "failed")])
+    #expect(helper.owned.map(\.network) == [nas])
+    #expect(helper.handle(line: "LIST 3").count == 2)
+    helper.withdrawAll()
+    #expect(helper.owned.map(\.network) == [nas])
+    backend.failingDeletes = []
+    helper.withdrawAll()
+    #expect(helper.owned.isEmpty)
+    #expect(backend.entries[nas] == nil)
+}
+
+@Test func aMoveIsRefusedWhileTheOldEntryCannotBeDeleted() {
+    let backend = MemoryRouteBackend(interfaces: ["en0", "utun4", "utun7"])
+    let helper = RouteHelper(backend: backend)
+    _ = helper.handle(line: add(nas, .interface("utun4")))
+    backend.failingDeletes = [nas]
+    #expect(helper.handle(line: add(nas, .interface("utun7"), seq: 2)) == [.error(seq: 2, code: .system, detail: "failed")])
+    #expect(helper.owned.map(\.target) == [.interface("utun4")])
+}
+
+@Test func aLeftoverWithTheWantedTargetIsTakenOverAndNotRecordedAsDisplaced() {
+    let backend = MemoryRouteBackend()
+    backend.seed(nas, target: .interface("utun4"))
+    backend.seed(subnet, target: router)
+    let helper = RouteHelper(backend: backend)
+    #expect(helper.handle(line: add(nas, .interface("utun4"))) == [.ok(seq: 1, detail: "utun4")])
+    #expect(helper.handle(line: add(subnet, router, replace: true, seq: 2)) == [.ok(seq: 2, detail: "en0")])
+    #expect(helper.owned.map(\.displaced) == [nil, nil])
+    helper.withdrawAll()
+    #expect(backend.entries.isEmpty)
+}
+
+@Test func anAddThatFailsAfterTheKernelTookTheRouteIsCleanedUp() {
+    let backend = MemoryRouteBackend()
+    backend.failuresAfterInstall[nas] = .failed
+    let helper = RouteHelper(backend: backend)
+    #expect(helper.handle(line: add(nas, .interface("utun4"))) == [.error(seq: 1, code: .system, detail: "failed")])
+    #expect(backend.entries[nas] == nil)
+    #expect(helper.owned.isEmpty)
+}
+
+@Test func aFailedAddThatCannotBeCleanedUpStaysForWithdrawal() {
+    let backend = MemoryRouteBackend()
+    backend.failuresAfterInstall[nas] = .failed
+    backend.failingDeletes = [nas]
+    let helper = RouteHelper(backend: backend)
+    #expect(helper.handle(line: add(nas, .interface("utun4"))) == [.error(seq: 1, code: .system, detail: "failed")])
+    #expect(helper.owned.map(\.network) == [nas])
+    backend.failingDeletes = []
+    helper.withdrawAll()
     #expect(backend.entries[nas] == nil)
 }
 
