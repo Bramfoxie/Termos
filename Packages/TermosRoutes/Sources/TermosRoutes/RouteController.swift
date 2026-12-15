@@ -86,6 +86,8 @@ public final class RouteController {
     @ObservationIgnored private var staleNames: Set<String> = []
     @ObservationIgnored private var lateResolveTask: Task<Void, Never>?
     @ObservationIgnored private var outcomes: [IPNetwork: RouteOutcome] = [:]
+    /// Parts of applied subnet routes that more specific routes send elsewhere.
+    @ObservationIgnored private var shadowed: [IPNetwork: [UnroutedPart]] = [:]
     @ObservationIgnored private var plan = RoutePlan(desired: [], states: [:])
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var tableWatchTask: Task<Void, Never>?
@@ -234,7 +236,10 @@ public final class RouteController {
         withdrawal = task
         await task.value
         if withdrawal == task { withdrawal = nil }
-        if access != .on { outcomes.removeAll() }
+        if access != .on {
+            outcomes.removeAll()
+            shadowed.removeAll()
+        }
         recompute()
     }
 
@@ -297,6 +302,7 @@ public final class RouteController {
         guard closed == generation, connection != nil else { return }
         connection = nil
         outcomes.removeAll()
+        shadowed.removeAll()
         if access == .on || access == .starting { access = .ended }
         recompute()
     }
@@ -366,9 +372,16 @@ public final class RouteController {
             }
             guard mayContinue else { return }
             let present = Set(try await connection.list().filter(\.isPresent).map(\.network))
+            var tables: [IPAddress.Family: [RouteTableEntry]] = [:]
+            shadowed.removeAll()
             for route in desired where present.contains(route.network) {
                 let actual = lookup.bestMatch(route.network.address)?.interfaceName
                 outcomes[route.network] = actual == route.interfaceName ? .added : .elsewhere(actual)
+                guard !route.network.isHost else { continue }
+                let family = route.network.family
+                if tables[family] == nil { tables[family] = lookup.entries(family) }
+                let parts = Self.moreSpecific(than: route, in: tables[family] ?? [])
+                if !parts.isEmpty { shadowed[route.network] = parts }
             }
             let wanted = Set(desired.map(\.network))
             outcomes = outcomes.filter { wanted.contains($0.key) }
@@ -416,10 +429,21 @@ public final class RouteController {
         }
     }
 
+    /// Entries inside the subnet of `route` that send their part through another interface.
+    nonisolated static func moreSpecific(than route: DesiredRoute, in table: [RouteTableEntry]) -> [UnroutedPart] {
+        table.filter { entry in
+            entry.network.prefix > route.network.prefix && route.network.contains(entry.network.address)
+                && !entry.isCloned && !entry.isAddressEntry && !entry.isInterfaceScoped
+                && entry.interfaceName != route.interfaceName
+        }
+        .sorted { $0.network < $1.network }
+        .map { UnroutedPart(network: $0.network, reason: .moreSpecificRoute, interfaceName: $0.interfaceName) }
+    }
+
     private func recompute() {
         plan = RoutePlanner.plan(rules: rules, network: network, resolutions: resolutions)
         let lookup = self.lookup
-        let next = Self.statuses(rules: rules, plan: plan, access: access, outcomes: outcomes) {
+        let next = Self.statuses(rules: rules, plan: plan, access: access, outcomes: outcomes, shadowed: shadowed) {
             lookup.bestMatch($0)?.interfaceName
         }
         if next != statuses { statuses = next }
@@ -431,6 +455,7 @@ public final class RouteController {
         plan: RoutePlan,
         access: RouteAccess,
         outcomes: [IPNetwork: RouteOutcome],
+        shadowed: [IPNetwork: [UnroutedPart]] = [:],
         interfaceFor: (IPAddress) -> String? = { _ in nil }
     ) -> [UUID: RuleStatus] {
         var result: [UUID: RuleStatus] = [:]
@@ -456,7 +481,8 @@ public final class RouteController {
                     part.interfaceName = interfaceFor(part.network.address)
                     return part
                 }
-                result[rule.id] = status(of: routes, unrouted: unrouted, outcomes: outcomes)
+                let hidden = routes.flatMap { shadowed[$0.network] ?? [] }
+                result[rule.id] = status(of: routes, unrouted: unrouted + hidden, outcomes: outcomes)
             }
         }
         return result

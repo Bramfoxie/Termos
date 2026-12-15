@@ -11156,6 +11156,23 @@
         }
       }
     },
+    "route.partlyMoreSpecific" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ gets no route from this rule: a more specific route sends it through %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ не направляется этим правилом: более точный маршрут отправляет его через %2$@."
+          }
+        }
+      }
+    },
     "route.partlyNoRouter" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -132,6 +132,7 @@ enum RoutePresentation {
                 return switch part.reason {
                 case .familyNotCarried: l(.routePartlyFamily, part.network.description, through)
                 case .noRouter: l(.routePartlyNoRouter, part.network.description, through)
+                case .moreSpecificRoute: l(.routePartlyMoreSpecific, part.network.description, through)
                 }
             }
             let detail = ([appliedDetail(routes, l)].compactMap { $0 } + parts).joined(separator: " ")

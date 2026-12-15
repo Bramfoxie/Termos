@@ -37,4 +37,8 @@ int troute_lookup(int32_t family, const uint8_t *address, int32_t prefix, troute
 /// family needs are not read.
 int troute_parse(const uint8_t *message, size_t length, int32_t family, troute_entry *entry);
 
+/// Reads up to `capacity` entries of `family` from the routing table into `entries` and sets
+/// `*count`. Returns 0 or an errno value. Any user may call it.
+int troute_dump(int32_t family, troute_entry *entries, int32_t capacity, int32_t *count);
+
 #endif

@@ -70,6 +70,8 @@ public struct UnroutedPart: Sendable, Equatable {
         case familyNotCarried
         /// The physical network has no router for this family.
         case noRouter
+        /// A more specific route inside the rule's subnet sends this part elsewhere.
+        case moreSpecificRoute
     }
 
     public let network: IPNetwork

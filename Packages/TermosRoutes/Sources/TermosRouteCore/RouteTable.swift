@@ -21,6 +21,8 @@ public struct RouteTableEntry: Equatable, Sendable {
     public var isCloned: Bool { flags & (RTF_WASCLONED | RTF_LLINFO) != 0 && flags & RTF_STATIC == 0 }
     public var rejects: Bool { flags & (RTF_REJECT | RTF_BLACKHOLE) != 0 }
     public var isInterfaceScoped: Bool { flags & RTF_IFSCOPE != 0 }
+    /// Entries for the Mac's own addresses and for broadcast and multicast groups.
+    public var isAddressEntry: Bool { flags & (RTF_LOCAL | RTF_BROADCAST | RTF_MULTICAST) != 0 }
     /// A static route that passes traffic. Only such a route can be put back as it was after it
     /// was replaced, since `route add` makes static routes.
     public var isReplaceable: Bool { isStatic && !rejects }
@@ -55,6 +57,18 @@ public enum RouteTable {
     /// The entry for exactly `network`, if there is one.
     public static func exact(_ network: IPNetwork) throws(RouteTableError) -> RouteTableEntry? {
         try lookup(network.address, prefix: network.prefix)
+    }
+
+    /// Every entry of `family`, at most 4096.
+    public static func entries(_ family: IPAddress.Family) throws(RouteTableError) -> [RouteTableEntry] {
+        let capacity: Int32 = 4096
+        var raw = [troute_entry](repeating: troute_entry(), count: Int(capacity))
+        var count: Int32 = 0
+        let status = raw.withUnsafeMutableBufferPointer { buffer in
+            troute_dump(family.addressFamily, buffer.baseAddress, capacity, &count)
+        }
+        guard status == 0 else { throw RouteTableError(code: status) }
+        return raw.prefix(Int(count)).compactMap { convert($0, family: family) }
     }
 
     private static func lookup(_ address: IPAddress, prefix: Int) throws(RouteTableError) -> RouteTableEntry? {

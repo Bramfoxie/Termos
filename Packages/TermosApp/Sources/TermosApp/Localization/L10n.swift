@@ -600,6 +600,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case routeInterfaceVPN = "route.interfaceVPN"
     case routeInterfaceWiFi = "route.interfaceWiFi"
     case routePartlyFamily = "route.partlyFamily"
+    case routePartlyMoreSpecific = "route.partlyMoreSpecific"
     case routePartlyNoRouter = "route.partlyNoRouter"
     case routeReplace = "route.replace"
     case routeReplaceHelp = "route.replaceHelp"

@@ -2,6 +2,8 @@
 
 #include <errno.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <sys/sysctl.h>
 #include <net/if.h>
 #include <net/if_dl.h>
 #include <net/route.h>
@@ -243,5 +245,36 @@ int troute_lookup(int32_t family, const uint8_t *address, int32_t prefix, troute
         if (!(entry->flags & RTF_HOST) || memcmp(entry->destination, address, family == AF_INET ? 4 : 16) != 0) return 0;
     }
     *found = 1;
+    return 0;
+}
+
+int troute_dump(int32_t family, troute_entry *entries, int32_t capacity, int32_t *count) {
+    if ((family != AF_INET && family != AF_INET6) || entries == NULL || count == NULL || capacity < 0) return EINVAL;
+    *count = 0;
+    int mib[6] = {CTL_NET, PF_ROUTE, 0, family, NET_RT_DUMP, 0};
+    size_t needed = 0;
+    if (sysctl(mib, 6, NULL, &needed, NULL, 0) < 0) return errno;
+    // The table may grow between the two calls.
+    needed += needed / 4 + 4096;
+    uint8_t *buffer = malloc(needed);
+    if (buffer == NULL) return ENOMEM;
+    if (sysctl(mib, 6, buffer, &needed, NULL, 0) < 0) {
+        int error = errno;
+        free(buffer);
+        return error;
+    }
+    int32_t found = 0;
+    size_t offset = 0;
+    while (offset + sizeof(struct rt_msghdr) <= needed && found < capacity) {
+        struct rt_msghdr header;
+        memcpy(&header, buffer + offset, sizeof(header));
+        if (header.rtm_msglen < sizeof(header) || offset + header.rtm_msglen > needed) break;
+        if (header.rtm_version == RTM_VERSION && troute_parse(buffer + offset, header.rtm_msglen, family, &entries[found])) {
+            found++;
+        }
+        offset += header.rtm_msglen;
+    }
+    free(buffer);
+    *count = found;
     return 0;
 }

@@ -27,12 +27,19 @@ public protocol HostResolving: Sendable {
 public protocol RouteLookup: Sendable {
     func bestMatch(_ address: IPAddress) -> RouteTableEntry?
     func exact(_ network: IPNetwork) -> RouteTableEntry?
+    /// Every entry of `family`; empty when the table cannot be read.
+    func entries(_ family: IPAddress.Family) -> [RouteTableEntry]
+}
+
+extension RouteLookup {
+    public func entries(_ family: IPAddress.Family) -> [RouteTableEntry] { [] }
 }
 
 public struct SystemRouteLookup: RouteLookup {
     public init() {}
     public func bestMatch(_ address: IPAddress) -> RouteTableEntry? { try? RouteTable.bestMatch(for: address) }
     public func exact(_ network: IPNetwork) -> RouteTableEntry? { try? RouteTable.exact(network) }
+    public func entries(_ family: IPAddress.Family) -> [RouteTableEntry] { (try? RouteTable.entries(family)) ?? [] }
 }
 
 public struct SystemHostResolver: HostResolving {
