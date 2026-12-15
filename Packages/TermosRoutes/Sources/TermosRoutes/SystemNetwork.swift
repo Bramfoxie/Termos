@@ -6,7 +6,7 @@ import TermosRouteCore
 /// Reports the interfaces of this Mac and when they change.
 public protocol NetworkObserving: Sendable {
     func snapshot() async -> NetworkSnapshot
-    /// Yields whenever addresses, services or VPNs change. Bursts are not merged.
+    /// Yields whenever addresses, services, VPNs or DNS settings change. Bursts are not merged.
     func changes() -> AsyncStream<Void>
     /// Yields whenever a route is added, deleted or changed in the routing table, also without
     /// any change of interfaces. Bursts are not merged.
@@ -132,12 +132,7 @@ public final class SystemNetworkObserver: NetworkObserving, @unchecked Sendable 
                 continuation.finish()
                 return
             }
-            let keys = ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6", "Setup:/Network/Global/IPv4"] as CFArray
-            let patterns = [
-                "State:/Network/Service/[^/]+/IPv4", "State:/Network/Service/[^/]+/IPv6", "State:/Network/Service/[^/]+/VPN",
-                "State:/Network/Interface/[^/]+/IPv4", "State:/Network/Interface/[^/]+/IPv6", "State:/Network/Interface/[^/]+/Link",
-            ] as CFArray
-            SCDynamicStoreSetNotificationKeys(store, keys, patterns)
+            SCDynamicStoreSetNotificationKeys(store, Self.watchedKeys as CFArray, Self.watchedPatterns as CFArray)
             SCDynamicStoreSetDispatchQueue(store, queue)
             box.store = store
             let queue = self.queue
@@ -187,6 +182,17 @@ public final class SystemNetworkObserver: NetworkObserving, @unchecked Sendable 
             return false
         }
     }
+
+    /// Addresses, services, VPNs and DNS settings: a VPN often sets its DNS servers a moment
+    /// after its addresses, and host names may then resolve differently.
+    static let watchedKeys = [
+        "State:/Network/Global/IPv4", "State:/Network/Global/IPv6", "Setup:/Network/Global/IPv4", "State:/Network/Global/DNS",
+    ]
+    static let watchedPatterns = [
+        "State:/Network/Service/[^/]+/IPv4", "State:/Network/Service/[^/]+/IPv6", "State:/Network/Service/[^/]+/VPN",
+        "State:/Network/Service/[^/]+/DNS",
+        "State:/Network/Interface/[^/]+/IPv4", "State:/Network/Interface/[^/]+/IPv6", "State:/Network/Interface/[^/]+/Link",
+    ]
 
     private final class StoreBox: @unchecked Sendable {
         let continuation: AsyncStream<Void>.Continuation

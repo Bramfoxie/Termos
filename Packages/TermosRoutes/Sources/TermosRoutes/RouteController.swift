@@ -69,10 +69,14 @@ public final class RouteController {
     @ObservationIgnored private let resolver: any HostResolving
     @ObservationIgnored private let lookup: any RouteLookup
     @ObservationIgnored private let debounce: Duration
+    @ObservationIgnored private let lateResolve: Duration
     @ObservationIgnored private var rules: [RouteRule] = []
     @ObservationIgnored private var connection: (any RouteHelperConnecting)?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var resolutions: [String: HostResolution] = [:]
+    /// Names whose answer is shown until the next pass looks them up again.
+    @ObservationIgnored private var staleNames: Set<String> = []
+    @ObservationIgnored private var lateResolveTask: Task<Void, Never>?
     @ObservationIgnored private var outcomes: [IPNetwork: RouteOutcome] = [:]
     @ObservationIgnored private var plan = RoutePlan(desired: [], states: [:])
     @ObservationIgnored private var watchTask: Task<Void, Never>?
@@ -95,13 +99,15 @@ public final class RouteController {
         observer: any NetworkObserving,
         resolver: any HostResolving,
         lookup: any RouteLookup,
-        debounce: Duration = .seconds(1)
+        debounce: Duration = .seconds(1),
+        lateResolve: Duration = .seconds(5)
     ) {
         self.launcher = launcher
         self.observer = observer
         self.resolver = resolver
         self.lookup = lookup
         self.debounce = debounce
+        self.lateResolve = lateResolve
     }
 
     /// A route found missing more often than this within `repeatWindow` is not added again
@@ -134,6 +140,7 @@ public final class RouteController {
         tableWatchTask = nil
         debounceTask?.cancel()
         tableDebounceTask?.cancel()
+        lateResolveTask?.cancel()
     }
 
     /// The interfaces the user can choose from, VPNs first.
@@ -186,6 +193,7 @@ public final class RouteController {
         access = .on
         if let withdrawal { await withdrawal.value }
         guard access == .on else { return }
+        staleNames = Set(resolutions.keys)
         await refreshNetwork()
         await reconcile()
     }
@@ -228,10 +236,23 @@ public final class RouteController {
             try? await Task.sleep(for: debounce)
             guard !Task.isCancelled, let self else { return }
             // Names may resolve differently on the new network.
-            self.resolutions.removeAll()
+            self.staleNames = Set(self.resolutions.keys)
             self.removals.removeAll()
             self.givenUp.removeAll()
             await self.refreshNetwork()
+            await self.reconcile()
+            self.resolveAgainLater()
+        }
+    }
+
+    /// Looks every name up once more a little after a network change, when a VPN may have set
+    /// its DNS servers only after its addresses.
+    private func resolveAgainLater() {
+        lateResolveTask?.cancel()
+        lateResolveTask = Task { [weak self, lateResolve] in
+            try? await Task.sleep(for: lateResolve)
+            guard !Task.isCancelled, let self else { return }
+            self.staleNames = Set(self.resolutions.keys)
             await self.reconcile()
         }
     }
@@ -349,10 +370,23 @@ public final class RouteController {
         recompute()
     }
 
+    /// Looks up names without an answer, names that failed in an earlier pass and names marked
+    /// stale. A stale answer stays visible until its new answer arrives.
     private func resolveHostNames() async {
-        let names = RoutePlanner.hostNames(in: rules).filter { resolutions[$0] == nil }
+        let names = RoutePlanner.hostNames(in: rules).filter { name in
+            switch resolutions[name] {
+            case nil, .failed: true
+            case .pending: false
+            case .resolved: staleNames.contains(name)
+            }
+        }
         guard !names.isEmpty else { return }
-        for name in names { resolutions[name] = .pending }
+        for name in names where resolutions[name] != nil && resolutions[name] != .failed {
+            staleNames.remove(name)
+        }
+        for name in names where resolutions[name] == nil || resolutions[name] == .failed {
+            resolutions[name] = .pending
+        }
         recompute()
         let resolver = self.resolver
         let results = await withTaskGroup(of: (String, [IPAddress]?).self) { group in
@@ -362,6 +396,12 @@ public final class RouteController {
             var collected: [(String, [IPAddress]?)] = []
             for await result in group { collected.append(result) }
             return collected
+        }
+        guard !Task.isCancelled else {
+            for name in names {
+                if resolutions[name] == .pending { resolutions[name] = nil } else { staleNames.insert(name) }
+            }
+            return
         }
         for (name, addresses) in results {
             resolutions[name] = addresses.map { .resolved($0) } ?? .failed
