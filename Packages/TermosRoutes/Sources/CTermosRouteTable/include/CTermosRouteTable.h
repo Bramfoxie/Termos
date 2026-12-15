@@ -1,6 +1,7 @@
 #ifndef CTERMOS_ROUTE_TABLE_H
 #define CTERMOS_ROUTE_TABLE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define TROUTE_GATEWAY_NONE 0
@@ -30,5 +31,10 @@ typedef struct {
 /// destination and prefix is returned. Returns 0 and sets `*found` to 1 or 0, or an errno value.
 /// Any user may call it.
 int troute_lookup(int32_t family, const uint8_t *address, int32_t prefix, troute_entry *entry, int32_t *found);
+
+/// Reads one routing message (an `rt_msghdr` and its addresses) of `length` bytes into `entry`.
+/// Returns 1 when it holds a destination of `family`, else 0. Addresses shorter than their
+/// family needs are not read.
+int troute_parse(const uint8_t *message, size_t length, int32_t family, troute_entry *entry);
 
 #endif

@@ -62,7 +62,19 @@ public enum RouteTable {
         }
         guard status == 0 else { throw RouteTableError(code: status) }
         guard found == 1 else { return nil }
-        let family = address.family
+        return convert(entry, family: address.family)
+    }
+
+    /// The entry a routing message reports: an `rt_msghdr` followed by its addresses.
+    static func entry(message: [UInt8], family: IPAddress.Family) -> RouteTableEntry? {
+        var entry = troute_entry()
+        let parsed = message.withUnsafeBufferPointer { buffer in
+            troute_parse(buffer.baseAddress, buffer.count, family.addressFamily, &entry)
+        }
+        return parsed == 1 ? convert(entry, family: family) : nil
+    }
+
+    private static func convert(_ entry: troute_entry, family: IPAddress.Family) -> RouteTableEntry? {
         let destinationBytes = withUnsafeBytes(of: entry.destination) { Array($0.prefix(family.byteCount)) }
         guard let destination = IPAddress(family: family, bytes: destinationBytes),
               let network = IPNetwork(address: destination.masked(to: Int(entry.prefix)), prefix: Int(entry.prefix)) else {

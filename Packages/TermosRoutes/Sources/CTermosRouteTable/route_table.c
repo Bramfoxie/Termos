@@ -61,13 +61,19 @@ static void fill_mask(int32_t family, int32_t prefix, struct sockaddr_storage *m
     }
 }
 
-static void read_address(const struct sockaddr *sa, int32_t family, uint8_t *out, uint32_t *scope) {
+/// Copies the address of `sa` when it is of `family` and long enough to hold one. Returns 1 when
+/// it copied, else 0. `sa` must be readable for `sa->sa_len` bytes.
+static int read_address(const struct sockaddr *sa, int32_t family, uint8_t *out, uint32_t *scope) {
     if (family == AF_INET && sa->sa_family == AF_INET) {
+        if (sa->sa_len < offsetof(struct sockaddr_in, sin_addr) + 4) return 0;
         memcpy(out, &((const struct sockaddr_in *)sa)->sin_addr, 4);
-    } else if (family == AF_INET6 && sa->sa_family == AF_INET6) {
+        return 1;
+    }
+    if (family == AF_INET6 && sa->sa_family == AF_INET6) {
+        if (sa->sa_len < offsetof(struct sockaddr_in6, sin6_addr) + 16) return 0;
         const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)sa;
         memcpy(out, &sin6->sin6_addr, 16);
-        if (scope) *scope = sin6->sin6_scope_id;
+        if (scope && sa->sa_len >= sizeof(struct sockaddr_in6)) *scope = sin6->sin6_scope_id;
         // The kernel embeds the scope of link-local addresses in bytes 2 and 3 (KAME).
         if (out[0] == 0xfe && (out[1] & 0xc0) == 0x80) {
             uint32_t embedded = ((uint32_t)out[2] << 8) | out[3];
@@ -75,7 +81,69 @@ static void read_address(const struct sockaddr *sa, int32_t family, uint8_t *out
             out[2] = 0;
             out[3] = 0;
         }
+        return 1;
     }
+    return 0;
+}
+
+int troute_parse(const uint8_t *message, size_t length, int32_t family, troute_entry *entry) {
+    if (message == NULL || entry == NULL || (family != AF_INET && family != AF_INET6)) return 0;
+    if (length < sizeof(struct rt_msghdr)) return 0;
+    struct rt_msghdr header;
+    memcpy(&header, message, sizeof(header));
+    if (header.rtm_msglen > length || header.rtm_msglen < sizeof(header)) return 0;
+    memset(entry, 0, sizeof(*entry));
+    int full = family == AF_INET ? 32 : 128;
+
+    const uint8_t *end = message + header.rtm_msglen;
+    const uint8_t *cursor = message + sizeof(header);
+    const struct sockaddr *reported[RTAX_MAX];
+    memset(reported, 0, sizeof(reported));
+    for (int index = 0; index < RTAX_MAX; index++) {
+        if (!(header.rtm_addrs & (1 << index))) continue;
+        // Only sa_len is read before the step is checked; the kernel shortens masks below
+        // sizeof(struct sockaddr).
+        if (cursor + 2 > end) break;
+        const struct sockaddr *sa = (const struct sockaddr *)cursor;
+        size_t step = ROUNDUP(sa->sa_len);
+        if (cursor + step > end) break;
+        reported[index] = sa;
+        cursor += step;
+    }
+
+    const struct sockaddr *rdst = reported[RTAX_DST];
+    if (rdst == NULL || !read_address(rdst, family, entry->destination, NULL)) return 0;
+    entry->family = family;
+    entry->flags = header.rtm_flags;
+    entry->prefix = (entry->flags & RTF_HOST) ? full : mask_prefix(reported[RTAX_NETMASK], family);
+    entry->interfaceIndex = header.rtm_index;
+
+    const struct sockaddr *gateway = reported[RTAX_GATEWAY];
+    if (gateway != NULL) {
+        if (gateway->sa_family == AF_LINK) {
+            const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)gateway;
+            entry->gatewayKind = TROUTE_GATEWAY_LINK;
+            if (gateway->sa_len >= offsetof(struct sockaddr_dl, sdl_type) && sdl->sdl_index != 0) {
+                entry->interfaceIndex = sdl->sdl_index;
+            }
+        } else if (read_address(gateway, family, entry->gateway, &entry->gatewayScope)) {
+            entry->gatewayKind = TROUTE_GATEWAY_ADDRESS;
+        }
+    }
+    const struct sockaddr *interface = reported[RTAX_IFP];
+    if (interface != NULL && interface->sa_family == AF_LINK && interface->sa_len >= offsetof(struct sockaddr_dl, sdl_data)) {
+        const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)interface;
+        size_t room = interface->sa_len - offsetof(struct sockaddr_dl, sdl_data);
+        size_t nameLength = sdl->sdl_nlen < room ? sdl->sdl_nlen : room;
+        if (nameLength > sizeof(entry->interfaceName) - 1) nameLength = sizeof(entry->interfaceName) - 1;
+        memcpy(entry->interfaceName, sdl->sdl_data, nameLength);
+        entry->interfaceName[nameLength] = 0;
+        if (sdl->sdl_index != 0) entry->interfaceIndex = sdl->sdl_index;
+    }
+    if (entry->interfaceName[0] == 0 && entry->interfaceIndex != 0) {
+        if_indextoname(entry->interfaceIndex, entry->interfaceName);
+    }
+    return 1;
 }
 
 int troute_lookup(int32_t family, const uint8_t *address, int32_t prefix, troute_entry *entry, int32_t *found) {
@@ -167,50 +235,7 @@ int troute_lookup(int32_t family, const uint8_t *address, int32_t prefix, troute
     if (length == 0) return ETIMEDOUT;
     if (message.header.rtm_errno != 0) return message.header.rtm_errno == ESRCH ? 0 : message.header.rtm_errno;
     if (message.header.rtm_msglen > length) return EMSGSIZE;
-
-    const uint8_t *end = (const uint8_t *)&message + message.header.rtm_msglen;
-    cursor = message.space;
-    const struct sockaddr *reported[RTAX_MAX];
-    memset(reported, 0, sizeof(reported));
-    for (int index = 0; index < RTAX_MAX; index++) {
-        if (!(message.header.rtm_addrs & (1 << index))) continue;
-        if (cursor + sizeof(struct sockaddr) > end) break;
-        const struct sockaddr *sa = (const struct sockaddr *)cursor;
-        size_t step = ROUNDUP(sa->sa_len);
-        if (cursor + step > end) break;
-        reported[index] = sa;
-        cursor += step;
-    }
-
-    const struct sockaddr *rdst = reported[RTAX_DST];
-    if (rdst == NULL || rdst->sa_family != family) return 0;
-    entry->family = family;
-    read_address(rdst, family, entry->destination, NULL);
-    entry->flags = message.header.rtm_flags;
-    entry->prefix = (entry->flags & RTF_HOST) ? full : mask_prefix(reported[RTAX_NETMASK], family);
-
-    const struct sockaddr *gateway = reported[RTAX_GATEWAY];
-    if (gateway != NULL) {
-        if (gateway->sa_family == AF_LINK) {
-            const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)gateway;
-            entry->gatewayKind = TROUTE_GATEWAY_LINK;
-            entry->interfaceIndex = sdl->sdl_index;
-        } else if (gateway->sa_family == family) {
-            entry->gatewayKind = TROUTE_GATEWAY_ADDRESS;
-            read_address(gateway, family, entry->gateway, &entry->gatewayScope);
-        }
-    }
-    const struct sockaddr *interface = reported[RTAX_IFP];
-    if (interface != NULL && interface->sa_family == AF_LINK) {
-        const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)interface;
-        size_t nameLength = sdl->sdl_nlen < sizeof(entry->interfaceName) - 1 ? sdl->sdl_nlen : sizeof(entry->interfaceName) - 1;
-        memcpy(entry->interfaceName, sdl->sdl_data, nameLength);
-        entry->interfaceName[nameLength] = 0;
-        if (sdl->sdl_index != 0) entry->interfaceIndex = sdl->sdl_index;
-    }
-    if (entry->interfaceName[0] == 0 && entry->interfaceIndex != 0) {
-        if_indextoname(entry->interfaceIndex, entry->interfaceName);
-    }
+    if (!troute_parse((const uint8_t *)&message, (size_t)length, family, entry)) return 0;
 
     if (exact_network) {
         if (entry->prefix != prefix || memcmp(entry->destination, address, family == AF_INET ? 4 : 16) != 0) return 0;
