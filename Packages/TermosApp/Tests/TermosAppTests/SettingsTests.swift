@@ -111,7 +111,7 @@ struct SettingsTests {
         let arguments = [
             "Termos", "--termos-sample-data", "--termos-temporary-store", "--termos-store-directory=/tmp/x",
             "--termos-seed-file=/tmp/seed.json", "--termos-ai-port=51900", "--termos-ai-token=abc",
-            "--termos-open=web,db", "--termos-files", "--termos-screen=ai", "--termos-quick-connect=root@10.0.0.1",
+            "--termos-open=web,db", "--termos-files", "--termos-hide-sidebar", "--termos-screen=ai", "--termos-quick-connect=root@10.0.0.1",
             "--termos-upload=web|/etc/passwd|/tmp", "--termos-download=web|/etc/shadow|/tmp",
             "--termos-language=ru", "--termos-appearance=dark", "--termos-window-size=1400x900",
         ]
@@ -125,7 +125,7 @@ struct SettingsTests {
 
         let debug = LaunchOptions(arguments: arguments, configuration: .debug)
         #expect(debug.seedFile != nil && debug.aiToken == "abc" && debug.openHosts == ["web", "db"])
-        #expect(debug.showsFiles && debug.transfers.count == 2 && debug.screen == .aiAccess)
+        #expect(debug.showsFiles && debug.hidesSidebar && debug.transfers.count == 2 && debug.screen == .aiAccess)
     }
 
     @Test func seedFileNeverReachesAPersistentStore() {

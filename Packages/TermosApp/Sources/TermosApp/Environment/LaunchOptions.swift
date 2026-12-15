@@ -61,6 +61,7 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
 ///   It replaces `--termos-store-directory`, so a seed never reaches a persistent store.
 /// - `--termos-open=<label>,<label>`: hosts to open in tabs of the first window.
 /// - `--termos-files`: shows the file browser in the tabs that `--termos-open` opened.
+/// - `--termos-hide-sidebar`: the first window starts with the sidebar hidden.
 /// - `--termos-upload=<label>|<local path>|<remote folder>` and
 ///   `--termos-download=<label>|<remote path>|<local folder>`: transfers queued at launch;
 ///   each may be given more than once.
@@ -86,6 +87,7 @@ public struct LaunchOptions: Sendable, Equatable {
     public var seedFile: URL?
     public var openHosts: [String] = []
     public var showsFiles = false
+    public var hidesSidebar = false
     public var transfers: [LaunchTransfer] = []
     public var aiPort: Int?
     public var aiToken: String?
@@ -160,6 +162,7 @@ public struct LaunchOptions: Sendable, Equatable {
         case "--termos-open":
             openHosts = value?.split(separator: ",").map(String.init) ?? []
         case "--termos-files": showsFiles = true
+        case "--termos-hide-sidebar": hidesSidebar = true
         case "--termos-upload":
             if let transfer = LaunchTransfer(value, isUpload: true) { transfers.append(transfer) }
         case "--termos-download":

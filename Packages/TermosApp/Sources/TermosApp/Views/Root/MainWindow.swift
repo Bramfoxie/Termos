@@ -164,6 +164,7 @@ struct MainWindow: View {
         await environment.start()
         if !environment.openedLaunchHosts {
             environment.openedLaunchHosts = true
+            if environment.launch.hidesSidebar { model.showsSidebar = false }
             for label in environment.launch.openHosts {
                 if let host = environment.library.hosts.first(where: { $0.label == label }) {
                     model.openSession(.host(host.id)).showsFiles = environment.launch.showsFiles
