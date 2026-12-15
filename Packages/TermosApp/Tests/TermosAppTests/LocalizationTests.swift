@@ -120,12 +120,15 @@ struct LocalizationTests {
 
     @MainActor
     @Test(arguments: [AppLanguage.english, .russian])
-    func globalAutoRunDefaultUsesTheHostEditorNameAndSaysWhichChoiceWins(language: AppLanguage) {
+    func theDefaultNotesNameTheChoicesAsTheControlsDo(language: AppLanguage) {
         let l = Localizer(language: language)
-        #expect(l(.aiPolicyAutoRun).hasPrefix(l(.aiPolicyShortAutoRun)))
         let note = AIPresentation.defaultConfirmationNote(localizer: l)
-        for name in [l(.aiPolicyShortDefault), l(.aiPolicyShortConfirm), l(.aiPolicyShortAutoRun)] {
+        for name in [l(.aiPolicyDefault), l(.aiPolicyConfirm), l(.aiPolicyAutoRun)] {
             #expect(note.contains(name), "\(name) in \(note)")
+        }
+        let tabNote = AIPresentation.defaultTabNote(showsTabs: true, localizer: l)
+        for name in [l(.aiPolicyDefault), l(.agentTabShow), l(.agentTabHide)] {
+            #expect(tabNote.contains(name), "\(name) in \(tabNote)")
         }
         let following = AIPresentation.hostConfirmationNote(.followDefault, default: .autoRun, localizer: l)
         #expect(following == l(.aiPolicyFromSettings, l(.aiPolicyAutoRunNote)))
@@ -133,9 +136,13 @@ struct LocalizationTests {
         #expect(own == l(.aiPolicyConfirmNote))
     }
 
-    @Test func autoRunIsNamedTheSameInSettingsAndTheHostEditor() {
-        #expect(Localizer(language: .english)(.aiPolicyAutoRun) == "Auto run")
-        #expect(Localizer(language: .russian)(.aiPolicyAutoRun) == "Автозапуск")
+    @Test func agentChoicesHaveOneNameEverywhere() {
+        let ru = Localizer(language: .russian)
+        #expect([ru(.aiPolicyDefault), ru(.aiPolicyConfirm), ru(.aiPolicyAutoRun)] == ["По умолчанию", "Спрашивать", "Автозапуск"])
+        #expect([ru(.aiPolicyDefault), ru(.agentTabShow), ru(.agentTabHide)] == ["По умолчанию", "Показывать", "Скрывать"])
+        let en = Localizer(language: .english)
+        #expect([en(.aiPolicyDefault), en(.aiPolicyConfirm), en(.aiPolicyAutoRun)] == ["Default", "Ask each time", "Auto run"])
+        #expect([en(.agentTabShow), en(.agentTabHide)] == ["Show", "Hide"])
     }
 
     @Test func storeErrorsHaveMessages() {

@@ -2958,13 +2958,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "As in settings"
+            "value" : "Default"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Как в настройках"
+            "value" : "По умолчанию"
           }
         }
       }
@@ -2982,57 +2982,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Из настроек: %@"
-          }
-        }
-      }
-    },
-    "ai.policyShortAutoRun" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auto run"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Авто"
-          }
-        }
-      }
-    },
-    "ai.policyShortConfirm" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ask"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Спросить"
-          }
-        }
-      }
-    },
-    "ai.policyShortDefault" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Default"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Обычно"
           }
         }
       }

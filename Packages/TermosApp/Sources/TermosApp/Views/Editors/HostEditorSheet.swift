@@ -428,9 +428,9 @@ struct HostEditorSheet: View {
                         PrismSegmentedControl(
                             selection: $editor.aiConfirmation,
                             segments: [
-                                PrismSegment(HostCommandConfirmation.followDefault, title: l(.aiPolicyShortDefault), accessibilityLabel: l(.aiPolicyDefault)),
-                                PrismSegment(HostCommandConfirmation.alwaysConfirm, title: l(.aiPolicyShortConfirm), accessibilityLabel: l(.aiPolicyConfirm)),
-                                PrismSegment(HostCommandConfirmation.neverConfirm, title: l(.aiPolicyShortAutoRun), accessibilityLabel: l(.aiPolicyAutoRun)),
+                                PrismSegment(HostCommandConfirmation.followDefault, title: l(.aiPolicyDefault)),
+                                PrismSegment(HostCommandConfirmation.alwaysConfirm, title: l(.aiPolicyConfirm)),
+                                PrismSegment(HostCommandConfirmation.neverConfirm, title: l(.aiPolicyAutoRun)),
                             ],
                             fillsWidth: true
                         )
@@ -445,7 +445,7 @@ struct HostEditorSheet: View {
                         PrismSegmentedControl(
                             selection: $editor.aiTab,
                             segments: [
-                                PrismSegment(HostAITabVisibility.followDefault, title: l(.aiPolicyShortDefault), accessibilityLabel: l(.aiPolicyDefault)),
+                                PrismSegment(HostAITabVisibility.followDefault, title: l(.aiPolicyDefault)),
                                 PrismSegment(HostAITabVisibility.on, title: l(.agentTabShow)),
                                 PrismSegment(HostAITabVisibility.off, title: l(.agentTabHide)),
                             ],

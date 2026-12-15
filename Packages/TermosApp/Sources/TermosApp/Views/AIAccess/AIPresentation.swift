@@ -251,7 +251,7 @@ enum AIPresentation {
     }
 
     static func defaultConfirmationNote(localizer l: Localizer) -> String {
-        l(.aiConfirmationDefaultNote, l(.aiPolicyShortDefault), l(.aiPolicyShortConfirm), l(.aiPolicyShortAutoRun))
+        l(.aiConfirmationDefaultNote, l(.aiPolicyDefault), l(.aiPolicyConfirm), l(.aiPolicyAutoRun))
     }
 
     /// The note under a host's policy. A host that follows the default names the setting it follows.
@@ -281,7 +281,7 @@ enum AIPresentation {
     /// The note under the default tab setting: the same text as on a host, and which hosts follow it.
     static func defaultTabNote(showsTabs: Bool, localizer l: Localizer) -> String {
         tabNote(shows: showsTabs, localizer: l) + " "
-            + l(.aiConfirmationDefaultNote, l(.aiPolicyShortDefault), l(.agentTabShow), l(.agentTabHide))
+            + l(.aiConfirmationDefaultNote, l(.aiPolicyDefault), l(.agentTabShow), l(.agentTabHide))
     }
 
     private static func tabNote(shows: Bool, localizer l: Localizer) -> String {
