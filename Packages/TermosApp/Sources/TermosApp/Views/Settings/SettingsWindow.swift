@@ -27,6 +27,9 @@ struct SettingsWindow: View {
         .background(AuxiliaryWindowReader(placer: placer))
         .background(WindowBackdrop(colors: [.violet, .teal], intensity: 0.7))
         .navigationTitle(Text(verbatim: l(pane.title)))
+        // A unified toolbar, even an empty one, sets the window buttons as low and as far in as
+        // in the main window, inside the sidebar panel.
+        .toolbar { ToolbarSpacer(.flexible) }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }

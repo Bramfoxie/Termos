@@ -1,25 +1,36 @@
 import AppKit
 import SwiftUI
+import TermosDesign
 import TermosSSH
 import Testing
 
 @testable import TermosApp
 
-/// A main window as the app shows it: full size content under a unified toolbar.
+/// A window as the app shows it: full size content under a transparent title bar.
 @MainActor
 private final class TitleBarWindow {
     let window: NSWindow
     let host: NSView
 
-    init(model: WindowModel) {
+    /// The main window, with the unified toolbar its scene asks for.
+    convenience init(model: WindowModel) {
+        self.init(MainWindow(model: model), size: CGSize(width: 1280, height: 820)) { $0.toolbarStyle = .unified }
+    }
+
+    /// The settings window, set up as the app sets it up.
+    convenience init(settings environment: AppEnvironment) {
+        self.init(SettingsWindow(environment: environment), size: CGSize(width: 940, height: 680), configure: AuxiliaryWindowPlacer.configure)
+    }
+
+    init(_ root: some View, size: CGSize, configure: (NSWindow) -> Void) {
         window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 1280, height: 820),
+            contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.toolbarStyle = .unified
         window.titlebarAppearsTransparent = true
-        let hosting = NSHostingView(rootView: MainWindow(model: model).environment(\.localizer, Localizer(language: .english)))
+        configure(window)
+        let hosting = NSHostingView(rootView: root.environment(\.localizer, Localizer(language: .english)))
         hosting.sceneBridgingOptions = [.toolbars, .title]
         window.contentView = hosting
         host = hosting
@@ -73,6 +84,13 @@ private final class TitleBarWindow {
         window.sendEvent(event(.leftMouseDown))
         window.sendEvent(event(.leftMouseUp))
         await settle()
+    }
+
+    /// The frame of a window button, in points from the top leading window corner.
+    func buttonFrame(_ kind: NSWindow.ButtonType) -> CGRect? {
+        guard let button = window.standardWindowButton(kind), let superview = button.superview else { return nil }
+        let frame = superview.convert(button.frame, to: nil)
+        return CGRect(x: frame.minX, y: window.frame.height - frame.maxY, width: frame.width, height: frame.height)
     }
 
     func close() {
@@ -142,5 +160,27 @@ struct TitleBarHitTests {
         #expect(window.reachesContent(at: home))
         await window.click(at: home)
         #expect(!model.showsTerminal)
+    }
+
+    @Test func settingsWindowButtonsSitAsInTheMainWindow() async throws {
+        let environment = try await makeEnvironment()
+        let main = TitleBarWindow(model: WindowModel(environment: environment))
+        defer { main.close() }
+        let settings = TitleBarWindow(settings: environment)
+        defer { settings.close() }
+        await main.settle()
+        await settings.settle()
+        let expected = try #require(main.buttonFrame(.closeButton))
+        let close = try #require(settings.buttonFrame(.closeButton))
+        #expect(close == expected)
+        // Inside the sidebar panel, which starts at the window panel inset.
+        #expect(close.minX >= PrismRadius.windowPanelInset + 8 && close.minY >= PrismRadius.windowPanelInset + 8)
+
+        for point in [CGPoint(x: 120, y: 20), CGPoint(x: 400, y: 26), CGPoint(x: 900, y: 26)] {
+            let view = try #require(settings.hitView(at: point))
+            #expect(view.mouseDownCanMoveWindow, "\(type(of: view)) at \(point)")
+        }
+        // The search field below the strip still takes clicks.
+        #expect(settings.reachesContent(at: CGPoint(x: 110, y: 72)))
     }
 }

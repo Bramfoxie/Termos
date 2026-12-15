@@ -52,6 +52,8 @@ final class AuxiliaryWindowPlacer {
     static func configure(_ window: NSWindow) {
         window.collectionBehavior.remove(.canJoinAllSpaces)
         window.collectionBehavior.insert(.moveToActiveSpace)
+        // The Settings scene ignores `windowToolbarStyle` and shows its toolbar as a second row.
+        window.toolbarStyle = .unified
     }
 
     /// The origin that centers a window of `size` on `anchor`, kept inside `visible`.
