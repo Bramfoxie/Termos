@@ -245,6 +245,12 @@ private struct TerminalTabContent: View {
                     }
                     .frame(maxWidth: 560)
                 }
+                if session.state == .connected, let failure = handle.sudoFill.failure {
+                    Banner(.warning, title: l(.sudoFillNotSent, sudoFailureText(failure)), dismissLabel: l(.securityDismiss)) {
+                        handle.sudoFill.dismissFailure()
+                    }
+                    .frame(maxWidth: 560)
+                }
                 if handle.isFinding {
                     HStack {
                         Spacer()
@@ -276,6 +282,17 @@ private struct TerminalTabContent: View {
         }
         .animation(.smooth(duration: 0.2), value: dropNotice)
         .animation(.smooth(duration: 0.15), value: handle.drop.hover)
+        .overlay(alignment: .bottom) {
+            if let offer = handle.sudoFill.current {
+                SudoFillPill(
+                    login: offer.login, tint: summary.color,
+                    onFill: { handle.sudoFill.fill() }, onDismiss: { handle.sudoFill.dismiss() }
+                )
+                .padding(.bottom, 52)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.18), value: handle.sudoFill.current)
         .overlay(alignment: .bottom) {
             TerminalStatusPill(items: statusItems)
                 .padding(.bottom, 12)
@@ -355,6 +372,14 @@ private struct TerminalTabContent: View {
     private func inputErrorText(_ error: any Error) -> String {
         if let error = error as? any DomainError { return l.message(for: error) }
         return l(.errorUnexpected)
+    }
+
+    private func sudoFailureText(_ failure: SudoFillOffer.Failure) -> String {
+        switch failure {
+        case .store(let error): l(error)
+        case .unavailable: l(.sudoFillUnavailable)
+        case .other: l(.errorUnexpected)
+        }
     }
 
     private func refusalText(_ refusal: TerminalRequestRefusal) -> String {

@@ -32,6 +32,8 @@ public final class SessionHandle: Identifiable {
     public let target: SessionTarget
     public let terminal: TerminalSession
     public let security: TerminalSecurityBroker
+    /// The offer to fill the saved password at a sudo prompt of this terminal.
+    public let sudoFill: SudoFillOffer
     /// The window whose tab strip shows the session.
     public internal(set) var windowID: UUID
     public var isFinding = false
@@ -53,6 +55,7 @@ public final class SessionHandle: Identifiable {
 
     init(session: Session, target: SessionTarget, terminal: TerminalSession, security: TerminalSecurityBroker, windowID: UUID) {
         self.session = session
+        sudoFill = SudoFillOffer(session: session, terminal: terminal)
         id = session.id
         self.target = target
         self.terminal = terminal
