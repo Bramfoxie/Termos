@@ -146,7 +146,7 @@ enum RoutePresentation {
                 case .moreSpecificRoute: l(.routePartlyMoreSpecific, part.network.description, through)
                 }
             }
-            let detail = ([appliedDetail(routes, l)].compactMap { $0 } + parts).joined(separator: " ")
+            let detail = ([appliedDetail(routes, l).map { $0 + "." }].compactMap { $0 } + parts).joined(separator: " ")
             return RouteStatusText(text: l(.routeStatusPartlyApplied), status: .connecting, detail: detail, isProblem: true)
         }
     }

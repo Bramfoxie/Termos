@@ -194,13 +194,13 @@ struct RouteAppTests {
             unrouted: [UnroutedPart(network: IPNetwork("2001:db8::5")!, reason: .familyNotCarried, interfaceName: "en0")])
         let text = RoutePresentation.status(status, route: routes[0], library: environment.library, l)
         #expect(text.text == l(.routeStatusPartlyApplied))
-        #expect(text.detail == l(.routeAppliedVia, "utun4") + " " + l(.routePartlyFamily, "2001:db8::5", "en0"))
+        #expect(text.detail == l(.routeAppliedVia, "utun4") + ". " + l(.routePartlyFamily, "2001:db8::5", "en0"))
         #expect(text.status == .connecting)
         let shadowed = RuleStatus.partlyApplied(
             [AppliedRoute(network: IPNetwork("10.20.0.0/16")!, interfaceName: "utun4", gateway: nil)],
             unrouted: [UnroutedPart(network: IPNetwork("10.20.5.0/24")!, reason: .moreSpecificRoute, interfaceName: "en0")])
         #expect(RoutePresentation.status(shadowed, route: routes[0], library: environment.library, l).detail
-            == l(.routeAppliedVia, "utun4") + " " + l(.routePartlyMoreSpecific, "10.20.5.0/24", "en0"))
+            == l(.routeAppliedVia, "utun4") + ". " + l(.routePartlyMoreSpecific, "10.20.5.0/24", "en0"))
         let russian = Localizer(language: .russian)
         #expect(RoutePresentation.status(status, route: routes[0], library: environment.library, russian).text == "Применён частично")
     }
