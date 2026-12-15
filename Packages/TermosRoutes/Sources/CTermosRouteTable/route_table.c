@@ -1,0 +1,222 @@
+#include "CTermosRouteTable.h"
+
+#include <errno.h>
+#include <stddef.h>
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <net/route.h>
+#include <netinet/in.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#define ROUNDUP(a) ((a) > 0 ? (1 + (((a) - 1) | (sizeof(uint32_t) - 1))) : sizeof(uint32_t))
+
+static int mask_prefix(const struct sockaddr *mask, int32_t family) {
+    if (mask == NULL) return family == AF_INET ? 32 : 128;
+    const uint8_t *bytes;
+    size_t length;
+    size_t offset;
+    if (family == AF_INET) {
+        offset = offsetof(struct sockaddr_in, sin_addr);
+        length = 4;
+    } else {
+        offset = offsetof(struct sockaddr_in6, sin6_addr);
+        length = 16;
+    }
+    bytes = (const uint8_t *)mask + offset;
+    // The kernel shortens masks to their last non-zero byte; missing bytes are zero.
+    size_t available = mask->sa_len > offset ? mask->sa_len - offset : 0;
+    int prefix = 0;
+    for (size_t i = 0; i < length; i++) {
+        uint8_t byte = i < available ? bytes[i] : 0;
+        for (int bit = 7; bit >= 0; bit--) {
+            if (byte & (1 << bit)) prefix++;
+            else return prefix;
+        }
+    }
+    return prefix;
+}
+
+static void fill_mask(int32_t family, int32_t prefix, struct sockaddr_storage *mask) {
+    memset(mask, 0, sizeof(*mask));
+    uint8_t *bytes;
+    int length;
+    if (family == AF_INET) {
+        struct sockaddr_in *sin = (struct sockaddr_in *)mask;
+        sin->sin_len = sizeof(*sin);
+        sin->sin_family = AF_INET;
+        bytes = (uint8_t *)&sin->sin_addr;
+        length = 4;
+    } else {
+        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)mask;
+        sin6->sin6_len = sizeof(*sin6);
+        sin6->sin6_family = AF_INET6;
+        bytes = (uint8_t *)&sin6->sin6_addr;
+        length = 16;
+    }
+    for (int i = 0; i < length && prefix > 0; i++, prefix -= 8) {
+        bytes[i] = prefix >= 8 ? 0xff : (uint8_t)(0xff << (8 - prefix));
+    }
+}
+
+static void read_address(const struct sockaddr *sa, int32_t family, uint8_t *out, uint32_t *scope) {
+    if (family == AF_INET && sa->sa_family == AF_INET) {
+        memcpy(out, &((const struct sockaddr_in *)sa)->sin_addr, 4);
+    } else if (family == AF_INET6 && sa->sa_family == AF_INET6) {
+        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)sa;
+        memcpy(out, &sin6->sin6_addr, 16);
+        if (scope) *scope = sin6->sin6_scope_id;
+        // The kernel embeds the scope of link-local addresses in bytes 2 and 3 (KAME).
+        if (out[0] == 0xfe && (out[1] & 0xc0) == 0x80) {
+            uint32_t embedded = ((uint32_t)out[2] << 8) | out[3];
+            if (scope && *scope == 0) *scope = embedded;
+            out[2] = 0;
+            out[3] = 0;
+        }
+    }
+}
+
+int troute_lookup(int32_t family, const uint8_t *address, int32_t prefix, troute_entry *entry, int32_t *found) {
+    if ((family != AF_INET && family != AF_INET6) || address == NULL || entry == NULL || found == NULL) return EINVAL;
+    int full = family == AF_INET ? 32 : 128;
+    if (prefix > full) return EINVAL;
+    memset(entry, 0, sizeof(*entry));
+    *found = 0;
+
+    struct {
+        struct rt_msghdr header;
+        uint8_t space[512];
+    } message;
+    memset(&message, 0, sizeof(message));
+
+    uint8_t *cursor = message.space;
+    struct sockaddr_storage destination;
+    memset(&destination, 0, sizeof(destination));
+    if (family == AF_INET) {
+        struct sockaddr_in *sin = (struct sockaddr_in *)&destination;
+        sin->sin_len = sizeof(*sin);
+        sin->sin_family = AF_INET;
+        memcpy(&sin->sin_addr, address, 4);
+    } else {
+        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&destination;
+        sin6->sin6_len = sizeof(*sin6);
+        sin6->sin6_family = AF_INET6;
+        memcpy(&sin6->sin6_addr, address, 16);
+    }
+    struct sockaddr *dst = (struct sockaddr *)&destination;
+    memcpy(cursor, dst, dst->sa_len);
+    cursor += ROUNDUP(dst->sa_len);
+    int addrs = RTA_DST | RTA_IFP;
+
+    // A host route has no mask; a best-match lookup of its address returns it when it exists.
+    int exact_network = prefix >= 0 && prefix < full;
+    if (exact_network) {
+        struct sockaddr_storage mask;
+        fill_mask(family, prefix, &mask);
+        struct sockaddr *m = (struct sockaddr *)&mask;
+        memcpy(cursor, m, m->sa_len);
+        cursor += ROUNDUP(m->sa_len);
+        addrs |= RTA_NETMASK;
+    }
+
+    struct sockaddr_dl ifp;
+    memset(&ifp, 0, sizeof(ifp));
+    ifp.sdl_len = sizeof(ifp);
+    ifp.sdl_family = AF_LINK;
+    memcpy(cursor, &ifp, sizeof(ifp));
+    cursor += ROUNDUP(sizeof(ifp));
+
+    static int32_t sequence = 0;
+    int32_t seq = __sync_add_and_fetch(&sequence, 1);
+    message.header.rtm_msglen = (u_short)(cursor - (uint8_t *)&message);
+    message.header.rtm_version = RTM_VERSION;
+    message.header.rtm_type = RTM_GET;
+    message.header.rtm_flags = RTF_UP;
+    message.header.rtm_addrs = addrs;
+    message.header.rtm_seq = seq;
+
+    int fd = socket(PF_ROUTE, SOCK_RAW, family);
+    if (fd < 0) return errno;
+    struct timeval timeout = {2, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+
+    if (write(fd, &message, message.header.rtm_msglen) < 0) {
+        int error = errno;
+        close(fd);
+        return error == ESRCH ? 0 : error;
+    }
+
+    pid_t pid = getpid();
+    ssize_t length = 0;
+    for (int attempt = 0; attempt < 64; attempt++) {
+        length = read(fd, &message, sizeof(message));
+        if (length < 0) {
+            int error = errno;
+            close(fd);
+            return error;
+        }
+        if (length >= (ssize_t)sizeof(struct rt_msghdr) && message.header.rtm_seq == seq &&
+            message.header.rtm_pid == pid && message.header.rtm_type == RTM_GET) {
+            break;
+        }
+        length = 0;
+    }
+    close(fd);
+    if (length == 0) return ETIMEDOUT;
+    if (message.header.rtm_errno != 0) return message.header.rtm_errno == ESRCH ? 0 : message.header.rtm_errno;
+    if (message.header.rtm_msglen > length) return EMSGSIZE;
+
+    const uint8_t *end = (const uint8_t *)&message + message.header.rtm_msglen;
+    cursor = message.space;
+    const struct sockaddr *reported[RTAX_MAX];
+    memset(reported, 0, sizeof(reported));
+    for (int index = 0; index < RTAX_MAX; index++) {
+        if (!(message.header.rtm_addrs & (1 << index))) continue;
+        if (cursor + sizeof(struct sockaddr) > end) break;
+        const struct sockaddr *sa = (const struct sockaddr *)cursor;
+        size_t step = ROUNDUP(sa->sa_len);
+        if (cursor + step > end) break;
+        reported[index] = sa;
+        cursor += step;
+    }
+
+    const struct sockaddr *rdst = reported[RTAX_DST];
+    if (rdst == NULL || rdst->sa_family != family) return 0;
+    entry->family = family;
+    read_address(rdst, family, entry->destination, NULL);
+    entry->flags = message.header.rtm_flags;
+    entry->prefix = (entry->flags & RTF_HOST) ? full : mask_prefix(reported[RTAX_NETMASK], family);
+
+    const struct sockaddr *gateway = reported[RTAX_GATEWAY];
+    if (gateway != NULL) {
+        if (gateway->sa_family == AF_LINK) {
+            const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)gateway;
+            entry->gatewayKind = TROUTE_GATEWAY_LINK;
+            entry->interfaceIndex = sdl->sdl_index;
+        } else if (gateway->sa_family == family) {
+            entry->gatewayKind = TROUTE_GATEWAY_ADDRESS;
+            read_address(gateway, family, entry->gateway, &entry->gatewayScope);
+        }
+    }
+    const struct sockaddr *interface = reported[RTAX_IFP];
+    if (interface != NULL && interface->sa_family == AF_LINK) {
+        const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)interface;
+        size_t nameLength = sdl->sdl_nlen < sizeof(entry->interfaceName) - 1 ? sdl->sdl_nlen : sizeof(entry->interfaceName) - 1;
+        memcpy(entry->interfaceName, sdl->sdl_data, nameLength);
+        entry->interfaceName[nameLength] = 0;
+        if (sdl->sdl_index != 0) entry->interfaceIndex = sdl->sdl_index;
+    }
+    if (entry->interfaceName[0] == 0 && entry->interfaceIndex != 0) {
+        if_indextoname(entry->interfaceIndex, entry->interfaceName);
+    }
+
+    if (exact_network) {
+        if (entry->prefix != prefix || memcmp(entry->destination, address, family == AF_INET ? 4 : 16) != 0) return 0;
+    } else if (prefix == full) {
+        if (!(entry->flags & RTF_HOST) || memcmp(entry->destination, address, family == AF_INET ? 4 : 16) != 0) return 0;
+    }
+    *found = 1;
+    return 0;
+}
