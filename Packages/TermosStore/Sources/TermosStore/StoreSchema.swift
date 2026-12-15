@@ -1,4 +1,5 @@
 import CoreData
+import Darwin
 import Foundation
 import SwiftData
 
@@ -72,14 +73,63 @@ public func makeStoreContainer(inMemory: Bool = false) throws -> ModelContainer 
     ))
 }
 
+/// Why an existing store file was not opened.
+public enum StoreOpenError: Error, Equatable {
+    /// The store needs a migration, but another process has its files open. Nothing was changed.
+    case inUseByAnotherProcess
+}
+
 /// Opens the store file in `directory`, creating the directory and the file when they are
-/// missing and migrating a file of an older schema version. Before the first migration of a
-/// file, it is copied next to it, see `StoreBackup`.
-public func makeStoreContainer(directory: URL) throws -> ModelContainer {
+/// missing and migrating a file of an older schema version. Before a migration it refuses with
+/// `StoreOpenError.inUseByAnotherProcess` when another process has the files open or
+/// `otherInstanceRunning` returns true, and it takes a copy of the file, see `StoreBackup`.
+public func makeStoreContainer(
+    directory: URL,
+    otherInstanceRunning: () -> Bool = { false }
+) throws -> ModelContainer {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let url = directory.appendingPathComponent(storeFileName)
-    try StoreBackup.preserveBeforeMigration(of: url)
+    if StoreBackup.versionNeedingMigration(of: url) != nil {
+        try StoreUsage.requireExclusiveUse(of: url, otherInstanceRunning: otherInstanceRunning)
+        try StoreBackup.preserveBeforeMigration(of: url)
+        // The copy takes a moment; another Termos may have opened the store meanwhile.
+        try StoreUsage.requireExclusiveUse(of: url, otherInstanceRunning: otherInstanceRunning)
+    }
     return try makeStoreContainer(configuration: ModelConfiguration(url: url, cloudKitDatabase: .none))
+}
+
+/// Which processes have a store open. A migration under a process that still writes with the
+/// older model corrupts the entity numbers of its rows.
+public enum StoreUsage {
+    static let suffixes = ["", "-wal", "-shm"]
+
+    /// Processes of this user other than the current one with the store file, its `-wal` or its
+    /// `-shm` open.
+    public static func otherProcesses(using storeURL: URL) -> Set<pid_t> {
+        let me = getpid()
+        var found = Set<pid_t>()
+        for suffix in suffixes {
+            guard let real = realpath(storeURL.path + suffix, nil) else { continue }
+            defer { free(real) }
+            var pids = [pid_t](repeating: 0, count: 4096)
+            let bytes = pids.withUnsafeMutableBytes { buffer in
+                proc_listpidspath(
+                    UInt32(PROC_ALL_PIDS), 0, real, UInt32(PROC_LISTPIDSPATH_EXCLUDE_EVTONLY),
+                    buffer.baseAddress, Int32(buffer.count))
+            }
+            guard bytes > 0 else { continue }
+            for pid in pids.prefix(Int(bytes) / MemoryLayout<pid_t>.size) where pid > 0 && pid != me {
+                found.insert(pid)
+            }
+        }
+        return found
+    }
+
+    static func requireExclusiveUse(of storeURL: URL, otherInstanceRunning: () -> Bool) throws {
+        if otherInstanceRunning() || !otherProcesses(using: storeURL).isEmpty {
+            throw StoreOpenError.inUseByAnotherProcess
+        }
+    }
 }
 
 /// A copy of a store file taken before a migration changes it, so a bad migration can be undone
@@ -122,7 +172,7 @@ public enum StoreBackup {
             try SQLiteSnapshot.copy(from: storeURL, to: staging)
             try files.moveItem(at: staging, to: backup)
         } catch {
-            for suffix in ["", "-wal", "-shm"] { try? files.removeItem(atPath: staging.path + suffix) }
+            for suffix in StoreUsage.suffixes { try? files.removeItem(atPath: staging.path + suffix) }
             throw StoreError.saveFailed
         }
         return backup

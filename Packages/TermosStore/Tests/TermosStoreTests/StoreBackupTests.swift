@@ -54,6 +54,52 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: StoreBackup.backupURL(for: storeURL, major: 2).path))
 }
 
+/// Runs `tail -f` on `file`, so another process holds it open, until the returned process is stopped.
+private func holdOpen(_ file: URL) throws -> Process {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+    process.arguments = ["-f", file.path]
+    process.standardOutput = FileHandle.nullDevice
+    try process.run()
+    for _ in 0..<200 where StoreUsage.otherProcesses(using: file).isEmpty {
+        Thread.sleep(forTimeInterval: 0.01)
+    }
+    return process
+}
+
+@Test func aStoreOpenInAnotherProcessIsNotMigratedOrTouched() throws {
+    let directory = try copyVersion2Store()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let storeURL = directory.appendingPathComponent(storeFileName)
+    let original = try Data(contentsOf: storeURL)
+    let holder = try holdOpen(storeURL)
+    defer { holder.terminate(); holder.waitUntilExit() }
+    #expect(StoreUsage.otherProcesses(using: storeURL) == [holder.processIdentifier])
+
+    #expect(throws: StoreOpenError.inUseByAnotherProcess) { try makeStoreContainer(directory: directory) }
+    #expect(try Data(contentsOf: storeURL) == original)
+    // A live WAL connection of the other process already has the -wal and -shm files.
+    let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+    #expect(names.isSubset(of: StoreUsage.suffixes.map { storeFileName + $0 }))
+}
+
+@Test func anotherRunningInstanceStopsTheMigration() throws {
+    let directory = try copyVersion2Store()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(throws: StoreOpenError.inUseByAnotherProcess) {
+        try makeStoreContainer(directory: directory, otherInstanceRunning: { true })
+    }
+    let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+    #expect(names.isSubset(of: StoreUsage.suffixes.map { storeFileName + $0 }))
+}
+
+@Test func aCurrentStoreOpensWhileAnotherInstanceRuns() throws {
+    let directory = try copyVersion2Store()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    _ = try makeStoreContainer(directory: directory)
+    _ = try makeStoreContainer(directory: directory, otherInstanceRunning: { true })
+}
+
 @Test func theCopyIsOneFileThatHoldsCommittedRowsFromTheLog() throws {
     let directory = try copyVersion2Store()
     defer { try? FileManager.default.removeItem(at: directory) }
