@@ -39,4 +39,4 @@ export TERMOS_ASKPASS_PATH
 . "$TERMOS_DOCKER_STATE/env"
 export TERMOS_DOCKER_TESTS=1
 
-swift test --package-path "$package" "$@" --filter SudoDockerTests
+swift test --package-path "$package" "$@" --filter "Sudo.*DockerTests"
