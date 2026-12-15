@@ -7714,23 +7714,6 @@
         }
       }
     },
-    "hostEditor.AI" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI access"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Доступ для ИИ"
-          }
-        }
-      }
-    },
     "hostEditor.AIVisible" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7778,6 +7761,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Адрес"
+          }
+        }
+      }
+    },
+    "hostEditor.appearance" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appearance"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оформление"
           }
         }
       }
@@ -8309,6 +8309,23 @@
         }
       }
     },
+    "hostEditor.tabAI" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI access"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доступ для ИИ"
+          }
+        }
+      }
+    },
     "hostEditor.tabAdvanced" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8343,7 +8360,7 @@
         }
       }
     },
-    "hostEditor.terminal" : {
+    "hostEditor.tabTerminal" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {

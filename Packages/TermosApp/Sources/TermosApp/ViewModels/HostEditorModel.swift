@@ -11,6 +11,11 @@ public final class HostEditorModel: Identifiable {
         case name, address, port, folder, jumpHost, identity, username, fontSize, general
     }
 
+    /// The tabs of the editor sheet, in the order they are shown.
+    public enum Tab: String, Hashable, Sendable, CaseIterable {
+        case general, terminal, ai, advanced
+    }
+
     public let id = UUID()
     /// The id the host has or will have; jump host candidates exclude it.
     public let hostID: UUID
@@ -36,6 +41,7 @@ public final class HostEditorModel: Identifiable {
     public var aiConfirmation: HostCommandConfirmation = .followDefault
     public var aiTab: HostAITabVisibility = .followDefault
 
+    public var tab = Tab.general
     public private(set) var errors: [Field: StoreError] = [:]
     public private(set) var isSaving = false
 
@@ -105,6 +111,23 @@ public final class HostEditorModel: Identifiable {
     }
 
     public func error(_ field: Field) -> StoreError? { errors[field] }
+
+    /// The tab that shows the field, or nil for an error shown under the tabs.
+    public static func tab(for field: Field) -> Tab? {
+        switch field {
+        case .name, .address, .port, .folder, .jumpHost, .identity: .general
+        case .fontSize: .terminal
+        case .username: .advanced
+        case .general: nil
+        }
+    }
+
+    /// Switches to the first tab, in tab order, that has an error. Keeps the tab when no field
+    /// error is on another tab.
+    public func showFirstError() {
+        let tabs = Set(errors.keys.compactMap(Self.tab(for:)))
+        if let first = Tab.allCases.first(where: tabs.contains) { tab = first }
+    }
 
     private func clearError(_ field: Field) {
         if errors[field] != nil { errors[field] = nil }

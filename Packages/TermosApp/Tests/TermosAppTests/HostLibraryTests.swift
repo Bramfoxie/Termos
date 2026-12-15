@@ -64,6 +64,44 @@ struct HostLibraryTests {
         #expect(environment.library.hosts.count == 1)
     }
 
+    @Test func aFailedSaveShowsTheFirstTabWithAnError() async throws {
+        let environment = try await makeEnvironment()
+        let editor = HostEditorModel(newIn: nil, environment: environment)
+        editor.label = "api-eu-1"
+        editor.hostname = "10.0.4.12"
+        editor.tab = .ai
+        editor.usernameOverride = "a\u{7}b"
+        editor.fontSizeText = "200"
+        #expect(await editor.save() == nil)
+        editor.showFirstError()
+        #expect(editor.tab == .terminal)
+
+        editor.fontSizeText = ""
+        #expect(await editor.save() == nil)
+        editor.showFirstError()
+        #expect(editor.tab == .advanced)
+
+        editor.usernameOverride = ""
+        editor.hostname = ""
+        editor.tab = .terminal
+        #expect(await editor.save() == nil)
+        editor.showFirstError()
+        #expect(editor.tab == .general)
+    }
+
+    @Test func everyFieldErrorHasATab() {
+        let fields: [HostEditorModel.Field] = [.name, .address, .port, .folder, .jumpHost, .identity, .username, .fontSize]
+        #expect(fields.map(HostEditorModel.tab(for:)) == [.general, .general, .general, .general, .general, .general, .advanced, .terminal])
+        #expect(HostEditorModel.tab(for: .general) == nil)
+    }
+
+    @Test func launchScreensOpenEveryEditorTab() {
+        let screens = HostEditorModel.Tab.allCases.compactMap { tab in
+            LaunchScreen.allCases.first { $0.hostEditorTab == tab }
+        }
+        #expect(screens == [.hostEditor, .hostEditorTerminal, .hostEditorAI, .hostEditorAdvanced])
+    }
+
     @Test func validationReportsEachField() async throws {
         let environment = try await makeEnvironment()
         let editor = HostEditorModel(newIn: nil, environment: environment)

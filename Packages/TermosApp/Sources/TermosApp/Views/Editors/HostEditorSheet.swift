@@ -3,11 +3,8 @@ import TermosDesign
 import TermosStore
 
 struct HostEditorSheet: View {
-    enum Tab: Hashable { case general, advanced }
-
     @Bindable var editor: HostEditorModel
     @Bindable var window: WindowModel
-    @State private var tab = Tab.general
     @State private var identitySheet: IdentityEditorModel?
     @State private var confirmDelete = false
     @State private var reveal: SecretRevealModel?
@@ -128,9 +125,11 @@ struct HostEditorSheet: View {
                     .prismText(.heading)
                     .foregroundStyle(PrismColorToken.inkPrimary)
                     .accessibilityAddTraits(.isHeader)
-                PrismSegmentedControl(selection: $tab, segments: [
-                    PrismSegment(Tab.general, title: l(.hostEditorTabGeneral)),
-                    PrismSegment(Tab.advanced, title: l(.hostEditorTabAdvanced)),
+                PrismSegmentedControl(selection: $editor.tab, segments: [
+                    PrismSegment(HostEditorModel.Tab.general, title: l(.hostEditorTabGeneral)),
+                    PrismSegment(HostEditorModel.Tab.terminal, title: l(.hostEditorTabTerminal)),
+                    PrismSegment(HostEditorModel.Tab.ai, title: l(.hostEditorTabAI)),
+                    PrismSegment(HostEditorModel.Tab.advanced, title: l(.hostEditorTabAdvanced)),
                 ])
                 .fixedSize()
                 Spacer()
@@ -140,8 +139,10 @@ struct HostEditorSheet: View {
             Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
             ScrollView {
                 Group {
-                    switch tab {
+                    switch editor.tab {
                     case .general: generalTab
+                    case .terminal: terminalTab
+                    case .ai: aiTab
                     case .advanced: advancedTab
                     }
                 }
@@ -170,7 +171,7 @@ struct HostEditorSheet: View {
                 .keyboardShortcut(.cancelAction)
             Button {
                 Task {
-                    if await editor.save() != nil { dismiss() } else { focusFirstError() }
+                    if await editor.save() != nil { dismiss() } else { editor.showFirstError() }
                 }
             } label: { Text(verbatim: l(.commonSave)) }
                 .buttonStyle(.prismPrimary)
@@ -181,70 +182,62 @@ struct HostEditorSheet: View {
         .frame(height: 64)
     }
 
-    private func focusFirstError() {
-        if editor.error(.username) != nil { tab = .advanced }
-        if [HostEditorModel.Field.name, .address, .port, .jumpHost, .fontSize].contains(where: { editor.error($0) != nil }) {
-            tab = .general
+    private let labelWidth: CGFloat = 112
+
+    private var generalTab: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GroupLabel(l(.hostEditorConnection)).padding(.bottom, 8)
+            PrismGroup {
+                FormRow(l(.hostEditorName), labelWidth: labelWidth) {
+                    PrismTextField(nil, text: $editor.label, prompt: "api-eu-1", error: editor.error(.name).map { l($0) }, labelWidth: nil)
+                        .accessibilityLabel(Text(verbatim: l(.hostEditorName)))
+                }
+                FormRow(l(.hostEditorAddress), labelWidth: labelWidth) {
+                    PrismTextField(nil, text: $editor.hostname, prompt: "10.0.4.12", error: editor.error(.address).map { l($0) }, monospaced: true, labelWidth: nil)
+                        .accessibilityLabel(Text(verbatim: l(.hostEditorAddress)))
+                    PrismTextField(nil, text: $editor.portText, prompt: "22", monospaced: true, labelWidth: nil)
+                        .frame(width: 72)
+                        .accessibilityLabel(Text(verbatim: l(.hostEditorPort)))
+                }
+                if editor.error(.port) != nil {
+                    inlineError(l(.storeErrorInvalidPort))
+                }
+                FormRow(l(.hostEditorJumpHost), labelWidth: labelWidth) {
+                    jumpHostMenu
+                }
+                if let error = editor.error(.jumpHost) {
+                    inlineError(l(error))
+                }
+                FormRow(l(.hostEditorFolder), labelWidth: labelWidth) {
+                    folderMenu
+                }
+            }
+            GroupLabel(l(.hostEditorLogin)).padding(.top, 22).padding(.bottom, 8)
+            loginGroup
         }
     }
 
-    private var generalTab: some View {
-        HStack(alignment: .top, spacing: 24) {
-            VStack(alignment: .leading, spacing: 0) {
-                GroupLabel(l(.hostEditorConnection)).padding(.bottom, 8)
-                PrismGroup {
-                    FormRow(l(.hostEditorName), labelWidth: 84) {
-                        PrismTextField(nil, text: $editor.label, prompt: "api-eu-1", error: editor.error(.name).map { l($0) }, labelWidth: nil)
-                            .accessibilityLabel(Text(verbatim: l(.hostEditorName)))
+    private var terminalTab: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GroupLabel(l(.hostEditorAppearance)).padding(.bottom, 8)
+            terminalGroup
+            GroupLabel(l(.hostEditorStartupCommand)).padding(.top, 22).padding(.bottom, 8)
+            PrismGroup {
+                HStack(spacing: 10) {
+                    PromptGlyph()
+                        .stroke(PrismColorToken.accent, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                        .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
+                    TextField(text: $editor.startupCommand, prompt: Text(verbatim: l(.hostEditorStartupPrompt)).foregroundStyle(PrismColorToken.inkTertiary)) {
+                        Text(verbatim: l(.hostEditorStartupCommand))
                     }
-                    FormRow(l(.hostEditorAddress), labelWidth: 84) {
-                        PrismTextField(nil, text: $editor.hostname, prompt: "10.0.4.12", error: editor.error(.address).map { l($0) }, monospaced: true, labelWidth: nil)
-                            .accessibilityLabel(Text(verbatim: l(.hostEditorAddress)))
-                        PrismTextField(nil, text: $editor.portText, prompt: "22", monospaced: true, labelWidth: nil)
-                            .frame(width: 64)
-                            .accessibilityLabel(Text(verbatim: l(.hostEditorPort)))
-                    }
-                    if editor.error(.port) != nil {
-                        inlineError(l(.storeErrorInvalidPort))
-                    }
-                    FormRow(l(.hostEditorJumpHost), labelWidth: 84) {
-                        jumpHostMenu
-                    }
-                    if let error = editor.error(.jumpHost) {
-                        inlineError(l(error))
-                    }
-                    FormRow(l(.hostEditorFolder), labelWidth: 84) {
-                        folderMenu
-                    }
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(PrismColorToken.inkPrimary)
                 }
-                GroupLabel(l(.hostEditorLogin)).padding(.top, 22).padding(.bottom, 8)
-                loginGroup
+                .padding(.horizontal, 12)
+                .frame(height: 40)
             }
-            .frame(maxWidth: .infinity)
-            VStack(alignment: .leading, spacing: 0) {
-                GroupLabel(l(.hostEditorTerminal)).padding(.bottom, 8)
-                terminalGroup
-                GroupLabel(l(.hostEditorStartupCommand)).padding(.top, 22).padding(.bottom, 8)
-                PrismGroup {
-                    HStack(spacing: 10) {
-                        PromptGlyph()
-                            .stroke(PrismColorToken.accent, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-                            .frame(width: 16, height: 16)
-                            .accessibilityHidden(true)
-                        TextField(text: $editor.startupCommand, prompt: Text(verbatim: l(.hostEditorStartupPrompt)).foregroundStyle(PrismColorToken.inkTertiary)) {
-                            Text(verbatim: l(.hostEditorStartupCommand))
-                        }
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .foregroundStyle(PrismColorToken.inkPrimary)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 40)
-                }
-                GroupLabel(l(.hostEditorAI)).padding(.top, 22).padding(.bottom, 8)
-                aiGroup
-            }
-            .frame(maxWidth: .infinity)
         }
     }
 
@@ -356,7 +349,7 @@ struct HostEditorSheet: View {
     private var terminalGroup: some View {
         let settings = environment.settings
         return PrismGroup {
-            FormRow(l(.hostEditorFont), labelWidth: 84) {
+            FormRow(l(.hostEditorFont), labelWidth: labelWidth) {
                 PrismMenuField(accessibilityLabel: l(.hostEditorFont)) {
                     Button { editor.fontFamily = nil } label: { Text(verbatim: l(.hostEditorDefaultValue, settings.fontFamily)) }
                     Divider()
@@ -369,13 +362,13 @@ struct HostEditorSheet: View {
                         .foregroundStyle(editor.fontFamily == nil ? PrismColorToken.inkSecondary : PrismColorToken.inkPrimary)
                 }
                 PrismTextField(nil, text: $editor.fontSizeText, prompt: HostEditorModel.format(size: settings.fontSize), labelWidth: nil)
-                    .frame(width: 64)
+                    .frame(width: 72)
                     .accessibilityLabel(Text(verbatim: l(.hostEditorFontSize)))
             }
             if editor.error(.fontSize) != nil {
                 inlineError(l(.storeErrorInvalidFontSize))
             }
-            FormRow(l(.hostEditorPalette), labelWidth: 84) {
+            FormRow(l(.hostEditorPalette), labelWidth: labelWidth) {
                 HStack(spacing: 8) {
                     TerminalPaletteSwatch(palette: .night, isSelected: editor.palette == .night, accessibilityLabel: l(.paletteNight)) {
                         editor.palette = editor.palette == .night ? nil : .night
@@ -413,59 +406,66 @@ struct HostEditorSheet: View {
         return editor.palette == nil ? l(.hostEditorFromSettings, text) : text
     }
 
-    private var aiGroup: some View {
-        PrismGroup {
-            VStack(alignment: .leading, spacing: 0) {
-                ToggleRow(l(.hostEditorAIVisible), systemImage: "sparkles", isOn: $editor.aiVisible)
-                // ToggleRow does not wrap its subtitle, so this text is set below it.
-                Text(verbatim: l(.hostEditorAIVisibleDetail))
-                    .font(PrismTextStyle.caption.font)
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 40)
-                    .padding(.trailing, 12)
-                    .padding(.bottom, 10)
+    private var aiTab: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PrismGroup {
+                VStack(alignment: .leading, spacing: 0) {
+                    ToggleRow(l(.hostEditorAIVisible), systemImage: "sparkles", isOn: $editor.aiVisible)
+                    // ToggleRow does not wrap its subtitle, so this text is set below it.
+                    Text(verbatim: l(.hostEditorAIVisibleDetail))
+                        .font(PrismTextStyle.caption.font)
+                        .foregroundStyle(PrismColorToken.inkTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 40)
+                        .padding(.trailing, 12)
+                        .padding(.bottom, 10)
+                }
             }
             if editor.aiVisible {
-                VStack(alignment: .leading, spacing: 10) {
-                    PrismSegmentedControl(
-                        selection: $editor.aiConfirmation,
-                        segments: [
-                            PrismSegment(HostCommandConfirmation.followDefault, title: l(.aiPolicyShortDefault), accessibilityLabel: l(.aiPolicyDefault)),
-                            PrismSegment(HostCommandConfirmation.alwaysConfirm, title: l(.aiPolicyShortConfirm), accessibilityLabel: l(.aiPolicyConfirm)),
-                            PrismSegment(HostCommandConfirmation.neverConfirm, title: l(.aiPolicyShortAutoRun), accessibilityLabel: l(.aiPolicyAutoRun)),
-                        ],
-                        fillsWidth: true
-                    )
-                    Text(verbatim: aiPolicyNote)
-                        .font(.system(size: 12))
-                        .lineSpacing(2)
-                        .foregroundStyle(PrismColorToken.inkTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                GroupLabel(l(.aiConfirmationDefault)).padding(.top, 22).padding(.bottom, 8)
+                PrismGroup {
+                    VStack(alignment: .leading, spacing: 10) {
+                        PrismSegmentedControl(
+                            selection: $editor.aiConfirmation,
+                            segments: [
+                                PrismSegment(HostCommandConfirmation.followDefault, title: l(.aiPolicyShortDefault), accessibilityLabel: l(.aiPolicyDefault)),
+                                PrismSegment(HostCommandConfirmation.alwaysConfirm, title: l(.aiPolicyShortConfirm), accessibilityLabel: l(.aiPolicyConfirm)),
+                                PrismSegment(HostCommandConfirmation.neverConfirm, title: l(.aiPolicyShortAutoRun), accessibilityLabel: l(.aiPolicyAutoRun)),
+                            ],
+                            fillsWidth: true
+                        )
+                        .accessibilityLabel(Text(verbatim: l(.aiConfirmationDefault)))
+                        note(aiPolicyNote)
+                    }
+                    .padding(12)
                 }
-                .padding(12)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(verbatim: l(.agentShowTabs))
-                        .font(PrismTextStyle.body.font)
-                        .foregroundStyle(PrismColorToken.inkPrimary)
-                    PrismSegmentedControl(
-                        selection: $editor.aiTab,
-                        segments: [
-                            PrismSegment(HostAITabVisibility.followDefault, title: l(.aiPolicyShortDefault), accessibilityLabel: l(.aiPolicyDefault)),
-                            PrismSegment(HostAITabVisibility.on, title: l(.agentTabShow)),
-                            PrismSegment(HostAITabVisibility.off, title: l(.agentTabHide)),
-                        ],
-                        fillsWidth: true
-                    )
-                    Text(verbatim: aiTabNote)
-                        .font(.system(size: 12))
-                        .lineSpacing(2)
-                        .foregroundStyle(PrismColorToken.inkTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                GroupLabel(l(.agentShowTabs)).padding(.top, 22).padding(.bottom, 8)
+                PrismGroup {
+                    VStack(alignment: .leading, spacing: 10) {
+                        PrismSegmentedControl(
+                            selection: $editor.aiTab,
+                            segments: [
+                                PrismSegment(HostAITabVisibility.followDefault, title: l(.aiPolicyShortDefault), accessibilityLabel: l(.aiPolicyDefault)),
+                                PrismSegment(HostAITabVisibility.on, title: l(.agentTabShow)),
+                                PrismSegment(HostAITabVisibility.off, title: l(.agentTabHide)),
+                            ],
+                            fillsWidth: true
+                        )
+                        .accessibilityLabel(Text(verbatim: l(.agentShowTabs)))
+                        note(aiTabNote)
+                    }
+                    .padding(12)
                 }
-                .padding(12)
             }
         }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: 12))
+            .lineSpacing(2)
+            .foregroundStyle(PrismColorToken.inkTertiary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var aiTabNote: String {
@@ -477,38 +477,30 @@ struct HostEditorSheet: View {
     }
 
     private var advancedTab: some View {
-        HStack(alignment: .top, spacing: 24) {
-            VStack(alignment: .leading, spacing: 0) {
-                GroupLabel(l(.hostEditorUserOverride)).padding(.bottom, 8)
-                PrismGroup {
-                    FormRow(l(.hostEditorUser), labelWidth: 84) {
-                        PrismTextField(nil, text: $editor.usernameOverride, prompt: library.identity(editor.identityID)?.username ?? "root", error: editor.error(.username).map { l($0) }, monospaced: true, labelWidth: nil)
-                            .accessibilityLabel(Text(verbatim: l(.hostEditorUser)))
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            GroupLabel(l(.hostEditorUserOverride)).padding(.bottom, 8)
+            PrismGroup {
+                FormRow(l(.hostEditorUser), labelWidth: labelWidth) {
+                    PrismTextField(nil, text: $editor.usernameOverride, prompt: library.identity(editor.identityID)?.username ?? "root", error: editor.error(.username).map { l($0) }, monospaced: true, labelWidth: nil)
+                        .accessibilityLabel(Text(verbatim: l(.hostEditorUser)))
                 }
-                Text(verbatim: l(.hostEditorUserOverrideNote))
-                    .font(.system(size: 12))
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-                    .padding(.horizontal, 4)
             }
-            .frame(maxWidth: .infinity)
-            VStack(alignment: .leading, spacing: 0) {
-                GroupLabel(l(.hostEditorDetails)).padding(.bottom, 8)
+            Text(verbatim: l(.hostEditorUserOverrideNote))
+                .font(.system(size: 12))
+                .foregroundStyle(PrismColorToken.inkTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+                .padding(.horizontal, 4)
+            GroupLabel(l(.hostEditorDetails)).padding(.top, 22).padding(.bottom, 8)
+            PrismGroup {
                 if let host = library.host(editor.hostID) {
-                    PrismGroup {
-                        KeyValueRow(l(.hostEditorDetectedOS), value: host.detectedOS.isEmpty ? l(.hostEditorNotDetected) : host.detectedOS, keyWidth: 120)
-                        KeyValueRow(l(.hostEditorCreated), value: host.createdAt.formatted(.dateTime.day().month().year().hour().minute().locale(l.locale)), keyWidth: 120)
-                        KeyValueRow(l(.hostEditorLastConnected), value: host.lastConnectedAt.map { $0.formatted(.dateTime.day().month().year().hour().minute().locale(l.locale)) } ?? l(.hostNeverConnected), keyWidth: 120)
-                    }
+                    KeyValueRow(l(.hostEditorDetectedOS), value: host.detectedOS.isEmpty ? l(.hostEditorNotDetected) : host.detectedOS, keyWidth: 160)
+                    KeyValueRow(l(.hostEditorCreated), value: host.createdAt.formatted(.dateTime.day().month().year().hour().minute().locale(l.locale)), keyWidth: 160)
+                    KeyValueRow(l(.hostEditorLastConnected), value: host.lastConnectedAt.map { $0.formatted(.dateTime.day().month().year().hour().minute().locale(l.locale)) } ?? l(.hostNeverConnected), keyWidth: 160)
                 } else {
-                    PrismGroup {
-                        KeyValueRow(l(.hostEditorDetectedOS), value: l(.hostEditorDetectedOnConnect), keyWidth: 120)
-                    }
+                    KeyValueRow(l(.hostEditorDetectedOS), value: l(.hostEditorDetectedOnConnect), keyWidth: 160)
                 }
             }
-            .frame(maxWidth: .infinity)
         }
     }
 }

@@ -10,6 +10,9 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
     case transfers
     case aiAccess = "ai"
     case hostEditor = "host-editor"
+    case hostEditorTerminal = "host-editor-terminal"
+    case hostEditorAI = "host-editor-ai"
+    case hostEditorAdvanced = "host-editor-advanced"
     case newHost = "new-host"
     case folderEditor = "folder-editor"
     case identityEditor = "identity-editor"
@@ -24,6 +27,17 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
     case settingsAI = "settings-ai"
     case settingsSecurity = "settings-security"
     case settingsAbout = "settings-about"
+
+    /// The host editor tab the screen opens, for the host editor screens.
+    var hostEditorTab: HostEditorModel.Tab? {
+        switch self {
+        case .hostEditor: .general
+        case .hostEditorTerminal: .terminal
+        case .hostEditorAI: .ai
+        case .hostEditorAdvanced: .advanced
+        default: nil
+        }
+    }
 
     var settingsPane: SettingsPane? {
         switch self {

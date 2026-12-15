@@ -194,9 +194,10 @@ struct MainWindow: View {
         case .forwards: model.selection = .forwards
         case .transfers: model.selection = .transfers
         case .aiAccess: model.selection = .aiAccess
-        case .hostEditor:
+        case .hostEditor, .hostEditorTerminal, .hostEditorAI, .hostEditorAdvanced:
             model.selection = library.hostFolders.first.map { .folder($0.id) } ?? .home
             if let sample { model.editHost(sample.id) }
+            if case .host(let editor) = model.sheet, let tab = screen.hostEditorTab { editor.tab = tab }
         case .newHost: model.newHost()
         case .folderEditor:
             if let folder = library.hostFolders.first { model.editFolder(folder.id) } else { model.newFolder() }
