@@ -7,6 +7,7 @@ public enum SidebarItem: Hashable, Codable, Sendable {
     case home
     case sessions
     case forwards
+    case routes
     case transfers
     case aiAccess
     case allHosts
@@ -33,6 +34,7 @@ public enum PendingDeletion: Identifiable {
     case host(HostSnapshot)
     case folder(FolderSnapshot)
     case forward(ForwardSnapshot)
+    case route(NetworkRouteSnapshot)
     case identity(IdentitySnapshot)
 
     public var id: UUID {
@@ -40,6 +42,7 @@ public enum PendingDeletion: Identifiable {
         case .host(let host): host.id
         case .folder(let folder): folder.id
         case .forward(let forward): forward.id
+        case .route(let route): route.id
         case .identity(let identity): identity.id
         }
     }
@@ -63,6 +66,7 @@ public final class WindowModel {
     public var pendingWatchClose: UUID?
     public var sheet: WindowSheet?
     public var forwardEditor: ForwardEditorModel?
+    public var routeEditor: RouteEditorModel?
     public var pendingDeletion: PendingDeletion?
     /// Increments when quick connect should take keyboard focus.
     public private(set) var quickConnectFocusRequest = 0
@@ -279,6 +283,18 @@ public final class WindowModel {
         forwardEditor = ForwardEditorModel(newIn: nil, environment: environment)
     }
 
+    /// Opens the route editor; with a host, the route goes to that saved host.
+    public func newRoute(toHost host: UUID? = nil) {
+        selection = .routes
+        forwardEditor = nil
+        routeEditor = RouteEditorModel(newTo: host, environment: environment)
+    }
+
+    public func editRoute(_ id: UUID) {
+        guard let route = environment.library.route(id) else { return }
+        routeEditor = RouteEditorModel(editing: route, environment: environment)
+    }
+
     public func editForward(_ id: UUID) {
         guard let forward = environment.library.forwards.first(where: { $0.id == id }) else { return }
         forwardEditor = ForwardEditorModel(editing: forward, environment: environment)
@@ -292,12 +308,16 @@ public final class WindowModel {
         case .host(let host):
             await actions.deleteHost(host.id)
             if case .host(let model) = sheet, model.hostID == host.id { sheet = nil }
+            if let editor = routeEditor, environment.library.route(editor.routeID) == nil, !editor.isNew { routeEditor = nil }
         case .folder(let folder):
             await actions.deleteFolder(folder.id)
             if selection == .folder(folder.id) { selection = .allHosts }
         case .forward(let forward):
             await actions.deleteForward(forward.id)
             if forwardEditor?.forwardID == forward.id { forwardEditor = nil }
+        case .route(let route):
+            await actions.deleteRoute(route.id)
+            if routeEditor?.routeID == route.id { routeEditor = nil }
         case .identity(let identity):
             await actions.deleteIdentity(identity.id)
         }
