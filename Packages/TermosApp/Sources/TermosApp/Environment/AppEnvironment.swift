@@ -81,6 +81,7 @@ public final class AppEnvironment {
     /// Terminal tabs and forwards of every window, on one SSH engine.
     public let sessions: SessionCenter
     public let quit = QuitCoordinator()
+    public let settingsNavigation = SettingsNavigation()
     /// Uploads and downloads of every window, on the same SSH engine.
     public let transfers: TransferCenter
     public let aiAccess: AIAccessCenter

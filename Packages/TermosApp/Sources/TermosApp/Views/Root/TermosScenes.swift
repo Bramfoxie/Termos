@@ -22,7 +22,7 @@ public struct TermosScenes: Scene {
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
         .commands {
-            TermosCommands(localizer: localizer)
+            TermosCommands(localizer: localizer, settingsNavigation: environment.settingsNavigation)
         }
 
         Settings {
@@ -149,10 +149,17 @@ extension FocusedValues {
 
 struct TermosCommands: Commands {
     let localizer: Localizer
+    let settingsNavigation: SettingsNavigation
     @FocusedValue(\.windowActions) private var actions
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button(localizer(.menuAbout)) {
+                settingsNavigation.open(.about) { openSettings() }
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button(localizer(.menuNewHost)) { actions?.newHost() }
                 .keyboardShortcut("n")

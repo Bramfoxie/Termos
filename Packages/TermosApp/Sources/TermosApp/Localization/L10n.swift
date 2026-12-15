@@ -510,6 +510,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case layoutGrid = "layout.grid"
     case layoutLabel = "layout.label"
     case layoutList = "layout.list"
+    case menuAbout = "menu.about"
     case menuActualSize = "menu.actualSize"
     case menuClearScreen = "menu.clearScreen"
     case menuCloseTab = "menu.closeTab"

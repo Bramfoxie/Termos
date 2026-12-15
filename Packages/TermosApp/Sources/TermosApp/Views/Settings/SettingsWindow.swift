@@ -4,46 +4,24 @@ import TermosStore
 
 struct SettingsWindow: View {
     let environment: AppEnvironment
-    @State private var pane: SettingsPane
     @State private var search = ""
     @State private var placer = AuxiliaryWindowPlacer()
     @Environment(\.localizer) private var l
 
-    init(environment: AppEnvironment) {
-        self.environment = environment
-        _pane = State(initialValue: environment.launch.screen?.settingsPane ?? .general)
+    private var pane: SettingsPane {
+        get { environment.settingsNavigation.pane }
+        nonmutating set { environment.settingsNavigation.pane = newValue }
     }
 
     var body: some View {
-        if environment.recordStatus.isUnavailable {
-            StoreUnavailableView(model: StoreUnavailableModel(status: environment.recordStatus))
-                .frame(width: 940, height: 680)
-        } else {
-            panes
-        }
-    }
-
-    private var panes: some View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 220)
-            ScrollView {
-                Group {
-                    switch pane {
-                    case .general: GeneralSettingsPane(settings: environment.settings)
-                    case .terminal: TerminalSettingsPane(settings: environment.settings)
-                    case .forwarding: ForwardingSettingsPane(environment: environment)
-                    case .aiAccess: AIAccessSettingsPane(environment: environment)
-                    case .security: SecuritySettingsPane(environment: environment)
-                    case .about: AboutSettingsPane()
-                    }
-                }
-                .padding(.horizontal, 32)
-                .padding(.top, 20)
-                .padding(.bottom, 32)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if SettingsNavigation.showsStoreProblem(for: pane, status: environment.recordStatus) {
+                StoreUnavailableView(model: StoreUnavailableModel(status: environment.recordStatus))
+            } else {
+                detail
             }
-            .id(pane)
         }
         .frame(width: 940, height: 680)
         .background(AuxiliaryWindowReader(placer: placer))
@@ -51,6 +29,26 @@ struct SettingsWindow: View {
         .navigationTitle(Text(verbatim: l(pane.title)))
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+    }
+
+    private var detail: some View {
+        ScrollView {
+            Group {
+                switch pane {
+                case .general: GeneralSettingsPane(settings: environment.settings)
+                case .terminal: TerminalSettingsPane(settings: environment.settings)
+                case .forwarding: ForwardingSettingsPane(environment: environment)
+                case .aiAccess: AIAccessSettingsPane(environment: environment)
+                case .security: SecuritySettingsPane(environment: environment)
+                case .about: AboutSettingsPane()
+                }
+            }
+            .padding(.horizontal, 32)
+            .padding(.top, 20)
+            .padding(.bottom, 32)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .id(pane)
     }
 
     private var visiblePanes: [SettingsPane] {

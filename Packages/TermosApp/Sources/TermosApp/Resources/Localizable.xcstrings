@@ -9554,6 +9554,23 @@
         }
       }
     },
+    "menu.about" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "About Termos"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "О программе Termos"
+          }
+        }
+      }
+    },
     "menu.actualSize" : {
       "extractionState" : "manual",
       "localizations" : {

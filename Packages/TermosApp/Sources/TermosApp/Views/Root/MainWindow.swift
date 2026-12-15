@@ -220,7 +220,9 @@ struct MainWindow: View {
         case .deleteHost:
             if let sample { model.pendingDeletion = .host(sample) }
         case .settingsGeneral, .settingsTerminal, .settingsForwarding, .settingsAI, .settingsSecurity, .settingsAbout:
-            openSettings()
+            if let pane = screen.settingsPane {
+                environment.settingsNavigation.open(pane) { openSettings() }
+            }
         }
     }
 }

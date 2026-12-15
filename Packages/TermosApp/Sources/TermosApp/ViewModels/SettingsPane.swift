@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// A pane of the settings window.
 public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
@@ -38,5 +39,27 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
         case .security: .settingsSecurityKeywords
         case .about: .settingsAboutKeywords
         }
+    }
+}
+
+/// The pane the settings window shows. It outlives the window, so a menu command can choose
+/// the pane before the window opens or while it shows another one.
+@MainActor
+@Observable
+public final class SettingsNavigation {
+    public var pane: SettingsPane = .general
+
+    public init() {}
+
+    /// Shows `pane` and brings up the settings window with `openWindow`.
+    public func open(_ pane: SettingsPane, openWindow: () -> Void) {
+        self.pane = pane
+        openWindow()
+    }
+
+    /// Whether the window shows the store problem instead of `pane`. Only About works without
+    /// the store.
+    static func showsStoreProblem(for pane: SettingsPane, status: RecordStorageStatus) -> Bool {
+        status.isUnavailable && pane != .about
     }
 }
