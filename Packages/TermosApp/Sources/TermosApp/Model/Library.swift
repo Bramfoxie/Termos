@@ -15,6 +15,9 @@ public final class Library {
     public private(set) var routes: [NetworkRouteSnapshot] = []
     public private(set) var isLoaded = false
     public private(set) var loadFailed = false
+    /// The value of `forwardMark` from before `forwards` was read.
+    @ObservationIgnored private(set) var forwardsMark = 0
+    @ObservationIgnored var forwardMark: () -> Int = { 0 }
 
     @ObservationIgnored private let folderRepository: any FolderRepository
     @ObservationIgnored private let hostRepository: any HostRepository
@@ -43,12 +46,14 @@ public final class Library {
             let folders = try await folderRepository.list(kind: nil)
             let hosts = try await hostRepository.list(folderID: nil)
             let identities = try await identityRepository.list()
+            let mark = forwardMark()
             let forwards = try await forwardRepository.list(folderID: nil)
             let routes = try await routeRepository.list()
             hostFolders = folders.filter { $0.kind == .hosts }
             forwardFolders = folders.filter { $0.kind == .forwards }
             self.hosts = hosts
             self.identities = identities
+            forwardsMark = mark
             self.forwards = forwards
             self.routes = routes
             loadFailed = false

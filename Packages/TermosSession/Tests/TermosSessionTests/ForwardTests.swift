@@ -20,7 +20,7 @@ struct ForwardTests {
         engine.forwards.suspendAll()
         let updated = Fixture.forward(
             id: kept.id, rules: [ForwardRule(listenPort: 10000, destinationHost: "a", destinationPort: 80)])
-        engine.forwards.sync([updated])
+        engine.forwards.sync([updated], asOf: engine.forwards.intentMark)
         engine.forwards.resumeSuspended()
 
         try #require(await eventually { active(engine, kept.id) != nil })
@@ -141,12 +141,25 @@ struct ForwardTests {
         engine.forwards.intentChanged(Fixture.forward(id: id))
         #expect(await eventually { self.active(engine, id) != nil })
         let changed = Fixture.forward(id: id, rules: [ForwardRule(listenPort: 9999, destinationHost: "x", destinationPort: 1)])
-        engine.forwards.sync([changed])
+        engine.forwards.sync([changed], asOf: engine.forwards.intentMark)
         #expect(await eventually { self.active(engine, id)?.values.first == 9999 })
         engine.forwards.intentChanged(Fixture.forward(id: id, enabled: false))
         #expect(engine.forwards.state(of: id) == .inactive)
-        engine.forwards.sync([])
+        engine.forwards.sync([], asOf: engine.forwards.intentMark)
         #expect(engine.forwards.states[id] == nil)
+    }
+
+    @Test("Records read before an intent change do not undo it")
+    func staleRecordsDoNotStopAStartedForward() async throws {
+        let engine = engine(FakeTransport())
+        let id = UUID()
+        let stale = engine.forwards.intentMark
+        engine.forwards.intentChanged(Fixture.forward(id: id))
+        engine.forwards.sync([Fixture.forward(id: id, enabled: false)], asOf: stale)
+        engine.forwards.sync([], asOf: stale)
+        #expect(await eventually { self.active(engine, id) != nil })
+        engine.forwards.sync([Fixture.forward(id: id, enabled: false)], asOf: engine.forwards.intentMark)
+        #expect(engine.forwards.state(of: id) == .inactive)
     }
 
     @Test("Launch restore follows the global setting and the per forward override")

@@ -93,6 +93,7 @@ public final class SessionCenter {
         self.engine = engine
         self.settings = settings
         self.library = library
+        library.forwardMark = { [weak engine] in engine?.forwards.intentMark ?? 0 }
         engine.onSessionFinished = { [weak self] session in self?.finished(session) }
         engine.onHostRecordChanged = { [weak library] _ in
             Task { await library?.reload() }
@@ -238,7 +239,7 @@ public final class SessionCenter {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.forwards.sync(self.library.forwards)
+                self.forwards.sync(self.library.forwards, asOf: self.library.forwardsMark)
                 self.observeForwards()
             }
         }

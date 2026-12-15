@@ -52,6 +52,9 @@ public final class ForwardEngine {
     @ObservationIgnored private let context: SessionContext
     /// Forwards stopped by a screen lock, restarted on unlock.
     @ObservationIgnored private var suspended: [UUID: ForwardSnapshot]?
+    /// Counts intent changes. Take it before reading the records that go to `sync`.
+    @ObservationIgnored public private(set) var intentMark = 0
+    @ObservationIgnored private var intentMarks: [UUID: Int] = [:]
 
     init(context: SessionContext) {
         self.context = context
@@ -83,6 +86,8 @@ public final class ForwardEngine {
 
     /// Follows a change of stored intent: an enabled forward starts, a disabled one stops.
     public func intentChanged(_ forward: ForwardSnapshot) {
+        intentMark += 1
+        intentMarks[forward.id] = intentMark
         if forward.enabled {
             if let runner = runners[forward.id], runner.record == forward, state(of: forward.id).isRunning { return }
             start(forward)
@@ -91,16 +96,21 @@ public final class ForwardEngine {
         }
     }
 
-    /// Restarts running forwards whose stored record changed and stops deleted ones.
-    public func sync(_ forwards: [ForwardSnapshot]) {
+    /// Restarts running forwards whose stored record changed and stops deleted ones. `mark` is
+    /// the `intentMark` from before the records were read: a forward whose intent changed later
+    /// is left alone, because its record here may be older than that change.
+    public func sync(_ forwards: [ForwardSnapshot], asOf mark: Int) {
         let byID = Dictionary(forwards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        intentMarks = intentMarks.filter { $0.value > mark }
+        let newer = Set(intentMarks.keys)
         if let suspended {
             self.suspended = suspended.compactMapValues { previous in
+                if newer.contains(previous.id) { return previous }
                 guard let current = byID[previous.id], current.enabled else { return nil }
                 return current
             }
         }
-        for (id, runner) in runners {
+        for (id, runner) in runners where !newer.contains(id) {
             guard let record = byID[id] else {
                 stop(id)
                 states[id] = nil
@@ -112,7 +122,7 @@ public final class ForwardEngine {
                 start(record)
             }
         }
-        for id in states.keys where byID[id] == nil {
+        for id in states.keys where byID[id] == nil && !newer.contains(id) {
             states[id] = nil
         }
     }
