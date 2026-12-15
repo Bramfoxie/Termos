@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import TermosRoutes
 import TermosStore
 
 /// Changes to hosts, folders and forwards that several screens offer: delete, duplicate,
@@ -102,6 +103,12 @@ public final class LibraryActions {
     /// Lets the route take the place of a route that Termos did not add.
     public func replaceExistingRoute(_ id: UUID) async {
         await perform { _ = try await environment.routes.setReplacesExisting(true, for: id) }
+    }
+
+    /// Saves `interface` as a further identity of the route's interface, after the user confirmed
+    /// that it is the same connection.
+    public func useInterface(_ interface: NetworkInterface, forRoute id: UUID) async {
+        await perform { _ = try await environment.routes.addInterfaceIdentity(RouteRules.saved(interface.identity), for: id) }
     }
 
     @discardableResult

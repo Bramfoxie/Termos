@@ -139,6 +139,9 @@ enum SampleData {
         let office = RouteInterfaceIdentity(name: "utun4", kind: "vpn", serviceID: "DEMO-SERVICE-OFFICE", vpnID: "DEMO-VPN-OFFICE", displayName: "Office VPN", networks: ["10.8.0.0/24"])
         let lab = RouteInterfaceIdentity(name: "utun6", kind: "vpn", serviceID: "DEMO-SERVICE-HOME", vpnID: "DEMO-VPN-HOME", displayName: "Home Lab", networks: ["10.66.0.0/16"])
         let travel = RouteInterfaceIdentity(name: "utun9", kind: "vpn", vpnID: "DEMO-VPN-TRAVEL", displayName: "Travel VPN")
+        // A tunnel without VPN or service identifiers: the home lab VPN shares its range but has
+        // another address, so the rule waits and offers it for confirmation.
+        let labTunnel = RouteInterfaceIdentity(name: "utun7", kind: "vpn", displayName: "Lab tunnel", networks: ["10.66.0.0/16"], addresses: ["10.66.0.9"])
         _ = try await environment.routes.create([
             NewNetworkRoute(name: "NAS through the office VPN", destinationKind: .host, hostID: hostIDs["nas"], via: .interface, interface: office),
             NewNetworkRoute(name: "Lab network", destinationKind: .address, address: "192.0.2.0/24", via: .interface, interface: lab),
@@ -146,6 +149,7 @@ enum SampleData {
             NewNetworkRoute(destinationKind: .address, address: "172.20.0.0/16", via: .interface, interface: office),
             NewNetworkRoute(destinationKind: .host, hostID: hostIDs["grafana"], via: .interface, interface: travel),
             NewNetworkRoute(name: "Edge proxy through the office VPN", destinationKind: .host, hostID: hostIDs["edge-proxy"], via: .interface, interface: office),
+            NewNetworkRoute(name: "Backups through the lab tunnel", destinationKind: .address, address: "10.66.20.0/24", via: .interface, interface: labTunnel),
             NewNetworkRoute(name: "Test bench", enabled: false, destinationKind: .address, address: "203.0.113.5/32", via: .interface, interface: office),
         ])
     }

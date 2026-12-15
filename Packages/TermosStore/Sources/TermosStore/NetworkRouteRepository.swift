@@ -71,6 +71,9 @@ public protocol NetworkRouteRepository: Sendable {
     @StoreActor func reorder(_ ids: [UUID]) throws -> [NetworkRouteSnapshot]
     @StoreActor func setEnabled(_ enabled: Bool, for id: UUID) throws -> NetworkRouteSnapshot
     @StoreActor func setReplacesExisting(_ replaces: Bool, for id: UUID) throws -> NetworkRouteSnapshot
+    /// Remembers `identity` as a further identity of the interface of a route, after the user
+    /// confirmed that the interface is the saved one. The oldest alternates go beyond the limit.
+    @StoreActor func addInterfaceIdentity(_ identity: RouteInterfaceIdentity, for id: UUID) throws -> NetworkRouteSnapshot
 }
 
 public struct LiveNetworkRouteRepository: NetworkRouteRepository {
@@ -156,6 +159,25 @@ public struct LiveNetworkRouteRepository: NetworkRouteRepository {
         let context = ModelContext(container)
         let route = try route(in: context, id: id)
         route.replacesExisting = replaces
+        try StoreSupport.save(context)
+        return NetworkRouteSnapshot(route)
+    }
+
+    public func addInterfaceIdentity(_ identity: RouteInterfaceIdentity, for id: UUID) throws -> NetworkRouteSnapshot {
+        let context = ModelContext(container)
+        let route = try route(in: context, id: id)
+        guard route.via == .interface, var saved = NetworkRoute.decodeInterface(route.interfaceData) else {
+            throw StoreError.invalidRouteInterface
+        }
+        var alternate = identity
+        alternate.alternates = []
+        saved.alternates.removeAll { $0 == alternate }
+        saved.alternates.append(alternate)
+        saved.alternates = Array(saved.alternates.suffix(StoreValidation.maxRouteInterfaceAlternates))
+        guard let data = NetworkRoute.encodeInterface(try StoreValidation.routeInterface(saved)) else {
+            throw StoreError.invalidRouteInterface
+        }
+        route.interfaceData = data
         try StoreSupport.save(context)
         return NetworkRouteSnapshot(route)
     }

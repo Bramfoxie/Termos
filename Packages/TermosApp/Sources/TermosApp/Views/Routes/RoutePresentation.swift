@@ -10,6 +10,8 @@ struct RouteStatusText: Equatable {
     var detail: String?
     var isProblem = false
     var canReplace = false
+    /// Interfaces the user may confirm as the rule's interface.
+    var offers: [NetworkInterface] = []
 }
 
 @MainActor
@@ -75,6 +77,12 @@ enum RoutePresentation {
         return parts.joined(separator: " \u{00B7} ")
     }
 
+    /// `utun6 (10.66.0.4)`: the name and first address of an interface offered for confirmation.
+    static func offerName(_ interface: NetworkInterface) -> String {
+        guard let address = interface.addresses.first else { return interface.name }
+        return "\(interface.name) (\(address.address))"
+    }
+
     static func policy(_ violation: RoutePolicy.Violation, _ l: Localizer) -> String {
         switch violation {
         case .defaultRoute: l(.routePolicyDefaultRoute)
@@ -107,9 +115,12 @@ enum RoutePresentation {
             let name = route.interface.map { interfaceName(RouteRules.identity(from: $0)) } ?? ""
             let detail: String = switch match {
             case .ambiguous(let names): l(.routeWaitingAmbiguous, name, names.formatted(.list(type: .and).locale(l.locale)))
+            case .unconfirmed(let candidates):
+                l(.routeWaitingUnconfirmed, name, candidates.map(offerName).formatted(.list(type: .or).locale(l.locale)))
             case .missing, .found: l(.routeWaitingInterface, name)
             }
-            return RouteStatusText(text: l(.routeStatusWaiting), status: .connecting, detail: detail)
+            let offers: [NetworkInterface] = if case .unconfirmed(let candidates) = match { candidates } else { [] }
+            return RouteStatusText(text: l(.routeStatusWaiting), status: .connecting, detail: detail, offers: offers)
         case .waitingForNetwork:
             return RouteStatusText(text: l(.routeStatusWaiting), status: .connecting, detail: l(.routeWaitingNetwork))
         case .duplicate(let other):

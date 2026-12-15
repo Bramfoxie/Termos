@@ -11394,6 +11394,40 @@
         }
       }
     },
+    "route.useInterface" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать %@"
+          }
+        }
+      }
+    },
+    "route.useInterfaceHelp" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send this route through %@ and remember it as this connection."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Направить этот маршрут через %@ и запомнить его как это подключение."
+          }
+        }
+      }
+    },
     "route.waitingAmbiguous" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11441,6 +11475,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Нет подключённой сети Wi-Fi или Ethernet с маршрутизатором."
+          }
+        }
+      }
+    },
+    "route.waitingUnconfirmed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is not connected, or it came back in a way Termos cannot recognise. %2$@ uses the same address range. If it is the same connection, choose Use."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ не подключён или подключился так, что Termos не может его узнать. %2$@ использует тот же диапазон адресов. Если это то же подключение, нажмите «Использовать»."
           }
         }
       }

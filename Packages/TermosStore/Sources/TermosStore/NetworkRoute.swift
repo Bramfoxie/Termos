@@ -29,8 +29,13 @@ public struct RouteInterfaceIdentity: Codable, Sendable, Equatable, Hashable {
     public var vpnID: String?
     /// The service or VPN name shown to the user.
     public var displayName: String?
-    /// The interface's own subnets in CIDR notation, such as `10.8.0.2/24`.
+    /// The interface's own subnets in CIDR notation, such as `10.8.0.0/24`.
     public var networks: [String]
+    /// The interface's own addresses, such as `10.8.0.2`.
+    public var addresses: [String]
+    /// Interfaces the user confirmed as this one later, newest last. They have no alternates of
+    /// their own.
+    public var alternates: [RouteInterfaceIdentity]
 
     public init(
         name: String,
@@ -38,7 +43,9 @@ public struct RouteInterfaceIdentity: Codable, Sendable, Equatable, Hashable {
         serviceID: String? = nil,
         vpnID: String? = nil,
         displayName: String? = nil,
-        networks: [String] = []
+        networks: [String] = [],
+        addresses: [String] = [],
+        alternates: [RouteInterfaceIdentity] = []
     ) {
         self.name = name
         self.kind = kind
@@ -46,6 +53,25 @@ public struct RouteInterfaceIdentity: Codable, Sendable, Equatable, Hashable {
         self.vpnID = vpnID
         self.displayName = displayName
         self.networks = networks
+        self.addresses = addresses
+        self.alternates = alternates
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, kind, serviceID, vpnID, displayName, networks, addresses, alternates
+    }
+
+    /// Payloads of version 1 have no addresses and no alternates.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        kind = try container.decode(String.self, forKey: .kind)
+        serviceID = try container.decodeIfPresent(String.self, forKey: .serviceID)
+        vpnID = try container.decodeIfPresent(String.self, forKey: .vpnID)
+        displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
+        networks = try container.decodeIfPresent([String].self, forKey: .networks) ?? []
+        addresses = try container.decodeIfPresent([String].self, forKey: .addresses) ?? []
+        alternates = try container.decodeIfPresent([RouteInterfaceIdentity].self, forKey: .alternates) ?? []
     }
 }
 
@@ -103,7 +129,7 @@ public final class NetworkRoute {
         set { viaRaw = newValue.rawValue }
     }
 
-    public static let interfaceVersion = 1
+    public static let interfaceVersion = 2
 
     public static func encodeInterface(_ identity: RouteInterfaceIdentity?) -> Data? {
         guard let identity else { return Data() }

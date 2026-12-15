@@ -117,3 +117,47 @@ private let vpn = RouteInterfaceIdentity(
     #expect(try await store.routes.list().map(\.address) == ["192.0.2.2"])
     await #expect(throws: StoreError.recordNotFound) { try await store.routes.get(created[0].id) }
 }
+
+@Test func aConfirmedInterfaceIsRememberedAsAFurtherIdentity() async throws {
+    let store = try StoreFixture()
+    let tun = RouteInterfaceIdentity(name: "utun4", kind: "vpn", networks: ["10.8.0.0/24"], addresses: ["10.8.0.2"])
+    let route = try #require(try await store.routes.create([
+        NewNetworkRoute(destinationKind: .address, address: "192.0.2.1", via: .interface, interface: tun),
+    ]).first)
+    let confirmed = RouteInterfaceIdentity(name: "utun6", kind: "vpn", networks: ["10.8.0.0/24"], addresses: ["10.8.0.5"])
+    _ = try await store.routes.addInterfaceIdentity(confirmed, for: route.id)
+    let updated = try await store.routes.addInterfaceIdentity(confirmed, for: route.id)
+    #expect(updated.interface?.alternates == [confirmed])
+    #expect(updated.interface?.addresses == ["10.8.0.2"])
+    for index in 0..<10 {
+        _ = try await store.routes.addInterfaceIdentity(
+            RouteInterfaceIdentity(name: "utun\(10 + index)", kind: "vpn", addresses: ["10.8.0.\(10 + index)"]), for: route.id)
+    }
+    let listed = try #require(try await store.routes.get(route.id).interface)
+    #expect(listed.alternates.count == StoreValidation.maxRouteInterfaceAlternates)
+    #expect(listed.alternates.last?.name == "utun19")
+}
+
+@Test func savedInterfacesOfTheFirstFormatStillRead() throws {
+    let version1 = Data(#"{"version":1,"identity":{"name":"utun4","kind":"vpn","networks":["10.8.0.0/24"]}}"#.utf8)
+    let identity = try #require(NetworkRoute.decodeInterface(version1))
+    #expect(identity.networks == ["10.8.0.0/24"])
+    #expect(identity.addresses.isEmpty)
+    #expect(identity.alternates.isEmpty)
+}
+
+@Test func interfaceAddressesAreValidated() async throws {
+    let store = try StoreFixture()
+    await #expect(throws: StoreError.invalidRouteInterface) {
+        try await store.routes.create([NewNetworkRoute(
+            destinationKind: .address, address: "192.0.2.1", via: .interface,
+            interface: RouteInterfaceIdentity(name: "utun4", addresses: ["10.8.0.2/24"]))])
+    }
+    await #expect(throws: StoreError.invalidRouteInterface) {
+        try await store.routes.create([NewNetworkRoute(
+            destinationKind: .address, address: "192.0.2.1", via: .interface,
+            interface: RouteInterfaceIdentity(name: "utun4", alternates: [
+                RouteInterfaceIdentity(name: "utun5", alternates: [RouteInterfaceIdentity(name: "utun6")]),
+            ]))])
+    }
+}

@@ -44,7 +44,9 @@ enum RouteRules {
             serviceID: saved.serviceID,
             vpnID: saved.vpnID,
             displayName: saved.displayName,
-            networks: saved.networks.compactMap { IPNetwork($0) })
+            networks: saved.networks.compactMap { IPNetwork($0) },
+            addresses: saved.addresses.compactMap { IPAddress($0) },
+            alternates: saved.alternates.map(identity(from:)))
     }
 
     static func saved(_ identity: InterfaceIdentity) -> RouteInterfaceIdentity {
@@ -54,6 +56,8 @@ enum RouteRules {
             serviceID: identity.serviceID,
             vpnID: identity.vpnID,
             displayName: identity.displayName,
-            networks: identity.networks.map(\.cidr))
+            networks: identity.networks.map(\.cidr),
+            addresses: identity.addresses.map(\.description),
+            alternates: identity.alternates.map(saved))
     }
 }

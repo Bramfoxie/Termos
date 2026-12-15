@@ -61,7 +61,9 @@ public struct NetworkInterface: Sendable, Equatable, Identifiable {
 
     /// What the user's choice of this interface is saved as.
     public var identity: InterfaceIdentity {
-        InterfaceIdentity(name: name, kind: kind, serviceID: serviceID, vpnID: vpnID, displayName: displayName, networks: networks)
+        InterfaceIdentity(
+            name: name, kind: kind, serviceID: serviceID, vpnID: vpnID, displayName: displayName, networks: networks,
+            addresses: addresses.map(\.address))
     }
 }
 
@@ -99,6 +101,10 @@ public struct InterfaceIdentity: Sendable, Equatable, Hashable {
     public var vpnID: String?
     public var displayName: String?
     public var networks: [IPNetwork]
+    /// The interface's own addresses when it was chosen.
+    public var addresses: [IPAddress]
+    /// Interfaces the user confirmed as this one later.
+    public var alternates: [InterfaceIdentity]
 
     public init(
         name: String,
@@ -106,7 +112,9 @@ public struct InterfaceIdentity: Sendable, Equatable, Hashable {
         serviceID: String? = nil,
         vpnID: String? = nil,
         displayName: String? = nil,
-        networks: [IPNetwork] = []
+        networks: [IPNetwork] = [],
+        addresses: [IPAddress] = [],
+        alternates: [InterfaceIdentity] = []
     ) {
         self.name = name
         self.kind = kind
@@ -114,6 +122,8 @@ public struct InterfaceIdentity: Sendable, Equatable, Hashable {
         self.vpnID = vpnID
         self.displayName = displayName
         self.networks = networks
+        self.addresses = addresses
+        self.alternates = alternates
     }
 }
 

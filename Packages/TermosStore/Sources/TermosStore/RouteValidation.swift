@@ -29,17 +29,32 @@ extension StoreValidation {
         return trimmed.lowercased()
     }
 
+    public static let maxRouteInterfaceAlternates = 8
+
     public static func routeInterface(_ identity: RouteInterfaceIdentity) throws -> RouteInterfaceIdentity {
+        var identity = try routeInterfaceFields(identity)
+        guard identity.alternates.count <= maxRouteInterfaceAlternates,
+              identity.alternates.allSatisfy(\.alternates.isEmpty) else {
+            throw StoreError.invalidRouteInterface
+        }
+        identity.alternates = try identity.alternates.map(routeInterfaceFields)
+        return identity
+    }
+
+    private static func routeInterfaceFields(_ identity: RouteInterfaceIdentity) throws -> RouteInterfaceIdentity {
         guard isInterfaceName(identity.name),
               identity.kind.count <= 16,
               (identity.serviceID?.count ?? 0) <= 128,
               (identity.vpnID?.count ?? 0) <= 128,
               (identity.displayName?.count ?? 0) <= 200,
-              identity.networks.count <= 16 else {
+              identity.networks.count <= 16,
+              identity.addresses.count <= 16,
+              identity.addresses.allSatisfy({ !$0.contains("/") }) else {
             throw StoreError.invalidRouteInterface
         }
         var identity = identity
         identity.networks = try identity.networks.map(routeAddress)
+        identity.addresses = try identity.addresses.map(routeAddress)
         return identity
     }
 

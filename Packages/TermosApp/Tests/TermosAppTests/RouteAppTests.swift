@@ -205,6 +205,44 @@ struct RouteAppTests {
         #expect(RoutePresentation.status(status, route: routes[0], library: environment.library, russian).text == "Применён частично")
     }
 
+    @Test func anInterfaceThatOnlySharesARangeIsOfferedAndRememberedOnceConfirmed() async throws {
+        let environment = try demoEnvironment()
+        let tunnel = InterfaceIdentity(name: "utun7", kind: .vpn, displayName: "Lab tunnel",
+                                       networks: [IPNetwork("10.66.0.0/16")!], addresses: [IPAddress("10.66.0.9")!])
+        let routes = try await environment.routes.create([
+            NewNetworkRoute(destinationKind: .address, address: "10.66.20.0/24", via: .interface, interface: RouteRules.saved(tunnel)),
+        ])
+        await environment.library.reload()
+        let routing = environment.routing
+        routing.start()
+        await routing.turnOn(prompt: "")
+        #expect(await eventually {
+            if case .waitingForInterface(.unconfirmed) = routing.statuses[routes[0].id] { true } else { false }
+        })
+        let l = Localizer(language: .english)
+        let text = RoutePresentation.status(routing.statuses[routes[0].id], route: routes[0], library: environment.library, l)
+        #expect(text.offers.map(\.name) == ["utun6"])
+        #expect(text.detail == l(.routeWaitingUnconfirmed, "Lab tunnel", "utun6 (10.66.0.4)"))
+        #expect(!text.canReplace)
+
+        await WindowModel(environment: environment).actions.useInterface(text.offers[0], forRoute: routes[0].id)
+        let saved = try #require(environment.library.routes.first { $0.id == routes[0].id }?.interface)
+        #expect(saved.alternates.map(\.name) == ["utun6"])
+        #expect(saved.alternates.first?.addresses == ["10.66.0.4"])
+        #expect(await eventually {
+            if case .applied(let applied) = routing.statuses[routes[0].id] { applied.first?.interfaceName == "utun6" } else { false }
+        })
+        await routing.turnOff()
+        routing.stop()
+    }
+
+    @Test func savedAlternatesAndAddressesRoundTrip() {
+        let other = InterfaceIdentity(name: "utun6", kind: .vpn, networks: [IPNetwork("10.66.0.0/16")!], addresses: [IPAddress("10.66.0.4")!])
+        let identity = InterfaceIdentity(name: "utun7", kind: .vpn, displayName: "Lab tunnel", networks: [IPNetwork("10.66.0.0/16")!],
+                                         addresses: [IPAddress("10.66.0.9")!], alternates: [other])
+        #expect(RouteRules.identity(from: RouteRules.saved(identity)) == identity)
+    }
+
     @Test func instancesOnTheSameDataShareOneRouteLock() {
         let directory = URL(fileURLWithPath: "/tmp/termos-data", isDirectory: true)
         #expect(RouteSetup.lockURL(.directory(directory)) == directory.appendingPathComponent("Termos-routes.lock"))

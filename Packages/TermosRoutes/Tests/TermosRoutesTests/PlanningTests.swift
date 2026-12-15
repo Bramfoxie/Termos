@@ -43,13 +43,32 @@ private func rule(_ index: Int, _ destination: RouteRule.Destination, _ via: Rou
     #expect(InterfaceMatcher.match(officeVPN.identity, in: [other, wifi]) == .missing)
 }
 
-@Test func aVPNWithoutIdentifiersIsFoundByItsSubnetOnlyWhenUnique() {
-    let saved = InterfaceIdentity(name: "utun4", kind: .vpn, networks: [IPNetwork("10.8.0.0/24")!])
-    let first = NetworkInterface(name: "utun6", kind: .vpn, addresses: [InterfaceAddress(address: IPAddress("10.8.0.5")!, prefix: 24)])
-    let second = NetworkInterface(name: "utun8", kind: .vpn, addresses: [InterfaceAddress(address: IPAddress("10.8.0.6")!, prefix: 24)])
-    #expect(InterfaceMatcher.match(saved, in: [first, wifi]) == .found(first))
-    #expect(InterfaceMatcher.match(saved, in: [first, second]) == .ambiguous(["utun6", "utun8"]))
-    #expect(InterfaceMatcher.match(InterfaceIdentity(name: "utun4", kind: .vpn), in: [first]) == .missing)
+@Test func aVPNWithoutIdentifiersIsFoundByItsOwnAddressAndNeverBySubnetAlone() {
+    let saved = InterfaceIdentity(name: "utun4", kind: .vpn, networks: [IPNetwork("10.8.0.0/24")!], addresses: [IPAddress("10.8.0.5")!])
+    let same = NetworkInterface(name: "utun6", kind: .vpn, addresses: [InterfaceAddress(address: IPAddress("10.8.0.5")!, prefix: 24)])
+    let other = NetworkInterface(name: "utun8", kind: .vpn, addresses: [InterfaceAddress(address: IPAddress("10.8.0.6")!, prefix: 24)])
+    #expect(InterfaceMatcher.match(saved, in: [same, other, wifi]) == .found(same))
+    // The saved VPN is down and another one uses the same range: it is only offered.
+    #expect(InterfaceMatcher.match(saved, in: [other, wifi]) == .unconfirmed([other]))
+    let subnetOnly = InterfaceIdentity(name: "utun4", kind: .vpn, networks: [IPNetwork("10.8.0.0/24")!])
+    #expect(InterfaceMatcher.match(subnetOnly, in: [same, other]) == .unconfirmed([same, other]))
+    #expect(InterfaceMatcher.match(InterfaceIdentity(name: "utun4", kind: .vpn), in: [same]) == .missing)
+}
+
+@Test func aConfirmedInterfaceIsFoundThroughItsAlternateIdentity() {
+    let other = NetworkInterface(name: "utun8", kind: .vpn, addresses: [InterfaceAddress(address: IPAddress("10.8.0.6")!, prefix: 24)])
+    var saved = InterfaceIdentity(name: "utun4", kind: .vpn, networks: [IPNetwork("10.8.0.0/24")!], addresses: [IPAddress("10.8.0.5")!])
+    saved.alternates = [other.identity]
+    #expect(InterfaceMatcher.match(saved, in: [other, wifi]) == .found(other))
+}
+
+@Test func anUnconfirmedInterfaceKeepsTheRuleWaiting() {
+    let other = NetworkInterface(name: "utun8", kind: .vpn, addresses: [InterfaceAddress(address: IPAddress("10.8.0.6")!, prefix: 24)])
+    let saved = InterfaceIdentity(name: "utun4", kind: .vpn, networks: [IPNetwork("10.8.0.0/24")!], addresses: [IPAddress("10.8.0.5")!])
+    let nas = rule(1, .network(IPNetwork("192.168.1.100")!), .interface(saved))
+    let plan = RoutePlanner.plan(rules: [nas], network: NetworkSnapshot(interfaces: [other, wifi], physical: wifi), resolutions: [:])
+    #expect(plan.states[nas.id] == .waitingForInterface(.unconfirmed([other])))
+    #expect(plan.desired.isEmpty)
 }
 
 @Test func physicalInterfacesKeepTheirNames() {

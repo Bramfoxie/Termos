@@ -222,6 +222,16 @@ private struct RouteCard: View {
                     .buttonStyle(.prism(.secondary, size: .small))
                     .help(Text(verbatim: l(.routeReplaceHelp)))
             }
+            if route.enabled {
+                ForEach(state.offers, id: \.name) { interface in
+                    let name = RoutePresentation.offerName(interface)
+                    Button { Task { await window.actions.useInterface(interface, forRoute: route.id) } } label: {
+                        Text(verbatim: l(.routeUseInterface, name))
+                    }
+                    .buttonStyle(.prism(.secondary, size: .small))
+                    .help(Text(verbatim: l(.routeUseInterfaceHelp, name)))
+                }
+            }
             Toggle(isOn: enabled) { EmptyView() }
                 .toggleStyle(PrismSwitchToggleStyle())
                 .fixedSize()
