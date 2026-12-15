@@ -79,6 +79,7 @@ public struct TerminalView: NSViewRepresentable {
     @MainActor
     public final class Coordinator: NSObject {
         fileprivate weak var session: TerminalSession?
+        static let tabKeyCode: UInt16 = 48
         private weak var terminal: TermosTerminalView?
         private var monitor: Any?
 
@@ -103,6 +104,7 @@ public struct TerminalView: NSViewRepresentable {
                   responder === terminal || responder.isDescendant(of: terminal),
                   !Self.isFindField(responder, terminal: terminal) else { return false }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if event.keyCode == Self.tabKeyCode, flags.isEmpty { return session?.consumeTab() ?? false }
             guard flags == .command || flags == [.command, .shift] else { return false }
             let keys = [event.characters, event.charactersIgnoringModifiers]
             if keys.contains("+") || keys.contains("=") {

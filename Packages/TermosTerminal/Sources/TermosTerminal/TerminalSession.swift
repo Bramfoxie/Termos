@@ -52,6 +52,10 @@ public final class TerminalSession {
     }
     @ObservationIgnored private var configuredFontSize: CGFloat
     @ObservationIgnored private var zooming = false
+    /// When the terminal last reported changed rows. Not observable.
+    @ObservationIgnored public private(set) var lastUpdate = ContinuousClock.now
+    @ObservationIgnored var settleTask: Task<Void, Never>?
+    var settleDelay = Duration.milliseconds(80)
 
     /// Font points relative to the last font size set through `appearance`.
     public var currentZoom: CGFloat {
@@ -86,6 +90,16 @@ public final class TerminalSession {
 
     /// Fires on the main thread when the terminal reports changed rows.
     public var onUpdate: (() -> Void)?
+    /// Fires on the main thread once the terminal has reported no changed rows for
+    /// `settleDelay`. Heavy output postpones it, so it costs nothing per frame.
+    public var onSettled: (@MainActor () -> Void)? {
+        didSet { if onSettled == nil { settleTask?.cancel(); settleTask = nil } }
+    }
+    /// Fires on the main thread when the user types or pastes into the terminal.
+    public var onUserInput: (@MainActor () -> Void)?
+    /// Asked before an unmodified Tab goes to the shell. Returns true when the host took
+    /// the key, which then does not reach the shell.
+    public var onTab: (@MainActor () -> Bool)?
 
     public private(set) var title = ""
     public private(set) var currentDirectory: String?
@@ -400,6 +414,9 @@ public final class TerminalSession {
         approval = nil
         securityDelegate = nil
         onUpdate = nil
+        onSettled = nil
+        onUserInput = nil
+        onTab = nil
         onZoomRequest = nil
         onDropURLs = nil
         dropDelegate = nil
@@ -505,12 +522,36 @@ public final class TerminalSession {
 
     private func commitPaste(_ text: String) {
         let bracketed = terminalView.terminalStateSnapshot().bracketedPasteMode
+        onUserInput?()
         input.yield(.paste(text, bracketed: bracketed))
     }
 
     private func send(_ bytes: Data) {
         guard !disposed else { return }
+        onUserInput?()
         input.yield(.bytes(bytes))
+    }
+
+    /// Gives the host the first answer to a Tab key. True when the host took it.
+    func consumeTab() -> Bool {
+        guard !disposed, let onTab else { return false }
+        return onTab()
+    }
+
+    func noteUpdate() {
+        guard onSettled != nil, !disposed else { return }
+        lastUpdate = .now
+        guard settleTask == nil else { return }
+        settleTask = Task { @MainActor [weak self] in
+            while let self, !self.disposed {
+                let remaining = self.settleDelay - (ContinuousClock.now - self.lastUpdate)
+                if remaining <= .zero { break }
+                try? await Task.sleep(for: remaining)
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.settleTask = nil
+            self.onSettled?()
+        }
     }
 
     private func noteInputError(_ error: any Error) {
@@ -668,6 +709,7 @@ public final class TerminalSession {
 
         func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {
             owner?.onUpdate?()
+            owner?.noteUpdate()
         }
 
         func notification(source: SwiftTerm.TerminalView, title: String, body: String) {}
