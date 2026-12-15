@@ -1,0 +1,322 @@
+import Foundation
+import Observation
+import TermosRouteCore
+
+/// Whether routes are on for this run.
+public enum RouteAccess: Sendable, Equatable {
+    case off
+    /// Waiting for the system password dialog or the helper.
+    case starting
+    case on
+    /// Turning routes on failed; cancelling the dialog is not a failure and leaves `off`.
+    case unavailable(RouteLaunchError)
+    /// The helper went away while routes were on; its routes are gone.
+    case ended
+}
+
+public struct AppliedRoute: Sendable, Equatable {
+    public let network: IPNetwork
+    public let interfaceName: String
+    public let gateway: GatewayAddress?
+}
+
+public enum RouteFailure: Sendable, Equatable {
+    case problem(RuleProblem)
+    case helper(HelperErrorCode, detail: String?)
+    /// The route is in the table, but a lookup sends the traffic through another interface.
+    case trafficElsewhere(actual: String?)
+}
+
+/// The live state of one rule.
+public enum RuleStatus: Sendable, Equatable {
+    case off
+    /// The rule is on, but routes are not on for this run.
+    case inactive
+    case working
+    case waitingForInterface(InterfaceMatcher.Match)
+    case waitingForNetwork
+    case duplicate(of: UUID)
+    /// A route that Termos did not add has the destination; its target.
+    case conflict(RouteTarget?)
+    case failed(RouteFailure)
+    case applied([AppliedRoute])
+}
+
+enum RouteOutcome: Sendable, Equatable {
+    case added
+    case conflict(RouteTarget?)
+    case failed(HelperErrorCode, String?)
+    case elsewhere(String?)
+}
+
+/// Keeps the routing table in line with the rules and the network. A password dialog appears
+/// only from `turnOn`, which the app calls after a click; everything after that, including
+/// changes after a VPN reconnects, goes through the running helper without asking again.
+@MainActor
+@Observable
+public final class RouteController {
+    public private(set) var access: RouteAccess = .off
+    public private(set) var statuses: [UUID: RuleStatus] = [:]
+    public private(set) var network: NetworkSnapshot = .empty
+
+    @ObservationIgnored private let launcher: any RouteHelperLaunching
+    @ObservationIgnored private let observer: any NetworkObserving
+    @ObservationIgnored private let resolver: any HostResolving
+    @ObservationIgnored private let lookup: any RouteLookup
+    @ObservationIgnored private let debounce: Duration
+    @ObservationIgnored private var rules: [RouteRule] = []
+    @ObservationIgnored private var connection: (any RouteHelperConnecting)?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var resolutions: [String: HostResolution] = [:]
+    @ObservationIgnored private var outcomes: [IPNetwork: RouteOutcome] = [:]
+    @ObservationIgnored private var plan = RoutePlan(desired: [], states: [:])
+    @ObservationIgnored private var watchTask: Task<Void, Never>?
+    @ObservationIgnored private var debounceTask: Task<Void, Never>?
+    @ObservationIgnored private var reconciling = false
+    @ObservationIgnored private var reconcileAgain = false
+
+    public init(
+        launcher: any RouteHelperLaunching,
+        observer: any NetworkObserving,
+        resolver: any HostResolving,
+        lookup: any RouteLookup,
+        debounce: Duration = .seconds(1)
+    ) {
+        self.launcher = launcher
+        self.observer = observer
+        self.resolver = resolver
+        self.lookup = lookup
+        self.debounce = debounce
+    }
+
+    /// Starts watching the network. Never asks for a password.
+    public func start() {
+        guard watchTask == nil else { return }
+        let changes = observer.changes()
+        watchTask = Task { [weak self] in
+            for await _ in changes {
+                self?.networkChanged()
+            }
+        }
+        Task { await refreshNetwork() }
+    }
+
+    public func stop() {
+        watchTask?.cancel()
+        watchTask = nil
+        debounceTask?.cancel()
+    }
+
+    /// The interfaces the user can choose from, VPNs first.
+    public var interfaces: [NetworkInterface] {
+        let order: [InterfaceKind] = [.vpn, .wifi, .ethernet, .other]
+        return network.interfaces.sorted {
+            (order.firstIndex(of: $0.kind) ?? 4, $0.name) < (order.firstIndex(of: $1.kind) ?? 4, $1.name)
+        }
+    }
+
+    public func setRules(_ rules: [RouteRule]) {
+        guard rules != self.rules else { return }
+        self.rules = rules
+        recompute()
+        Task { await reconcile() }
+    }
+
+    /// The enabled rule other than `excluding` that sends one of `networks` another way.
+    public func conflictingRule(networks: [IPNetwork], via: RouteRule.Via, excluding id: UUID?) -> UUID? {
+        RoutePlanner.conflictingRule(networks: networks, via: via, excluding: id, among: rules, resolutions: resolutions)
+    }
+
+    /// Turns routes on for this run. The first call of a run shows the system password dialog;
+    /// later calls reuse the running helper.
+    public func turnOn(prompt: String) async {
+        switch access {
+        case .starting, .on: return
+        case .off, .unavailable, .ended: break
+        }
+        if connection == nil {
+            access = .starting
+            do {
+                let started = try await launcher.launch(prompt: prompt)
+                generation += 1
+                let current = generation
+                started.onClose { [weak self] in
+                    Task { @MainActor in self?.connectionClosed(generation: current) }
+                }
+                connection = started
+            } catch .cancelled {
+                access = .off
+                return
+            } catch {
+                access = .unavailable(error)
+                return
+            }
+        }
+        access = .on
+        await refreshNetwork()
+        await reconcile()
+    }
+
+    /// Removes every route and keeps the helper for a later `turnOn` without a dialog.
+    public func turnOff() async {
+        guard access == .on || access == .starting else {
+            access = .off
+            recompute()
+            return
+        }
+        access = .off
+        recompute()
+        guard let connection else { return }
+        do {
+            for route in try await connection.list() {
+                try await connection.remove(route.network)
+            }
+        } catch {}
+        outcomes.removeAll()
+        recompute()
+    }
+
+    func networkChanged() {
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self, debounce] in
+            try? await Task.sleep(for: debounce)
+            guard !Task.isCancelled, let self else { return }
+            // Names may resolve differently on the new network.
+            self.resolutions.removeAll()
+            await self.refreshNetwork()
+            await self.reconcile()
+        }
+    }
+
+    func refreshNetwork() async {
+        let snapshot = await observer.snapshot()
+        if snapshot != network { network = snapshot }
+        recompute()
+    }
+
+    private func connectionClosed(generation closed: Int) {
+        guard closed == generation, connection != nil else { return }
+        connection = nil
+        outcomes.removeAll()
+        if access == .on || access == .starting { access = .ended }
+        recompute()
+    }
+
+    func reconcile() async {
+        if reconciling {
+            reconcileAgain = true
+            return
+        }
+        reconciling = true
+        defer { reconciling = false }
+        repeat {
+            reconcileAgain = false
+            await reconcileOnce()
+        } while reconcileAgain
+    }
+
+    private func reconcileOnce() async {
+        guard access == .on, let connection else {
+            recompute()
+            return
+        }
+        await resolveHostNames()
+        recompute()
+        let desired = plan.desired
+        do {
+            let owned = try await connection.list()
+            let changes = RoutePlanner.changes(desired: desired, owned: owned)
+            for network in changes.remove {
+                try await connection.remove(network)
+                outcomes[network] = nil
+            }
+            for route in changes.add {
+                switch try await connection.add(route.network, target: route.target, replace: route.replace) {
+                case .added: outcomes[route.network] = .added
+                case .conflict(let existing): outcomes[route.network] = .conflict(existing)
+                case .failed(let code, let detail): outcomes[route.network] = .failed(code, detail)
+                }
+            }
+            let held = Set(try await connection.list().map(\.network))
+            for route in desired where held.contains(route.network) {
+                let actual = lookup.bestMatch(route.network.address)?.interfaceName
+                outcomes[route.network] = actual == route.interfaceName ? .added : .elsewhere(actual)
+            }
+            let wanted = Set(desired.map(\.network))
+            outcomes = outcomes.filter { wanted.contains($0.key) }
+        } catch {
+            // A closed channel reports through onClose.
+        }
+        recompute()
+    }
+
+    private func resolveHostNames() async {
+        let names = RoutePlanner.hostNames(in: rules).filter { resolutions[$0] == nil }
+        guard !names.isEmpty else { return }
+        for name in names { resolutions[name] = .pending }
+        recompute()
+        let resolver = self.resolver
+        let results = await withTaskGroup(of: (String, [IPAddress]?).self) { group in
+            for name in names {
+                group.addTask { (name, await resolver.resolve(name)) }
+            }
+            var collected: [(String, [IPAddress]?)] = []
+            for await result in group { collected.append(result) }
+            return collected
+        }
+        for (name, addresses) in results {
+            resolutions[name] = addresses.map { .resolved($0) } ?? .failed
+        }
+    }
+
+    private func recompute() {
+        plan = RoutePlanner.plan(rules: rules, network: network, resolutions: resolutions)
+        let next = Self.statuses(rules: rules, plan: plan, access: access, outcomes: outcomes)
+        if next != statuses { statuses = next }
+    }
+
+    nonisolated static func statuses(rules: [RouteRule], plan: RoutePlan, access: RouteAccess, outcomes: [IPNetwork: RouteOutcome]) -> [UUID: RuleStatus] {
+        var result: [UUID: RuleStatus] = [:]
+        for rule in rules {
+            guard rule.enabled else {
+                result[rule.id] = .off
+                continue
+            }
+            guard access == .on else {
+                result[rule.id] = .inactive
+                continue
+            }
+            switch plan.states[rule.id] ?? .off {
+            case .off: result[rule.id] = .off
+            case .resolving: result[rule.id] = .working
+            case .waitingForInterface(let match): result[rule.id] = .waitingForInterface(match)
+            case .waitingForNetwork: result[rule.id] = .waitingForNetwork
+            case .duplicate(let other): result[rule.id] = .duplicate(of: other)
+            case .invalid(let problem): result[rule.id] = .failed(.problem(problem))
+            case .routes(let routes): result[rule.id] = status(of: routes, outcomes: outcomes)
+            }
+        }
+        return result
+    }
+
+    private nonisolated static func status(of routes: [DesiredRoute], outcomes: [IPNetwork: RouteOutcome]) -> RuleStatus {
+        var applied: [AppliedRoute] = []
+        var pending = false
+        for route in routes {
+            switch outcomes[route.network] {
+            case nil:
+                pending = true
+            case .conflict(let existing):
+                return .conflict(existing)
+            case .failed(let code, let detail):
+                return .failed(.helper(code, detail: detail))
+            case .elsewhere(let actual):
+                return .failed(.trafficElsewhere(actual: actual))
+            case .added:
+                let gateway: GatewayAddress? = if case .gateway(let address) = route.target { address } else { nil }
+                applied.append(AppliedRoute(network: route.network, interfaceName: route.interfaceName, gateway: gateway))
+            }
+        }
+        return pending ? .working : .applied(applied)
+    }
+}
