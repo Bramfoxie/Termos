@@ -670,6 +670,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case routesErrorFailed = "routes.errorFailed"
     case routesErrorHelperUnavailable = "routes.errorHelperUnavailable"
     case routesErrorNoAnswer = "routes.errorNoAnswer"
+    case routesErrorOtherInstance = "routes.errorOtherInstance"
     case routesNew = "routes.new"
     case routesNewHelp = "routes.newHelp"
     case routesPrompt = "routes.prompt"

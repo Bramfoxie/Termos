@@ -12418,6 +12418,23 @@
         }
       }
     },
+    "routes.errorOtherInstance" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another Termos that uses the same data runs the route helper. Quit that Termos, then try again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Помощник маршрутов уже работает в другом Termos с теми же данными. Завершите тот Termos и повторите."
+          }
+        }
+      }
+    },
     "routes.new" : {
       "extractionState" : "manual",
       "localizations" : {

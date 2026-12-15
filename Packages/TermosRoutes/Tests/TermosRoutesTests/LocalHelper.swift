@@ -37,7 +37,16 @@ final class LocalHelper: RouteHelperConnecting, RouteHelperLaunching, @unchecked
         try HelperConnection.routes(await send { .list(seq: $0) })
     }
 
-    func onClose(_ handler: @escaping @Sendable () -> Void) {}
+    private var closeHandlers: [@Sendable () -> Void] = []
+
+    func onClose(_ handler: @escaping @Sendable () -> Void) { closeHandlers.append(handler) }
+
+    /// Ends the helper as if its process exited.
+    func close() {
+        helper.withdrawAll()
+        closeHandlers.forEach { $0() }
+        closeHandlers.removeAll()
+    }
 
     var adds: [String] { requests.filter { $0.hasPrefix("ADD") } }
 }

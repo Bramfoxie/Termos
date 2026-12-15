@@ -174,6 +174,7 @@ enum RoutePresentation {
         case .helperUnavailable: l(.routesErrorHelperUnavailable)
         case .noAnswer: l(.routesErrorNoAnswer)
         case .failed(let code): l(.routesErrorFailed, Int(code))
+        case .heldByAnotherInstance: l(.routesErrorOtherInstance)
         }
     }
 

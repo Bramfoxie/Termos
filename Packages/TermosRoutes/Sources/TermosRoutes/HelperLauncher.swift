@@ -13,6 +13,56 @@ public enum RouteLaunchError: Error, Equatable, Sendable {
     /// The helper started but did not answer.
     case noAnswer
     case failed(Int32)
+    /// Another Termos that uses the same data holds a route helper.
+    case heldByAnotherInstance
+}
+
+/// Lets only one Termos at a time hold a route helper for the same data, so two instances never
+/// replace each other's routes.
+public protocol RouteHelperLock: Sendable {
+    /// False while another holder has the lock.
+    func acquire() -> Bool
+    func release()
+}
+
+/// An exclusive `flock` on a file, held while a helper runs. The system drops it when the
+/// process ends, also when it crashes.
+public final class FileRouteLock: RouteHelperLock, @unchecked Sendable {
+    public let url: URL
+    private let lock = NSLock()
+    private var descriptor: Int32 = -1
+
+    public init(url: URL) {
+        self.url = url
+    }
+
+    deinit {
+        if descriptor >= 0 { close(descriptor) }
+    }
+
+    /// A file that cannot be opened does not block routes; only a lock held elsewhere does.
+    public func acquire() -> Bool {
+        lock.withLock {
+            guard descriptor < 0 else { return true }
+            let opened = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+            guard opened >= 0 else { return true }
+            guard flock(opened, LOCK_EX | LOCK_NB) == 0 else {
+                close(opened)
+                return false
+            }
+            descriptor = opened
+            return true
+        }
+    }
+
+    public func release() {
+        lock.withLock {
+            guard descriptor >= 0 else { return }
+            flock(descriptor, LOCK_UN)
+            close(descriptor)
+            descriptor = -1
+        }
+    }
 }
 
 /// Starts the route helper and returns the channel to it.

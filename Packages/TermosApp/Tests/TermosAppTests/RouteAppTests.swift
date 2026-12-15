@@ -205,6 +205,14 @@ struct RouteAppTests {
         #expect(RoutePresentation.status(status, route: routes[0], library: environment.library, russian).text == "Применён частично")
     }
 
+    @Test func instancesOnTheSameDataShareOneRouteLock() {
+        let directory = URL(fileURLWithPath: "/tmp/termos-data", isDirectory: true)
+        #expect(RouteSetup.lockURL(.directory(directory)) == directory.appendingPathComponent("Termos-routes.lock"))
+        #expect(RouteSetup.lockURL(.sample) == nil)
+        #expect(RoutePresentation.accessError(.heldByAnotherInstance, Localizer(language: .english))
+            == Localizer(language: .english)(.routesErrorOtherInstance))
+    }
+
     @Test func routesDemoIsADevelopmentOption() {
         #expect(LaunchOptions(arguments: ["--termos-routes-demo=on"], configuration: .debug).routesDemo == .on)
         #expect(LaunchOptions(arguments: ["--termos-routes-demo"], configuration: .debug).routesDemo == .off)

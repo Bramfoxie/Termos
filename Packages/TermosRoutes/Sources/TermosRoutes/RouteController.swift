@@ -76,6 +76,7 @@ public final class RouteController {
     @ObservationIgnored private let observer: any NetworkObserving
     @ObservationIgnored private let resolver: any HostResolving
     @ObservationIgnored private let lookup: any RouteLookup
+    @ObservationIgnored private let lock: (any RouteHelperLock)?
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private let lateResolve: Duration
     @ObservationIgnored private var rules: [RouteRule] = []
@@ -110,8 +111,10 @@ public final class RouteController {
         resolver: any HostResolving,
         lookup: any RouteLookup,
         debounce: Duration = .seconds(1),
-        lateResolve: Duration = .seconds(5)
+        lateResolve: Duration = .seconds(5),
+        lock: (any RouteHelperLock)? = nil
     ) {
+        self.lock = lock
         self.launcher = launcher
         self.observer = observer
         self.resolver = resolver
@@ -181,6 +184,10 @@ public final class RouteController {
         case .off, .unavailable, .ended: break
         }
         if connection == nil {
+            guard lock?.acquire() ?? true else {
+                access = .unavailable(.heldByAnotherInstance)
+                return
+            }
             access = .starting
             do {
                 let started = try await launcher.launch(prompt: prompt)
@@ -191,9 +198,11 @@ public final class RouteController {
                 }
                 connection = started
             } catch .cancelled {
+                lock?.release()
                 if access == .starting { access = .off }
                 return
             } catch {
+                lock?.release()
                 if access == .starting { access = .unavailable(error) }
                 return
             }
@@ -301,6 +310,7 @@ public final class RouteController {
     private func connectionClosed(generation closed: Int) {
         guard closed == generation, connection != nil else { return }
         connection = nil
+        lock?.release()
         outcomes.removeAll()
         shadowed.removeAll()
         if access == .on || access == .starting { access = .ended }
