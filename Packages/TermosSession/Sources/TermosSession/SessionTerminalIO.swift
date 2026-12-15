@@ -38,6 +38,7 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
     private var readTask: Task<Void, Never>?
     private var reading = false
     private var closed = false
+    private var inputGeneration: Int?
     private var size: (cols: Int, rows: Int)
     private var resizeTask: Task<Void, Never>?
 
@@ -210,8 +211,18 @@ public final class SessionTerminalIO: TerminalIO, @unchecked Sendable {
     }
 
     public func write(_ data: Data) async throws {
-        guard let shell = lock.withLock({ shell }) else { return }
-        try await shell.write(data)
+        let target: (any SSHShell)? = lock.withLock {
+            if shell != nil { inputGeneration = generation }
+            return shell
+        }
+        guard let target else { return }
+        try await target.write(data)
+    }
+
+    /// True when anything was written to the shell of `generation`: keys, a paste or a reply
+    /// of the terminal. Text the session sends on its own, such as the startup command, is not.
+    func receivedInput(in generation: Int) -> Bool {
+        lock.withLock { inputGeneration == generation }
     }
 
     public func resize(cols: Int, rows: Int) {

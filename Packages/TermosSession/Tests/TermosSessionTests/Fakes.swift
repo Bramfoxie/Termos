@@ -39,6 +39,10 @@ final class FakeShell: SSHShell, @unchecked Sendable {
     let closed = Locked(false)
     let cancelledReads = Locked(0)
     let failWrites = Locked(false)
+    /// What waitForEnd reports; the exit status as a bare status when nil.
+    let end = Locked<SSHShellEnd?>(nil)
+    /// Makes waitForEnd never return, as an ssh process that does not exit.
+    let hangsOnEnd = Locked(false)
 
     func push(_ text: String) { push(Data(text.utf8)) }
 
@@ -51,9 +55,11 @@ final class FakeShell: SSHShell, @unchecked Sendable {
         waiter?.resume()
     }
 
-    /// Ends output, as the remote shell exiting with `status`.
-    func exit(_ status: Int32) {
+    /// Ends output, as the remote shell exiting with `status`. `end` is what the transport
+    /// reports about how the shell ended.
+    func exit(_ status: Int32, end: SSHShellEnd? = nil) {
         exitCode.set(status)
+        self.end.set(end)
         let waiter = lock.withLock {
             ended = true
             defer { self.waiter = nil }
@@ -110,6 +116,15 @@ final class FakeShell: SSHShell, @unchecked Sendable {
     func close() async {
         closed.set(true)
         if exitCode.get() == nil { exit(255) }
+    }
+
+    func waitForEnd() async -> SSHShellEnd {
+        while hangsOnEnd.get() {
+            if Task.isCancelled { return .status(-1) }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let status = await waitForExit()
+        return end.get() ?? .status(status)
     }
 
     func waitForExit() async -> Int32 {
@@ -488,10 +503,10 @@ enum Fixture {
     }
 }
 
-/// Polls `condition` on the main actor until it holds or two seconds pass.
+/// Polls `condition` on the main actor until it holds or `timeout` passes.
 @MainActor
-func eventually(_ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(2)
+func eventually(timeout: Duration = .seconds(2), _ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(5))

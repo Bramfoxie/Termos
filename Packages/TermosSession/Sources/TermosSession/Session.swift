@@ -48,7 +48,7 @@ public final class Session: Identifiable {
     @ObservationIgnored private var userDeclined = false
     static let maximumSecretRetries = 3
     @ObservationIgnored private let log = AppLog(category: .ssh)
-    /// Called after the remote shell exited with status 0 or the terminal closed the IO.
+    /// Called after the user ended the remote shell or the terminal closed the IO.
     @ObservationIgnored var onFinished: ((Session) -> Void)?
     /// Called after the host record changed: the connection time or the detected OS was stored.
     @ObservationIgnored var onHostRecordChanged: ((Session) -> Void)?
@@ -376,36 +376,57 @@ public final class Session: Identifiable {
     private func shellEnded(_ generation: Int) {
         guard generation == shellGeneration, state == .connected, let key else { return }
         guard let shell else {
-            finishExited(status: 0)
+            finishExited(status: 0, closesTab: io.receivedInput(in: generation))
             return
         }
         Task { [weak self] in
-            let status = await Self.exitStatus(of: shell)
+            let end = await Self.end(of: shell)
             guard let self else { return }
             guard self.shellGeneration == generation, self.state == .connected else { return }
-            if status == 255 || status < 0 {
-                let alive = await self.probe(key)
-                guard self.shellGeneration == generation, self.state == .connected else { return }
-                if !alive {
-                    self.context.pool.invalidate(key)
-                    if self.state == .connected { self.lost(.connectionLost) }
-                    return
-                }
+            let typed = self.io.receivedInput(in: generation)
+            let status: Int32
+            switch end {
+            case .exited(let reported):
+                self.finishExited(status: reported, closesTab: typed)
+                return
+            case .terminated:
+                guard await self.connectionAnswers(key, generation: generation) else { return }
+                self.finishExited(status: 255, closesTab: false)
+                return
+            case .status(let local):
+                status = local
             }
-            self.finishExited(status: status)
+            if status == 255 || status < 0 {
+                guard await self.connectionAnswers(key, generation: generation) else { return }
+            }
+            self.finishExited(status: status, closesTab: typed)
         }
     }
 
-    private static func exitStatus(of shell: any SSHShell) async -> Int32 {
-        await withTaskGroup(of: Int32?.self) { group in
-            group.addTask { await shell.waitForExit() }
+    /// True when the connection still answers after a shell ended. When it does not, the
+    /// session is lost and reconnects; the caller stops. Also false when the shell was
+    /// replaced or the session left `.connected` while the probe ran.
+    private func connectionAnswers(_ key: RouteKey, generation: Int) async -> Bool {
+        let alive = await probe(key)
+        guard shellGeneration == generation, state == .connected else { return false }
+        if !alive {
+            context.pool.invalidate(key)
+            if state == .connected { lost(.connectionLost) }
+            return false
+        }
+        return true
+    }
+
+    private static func end(of shell: any SSHShell) async -> SSHShellEnd {
+        await withTaskGroup(of: SSHShellEnd?.self) { group in
+            group.addTask { await shell.waitForEnd() }
             group.addTask {
                 try? await Task.sleep(for: .seconds(3))
                 return nil
             }
             let first = await group.next() ?? nil
             group.cancelAll()
-            return first ?? -1
+            return first ?? .status(-1)
         }
     }
 
@@ -415,10 +436,14 @@ public final class Session: Identifiable {
         return result?.exitStatus == 0
     }
 
-    private func finishExited(status: Int32) {
+    /// The tab closes only when the user typed into this shell and it ended by itself: logout,
+    /// `exit` and Ctrl+D all end with the status of the last command, so the status alone
+    /// cannot tell them from a failure. Otherwise the card stays, because its text is the only
+    /// explanation of a shell that ended on its own.
+    private func finishExited(status: Int32, closesTab: Bool) {
         endShell()
         state = .disconnected(.exited(status: status))
-        if status == 0 { onFinished?(self) }
+        if closesTab { onFinished?(self) }
     }
 
     private func terminalClosed() {

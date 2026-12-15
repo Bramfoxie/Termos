@@ -383,27 +383,136 @@ struct SessionTests {
         #expect(await eventually { session.state == .failed(.ssh(.hostKeyChanged(endpoint: Fixture.hop.endpoint))) })
     }
 
-    @Test("A clean exit ends the session; status 0 finishes the tab")
-    func cleanExit() async throws {
+    /// Opens a session, types `typed` into its shell and returns after the shell is attached.
+    private func connected(
+        _ engine: SessionEngine, typing typed: String? = nil
+    ) async throws -> (session: Session, shell: FakeShell, reader: Task<Void, Never>) {
+        let session = engine.open(.host(Fixture.hostID))
+        #expect(await eventually { session.state == .connected })
+        let reader = Task { while (try? await session.io.read()) != nil {} }
+        let shell = try #require(transport.last?.shells.get().last)
+        if let typed { try await session.io.write(Data(typed.utf8)) }
+        return (session, shell, reader)
+    }
+
+    @Test("A shell the user ended closes the tab whatever the status", arguments: [
+        (0, nil), (1, nil), (3, nil), (127, nil),
+        (255, SSHShellEnd?.some(.exited(255))), (255, .some(.status(255))),
+    ] as [(Int32, SSHShellEnd?)])
+    func userEndedShellClosesTab(status: Int32, end: SSHShellEnd?) async throws {
         let engine = engine()
         var finished: [UUID] = []
         engine.onSessionFinished = { finished.append($0.id) }
-        let first = engine.open(.host(Fixture.hostID))
-        #expect(await eventually { first.state == .connected })
-        let reader = Task { while (try? await first.io.read()) != nil {} }
+        let (session, shell, reader) = try await connected(engine, typing: "exit\n")
         defer { reader.cancel() }
-        transport.last?.shells.get().first?.exit(0)
-        #expect(await eventually { finished == [first.id] })
-        #expect(first.state == .disconnected(.exited(status: 0)))
+        shell.exit(status, end: end)
+        #expect(await eventually { finished == [session.id] })
+        #expect(session.state == .disconnected(.exited(status: status)))
         #expect(engine.sessions.isEmpty)
+    }
 
-        let second = engine.open(.host(Fixture.hostID))
-        #expect(await eventually { second.state == .connected })
-        let reader2 = Task { while (try? await second.io.read()) != nil {} }
-        defer { reader2.cancel() }
-        transport.last?.shells.get().last?.exit(3)
-        #expect(await eventually { second.state == .disconnected(.exited(status: 3)) })
+    @Test("Ctrl+D closes the tab the same way")
+    func controlDClosesTab() async throws {
+        let engine = engine()
+        var finished: [UUID] = []
+        engine.onSessionFinished = { finished.append($0.id) }
+        let (session, shell, reader) = try await connected(engine, typing: "\u{04}")
+        defer { reader.cancel() }
+        shell.exit(1)
+        #expect(await eventually { finished == [session.id] })
+    }
+
+    @Test("A shell that ended with nothing typed keeps its card, even with status 0", arguments: [0, 1, 126, 255] as [Int32])
+    func untypedExitKeepsCard(status: Int32) async throws {
+        let engine = engine()
+        var finished: [UUID] = []
+        engine.onSessionFinished = { finished.append($0.id) }
+        let (session, shell, reader) = try await connected(engine)
+        defer { reader.cancel() }
+        shell.exit(status, end: status == 255 ? .exited(255) : nil)
+        #expect(await eventually { session.state == .disconnected(.exited(status: status)) })
+        #expect(finished.isEmpty)
         #expect(engine.sessions.count == 1)
+    }
+
+    @Test("Text the session sends itself does not count as the user typing")
+    func startupCommandIsNotTyping() async throws {
+        let engine = engine()
+        var finished: [UUID] = []
+        engine.onSessionFinished = { finished.append($0.id) }
+        let (session, shell, reader) = try await connected(engine)
+        defer { reader.cancel() }
+        try await shell.write(Data("exit\n".utf8))
+        shell.exit(0)
+        #expect(await eventually { session.state == .disconnected(.exited(status: 0)) })
+        #expect(finished.isEmpty)
+    }
+
+    @Test("Typing in an earlier shell does not count for the shell that replaced it")
+    func typingBelongsToOneShell() async throws {
+        let engine = engine()
+        var finished: [UUID] = []
+        engine.onSessionFinished = { finished.append($0.id) }
+        let (session, first, reader) = try await connected(engine, typing: "ls\n")
+        defer { reader.cancel() }
+        transport.last?.alive.set(false)
+        first.exit(255)
+        #expect(await eventually { session.state == .connected && self.transport.connectCount.get() == 2 })
+        let second = try #require(transport.last?.shells.get().last)
+        second.exit(0)
+        #expect(await eventually { session.state == .disconnected(.exited(status: 0)) })
+        #expect(finished.isEmpty)
+    }
+
+    @Test("A shell the server killed keeps its card while the connection answers")
+    func killedShellKeepsCard() async throws {
+        let engine = engine()
+        var finished: [UUID] = []
+        engine.onSessionFinished = { finished.append($0.id) }
+        let (session, shell, reader) = try await connected(engine, typing: "sleep 100\n")
+        defer { reader.cancel() }
+        shell.exit(255, end: .terminated)
+        #expect(await eventually { session.state == .disconnected(.exited(status: 255)) })
+        #expect(finished.isEmpty)
+    }
+
+    @Test("A shell that ended without a status because the connection died reconnects")
+    func terminatedWithDeadConnectionReconnects() async throws {
+        let engine = engine()
+        var finished: [UUID] = []
+        engine.onSessionFinished = { finished.append($0.id) }
+        let (session, shell, reader) = try await connected(engine, typing: "ls\n")
+        defer { reader.cancel() }
+        transport.last?.alive.set(false)
+        shell.exit(255, end: .terminated)
+        #expect(await eventually { session.state == .connected && self.transport.connectCount.get() == 2 })
+        #expect(finished.isEmpty)
+    }
+
+    @Test("Status 255 with a dead connection is a loss even after typing")
+    func status255WithDeadConnectionReconnects() async throws {
+        let engine = engine()
+        var finished: [UUID] = []
+        engine.onSessionFinished = { finished.append($0.id) }
+        let (session, shell, reader) = try await connected(engine, typing: "ls\n")
+        defer { reader.cancel() }
+        transport.last?.alive.set(false)
+        shell.exit(255)
+        #expect(await eventually { session.state == .connected && self.transport.connectCount.get() == 2 })
+        #expect(finished.isEmpty)
+    }
+
+    @Test("A shell whose exit cannot be read in time is told apart by the connection")
+    func unreadableExitStatus() async throws {
+        let engine = engine()
+        var finished: [UUID] = []
+        engine.onSessionFinished = { finished.append($0.id) }
+        let (session, shell, reader) = try await connected(engine, typing: "exit\n")
+        defer { reader.cancel() }
+        shell.hangsOnEnd.set(true)
+        shell.exit(0)
+        #expect(await eventually(timeout: .seconds(8)) { session.state == .disconnected(.exited(status: -1)) })
+        #expect(finished == [session.id])
     }
 
     @Test("Screen lock disconnects sessions and stops forwards when enabled")
