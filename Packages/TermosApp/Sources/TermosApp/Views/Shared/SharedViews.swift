@@ -137,7 +137,7 @@ extension ScreenHeader where Trailing == EmptyView {
     }
 }
 
-/// A warning shown while secrets or records are not stored permanently.
+/// A warning shown while secrets are not stored permanently.
 struct StorageWarningBanner: View {
     @Environment(\.appEnvironment) private var environment
     @Environment(\.localizer) private var l
@@ -149,9 +149,6 @@ struct StorageWarningBanner: View {
     }
 
     private func message(_ environment: AppEnvironment) -> (title: String, body: String)? {
-        if environment.recordStatus == .openFailed {
-            return (l(.storageRecordsFailedTitle), l(.storageRecordsFailedMessage))
-        }
         switch environment.secretStatus {
         case .keychain, .loginKeychain, .temporary(.isolatedRun):
             return nil

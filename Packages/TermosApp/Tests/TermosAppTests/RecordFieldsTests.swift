@@ -23,7 +23,7 @@ struct RecordFieldsTests {
         let secrets = OldSecrets(reference: reference)
         let environment = AppEnvironment(
             container: try makeStoreContainer(inMemory: true), secretStore: secrets,
-            tokenStore: InMemorySecretStore(), secretStatus: .keychain, recordStatus: .openFailed,
+            tokenStore: InMemorySecretStore(), secretStatus: .keychain, recordStatus: .openFailed(nil),
             defaults: defaults)
         let payload = try JSONEncoder().encode(LegacyPayload(pinnedHosts: [UUID()]))
         defaults.set(payload, forKey: LegacyDecorationsMigration.key)

@@ -15,6 +15,15 @@ struct SettingsWindow: View {
     }
 
     var body: some View {
+        if environment.recordStatus.isUnavailable {
+            StoreUnavailableView(model: StoreUnavailableModel(status: environment.recordStatus))
+                .frame(width: 940, height: 680)
+        } else {
+            panes
+        }
+    }
+
+    private var panes: some View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 220)

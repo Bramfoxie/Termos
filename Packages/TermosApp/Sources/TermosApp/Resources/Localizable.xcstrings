@@ -16678,36 +16678,87 @@
         }
       }
     },
-    "storage.recordsFailedMessage" : {
+    "storage.inUseMessage" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termos could not open its data file. Changes are kept only until you quit."
+            "value" : "This version of Termos must update the file with your hosts and settings, but another Termos has it open. Quit the other Termos, then choose Try again. Nothing has been changed."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termos не смог открыть файл данных. Изменения сохранятся только до выхода из программы."
+            "value" : "Этой версии Termos нужно обновить файл с вашими хостами и настройками, но его использует другой Termos. Завершите другой Termos и нажмите «Повторить». Ничего не изменено."
           }
         }
       }
     },
-    "storage.recordsFailedTitle" : {
+    "storage.inUseTitle" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hosts are not being saved"
+            "value" : "Another Termos is running"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Хосты не сохраняются"
+            "value" : "Запущен другой Termos"
+          }
+        }
+      }
+    },
+    "storage.openFailedMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file with your hosts and settings could not be opened. Termos shows nothing in its place, so nothing is overwritten. Choose Try again, or show the data folder to check the file."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Файл с вашими хостами и настройками не открылся. Termos ничего не показывает вместо него, поэтому ничего не будет перезаписано. Нажмите «Повторить» или откройте папку данных, чтобы проверить файл."
+          }
+        }
+      }
+    },
+    "storage.openFailedTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termos could not open your data"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termos не смог открыть ваши данные"
+          }
+        }
+      }
+    },
+    "storage.quit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit Termos"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершить Termos"
           }
         }
       }
@@ -16759,6 +16810,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Этой сборке Termos недоступна ни одна связка ключей. Пароли и ключи хранятся в памяти до выхода из программы."
+          }
+        }
+      }
+    },
+    "storage.showDataFolder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show data folder"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать папку данных"
+          }
+        }
+      }
+    },
+    "storage.stillInUse" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The other Termos is still running."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другой Termos всё ещё запущен."
           }
         }
       }

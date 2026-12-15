@@ -19,6 +19,16 @@ struct MainWindow: View {
     private var environment: AppEnvironment { model.environment }
 
     var body: some View {
+        if environment.recordStatus.isUnavailable {
+            StoreUnavailableView(model: StoreUnavailableModel(status: environment.recordStatus))
+                .frame(minWidth: 900, minHeight: 600)
+                .background(LaunchWindowSize(size: environment.launch.windowSize))
+        } else {
+            window
+        }
+    }
+
+    private var window: some View {
         Group {
             if model.showsTerminal {
                 TerminalScreen(window: model)

@@ -40,8 +40,19 @@ public enum RecordStorageStatus: Sendable, Equatable {
     case persistent(URL)
     /// An in-memory store for a sample or temporary run.
     case temporary
-    /// The store file could not be opened; records are held in memory.
-    case openFailed
+    /// The store file needs a migration, but another Termos has it open. Nothing was changed.
+    case inUse(URL)
+    /// The store file in the directory could not be opened. The directory is nil when it is unknown.
+    case openFailed(URL?)
+
+    /// True when the store file is not open. The window then shows why instead of the library, and
+    /// the empty in-memory store of the run is never shown as the user's data.
+    public var isUnavailable: Bool {
+        switch self {
+        case .persistent, .temporary: false
+        case .inUse, .openFailed: true
+        }
+    }
 }
 
 /// The stores a run uses for secrets and for the AI token.
@@ -221,26 +232,9 @@ public final class AppEnvironment {
             }
         }
 
-        var recordStatus: RecordStorageStatus
-        var container: ModelContainer
-        do {
-            switch launch.storeMode {
-            case .temporary, .sample:
-                container = try makeStoreContainer(inMemory: true)
-                recordStatus = .temporary
-            case .persistent:
-                let directory = try defaultStoreDirectory()
-                container = try makeStoreContainer(directory: directory)
-                recordStatus = .persistent(directory.appendingPathComponent(storeFileName))
-            case .directory(let directory):
-                container = try makeStoreContainer(directory: directory)
-                recordStatus = .persistent(directory.appendingPathComponent(storeFileName))
-            }
-        } catch {
-            log.error("Store could not be opened, records are kept in memory for this run")
-            // An in-memory container only fails when the schema itself is invalid.
-            container = try! makeStoreContainer(inMemory: true)
-            recordStatus = .openFailed
+        let (container, recordStatus) = openRecords(launch.storeMode)
+        if recordStatus.isUnavailable {
+            log.error("Store could not be opened, the window shows the reason")
         }
 
         let ssh = SSHSetup.live(launch: launch)
@@ -262,6 +256,36 @@ public final class AppEnvironment {
         return environment
     }
 
+    /// The store of `mode`. The default store refuses a migration while another instance of the app
+    /// runs; a store directory relies on the check for processes that have its files open.
+    static func openRecords(
+        _ mode: LaunchOptions.StoreMode,
+        otherInstanceRunning: @escaping () -> Bool = StoreAvailability.otherInstanceRunning,
+        open: (URL, () -> Bool) throws -> ModelContainer = { try makeStoreContainer(directory: $0, otherInstanceRunning: $1) }
+    ) -> (ModelContainer, RecordStorageStatus) {
+        var directory: URL?
+        do {
+            switch mode {
+            case .temporary, .sample:
+                return (try makeStoreContainer(inMemory: true), .temporary)
+            case .persistent:
+                let url = try defaultStoreDirectory()
+                directory = url
+                return (try open(url, otherInstanceRunning), .persistent(url.appendingPathComponent(storeFileName)))
+            case .directory(let url):
+                directory = url
+                return (try open(url, { false }), .persistent(url.appendingPathComponent(storeFileName)))
+            }
+        } catch {
+            // An in-memory container only fails when the schema itself is invalid.
+            let empty = try! makeStoreContainer(inMemory: true)
+            if error as? StoreOpenError == .inUseByAnotherProcess, let directory {
+                return (empty, .inUse(directory.appendingPathComponent(storeFileName)))
+            }
+            return (empty, .openFailed(directory))
+        }
+    }
+
     /// Work that runs once after launch: sample data, orphan secret cleanup, the move of legacy
     /// record attributes into the store, first load.
     /// Every caller awaits the same run.
@@ -280,6 +304,8 @@ public final class AppEnvironment {
     var openedLaunchHosts = false
 
     private func runStart() async {
+        // Nothing runs on the empty in-memory store of a run whose store file is not open.
+        guard !recordStatus.isUnavailable else { return }
         if launch.storeMode == .sample {
             await SampleData.seed(into: self)
         }
@@ -287,12 +313,10 @@ public final class AppEnvironment {
             await SeedFile.seed(from: seedFile, into: self)
         }
         await moveLoginKeychainSecrets()
-        if recordStatus != .openFailed {
-            if secretStatus.isPersistent, case .persistent = recordStatus {
-                _ = try? await identities.reconcileOrphanSecrets()
-            }
-            await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
+        if secretStatus.isPersistent, case .persistent = recordStatus {
+            _ = try? await identities.reconcileOrphanSecrets()
         }
+        await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
         await library.reload()
         routing.start()
         #if DEBUG
