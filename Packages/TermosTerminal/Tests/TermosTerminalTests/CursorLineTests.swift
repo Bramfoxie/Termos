@@ -62,10 +62,10 @@ struct CursorLineTests {
         #expect(line.row >= 30)
     }
 
-    @Test func theAlternateScreenHasNoCursorLine() async throws {
+    @Test func theAlternateScreenHasACursorLine() async throws {
         let session = try await session(["\u{1b}[?1049h[sudo] password for x: "])
         defer { session.dispose() }
-        #expect(session.cursorLine() == nil)
+        #expect(session.cursorLine()?.text == "[sudo] password for x:")
     }
 
     @Test func aDisposedSessionHasNoCursorLine() async throws {

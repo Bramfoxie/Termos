@@ -18,13 +18,11 @@ public struct TerminalCursorLine: Sendable, Equatable {
 extension TerminalSession {
     private static let wrappedRowLimit = 3
 
-    /// The line the cursor is on, or nil in the alternate screen and after `dispose()`.
+    /// The line the cursor is on, or nil after `dispose()`. The alternate screen counts too:
+    /// tmux and screen draw their panes there.
     /// Reads one row, or a few for a wrapped line, under the terminal lock.
     public func cursorLine() -> TerminalCursorLine? {
-        guard !disposed,
-            let head = terminalView.terminalContentSnapshot(region: .rows(0..<0)),
-            !head.inputState.isAlternateBuffer
-        else { return nil }
+        guard !disposed, let head = terminalView.terminalContentSnapshot(region: .rows(0..<0)) else { return nil }
         let cursor = head.cursorRow
         guard let snapshot = terminalView.terminalContentSnapshot(region: .rows((cursor - Self.wrappedRowLimit)..<(cursor + 1))),
             snapshot.cursorRow == cursor, snapshot.rows.last?.absoluteRow == cursor

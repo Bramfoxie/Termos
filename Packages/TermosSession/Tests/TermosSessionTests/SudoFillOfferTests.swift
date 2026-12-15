@@ -172,6 +172,36 @@ struct SudoFillOfferTests {
         #expect(rig.offer.current != nil)
     }
 
+    @Test("In the alternate screen a repeated prompt on the same row is offered again")
+    func repeatedPromptInAlternateScreen() async throws {
+        let rig = try await rig()
+        defer { finish(rig) }
+        await rig.output("\u{1b}[?1049h\u{1b}[10;1H" + Self.classic)
+        #expect(await rig.offered())
+        let row = rig.offer.current?.row
+        rig.offer.fill()
+        await rig.offer.fillTask?.value
+        #expect(rig.offer.current == nil)
+        // tmux repaints the pane in place, so the next prompt is on the same row.
+        rig.shell.push("\u{1b}[10;1H\u{1b}[2KSorry, try again.")
+        await rig.output("\u{1b}[10;1H\u{1b}[2K" + Self.classic)
+        #expect(await rig.offered())
+        #expect(rig.offer.current?.row == row)
+    }
+
+    @Test("A prompt the user closed stays closed when the same row is redrawn")
+    func dismissedPromptStaysClosedInAlternateScreen() async throws {
+        let rig = try await rig()
+        defer { finish(rig) }
+        await rig.output("\u{1b}[?1049h\u{1b}[10;1H" + Self.classic)
+        #expect(await rig.offered())
+        rig.offer.dismiss()
+        rig.shell.push("\u{1b}[1;1Hclock")
+        rig.terminal.noteUpdate()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.offer.current == nil)
+    }
+
     @Test("Tab fills while the offer shows and goes to the shell otherwise")
     func tabRouting() async throws {
         let rig = try await rig()

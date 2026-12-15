@@ -31,6 +31,10 @@ public final class SudoFillOffer {
     private var offer: Offer?
     public private(set) var failure: Failure?
     @ObservationIgnored private var dismissedRow: Int?
+    /// The last output time when the password was sent for `dismissedRow`. Output after it
+    /// makes a prompt on the same row a new one: in the alternate screen of tmux or screen the
+    /// next prompt lands on the same row.
+    @ObservationIgnored private var filledAfter: ContinuousClock.Instant?
     @ObservationIgnored private var lastInput: ContinuousClock.Instant?
     @ObservationIgnored private var inputCount = 0
     @ObservationIgnored private(set) var fillTask: Task<Void, Never>?
@@ -52,10 +56,18 @@ public final class SudoFillOffer {
 
     /// Looks at the cursor line once the terminal has been quiet for a moment.
     func check() {
-        guard session.state == .connected, let login = session.passwordLogin,
-            let line = terminal.cursorLine(), SudoPrompt.matches(line.text), line.row != dismissedRow,
-            !typedSincePrompt
-        else {
+        guard session.state == .connected, let login = session.passwordLogin else {
+            offer = nil
+            return
+        }
+        guard let line = terminal.cursorLine(), SudoPrompt.matches(line.text) else {
+            offer = nil
+            dismissedRow = nil
+            filledAfter = nil
+            return
+        }
+        let answered = line.row == dismissedRow && !(filledAfter.map { terminal.lastUpdate > $0 } ?? false)
+        guard !answered, !typedSincePrompt else {
             offer = nil
             return
         }
@@ -87,7 +99,10 @@ public final class SudoFillOffer {
 
     /// Hides the offer for this prompt. A later prompt is offered again.
     public func dismiss() {
-        if let offer { dismissedRow = offer.row }
+        if let offer {
+            dismissedRow = offer.row
+            filledAfter = nil
+        }
         offer = nil
     }
 
@@ -109,6 +124,7 @@ public final class SudoFillOffer {
             return
         }
         dismissedRow = offer.row
+        filledAfter = nil
         self.offer = nil
         failure = nil
         let typedBefore = inputCount
@@ -137,5 +153,6 @@ public final class SudoFillOffer {
         bytes.append(0x0A)
         defer { bytes.resetBytes(in: bytes.startIndex..<bytes.endIndex) }
         try? await session.io.write(bytes)
+        filledAfter = terminal.lastUpdate
     }
 }
