@@ -11139,6 +11139,40 @@
         }
       }
     },
+    "route.partlyFamily" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ gets no route: the way out has no address of its kind, IPv4 or IPv6. That traffic goes through %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ не направляется: у выбранного пути нет адреса этого типа, IPv4 или IPv6. Этот трафик идёт через %2$@."
+          }
+        }
+      }
+    },
+    "route.partlyNoRouter" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ gets no route: the network has no router for its kind of address, IPv4 or IPv6. That traffic goes through %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ не направляется: в сети нет маршрутизатора для адресов этого типа, IPv4 или IPv6. Этот трафик идёт через %2$@."
+          }
+        }
+      }
+    },
     "route.replace" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11271,6 +11305,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Выключен"
+          }
+        }
+      }
+    },
+    "route.statusPartlyApplied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partly applied"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Применён частично"
           }
         }
       }

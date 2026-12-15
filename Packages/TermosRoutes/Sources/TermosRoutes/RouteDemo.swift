@@ -92,8 +92,12 @@ struct DemoNetwork: NetworkObserving {
 }
 
 struct DemoResolver: HostResolving {
+    /// A name with an IPv6 address too, which the IPv4-only office VPN cannot carry.
+    static let dualStackName = "edge.example.com"
+
     func resolve(_ name: String) async -> [IPAddress]? {
-        name.hasSuffix(".example.net") || name.hasSuffix(".example.com") ? [IPAddress("192.168.50.100")!] : nil
+        if name == Self.dualStackName { return [IPAddress("192.168.50.110")!, IPAddress("2001:db8:50::110")!] }
+        return name.hasSuffix(".example.net") || name.hasSuffix(".example.com") ? [IPAddress("192.168.50.100")!] : nil
     }
 }
 

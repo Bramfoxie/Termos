@@ -63,9 +63,32 @@ public enum PlannedState: Sendable, Equatable {
     case routes([DesiredRoute])
 }
 
+/// An address of a rule that gets no route, and why.
+public struct UnroutedPart: Sendable, Equatable {
+    public enum Reason: Sendable, Equatable {
+        /// The chosen interface has no address of this family.
+        case familyNotCarried
+        /// The physical network has no router for this family.
+        case noRouter
+    }
+
+    public let network: IPNetwork
+    public let reason: Reason
+    /// The interface that traffic to `network` leaves through instead, when known.
+    public var interfaceName: String?
+
+    public init(network: IPNetwork, reason: Reason, interfaceName: String? = nil) {
+        self.network = network
+        self.reason = reason
+        self.interfaceName = interfaceName
+    }
+}
+
 public struct RoutePlan: Sendable, Equatable {
     public var desired: [DesiredRoute]
     public var states: [UUID: PlannedState]
+    /// Addresses of rules in `.routes` state that get no route.
+    public var unrouted: [UUID: [UnroutedPart]] = [:]
 }
 
 public struct RouteChanges: Sendable, Equatable {
@@ -79,12 +102,14 @@ public enum RoutePlanner {
         var desired: [DesiredRoute] = []
         var claims: [IPNetwork: (rule: UUID, target: RouteTarget)] = [:]
         var states: [UUID: PlannedState] = [:]
+        var unrouted: [UUID: [UnroutedPart]] = [:]
         for rule in rules {
             guard rule.enabled else {
                 states[rule.id] = .off
                 continue
             }
             let routes: [DesiredRoute]
+            var skipped: [UnroutedPart] = []
             switch destinations(of: rule, resolutions: resolutions) {
             case .resolving:
                 states[rule.id] = .resolving
@@ -97,8 +122,9 @@ public enum RoutePlanner {
                 case .waiting(let state):
                     states[rule.id] = state
                     continue
-                case .routes(let planned):
+                case .routes(let planned, let parts):
                     routes = planned
+                    skipped = parts
                 }
             }
             if let clash = routes.lazy.compactMap({ route in
@@ -112,8 +138,9 @@ public enum RoutePlanner {
                 desired.append(route)
             }
             states[rule.id] = .routes(routes)
+            if !skipped.isEmpty { unrouted[rule.id] = skipped }
         }
-        return RoutePlan(desired: desired, states: states)
+        return RoutePlan(desired: desired, states: states, unrouted: unrouted)
     }
 
     /// Host names that must be looked up before the rules can be planned.
@@ -192,7 +219,7 @@ public enum RoutePlanner {
 
     private enum Targets {
         case waiting(PlannedState)
-        case routes([DesiredRoute])
+        case routes([DesiredRoute], unrouted: [UnroutedPart])
     }
 
     private static func targets(for rule: RouteRule, networks: [IPNetwork], network: NetworkSnapshot) -> Targets {
@@ -202,6 +229,8 @@ public enum RoutePlanner {
             case .found(let interface):
                 let carried = networks.filter { interface.carries($0.family) }
                 guard !carried.isEmpty else { return .waiting(.invalid(.familyNotCarried)) }
+                let unrouted = networks.filter { !interface.carries($0.family) }
+                    .map { UnroutedPart(network: $0, reason: .familyNotCarried) }
                 return .routes(carried.map { destination in
                     let target: RouteTarget
                     if !interface.isPointToPoint, interface.kind != .vpn, let router = interface.router(for: destination.family) {
@@ -210,7 +239,7 @@ public enum RoutePlanner {
                         target = .interface(interface.name)
                     }
                     return DesiredRoute(network: destination, target: target, interfaceName: interface.name, replace: rule.replacesExisting, ruleID: rule.id)
-                })
+                }, unrouted: unrouted)
             case let match:
                 return .waiting(.waitingForInterface(match))
             }
@@ -220,7 +249,9 @@ public enum RoutePlanner {
                 guard let router = physical.router(for: destination.family) else { return nil }
                 return DesiredRoute(network: destination, target: .gateway(router), interfaceName: physical.name, replace: rule.replacesExisting, ruleID: rule.id)
             }
-            return routes.isEmpty ? .waiting(.waitingForNetwork) : .routes(routes)
+            let unrouted = networks.filter { physical.router(for: $0.family) == nil }
+                .map { UnroutedPart(network: $0, reason: .noRouter) }
+            return routes.isEmpty ? .waiting(.waitingForNetwork) : .routes(routes, unrouted: unrouted)
         }
     }
 

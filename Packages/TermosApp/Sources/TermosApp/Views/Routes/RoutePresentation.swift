@@ -125,16 +125,27 @@ enum RoutePresentation {
         case .failed(let failure):
             return RouteStatusText(text: l(.routeStatusFailed), status: .failed, detail: describe(failure, l), isProblem: true)
         case .applied(let routes):
-            let interfaces = Array(Set(routes.map(\.interfaceName))).sorted()
-            let detail: String? = if let gateway = routes.compactMap(\.gateway).first, interfaces.count == 1 {
-                l(.routeAppliedViaGateway, interfaces[0], gateway.description)
-            } else if !interfaces.isEmpty {
-                l(.routeAppliedVia, interfaces.formatted(.list(type: .and).locale(l.locale)))
-            } else {
-                nil
+            return RouteStatusText(text: l(.routeStatusApplied), status: .connected, detail: appliedDetail(routes, l))
+        case .partlyApplied(let routes, let unrouted):
+            let parts = unrouted.map { part in
+                let through = part.interfaceName ?? l(.routeAnotherInterface)
+                return switch part.reason {
+                case .familyNotCarried: l(.routePartlyFamily, part.network.description, through)
+                case .noRouter: l(.routePartlyNoRouter, part.network.description, through)
+                }
             }
-            return RouteStatusText(text: l(.routeStatusApplied), status: .connected, detail: detail)
+            let detail = ([appliedDetail(routes, l)].compactMap { $0 } + parts).joined(separator: " ")
+            return RouteStatusText(text: l(.routeStatusPartlyApplied), status: .connecting, detail: detail, isProblem: true)
         }
+    }
+
+    private static func appliedDetail(_ routes: [AppliedRoute], _ l: Localizer) -> String? {
+        let interfaces = Array(Set(routes.map(\.interfaceName))).sorted()
+        if let gateway = routes.compactMap(\.gateway).first, interfaces.count == 1 {
+            return l(.routeAppliedViaGateway, interfaces[0], gateway.description)
+        }
+        guard !interfaces.isEmpty else { return nil }
+        return l(.routeAppliedVia, interfaces.formatted(.list(type: .and).locale(l.locale)))
     }
 
     static func describe(_ failure: RouteFailure, _ l: Localizer) -> String {

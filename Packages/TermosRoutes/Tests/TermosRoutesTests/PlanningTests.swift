@@ -87,8 +87,31 @@ private func rule(_ index: Int, _ destination: RouteRule.Destination, _ via: Rou
     let resolutions: [String: HostResolution] = ["nas.example.net": .resolved([IPAddress("192.168.1.100")!, IPAddress("2001:db8::100")!])]
     let plan = RoutePlanner.plan(rules: [both], network: network, resolutions: resolutions)
     #expect(plan.desired.map(\.network.description) == ["192.168.1.100"])
+    #expect(plan.unrouted[both.id] == [UnroutedPart(network: IPNetwork("2001:db8::100")!, reason: .familyNotCarried)])
     let v6only = rule(2, .network(IPNetwork("2001:db8::100")!), .interface(officeVPN.identity))
     #expect(RoutePlanner.plan(rules: [v6only], network: network, resolutions: [:]).states[v6only.id] == .invalid(.familyNotCarried))
+}
+
+@Test func directRoutesLeaveOutFamiliesWithoutARouter() {
+    let v4Only = NetworkInterface(
+        name: "en0", kind: .wifi, addresses: [InterfaceAddress(address: IPAddress("192.168.1.20")!, prefix: 24)],
+        serviceID: "service-wifi", routerV4: GatewayAddress("192.168.1.1"))
+    let both = rule(1, .host(id: UUID(), label: "nas", address: "nas.example.net"), .direct)
+    let resolutions: [String: HostResolution] = ["nas.example.net": .resolved([IPAddress("203.0.113.7")!, IPAddress("2001:db8::7")!])]
+    let plan = RoutePlanner.plan(rules: [both], network: NetworkSnapshot(interfaces: [officeVPN, v4Only], physical: v4Only), resolutions: resolutions)
+    #expect(plan.desired.map(\.network.description) == ["203.0.113.7"])
+    #expect(plan.unrouted[both.id] == [UnroutedPart(network: IPNetwork("2001:db8::7")!, reason: .noRouter)])
+}
+
+@Test func aRuleWithUnroutedAddressesIsPartlyApplied() {
+    let both = rule(1, .host(id: UUID(), label: "nas", address: "nas.example.net"), .interface(officeVPN.identity))
+    let resolutions: [String: HostResolution] = ["nas.example.net": .resolved([IPAddress("192.168.1.100")!, IPAddress("2001:db8::100")!])]
+    let plan = RoutePlanner.plan(rules: [both], network: network, resolutions: resolutions)
+    let routed = IPNetwork("192.168.1.100")!
+    let status = RouteController.statuses(rules: [both], plan: plan, access: .on, outcomes: [routed: .added]) { _ in "en0" }
+    #expect(status[both.id] == .partlyApplied(
+        [AppliedRoute(network: routed, interfaceName: "utun4", gateway: nil)],
+        unrouted: [UnroutedPart(network: IPNetwork("2001:db8::100")!, reason: .familyNotCarried, interfaceName: "en0")]))
 }
 
 @Test func hostNamesWaitForTheirLookup() {

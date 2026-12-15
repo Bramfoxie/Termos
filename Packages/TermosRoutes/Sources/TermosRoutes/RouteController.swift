@@ -18,6 +18,12 @@ public struct AppliedRoute: Sendable, Equatable {
     public let network: IPNetwork
     public let interfaceName: String
     public let gateway: GatewayAddress?
+
+    public init(network: IPNetwork, interfaceName: String, gateway: GatewayAddress?) {
+        self.network = network
+        self.interfaceName = interfaceName
+        self.gateway = gateway
+    }
 }
 
 public enum RouteFailure: Sendable, Equatable {
@@ -44,6 +50,8 @@ public enum RuleStatus: Sendable, Equatable {
     case conflict(RouteTarget?, replaceable: Bool)
     case failed(RouteFailure)
     case applied([AppliedRoute])
+    /// Some addresses are routed; the others get no route and their traffic goes elsewhere.
+    case partlyApplied([AppliedRoute], unrouted: [UnroutedPart])
 }
 
 enum RouteOutcome: Sendable, Equatable {
@@ -410,11 +418,21 @@ public final class RouteController {
 
     private func recompute() {
         plan = RoutePlanner.plan(rules: rules, network: network, resolutions: resolutions)
-        let next = Self.statuses(rules: rules, plan: plan, access: access, outcomes: outcomes)
+        let lookup = self.lookup
+        let next = Self.statuses(rules: rules, plan: plan, access: access, outcomes: outcomes) {
+            lookup.bestMatch($0)?.interfaceName
+        }
         if next != statuses { statuses = next }
     }
 
-    nonisolated static func statuses(rules: [RouteRule], plan: RoutePlan, access: RouteAccess, outcomes: [IPNetwork: RouteOutcome]) -> [UUID: RuleStatus] {
+    /// `interfaceFor` names the interface that traffic to an address leaves through now.
+    nonisolated static func statuses(
+        rules: [RouteRule],
+        plan: RoutePlan,
+        access: RouteAccess,
+        outcomes: [IPNetwork: RouteOutcome],
+        interfaceFor: (IPAddress) -> String? = { _ in nil }
+    ) -> [UUID: RuleStatus] {
         var result: [UUID: RuleStatus] = [:]
         for rule in rules {
             guard rule.enabled else {
@@ -432,13 +450,19 @@ public final class RouteController {
             case .waitingForNetwork: result[rule.id] = .waitingForNetwork
             case .duplicate(let other): result[rule.id] = .duplicate(of: other)
             case .invalid(let problem): result[rule.id] = .failed(.problem(problem))
-            case .routes(let routes): result[rule.id] = status(of: routes, outcomes: outcomes)
+            case .routes(let routes):
+                let unrouted = (plan.unrouted[rule.id] ?? []).map { part in
+                    var part = part
+                    part.interfaceName = interfaceFor(part.network.address)
+                    return part
+                }
+                result[rule.id] = status(of: routes, unrouted: unrouted, outcomes: outcomes)
             }
         }
         return result
     }
 
-    private nonisolated static func status(of routes: [DesiredRoute], outcomes: [IPNetwork: RouteOutcome]) -> RuleStatus {
+    private nonisolated static func status(of routes: [DesiredRoute], unrouted: [UnroutedPart], outcomes: [IPNetwork: RouteOutcome]) -> RuleStatus {
         var applied: [AppliedRoute] = []
         var pending = false
         for route in routes {
@@ -458,6 +482,7 @@ public final class RouteController {
                 applied.append(AppliedRoute(network: route.network, interfaceName: route.interfaceName, gateway: gateway))
             }
         }
-        return pending ? .working : .applied(applied)
+        if pending { return .working }
+        return unrouted.isEmpty ? .applied(applied) : .partlyApplied(applied, unrouted: unrouted)
     }
 }

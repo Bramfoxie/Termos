@@ -183,6 +183,23 @@ struct RouteAppTests {
         #expect(open.canReplace)
     }
 
+    @Test func aPartlyAppliedRouteNamesWhatIsNotRoutedAndWhereItGoes() async throws {
+        let environment = try demoEnvironment()
+        let routes = try await environment.routes.create([
+            NewNetworkRoute(destinationKind: .address, address: "192.0.2.5/32", via: .direct),
+        ])
+        let l = Localizer(language: .english)
+        let status = RuleStatus.partlyApplied(
+            [AppliedRoute(network: IPNetwork("192.0.2.5")!, interfaceName: "utun4", gateway: nil)],
+            unrouted: [UnroutedPart(network: IPNetwork("2001:db8::5")!, reason: .familyNotCarried, interfaceName: "en0")])
+        let text = RoutePresentation.status(status, route: routes[0], library: environment.library, l)
+        #expect(text.text == l(.routeStatusPartlyApplied))
+        #expect(text.detail == l(.routeAppliedVia, "utun4") + " " + l(.routePartlyFamily, "2001:db8::5", "en0"))
+        #expect(text.status == .connecting)
+        let russian = Localizer(language: .russian)
+        #expect(RoutePresentation.status(status, route: routes[0], library: environment.library, russian).text == "Применён частично")
+    }
+
     @Test func routesDemoIsADevelopmentOption() {
         #expect(LaunchOptions(arguments: ["--termos-routes-demo=on"], configuration: .debug).routesDemo == .on)
         #expect(LaunchOptions(arguments: ["--termos-routes-demo"], configuration: .debug).routesDemo == .off)

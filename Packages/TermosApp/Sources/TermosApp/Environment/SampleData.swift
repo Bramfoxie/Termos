@@ -145,6 +145,7 @@ enum SampleData {
             NewNetworkRoute(name: "Video calls past the VPN", destinationKind: .address, address: "198.51.100.7/32", via: .direct),
             NewNetworkRoute(destinationKind: .address, address: "172.20.0.0/16", via: .interface, interface: office),
             NewNetworkRoute(destinationKind: .host, hostID: hostIDs["grafana"], via: .interface, interface: travel),
+            NewNetworkRoute(name: "Edge proxy through the office VPN", destinationKind: .host, hostID: hostIDs["edge-proxy"], via: .interface, interface: office),
             NewNetworkRoute(name: "Test bench", enabled: false, destinationKind: .address, address: "203.0.113.5/32", via: .interface, interface: office),
         ])
     }
