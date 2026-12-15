@@ -17,7 +17,8 @@ extension NetworkObserving {
     public func tableChanges() -> AsyncStream<Void> { AsyncStream { _ in } }
 }
 
-/// Resolves host names to addresses; nil when the lookup failed.
+/// Resolves host names to addresses; nil when the lookup failed. A cancelled caller gets nil at
+/// once, without waiting for the lookup.
 public protocol HostResolving: Sendable {
     func resolve(_ name: String) async -> [IPAddress]?
 }
@@ -38,7 +39,16 @@ public struct SystemHostResolver: HostResolving {
     public init() {}
 
     public func resolve(_ name: String) async -> [IPAddress]? {
-        await Task.detached(priority: .utility) { Self.lookup(name) }.value
+        let answer = OneAnswer<[IPAddress]?>()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                answer.wait(continuation)
+                // getaddrinfo cannot be interrupted; a cancelled caller stops waiting for it.
+                Task.detached(priority: .utility) { answer.give(Self.lookup(name)) }
+            }
+        } onCancel: {
+            answer.give(nil)
+        }
     }
 
     static func lookup(_ name: String) -> [IPAddress]? {
@@ -57,6 +67,42 @@ public struct SystemHostResolver: HostResolving {
             cursor = info.pointee.ai_next
         }
         return addresses.isEmpty ? nil : addresses
+    }
+}
+
+/// Hands the first value it is given to the continuation, whichever comes first.
+final class OneAnswer<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+    private var early: Value?
+    private var done = false
+
+    func wait(_ continuation: CheckedContinuation<Value, Never>) {
+        lock.lock()
+        if done, let early {
+            lock.unlock()
+            continuation.resume(returning: early)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func give(_ value: Value) {
+        lock.lock()
+        guard !done else {
+            lock.unlock()
+            return
+        }
+        done = true
+        if let continuation {
+            self.continuation = nil
+            lock.unlock()
+            continuation.resume(returning: value)
+        } else {
+            early = value
+            lock.unlock()
+        }
     }
 }
 

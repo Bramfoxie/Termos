@@ -83,8 +83,12 @@ public final class RouteController {
     @ObservationIgnored private var removals: [IPNetwork: [ContinuousClock.Instant]] = [:]
     /// Routes that were removed too often; they are not added again before the network changes.
     @ObservationIgnored private var givenUp: Set<IPNetwork> = []
-    @ObservationIgnored private var reconciling = false
-    @ObservationIgnored private var reconcileAgain = false
+    /// The running pass. Passes run one at a time; a request during a pass runs another after it.
+    @ObservationIgnored private var pass: Task<Void, Never>?
+    @ObservationIgnored private var passID = 0
+    @ObservationIgnored private var passRequested = false
+    /// The removal of every route by `turnOff`, which `turnOn` and passes wait for.
+    @ObservationIgnored private var withdrawal: Task<Void, Never>?
 
     public init(
         launcher: any RouteHelperLaunching,
@@ -170,19 +174,25 @@ public final class RouteController {
                 }
                 connection = started
             } catch .cancelled {
-                access = .off
+                if access == .starting { access = .off }
                 return
             } catch {
-                access = .unavailable(error)
+                if access == .starting { access = .unavailable(error) }
                 return
             }
+            // Turned off while the dialog was open: the helper stays for a later turnOn.
+            guard access == .starting else { return }
         }
         access = .on
+        if let withdrawal { await withdrawal.value }
+        guard access == .on else { return }
         await refreshNetwork()
         await reconcile()
     }
 
-    /// Removes every route and keeps the helper for a later `turnOn` without a dialog.
+    /// Stops the running pass, waits for it, then removes every route. The helper stays for a
+    /// later `turnOn` without a dialog. A route whose delete fails stays with the helper, which
+    /// deletes it when it exits.
     public func turnOff() async {
         guard access == .on || access == .starting else {
             access = .off
@@ -191,13 +201,24 @@ public final class RouteController {
         }
         access = .off
         recompute()
-        guard let connection else { return }
-        do {
-            for route in try await connection.list() {
-                try await connection.remove(route.network)
-            }
-        } catch {}
-        outcomes.removeAll()
+        let running = pass
+        running?.cancel()
+        let previous = withdrawal
+        let task = Task { [weak self] in
+            await previous?.value
+            await running?.value
+            guard let self, let connection = self.connection, self.access != .on else { return }
+            do {
+                for route in try await connection.list() {
+                    guard self.access != .on else { return }
+                    try await connection.remove(route.network)
+                }
+            } catch {}
+        }
+        withdrawal = task
+        await task.value
+        if withdrawal == task { withdrawal = nil }
+        if access != .on { outcomes.removeAll() }
         recompute()
     }
 
@@ -251,17 +272,36 @@ public final class RouteController {
         recompute()
     }
 
+    /// Runs a pass, or asks the running pass for one more, and returns when no pass runs.
     func reconcile() async {
-        if reconciling {
-            reconcileAgain = true
+        passRequested = true
+        if let pass {
+            await pass.value
             return
         }
-        reconciling = true
-        defer { reconciling = false }
-        repeat {
-            reconcileAgain = false
-            await reconcileOnce()
-        } while reconcileAgain
+        if let withdrawal { await withdrawal.value }
+        if let pass {
+            await pass.value
+            return
+        }
+        passID += 1
+        let id = passID
+        let task = Task { [weak self] in
+            guard let self else { return }
+            while self.passRequested, !Task.isCancelled {
+                self.passRequested = false
+                await self.reconcileOnce()
+            }
+            if self.passID == id { self.pass = nil }
+        }
+        pass = task
+        await task.value
+    }
+
+    /// True while routes are on and the pass was not stopped. Checked before every request to
+    /// the helper, because `turnOff` may run while a pass waits.
+    private var mayContinue: Bool {
+        access == .on && !Task.isCancelled
     }
 
     private func reconcileOnce() async {
@@ -273,14 +313,17 @@ public final class RouteController {
         recompute()
         let desired = plan.desired
         do {
+            guard mayContinue else { return }
             let owned = try await connection.list()
             let held = Dictionary(owned.map { ($0.network, $0) }, uniquingKeysWith: { first, _ in first })
             let changes = RoutePlanner.changes(desired: desired, owned: owned)
             for network in changes.remove {
+                guard mayContinue else { return }
                 try await connection.remove(network)
                 outcomes[network] = nil
             }
             for route in changes.add {
+                guard mayContinue else { return }
                 if let current = held[route.network], current.target == route.target, !current.isPresent,
                    givenUp.contains(route.network) || noteRemoval(of: route.network) {
                     outcomes[route.network] = .removedRepeatedly
@@ -292,6 +335,7 @@ public final class RouteController {
                 case .failed(let code, let detail): outcomes[route.network] = .failed(code, detail)
                 }
             }
+            guard mayContinue else { return }
             let present = Set(try await connection.list().filter(\.isPresent).map(\.network))
             for route in desired where present.contains(route.network) {
                 let actual = lookup.bestMatch(route.network.address)?.interfaceName
