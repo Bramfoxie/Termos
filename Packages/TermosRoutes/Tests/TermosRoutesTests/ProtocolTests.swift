@@ -73,8 +73,8 @@ func malformedRequestsAreRefusedWithTheirSequence(_ line: String) {
         .error(seq: 3, code: .conflict, detail: "gw:192.0.2.1"),
         .error(seq: 4, code: .malformed, detail: nil),
         .error(seq: 7, code: .conflictLocked, detail: "if:en0"),
-        .route(seq: 5, network: IPNetwork("192.168.1.100")!, target: .interface("utun4"), displaced: nil),
-        .route(seq: 6, network: IPNetwork("10.0.0.0/8")!, target: .interface("utun4"), displaced: .interface("en0")),
+        .route(seq: 5, network: IPNetwork("192.168.1.100")!, target: .interface("utun4"), displaced: nil, present: true),
+        .route(seq: 6, network: IPNetwork("10.0.0.0/8")!, target: .interface("utun4"), displaced: .interface("en0"), present: false),
     ]
     for response in responses {
         #expect(HelperResponse.parse(response.line) == response)
@@ -83,6 +83,7 @@ func malformedRequestsAreRefusedWithTheirSequence(_ line: String) {
     #expect(HelperResponse.parse("ERR 1 unknown") == nil)
     #expect(HelperResponse.parse("HELLO 1") == nil)
     #expect(HelperResponse.parse("ROUTE 1 10.0.0.0/8 if:utun4") == nil)
+    #expect(HelperResponse.parse("ROUTE 1 10.0.0.0/8 if:utun4 - gone") == nil)
 }
 
 @Test func lineBufferSplitsAcrossReads() {

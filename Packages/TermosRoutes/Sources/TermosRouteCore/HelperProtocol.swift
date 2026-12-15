@@ -6,11 +6,13 @@
 ///     PING <seq>                        -> OK <seq>
 ///     ADD <seq> <cidr> <target> <0|1>   -> OK <seq> <interface> | ERR <seq> <code> [<detail>]
 ///     DEL <seq> <cidr>                  -> OK <seq> | ERR <seq> system <detail> (the route stays)
-///     LIST <seq>                        -> ROUTE <seq> <cidr> <target> <displaced|-> ... then OK <seq>
+///     LIST <seq>                        -> ROUTE <seq> <cidr> <target> <displaced|-> <present|missing> ... then OK <seq>
 ///
 /// The last field of ADD allows the helper to replace a static route that it did not add.
+/// The last field of ROUTE says whether the table still has the route as the helper added it;
+/// a missing route is added again by the next ADD for it.
 public enum HelperProtocol {
-    public static let version = 1
+    public static let version = 2
     /// No line of either side is longer, line feed included.
     public static let maxLineLength = 256
     /// The helper refuses to hold more routes.
@@ -106,15 +108,15 @@ public enum HelperResponse: Equatable, Sendable {
     case hello(version: Int, pid: Int32)
     case ok(seq: Int, detail: String?)
     case error(seq: Int, code: HelperErrorCode, detail: String?)
-    case route(seq: Int, network: IPNetwork, target: RouteTarget, displaced: RouteTarget?)
+    case route(seq: Int, network: IPNetwork, target: RouteTarget, displaced: RouteTarget?, present: Bool)
 
     public var line: String {
         switch self {
         case .hello(let version, let pid): "HELLO \(version) \(pid)"
         case .ok(let seq, let detail): ["OK", String(seq), detail].compactMap { $0 }.joined(separator: " ")
         case .error(let seq, let code, let detail): ["ERR", String(seq), code.rawValue, detail].compactMap { $0 }.joined(separator: " ")
-        case .route(let seq, let network, let target, let displaced):
-            "ROUTE \(seq) \(network.cidr) \(target) \(displaced?.description ?? "-")"
+        case .route(let seq, let network, let target, let displaced, let present):
+            "ROUTE \(seq) \(network.cidr) \(target) \(displaced?.description ?? "-") \(present ? "present" : "missing")"
         }
     }
 
@@ -138,8 +140,9 @@ public enum HelperResponse: Equatable, Sendable {
             guard detail.map(HelperFields.isDetail) ?? true else { return nil }
             return .error(seq: seq, code: code, detail: detail)
         case "ROUTE":
-            guard fields.count == 5, let seq = HelperFields.sequence(fields[1]),
-                  let network = IPNetwork(fields[2]), let target = RouteTarget(fields[3]) else { return nil }
+            guard fields.count == 6, let seq = HelperFields.sequence(fields[1]),
+                  let network = IPNetwork(fields[2]), let target = RouteTarget(fields[3]),
+                  fields[5] == "present" || fields[5] == "missing" else { return nil }
             let displaced: RouteTarget?
             if fields[4] == "-" {
                 displaced = nil
@@ -147,7 +150,7 @@ public enum HelperResponse: Equatable, Sendable {
                 guard let parsed = RouteTarget(fields[4]) else { return nil }
                 displaced = parsed
             }
-            return .route(seq: seq, network: network, target: target, displaced: displaced)
+            return .route(seq: seq, network: network, target: target, displaced: displaced, present: fields[5] == "present")
         default:
             return nil
         }

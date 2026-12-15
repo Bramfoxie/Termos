@@ -25,6 +25,9 @@ public enum RouteFailure: Sendable, Equatable {
     case helper(HelperErrorCode, detail: String?)
     /// The route is in the table, but a lookup sends the traffic through another interface.
     case trafficElsewhere(actual: String?)
+    /// Something else kept removing the route soon after Termos added it, so Termos stopped
+    /// adding it until the network changes.
+    case removedRepeatedly
 }
 
 /// The live state of one rule.
@@ -48,6 +51,7 @@ enum RouteOutcome: Sendable, Equatable {
     case conflict(RouteTarget?, replaceable: Bool)
     case failed(HelperErrorCode, String?)
     case elsewhere(String?)
+    case removedRepeatedly
 }
 
 /// Keeps the routing table in line with the rules and the network. A password dialog appears
@@ -72,7 +76,13 @@ public final class RouteController {
     @ObservationIgnored private var outcomes: [IPNetwork: RouteOutcome] = [:]
     @ObservationIgnored private var plan = RoutePlan(desired: [], states: [:])
     @ObservationIgnored private var watchTask: Task<Void, Never>?
+    @ObservationIgnored private var tableWatchTask: Task<Void, Never>?
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
+    @ObservationIgnored private var tableDebounceTask: Task<Void, Never>?
+    /// When each held route was last found missing from the table, within `repeatWindow`.
+    @ObservationIgnored private var removals: [IPNetwork: [ContinuousClock.Instant]] = [:]
+    /// Routes that were removed too often; they are not added again before the network changes.
+    @ObservationIgnored private var givenUp: Set<IPNetwork> = []
     @ObservationIgnored private var reconciling = false
     @ObservationIgnored private var reconcileAgain = false
 
@@ -90,7 +100,12 @@ public final class RouteController {
         self.debounce = debounce
     }
 
-    /// Starts watching the network. Never asks for a password.
+    /// A route found missing more often than this within `repeatWindow` is not added again
+    /// before the next network change, so Termos does not fight a VPN client that removes it.
+    static let maxRepeats = 3
+    static let repeatWindow: Duration = .seconds(60)
+
+    /// Starts watching the network and the routing table. Never asks for a password.
     public func start() {
         guard watchTask == nil else { return }
         let changes = observer.changes()
@@ -99,13 +114,22 @@ public final class RouteController {
                 self?.networkChanged()
             }
         }
+        let tableChanges = observer.tableChanges()
+        tableWatchTask = Task { [weak self] in
+            for await _ in tableChanges {
+                self?.tableChanged()
+            }
+        }
         Task { await refreshNetwork() }
     }
 
     public func stop() {
         watchTask?.cancel()
         watchTask = nil
+        tableWatchTask?.cancel()
+        tableWatchTask = nil
         debounceTask?.cancel()
+        tableDebounceTask?.cancel()
     }
 
     /// The interfaces the user can choose from, VPNs first.
@@ -184,9 +208,33 @@ public final class RouteController {
             guard !Task.isCancelled, let self else { return }
             // Names may resolve differently on the new network.
             self.resolutions.removeAll()
+            self.removals.removeAll()
+            self.givenUp.removeAll()
             await self.refreshNetwork()
             await self.reconcile()
         }
+    }
+
+    /// A route was added or removed without a change of interfaces, by a VPN client or by hand.
+    func tableChanged() {
+        tableDebounceTask?.cancel()
+        tableDebounceTask = Task { [weak self, debounce] in
+            try? await Task.sleep(for: debounce)
+            guard !Task.isCancelled, let self else { return }
+            await self.reconcile()
+        }
+    }
+
+    /// Notes that a held route was missing from the table. Returns true when it went missing too
+    /// often and must not be added again before the network changes.
+    private func noteRemoval(of network: IPNetwork) -> Bool {
+        let now = ContinuousClock.now
+        var times = (removals[network] ?? []).filter { now - $0 < Self.repeatWindow }
+        times.append(now)
+        removals[network] = times
+        guard times.count > Self.maxRepeats else { return false }
+        givenUp.insert(network)
+        return true
     }
 
     func refreshNetwork() async {
@@ -226,20 +274,26 @@ public final class RouteController {
         let desired = plan.desired
         do {
             let owned = try await connection.list()
+            let held = Dictionary(owned.map { ($0.network, $0) }, uniquingKeysWith: { first, _ in first })
             let changes = RoutePlanner.changes(desired: desired, owned: owned)
             for network in changes.remove {
                 try await connection.remove(network)
                 outcomes[network] = nil
             }
             for route in changes.add {
+                if let current = held[route.network], current.target == route.target, !current.isPresent,
+                   givenUp.contains(route.network) || noteRemoval(of: route.network) {
+                    outcomes[route.network] = .removedRepeatedly
+                    continue
+                }
                 switch try await connection.add(route.network, target: route.target, replace: route.replace) {
                 case .added: outcomes[route.network] = .added
                 case .conflict(let existing, let replaceable): outcomes[route.network] = .conflict(existing, replaceable: replaceable)
                 case .failed(let code, let detail): outcomes[route.network] = .failed(code, detail)
                 }
             }
-            let held = Set(try await connection.list().map(\.network))
-            for route in desired where held.contains(route.network) {
+            let present = Set(try await connection.list().filter(\.isPresent).map(\.network))
+            for route in desired where present.contains(route.network) {
                 let actual = lookup.bestMatch(route.network.address)?.interfaceName
                 outcomes[route.network] = actual == route.interfaceName ? .added : .elsewhere(actual)
             }
@@ -313,6 +367,8 @@ public final class RouteController {
                 return .failed(.helper(code, detail: detail))
             case .elsewhere(let actual):
                 return .failed(.trafficElsewhere(actual: actual))
+            case .removedRepeatedly:
+                return .failed(.removedRepeatedly)
             case .added:
                 let gateway: GatewayAddress? = if case .gateway(let address) = route.target { address } else { nil }
                 applied.append(AppliedRoute(network: route.network, interfaceName: route.interfaceName, gateway: gateway))

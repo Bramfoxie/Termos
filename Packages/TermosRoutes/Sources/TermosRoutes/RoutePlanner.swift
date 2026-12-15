@@ -24,11 +24,14 @@ public struct HelperRoute: Sendable, Equatable {
     public let network: IPNetwork
     public let target: RouteTarget
     public let displaced: RouteTarget?
+    /// False when the table no longer has the route as the helper added it.
+    public let isPresent: Bool
 
-    public init(network: IPNetwork, target: RouteTarget, displaced: RouteTarget? = nil) {
+    public init(network: IPNetwork, target: RouteTarget, displaced: RouteTarget? = nil, isPresent: Bool = true) {
         self.network = network
         self.target = target
         self.displaced = displaced
+        self.isPresent = isPresent
     }
 }
 
@@ -121,12 +124,16 @@ public enum RoutePlanner {
         })
     }
 
-    /// Owned routes that must go and desired routes that must be added.
+    /// Owned routes that must go and desired routes that must be added. A held route that is
+    /// missing from the table is added again.
     public static func changes(desired: [DesiredRoute], owned: [HelperRoute]) -> RouteChanges {
         let wanted = Dictionary(desired.map { ($0.network, $0) }, uniquingKeysWith: { first, _ in first })
         let held = Dictionary(owned.map { ($0.network, $0) }, uniquingKeysWith: { first, _ in first })
         let remove = owned.filter { wanted[$0.network]?.target != $0.target }.map(\.network)
-        let add = desired.filter { held[$0.network]?.target != $0.target }
+        let add = desired.filter { route in
+            guard let current = held[route.network] else { return true }
+            return current.target != route.target || !current.isPresent
+        }
         return RouteChanges(remove: remove, add: add)
     }
 

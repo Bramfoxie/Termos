@@ -592,6 +592,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case routeFailedMismatch = "route.failedMismatch"
     case routeFailedNoTarget = "route.failedNoTarget"
     case routeFailedOther = "route.failedOther"
+    case routeFailedRemovedRepeatedly = "route.failedRemovedRepeatedly"
     case routeFailedSystem = "route.failedSystem"
     case routeFailedUnresolvable = "route.failedUnresolvable"
     case routeInterfaceEthernet = "route.interfaceEthernet"

@@ -11020,6 +11020,23 @@
         }
       }
     },
+    "route.failedRemovedRepeatedly" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another program, often a VPN client, keeps removing this route. Termos stopped adding it again and tries once more when the network changes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другая программа, часто VPN-клиент, раз за разом удаляет этот маршрут. Termos перестал добавлять его заново и попробует ещё раз при смене сети."
+          }
+        }
+      }
+    },
     "route.failedSystem" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -18,8 +18,8 @@ private func add(_ network: IPNetwork, _ target: RouteTarget, replace: Bool = fa
     #expect(helper.handle(line: add(nas, .interface("utun4"))) == [.ok(seq: 1, detail: "utun4")])
     #expect(helper.handle(line: add(subnet, router, seq: 2)) == [.ok(seq: 2, detail: "en0")])
     #expect(helper.handle(line: "LIST 3") == [
-        .route(seq: 3, network: nas, target: .interface("utun4"), displaced: nil),
-        .route(seq: 3, network: subnet, target: router, displaced: nil),
+        .route(seq: 3, network: nas, target: .interface("utun4"), displaced: nil, present: true),
+        .route(seq: 3, network: subnet, target: router, displaced: nil, present: true),
         .ok(seq: 3, detail: nil),
     ])
     #expect(helper.handle(line: "DEL 4 \(nas.cidr)") == [.ok(seq: 4, detail: nil)])

@@ -81,7 +81,19 @@ public final class HelperConnection: RouteHelperConnecting, @unchecked Sendable 
     }
 
     public func add(_ network: IPNetwork, target: RouteTarget, replace: Bool) async throws(HelperConnectionError) -> AddOutcome {
-        let responses = try await send { .add(seq: $0, network: network, target: target, replace: replace) }
+        try Self.addOutcome(try await send { .add(seq: $0, network: network, target: target, replace: replace) })
+    }
+
+    @discardableResult
+    public func remove(_ network: IPNetwork) async throws(HelperConnectionError) -> Bool {
+        try Self.removed(try await send { .remove(seq: $0, network: network) })
+    }
+
+    public func list() async throws(HelperConnectionError) -> [HelperRoute] {
+        try Self.routes(try await send { .list(seq: $0) })
+    }
+
+    static func addOutcome(_ responses: [HelperResponse]) throws(HelperConnectionError) -> AddOutcome {
         switch responses.last {
         case .ok(_, let detail): return .added(interface: detail)
         case .error(_, .conflict, let detail): return .conflict(detail.flatMap(RouteTarget.init), replaceable: true)
@@ -91,9 +103,7 @@ public final class HelperConnection: RouteHelperConnecting, @unchecked Sendable 
         }
     }
 
-    @discardableResult
-    public func remove(_ network: IPNetwork) async throws(HelperConnectionError) -> Bool {
-        let responses = try await send { .remove(seq: $0, network: network) }
+    static func removed(_ responses: [HelperResponse]) throws(HelperConnectionError) -> Bool {
         switch responses.last {
         case .ok: return true
         case .error(_, .system, _): return false
@@ -101,12 +111,11 @@ public final class HelperConnection: RouteHelperConnecting, @unchecked Sendable 
         }
     }
 
-    public func list() async throws(HelperConnectionError) -> [HelperRoute] {
-        let responses = try await send { .list(seq: $0) }
+    static func routes(_ responses: [HelperResponse]) throws(HelperConnectionError) -> [HelperRoute] {
         guard case .ok = responses.last else { throw .badAnswer }
         return responses.compactMap {
-            if case .route(_, let network, let target, let displaced) = $0 {
-                return HelperRoute(network: network, target: target, displaced: displaced)
+            if case .route(_, let network, let target, let displaced, let present) = $0 {
+                return HelperRoute(network: network, target: target, displaced: displaced, isPresent: present)
             }
             return nil
         }
@@ -197,7 +206,7 @@ public final class HelperConnection: RouteHelperConnecting, @unchecked Sendable 
             let final: Bool
             switch response {
             case .ok(let value, _), .error(let value, _, _): seq = value; final = true
-            case .route(let value, _, _, _): seq = value; final = false
+            case .route(let value, _, _, _, _): seq = value; final = false
             case .hello: shutDown(); return
             }
             guard seq == current.seq else {

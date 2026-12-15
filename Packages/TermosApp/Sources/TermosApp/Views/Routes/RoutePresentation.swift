@@ -152,6 +152,7 @@ enum RoutePresentation {
             detail.flatMap(RoutePolicy.Violation.init(rawValue:)).map { policy($0, l) } ?? l(.routeFailedOther, "forbidden")
         case .helper(let code, _): l(.routeFailedOther, code.rawValue)
         case .trafficElsewhere(let actual): l(.routeTrafficElsewhere, actual ?? l(.routeAnotherInterface))
+        case .removedRepeatedly: l(.routeFailedRemovedRepeatedly)
         }
     }
 

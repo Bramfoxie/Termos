@@ -36,7 +36,9 @@ public final class RouteHelper {
         case .ping(let seq):
             return [.ok(seq: seq, detail: nil)]
         case .list(let seq):
-            return owned.map { .route(seq: seq, network: $0.network, target: $0.target, displaced: $0.displaced) }
+            return owned.map {
+                .route(seq: seq, network: $0.network, target: $0.target, displaced: $0.displaced, present: isInstalled($0.network, $0.target))
+            }
                 + [.ok(seq: seq, detail: nil)]
         case .remove(let seq, let network):
             guard let index = owned.firstIndex(where: { $0.network == network }) else { return [.ok(seq: seq, detail: nil)] }

@@ -8,6 +8,13 @@ public protocol NetworkObserving: Sendable {
     func snapshot() async -> NetworkSnapshot
     /// Yields whenever addresses, services or VPNs change. Bursts are not merged.
     func changes() -> AsyncStream<Void>
+    /// Yields whenever a route is added, deleted or changed in the routing table, also without
+    /// any change of interfaces. Bursts are not merged.
+    func tableChanges() -> AsyncStream<Void>
+}
+
+extension NetworkObserving {
+    public func tableChanges() -> AsyncStream<Void> { AsyncStream { _ in } }
 }
 
 /// Resolves host names to addresses; nil when the lookup failed.
@@ -94,6 +101,44 @@ public final class SystemNetworkObserver: NetworkObserving, @unchecked Sendable 
                     box.store = nil
                 }
             }
+        }
+    }
+
+    public func tableChanges() -> AsyncStream<Void> {
+        AsyncStream { continuation in
+            // Reading a routing socket needs no privileges.
+            let descriptor = socket(PF_ROUTE, SOCK_RAW, AF_UNSPEC)
+            guard descriptor >= 0 else {
+                continuation.finish()
+                return
+            }
+            _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
+            let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+            var buffer = [UInt8](repeating: 0, count: 2048)
+            source.setEventHandler {
+                while true {
+                    let length = Darwin.read(descriptor, &buffer, buffer.count)
+                    guard length > 0 else { break }
+                    if Self.isTableChange(Array(buffer[0..<length])) { continuation.yield() }
+                }
+            }
+            source.setCancelHandler { Darwin.close(descriptor) }
+            source.resume()
+            continuation.onTermination = { _ in source.cancel() }
+        }
+    }
+
+    /// True for a message that adds, deletes or changes a route. Neighbour cache entries come and
+    /// go with every device on the network and are left out.
+    static func isTableChange(_ message: [UInt8]) -> Bool {
+        guard message.count >= MemoryLayout<rt_msghdr>.size else { return false }
+        let header = message.withUnsafeBytes { $0.loadUnaligned(as: rt_msghdr.self) }
+        guard header.rtm_version == RTM_VERSION else { return false }
+        switch Int32(header.rtm_type) {
+        case RTM_ADD, RTM_DELETE, RTM_CHANGE:
+            return header.rtm_flags & (RTF_WASCLONED | RTF_LLINFO) == 0
+        default:
+            return false
         }
     }
 
