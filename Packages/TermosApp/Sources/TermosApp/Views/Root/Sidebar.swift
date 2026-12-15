@@ -221,7 +221,7 @@ struct SidebarView: View {
 /// The sidebar as a glass panel inset from the window edge, over the window backdrop.
 struct SidebarPanel: View {
     static let width: CGFloat = 240
-    static let inset: CGFloat = 8
+    static let inset = PrismRadius.windowPanelInset
     /// Leaves room for the window buttons, which sit inside the panel.
     private static let headerHeight: CGFloat = 44
 

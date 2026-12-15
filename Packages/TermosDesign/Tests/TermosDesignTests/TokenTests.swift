@@ -167,7 +167,9 @@ struct ColorTokenTests {
 @Suite("Metrics and type")
 struct MetricTests {
     @Test func radiiFollowTheNotes() {
-        #expect(PrismRadius.window == 26)
+        #expect(PrismRadius.window == 16)
+        #expect(PrismRadius.windowPanel == PrismRadius.window - PrismRadius.windowPanelInset)
+        #expect(PrismRadius.sidebarItem <= PrismRadius.windowPanel)
         #expect(PrismRadius.panel == 18)
         #expect(PrismRadius.card == 16)
         #expect(PrismRadius.group == 12)

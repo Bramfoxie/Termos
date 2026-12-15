@@ -1,8 +1,18 @@
 import SwiftUI
 
-/// Corner radii, concentric with the 26 point window radius.
+/// Corner radii.
+///
+/// A shape set into a window corner is concentric with it: its radius is the window radius
+/// minus its inset. SwiftUI offers no window container shape on macOS 26, so
+/// `ConcentricRectangle` resolves to square corners in a window and these values stand in.
 public enum PrismRadius {
-    public static let window: CGFloat = 26
+    /// The corner of a macOS 26 window with a toolbar, continuous; measured in screenshots of
+    /// the main and settings windows.
+    public static let window: CGFloat = 16
+    /// The inset of a glass panel floating in the window, such as the sidebar.
+    public static let windowPanelInset: CGFloat = 8
+    /// The radius of a glass panel at `windowPanelInset` from the window corner.
+    public static let windowPanel: CGFloat = concentric(window, inset: windowPanelInset)
     public static let alert: CGFloat = 26
     public static let sheet: CGFloat = 24
     public static let popover: CGFloat = 20
@@ -12,9 +22,13 @@ public enum PrismRadius {
     public static let preview: CGFloat = 14
     public static let group: CGFloat = 12
     public static let symbolCell: CGFloat = 11
-    public static let sidebarItem: CGFloat = 10
+    /// A row inside a window panel: no rounder than the panel around it.
+    public static let sidebarItem: CGFloat = 6
     public static let field: CGFloat = 9
     public static let keyHint: CGFloat = 6
+
+    /// The radius of a shape inset by `inset` inside a shape of radius `outer`.
+    public static func concentric(_ outer: CGFloat, inset: CGFloat) -> CGFloat { max(outer - inset, 0) }
 
     /// Radius of a host tile of side `size`.
     public static func tile(_ size: CGFloat) -> CGFloat { size * 0.28 }

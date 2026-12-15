@@ -101,7 +101,7 @@ struct QuickConnectView: View {
     }
 
     @ViewBuilder private func suggestionRow(_ suggestion: QuickConnectModel.Suggestion, isHighlighted: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.concentric(PrismRadius.popover, inset: 6), style: .continuous)
         HStack(spacing: 10) {
             switch suggestion {
             case .host(let id):

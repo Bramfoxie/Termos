@@ -83,8 +83,9 @@ struct SettingsWindow: View {
         .padding(.top, 48)
         .padding(.bottom, 12)
         .frame(maxHeight: .infinity)
-        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous), level: .strong)
-        .padding(8)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous), level: .strong)
+        .padding(PrismRadius.windowPanelInset)
+        .ignoresSafeArea(.container, edges: .top)
         .onSubmit(of: .search) { if let first = visiblePanes.first { pane = first } }
     }
 }

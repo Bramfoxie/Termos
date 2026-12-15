@@ -47,7 +47,7 @@ struct RemoteFilesPanel: View {
             footer
         }
         .frame(width: Self.width)
-        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous), level: .strong, shadow: .float)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous), level: .strong, shadow: .float)
         // Runs again when the tab's connection goes live, so a panel opened while the tab
         // still connected, or one whose first open failed, loads then.
         .task(id: handle.session.state == .connected) { await model.open(at: handle.terminal.currentDirectory) }

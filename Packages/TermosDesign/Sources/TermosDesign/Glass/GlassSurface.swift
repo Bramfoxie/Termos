@@ -170,7 +170,7 @@ extension View {
     }
 }
 
-/// A floating glass panel with the 18 point panel radius: sidebar, inspector.
+/// A glass panel set into the window corners, such as the sidebar, concentric with the window.
 public struct GlassPanel<Content: View>: View {
     var padding: CGFloat
     var content: Content
@@ -184,8 +184,8 @@ public struct GlassPanel<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous))
-            .containerShape(RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous))
+            .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous))
+            .containerShape(RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous))
     }
 }
 
