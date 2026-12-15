@@ -10941,13 +10941,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS put the route on another interface, so Termos removed it. Check the chosen interface."
+            "value" : "After Termos added the route, macOS showed another route for this destination. Termos left that route in place. Check the chosen interface, or whether another program changes routes."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS поставил маршрут на другой интерфейс, поэтому Termos удалил его. Проверьте выбранный интерфейс."
+            "value" : "После добавления маршрута macOS показал для этого адреса другой маршрут. Termos оставил его на месте. Проверьте выбранный интерфейс или не меняет ли маршруты другая программа."
           }
         }
       }
