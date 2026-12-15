@@ -14,6 +14,8 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
     case folderEditor = "folder-editor"
     case identityEditor = "identity-editor"
     case forwardEditor = "forward-editor"
+    case routes
+    case routeEditor = "route-editor"
     case quickConnect = "quick-connect"
     case deleteHost = "delete-host"
     case settingsGeneral = "settings-general"
@@ -62,6 +64,9 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
 /// - `--termos-upload=<label>|<local path>|<remote folder>` and
 ///   `--termos-download=<label>|<remote path>|<local folder>`: transfers queued at launch;
 ///   each may be given more than once.
+/// - `--termos-routes-demo` or `--termos-routes-demo=on`: made-up interfaces and an in-process
+///   stand-in for the route helper, so routes never reach the routing table; `on` turns routes on
+///   at launch.
 public struct LaunchOptions: Sendable, Equatable {
     public enum StoreMode: Sendable, Equatable {
         case persistent
@@ -84,6 +89,9 @@ public struct LaunchOptions: Sendable, Equatable {
     public var transfers: [LaunchTransfer] = []
     public var aiPort: Int?
     public var aiToken: String?
+    public var routesDemo: RoutesDemo?
+
+    public enum RoutesDemo: String, Sendable { case off, on }
 
     /// A transfer queued at launch.
     public struct LaunchTransfer: Sendable, Equatable {
@@ -158,6 +166,7 @@ public struct LaunchOptions: Sendable, Equatable {
             if let transfer = LaunchTransfer(value, isUpload: false) { transfers.append(transfer) }
         case "--termos-ai-port": aiPort = value.flatMap(Int.init)
         case "--termos-ai-token": aiToken = value
+        case "--termos-routes-demo": routesDemo = value == "on" ? .on : .off
         default: break
         }
     }

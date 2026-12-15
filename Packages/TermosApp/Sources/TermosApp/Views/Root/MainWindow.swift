@@ -103,11 +103,14 @@ struct MainWindow: View {
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .inspector(isPresented: Binding(
-            get: { model.forwardEditor != nil },
-            set: { if !$0 { model.forwardEditor = nil } }
+            get: { model.forwardEditor != nil || model.routeEditor != nil },
+            set: { if !$0 { model.forwardEditor = nil; model.routeEditor = nil } }
         )) {
             if let editor = model.forwardEditor {
                 ForwardEditorView(editor: editor, window: model)
+                    .inspectorColumnWidth(min: 360, ideal: 400, max: 480)
+            } else if let editor = model.routeEditor {
+                RouteEditorView(editor: editor, window: model)
                     .inspectorColumnWidth(min: 360, ideal: 400, max: 480)
             }
         }
@@ -115,6 +118,7 @@ struct MainWindow: View {
         .onChange(of: model.selection) { _, selection in
             storedSelection = try? JSONEncoder().encode(selection)
             if selection != .forwards { model.forwardEditor = nil }
+            if selection != .routes { model.routeEditor = nil }
         }
         .onChange(of: environment.library.hostFolders) { _, _ in model.validateSelection() }
     }
@@ -124,6 +128,7 @@ struct MainWindow: View {
         case .home: l(.sidebarHome)
         case .sessions: l(.sidebarSessions)
         case .forwards: l(.sidebarForwards)
+        case .routes: l(.sidebarRoutes)
         case .transfers: l(.sidebarTransfers)
         case .aiAccess: l(.sidebarAIAccess)
         case .allHosts: l(.sidebarAllHosts)
@@ -188,6 +193,10 @@ struct MainWindow: View {
         case .forwardEditor:
             model.selection = .forwards
             if let forward = library.forwards.first { model.editForward(forward.id) } else { model.newForward() }
+        case .routes: model.selection = .routes
+        case .routeEditor:
+            model.selection = .routes
+            if let route = library.routes.first { model.editRoute(route.id) } else { model.newRoute() }
         case .quickConnect:
             model.selection = .home
             model.quickConnect.text = environment.launch.quickConnectText ?? "deploy@10.0.4"
@@ -208,6 +217,7 @@ struct DetailView: View {
         case .home: HomeView(window: model)
         case .sessions: SessionsView(window: model)
         case .forwards: ForwardsView(window: model)
+        case .routes: RoutesView(window: model)
         case .transfers: TransfersView(window: model)
         case .aiAccess: AIAccessScreen(window: model)
         case .allHosts: HostsView(window: model, folder: nil)
@@ -289,6 +299,7 @@ private struct DeletionConfirmation: ViewModifier {
         case .host(let host): l(.deleteHostTitle, host.label)
         case .folder(let folder): l(.deleteFolderTitle, folder.name)
         case .forward(let forward): l(.deleteForwardTitle, forward.name)
+        case .route(let route): l(.deleteRouteTitle, RoutePresentation.title(route))
         case .identity(let identity): l(.deleteIdentityTitle, identity.name)
         case nil: ""
         }
@@ -299,7 +310,9 @@ private struct DeletionConfirmation: ViewModifier {
         switch model.pendingDeletion {
         case .host(let host):
             let forwards = library.forwards.filter { $0.hostID == host.id }.count
-            return forwards == 0 ? l(.deleteHostMessage) : l(.deleteHostMessageForwards, forwards)
+            let routes = library.routes(through: host.id).count
+            let message = forwards == 0 ? l(.deleteHostMessage) : l(.deleteHostMessageForwards, forwards)
+            return routes == 0 ? message : message + " " + l(.deleteHostRoutes, routes)
         case .folder(let folder):
             let members = folder.kind == .hosts
                 ? library.hosts.filter { $0.folderID == folder.id }.count
@@ -308,6 +321,8 @@ private struct DeletionConfirmation: ViewModifier {
             return folder.kind == .hosts ? l(.deleteFolderMessageHosts, members) : l(.deleteFolderMessageForwards, members)
         case .forward:
             return l(.deleteForwardMessage)
+        case .route:
+            return l(.deleteRouteMessage)
         case .identity(let identity):
             let hosts = library.hosts(using: identity.id)
             if hosts.isEmpty { return l(.deleteIdentityMessage) }

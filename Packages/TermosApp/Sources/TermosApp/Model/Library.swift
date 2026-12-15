@@ -12,6 +12,7 @@ public final class Library {
     public private(set) var forwardFolders: [FolderSnapshot] = []
     public private(set) var identities: [IdentitySnapshot] = []
     public private(set) var forwards: [ForwardSnapshot] = []
+    public private(set) var routes: [NetworkRouteSnapshot] = []
     public private(set) var isLoaded = false
     public private(set) var loadFailed = false
 
@@ -19,17 +20,22 @@ public final class Library {
     @ObservationIgnored private let hostRepository: any HostRepository
     @ObservationIgnored private let identityRepository: any IdentityRepository
     @ObservationIgnored private let forwardRepository: any ForwardRepository
+    @ObservationIgnored private let routeRepository: any NetworkRouteRepository
+    /// Called after every load with the saved routes, which carry the current host addresses.
+    @ObservationIgnored var onRoutesLoaded: (([NetworkRouteSnapshot]) -> Void)?
 
     init(
         folders: any FolderRepository,
         hosts: any HostRepository,
         identities: any IdentityRepository,
-        forwards: any ForwardRepository
+        forwards: any ForwardRepository,
+        routes: any NetworkRouteRepository
     ) {
         folderRepository = folders
         hostRepository = hosts
         identityRepository = identities
         forwardRepository = forwards
+        routeRepository = routes
     }
 
     public func reload() async {
@@ -38,12 +44,15 @@ public final class Library {
             let hosts = try await hostRepository.list(folderID: nil)
             let identities = try await identityRepository.list()
             let forwards = try await forwardRepository.list(folderID: nil)
+            let routes = try await routeRepository.list()
             hostFolders = folders.filter { $0.kind == .hosts }
             forwardFolders = folders.filter { $0.kind == .forwards }
             self.hosts = hosts
             self.identities = identities
             self.forwards = forwards
+            self.routes = routes
             loadFailed = false
+            onRoutesLoaded?(routes)
         } catch {
             loadFailed = true
         }
@@ -59,6 +68,15 @@ public final class Library {
     public func host(_ id: UUID?) -> HostSnapshot? {
         guard let id else { return nil }
         return hosts.first { $0.id == id }
+    }
+
+    public func route(_ id: UUID?) -> NetworkRouteSnapshot? {
+        guard let id else { return nil }
+        return routes.first { $0.id == id }
+    }
+
+    public func routes(through host: UUID) -> [NetworkRouteSnapshot] {
+        routes.filter { $0.destinationKind == .host && $0.hostID == host }
     }
 
     public func folder(_ id: UUID?) -> FolderSnapshot? {

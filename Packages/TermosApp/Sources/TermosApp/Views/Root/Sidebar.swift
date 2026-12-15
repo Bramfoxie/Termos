@@ -24,6 +24,7 @@ struct SidebarView: View {
                     row(.home, title: l(.sidebarHome), icon: .symbol("square.grid.2x2"))
                     row(.sessions, title: l(.sidebarSessions), icon: .symbol("apple.terminal"), trailing: sessionsTrailing)
                     row(.forwards, title: l(.sidebarForwards), icon: .symbol("arrow.left.arrow.right"), trailing: forwardsTrailing)
+                    row(.routes, title: l(.sidebarRoutes), icon: .symbol("arrow.triangle.branch"), trailing: routesTrailing)
                     row(.transfers, title: l(.sidebarTransfers), icon: .symbol("arrow.up.arrow.down"), trailing: transfersTrailing)
                     row(.aiAccess, title: l(.sidebarAIAccess), icon: .symbol("sparkles"), trailing: aiTrailing)
                     SidebarSectionHeader(l(.sidebarFolders))
@@ -60,7 +61,7 @@ struct SidebarView: View {
     }
 
     private var order: [SidebarItem] {
-        [.home, .sessions, .forwards, .transfers, .aiAccess, .allHosts] + library.hostFolders.map { .folder($0.id) }
+        [.home, .sessions, .forwards, .routes, .transfers, .aiAccess, .allHosts] + library.hostFolders.map { .folder($0.id) }
     }
 
     private func moveSelection(_ offset: Int) {
@@ -181,6 +182,16 @@ struct SidebarView: View {
         if running > 0 { return .count(l(.forwardsActiveCount, running)) }
         let enabled = library.forwards.filter(\.enabled).count
         return enabled == 0 ? count(library.forwards.count) : .count(l(.forwardsEnabledCount, enabled))
+    }
+
+    /// Applied routes while routes are on, else the enabled ones.
+    private var routesTrailing: SidebarRow.Trailing {
+        let routing = environment.routing
+        if routing.access == .on {
+            let applied = routing.statuses.values.filter { if case .applied = $0 { true } else { false } }.count
+            return applied > 0 ? .live(applied.formatted(.number.locale(l.locale))) : .none
+        }
+        return count(library.routes.filter(\.enabled).count)
     }
 
     private var transfersTrailing: SidebarRow.Trailing {

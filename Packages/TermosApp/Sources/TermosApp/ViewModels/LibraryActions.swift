@@ -91,6 +91,20 @@ public final class LibraryActions {
     }
 
     @discardableResult
+    public func deleteRoute(_ id: UUID) async -> Bool {
+        await perform { try await environment.routes.delete(id) }
+    }
+
+    public func setRouteEnabled(_ enabled: Bool, route id: UUID) async {
+        await perform { _ = try await environment.routes.setEnabled(enabled, for: id) }
+    }
+
+    /// Lets the route take the place of a route that Termos did not add.
+    public func replaceExistingRoute(_ id: UUID) async {
+        await perform { _ = try await environment.routes.setReplacesExisting(true, for: id) }
+    }
+
+    @discardableResult
     public func duplicateForward(_ forward: ForwardSnapshot, name: String) async -> ForwardSnapshot? {
         var created: ForwardSnapshot?
         await perform {

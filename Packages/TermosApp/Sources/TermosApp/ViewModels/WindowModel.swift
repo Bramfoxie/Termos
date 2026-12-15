@@ -272,7 +272,9 @@ public final class WindowModel {
         sheet = .identity(IdentityEditorModel(new: environment))
     }
 
+    /// The forward editor is part of the library screen, so a terminal tab gives way to it.
     public func newForward() {
+        showsTerminal = false
         selection = .forwards
         forwardEditor = ForwardEditorModel(newIn: nil, environment: environment)
     }

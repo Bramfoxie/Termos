@@ -3,6 +3,7 @@ import os
 import SwiftData
 import SwiftUI
 import TermosCore
+import TermosRoutes
 import TermosSession
 import TermosSSH
 import TermosStore
@@ -59,6 +60,9 @@ public final class AppEnvironment {
     public let hosts: any HostRepository
     public let identities: any IdentityRepository
     public let forwards: any ForwardRepository
+    public let routes: any NetworkRouteRepository
+    /// Routes of this run. MCP clients have no access to it.
+    public let routing: RouteController
     public let secretStatus: SecretStorageStatus
     public let recordStatus: RecordStorageStatus
     public let settings: AppSettings
@@ -95,18 +99,25 @@ public final class AppEnvironment {
         authenticator: any OwnerAuthenticator = DeviceOwnerAuthenticator(),
         pasteboard: any Pasteboard = SystemPasteboard(),
         sleeper: any Sleeper = TaskSleeper(),
-        launch: LaunchOptions = LaunchOptions()
+        launch: LaunchOptions = LaunchOptions(),
+        routing: RouteController? = nil
     ) {
         folders = LiveFolderRepository(container: container, secretStore: secretStore)
         hosts = LiveHostRepository(container: container, secretStore: secretStore)
         identities = LiveIdentityRepository(container: container, secretStore: secretStore)
         forwards = LiveForwardRepository(container: container, secretStore: secretStore)
+        routes = LiveNetworkRouteRepository(container: container)
+        let routeController = routing ?? RouteSetup.inert()
+        self.routing = routeController
         self.secretStatus = secretStatus
         self.secretMigrations = secretMigrations
         self.recordStatus = recordStatus
         settings = AppSettings(defaults: defaults)
         self.defaults = defaults
-        library = Library(folders: folders, hosts: hosts, identities: identities, forwards: forwards)
+        library = Library(folders: folders, hosts: hosts, identities: identities, forwards: forwards, routes: routes)
+        library.onRoutesLoaded = { [weak routeController] routes in
+            routeController?.setRules(RouteRules.rules(from: routes))
+        }
         if let language = launch.language { settings.language = language }
         let engine = SessionEngine(
             transport: transport,
@@ -244,7 +255,8 @@ public final class AppEnvironment {
             transport: ssh.transport,
             sshStateDirectory: ssh.stateDirectory,
             notifier: SystemTransferNotifier(),
-            launch: launch
+            launch: launch,
+            routing: RouteSetup.controller(launch: launch)
         )
         environment.sessions.engine.observe(MacSystemEvents())
         return environment
@@ -282,6 +294,10 @@ public final class AppEnvironment {
             await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
         }
         await library.reload()
+        routing.start()
+        #if DEBUG
+        if launch.routesDemo == .on { await routing.turnOn(prompt: "") }
+        #endif
         sessions.startForwards(restoreAtLaunch: settings.restoreForwardsAtLaunch)
         if launch.isIsolated, let port = launch.aiPort {
             if let token = launch.aiToken, !token.isEmpty { try? aiTokens.replace(with: token) }

@@ -35,6 +35,7 @@ struct HostContextMenu: View {
                 .disabled(host.folderID == folder.id)
             }
         } label: { Text(verbatim: l(.hostMoveToFolder)) }
+        Button { window.newRoute(toHost: host.id) } label: { Text(verbatim: l(.hostAddRoute)) }
         if let scope = reorderScope {
             Divider()
             Button { Task { await window.actions.stepHost(host.id, by: -1, visible: scope) } } label: { Text(verbatim: l(.commonMoveUp)) }

@@ -3,7 +3,7 @@ import TermosCore
 import TermosDesign
 import TermosStore
 
-/// Hosts, folders, identities and forwards for `--termos-sample-data`, matching the mockup.
+/// Hosts, folders, identities, forwards and routes for `--termos-sample-data`, matching the mockup.
 /// Seeded into an in-memory store only; the key texts are placeholders, not usable keys.
 @MainActor
 enum SampleData {
@@ -134,5 +134,18 @@ enum SampleData {
                 enabled: enabled, tint: Presentation.tint(for: color)
             ))
         }
+
+        // The interfaces match the made-up ones of `--termos-routes-demo`.
+        let office = RouteInterfaceIdentity(name: "utun4", kind: "vpn", serviceID: "DEMO-SERVICE-OFFICE", vpnID: "DEMO-VPN-OFFICE", displayName: "Office VPN", networks: ["10.8.0.0/24"])
+        let lab = RouteInterfaceIdentity(name: "utun6", kind: "vpn", serviceID: "DEMO-SERVICE-HOME", vpnID: "DEMO-VPN-HOME", displayName: "Home Lab", networks: ["10.66.0.0/16"])
+        let travel = RouteInterfaceIdentity(name: "utun9", kind: "vpn", vpnID: "DEMO-VPN-TRAVEL", displayName: "Travel VPN")
+        _ = try await environment.routes.create([
+            NewNetworkRoute(name: "NAS through the office VPN", destinationKind: .host, hostID: hostIDs["nas"], via: .interface, interface: office),
+            NewNetworkRoute(name: "Lab network", destinationKind: .address, address: "192.0.2.0/24", via: .interface, interface: lab),
+            NewNetworkRoute(name: "Video calls past the VPN", destinationKind: .address, address: "198.51.100.7/32", via: .direct),
+            NewNetworkRoute(destinationKind: .address, address: "172.20.0.0/16", via: .interface, interface: office),
+            NewNetworkRoute(destinationKind: .host, hostID: hostIDs["grafana"], via: .interface, interface: travel),
+            NewNetworkRoute(name: "Test bench", enabled: false, destinationKind: .address, address: "203.0.113.5/32", via: .interface, interface: office),
+        ])
     }
 }
