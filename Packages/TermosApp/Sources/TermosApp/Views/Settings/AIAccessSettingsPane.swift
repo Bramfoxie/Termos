@@ -14,60 +14,22 @@ struct AIAccessSettingsPane: View {
 
     var body: some View {
         let settings = environment.settings
-        let visible = environment.library.hosts.filter(\.aiVisible)
         VStack(alignment: .leading, spacing: 0) {
-            SettingsTitle(title: l(.settingsAIAccess)) {
-                HStack(spacing: 10) {
-                    Text(verbatim: l(.aiAllowAgents))
-                        .font(PrismTextStyle.body.font)
-                        .foregroundStyle(PrismColorToken.inkSecondary)
-                    Toggle(isOn: Binding(get: { settings.aiEnabled }, set: { value in Task { await model.setEnabled(value) } })) {
-                        EmptyView()
-                    }
-                    .toggleStyle(PrismSwitchToggleStyle())
-                    .fixedSize()
-                    .accessibilityLabel(Text(verbatim: l(.aiAllowAgents)))
+            SettingsTitle(title: l(.settingsAIAccess))
+            SettingsHero(systemImage: "sparkles", colors: [.pink, .coral], title: l(.aiAllowAgents), message: l(.aiHeroMessage)) {
+                Toggle(isOn: Binding(get: { settings.aiEnabled }, set: { value in Task { await model.setEnabled(value) } })) {
+                    EmptyView()
                 }
+                .toggleStyle(PrismSwitchToggleStyle())
+                .fixedSize()
+                .accessibilityLabel(Text(verbatim: l(.aiAllowAgents)))
             }
-            SettingsHero(
-                systemImage: "sparkles",
-                colors: [.pink, .coral],
-                title: l(.aiHeroTitle),
-                message: l(.aiHeroMessage),
-                figures: [
-                    l(.agentSessionsFigure, environment.aiAccess.sessions.sessions.count),
-                    l(.aiVisibleFigure, visible.count),
-                ]
-            )
             // One column: in two, the segmented controls and the client tabs of this
             // narrow pane cut their titles.
-            VStack(alignment: .leading, spacing: 0) {
-                AIDefaultsSection(settings: settings)
-                AIServerSection(model: model)
-                AIClientSection(model: model)
-                SettingsSection(title: l(.aiVisibleHosts), note: l(.aiVisibleHostsNote)) {
-                    if visible.isEmpty {
-                        PanelEmptyState(systemImage: "eye.slash", title: l(.aiNoVisibleTitle), message: l(.aiNoVisibleMessage))
-                            .padding(12)
-                    }
-                    ForEach(visible) { host in
-                        let summary = Presentation.summary(for: host, library: environment.library)
-                        HStack(spacing: 10) {
-                            HostTile(symbol: summary.symbol, color: summary.color, size: 22)
-                            Text(verbatim: host.label)
-                                .font(PrismTextStyle.bodyEmphasis.font)
-                                .foregroundStyle(PrismColorToken.inkPrimary)
-                            Spacer()
-                            Text(verbatim: AIPresentation.confirmationName(host.aiConfirmation, localizer: l))
-                                .font(PrismTextStyle.caption.font)
-                                .foregroundStyle(PrismColorToken.inkSecondary)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 40)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
+            AIServerSection(model: model)
+            AIClientSection(model: model)
+            AIDefaultsSection(settings: settings)
+            AIHostPolicySection(environment: environment, model: model)
         }
         .onDisappear { model.hideToken() }
     }

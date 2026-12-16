@@ -136,13 +136,14 @@ struct SettingsSection<Content: View>: View {
     }
 }
 
-struct SettingsHero: View {
+struct SettingsHero<Trailing: View>: View {
     var systemImage: String
     var colors: [HostColor]
     var title: String
     var message: String
     /// Each figure is a counted phrase such as "20 secrets"; its first word is drawn large.
-    var figures: [String]
+    var figures: [String] = []
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
         GlassCard(padding: 22) {
@@ -182,6 +183,7 @@ struct SettingsHero: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
+                trailing
             }
         }
         .padding(.bottom, 24)
@@ -190,6 +192,12 @@ struct SettingsHero: View {
     private static func split(_ phrase: String) -> (value: String, label: String) {
         guard let space = phrase.firstIndex(of: " ") else { return (phrase, "") }
         return (String(phrase[..<space]), String(phrase[phrase.index(after: space)...]))
+    }
+}
+
+extension SettingsHero where Trailing == EmptyView {
+    init(systemImage: String, colors: [HostColor], title: String, message: String, figures: [String]) {
+        self.init(systemImage: systemImage, colors: colors, title: title, message: message, figures: figures) { EmptyView() }
     }
 }
 

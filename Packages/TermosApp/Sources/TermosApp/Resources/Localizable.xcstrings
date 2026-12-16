@@ -1450,6 +1450,74 @@
         }
       }
     },
+    "agent.hostsColumnCommands" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commands"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Команды"
+          }
+        }
+      }
+    },
+    "agent.hostsColumnHost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост"
+          }
+        }
+      }
+    },
+    "agent.hostsColumnTab" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tab"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вкладка"
+          }
+        }
+      }
+    },
+    "agent.hostsColumnVisible" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visible"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виден"
+          }
+        }
+      }
+    },
     "agent.hostsNote" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1467,6 +1535,23 @@
         }
       }
     },
+    "agent.hostsSearchPrompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search by name or address"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поиск по названию или адресу"
+          }
+        }
+      }
+    },
     "agent.hostsTitle" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1480,6 +1565,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Хосты"
+          }
+        }
+      }
+    },
+    "agent.hostsVisibleCount" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld of %2$lld visible to agents"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Видно агентам: %1$lld из %2$lld"
           }
         }
       }
@@ -2042,59 +2144,6 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld сеанса"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "agent.sessionsFigure" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld agent session"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld agent sessions"
-                }
-              }
-            }
-          }
-        },
-        "ru" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld сеанс агента"
-                }
-              },
-              "few" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld сеанса агентов"
-                }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld сеансов агентов"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld сеанса агентов"
                 }
               }
             }
@@ -2833,57 +2882,6 @@
         }
       }
     },
-    "ai.heroTitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Agents work in your sessions, on your terms"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Агенты работают в ваших сеансах на ваших условиях"
-          }
-        }
-      }
-    },
-    "ai.noVisibleMessage" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Turn on Visible to agents in the host editor."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Включите «Видим агентам» в редакторе хоста."
-          }
-        }
-      }
-    },
-    "ai.noVisibleTitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No host is visible"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ни один хост не виден"
-          }
-        }
-      }
-    },
     "ai.policyAutoRun" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3203,93 +3201,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Не удалось прочитать токен из связки ключей."
-          }
-        }
-      }
-    },
-    "ai.visibleFigure" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld visible host"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld visible hosts"
-                }
-              }
-            }
-          }
-        },
-        "ru" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld хост виден"
-                }
-              },
-              "few" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld хоста видны"
-                }
-              },
-              "many" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld хостов видно"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld хоста видно"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "ai.visibleHosts" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visible hosts"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Видимые хосты"
-          }
-        }
-      }
-    },
-    "ai.visibleHostsNote" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose per host in the host editor."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выбирается для каждого хоста в его редакторе."
           }
         }
       }
@@ -14593,13 +14504,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "agents mcp token port server"
+            "value" : "agents mcp token port server hosts"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "агенты mcp токен порт сервер"
+            "value" : "агенты mcp токен порт сервер хосты"
           }
         }
       }

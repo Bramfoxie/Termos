@@ -83,7 +83,7 @@ public enum AIClientKind: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// The token, snippets and per-host agent settings of the AI access screen and settings pane.
+/// The token, snippets and per-host agent settings of the AI access settings pane.
 ///
 /// The token is shown or copied only after the device owner confirms, and a snippet that
 /// contains it is copied the same way. A shown token hides again after `revealDuration`.
