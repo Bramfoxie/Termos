@@ -258,7 +258,17 @@ struct HomeView: View {
         let pending = center.approvals.pending.count
         return GlassCard {
             VStack(alignment: .leading, spacing: 12) {
-                PanelHeader(l(.sidebarAgents), systemImage: "sparkles", note: settings.aiEnabled ? l(.agentSessionsCount, sessions.count) : nil)
+                Button { window.selection = .aiAccess } label: {
+                    HStack(spacing: 6) {
+                        PanelHeader(l(.sidebarAgents), systemImage: "sparkles", note: sessions.isEmpty ? nil : l(.agentSessionsCount, sessions.count))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 if pending > 0 {
                     Button { window.selection = .aiAccess } label: {
                         HStack(spacing: 8) {
@@ -294,16 +304,33 @@ struct HomeView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                } else if settings.aiEnabled {
-                    PanelEmptyState(systemImage: "sparkles", title: l(.homeAINoAgentsTitle), message: l(.homeAINoAgentsMessage, settings.aiPort))
+                    if sessions.count > 4 {
+                        Button { window.selection = .aiAccess } label: { Text(verbatim: l(.homeShowAllSessions)) }
+                            .buttonStyle(.prismLink)
+                    }
                 } else {
-                    HStack(alignment: .center, spacing: 10) {
-                        PanelEmptyState(systemImage: "sparkles", title: l(.homeAIOffTitle), message: l(.homeAIOffMessage))
-                        Button { window.selection = .aiAccess } label: { Text(verbatim: l(.commonSetUp)) }
-                            .buttonStyle(.prism(.secondary, size: .small))
+                    switch AgentsScreenModel(environment: environment).state {
+                    case .off:
+                        aiSetUp(PanelEmptyState(systemImage: "sparkles", title: l(.homeAIOffTitle), message: l(.homeAIOffMessage)))
+                    case .serverFailed(let failure):
+                        aiSetUp(PanelEmptyState(
+                            systemImage: "exclamationmark.triangle", title: l(.agentServerFailedTitle),
+                            message: AIPresentation.serverText(.failed(failure), enabled: true, port: settings.aiPort, localizer: l)))
+                    case .waiting, .activity:
+                        PanelEmptyState(systemImage: "sparkles", title: l(.homeAINoAgentsTitle), message: l(.homeAINoAgentsMessage, settings.aiPort))
                     }
                 }
             }
+        }
+    }
+
+    private func aiSetUp(_ reason: PanelEmptyState) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            reason
+            Button {
+                AgentsScreenModel(environment: environment).openSettings { openSettings() }
+            } label: { Text(verbatim: l(.commonSetUp)) }
+                .buttonStyle(.prism(.secondary, size: .small))
         }
     }
 }
