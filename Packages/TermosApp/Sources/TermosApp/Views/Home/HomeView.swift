@@ -258,7 +258,7 @@ struct HomeView: View {
         let pending = center.approvals.pending.count
         return GlassCard {
             VStack(alignment: .leading, spacing: 12) {
-                PanelHeader(l(.sidebarAIAccess), systemImage: "sparkles", note: settings.aiEnabled ? l(.agentSessionsCount, sessions.count) : nil)
+                PanelHeader(l(.sidebarAgents), systemImage: "sparkles", note: settings.aiEnabled ? l(.agentSessionsCount, sessions.count) : nil)
                 if pending > 0 {
                     Button { window.selection = .aiAccess } label: {
                         HStack(spacing: 8) {

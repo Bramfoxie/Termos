@@ -173,7 +173,7 @@ private actor AIOutputFanout {
 ///
 /// Sessions use the shared connection pool, so the user's host key and credential rules
 /// apply: a changed host key fails the connection, and an unknown key or a missing secret
-/// waits for the user in the session's watch tab and on the AI access screen.
+/// waits for the user in the session's watch tab and on the agents screen.
 @MainActor
 @Observable
 public final class AISessionRegistry: AISessionService, AITransferService {
@@ -556,7 +556,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         recorder.record(action, from: mark, hostID: watch.hostID, hostLabel: watch.hostLabel, detail: path, result: result)
     }
 
-    /// The user stops an agent session from its tab or the AI access screen.
+    /// The user stops an agent session from its tab or the agents screen.
     public func stop(_ id: UUID) {
         guard let watch = session(id) else { return }
         end(watch, notify: true)

@@ -3,9 +3,9 @@ import TermosAI
 import TermosDesign
 import TermosStore
 
-/// The AI access screen of the main window: what waits for the user, the agent sessions and
+/// The agents screen of the main window: what waits for the user, the agent sessions and
 /// the activity log. The settings are on the AI access pane of the settings window.
-struct AIAccessScreen: View {
+struct AgentsScreen: View {
     @Bindable var window: WindowModel
     @State private var viewportHeight: CGFloat = 0
     @State private var topHeight: CGFloat = 0
@@ -46,7 +46,7 @@ struct AIAccessScreen: View {
             StorageWarningBanner().padding(.bottom, 16)
             ScreenHeader(
                 overline: state == .activity ? l(.agentSessionsCount, center.sessions.sessions.count) : nil,
-                title: l(.sidebarAIAccess)
+                title: l(.sidebarAgents)
             ) {
                 Button(action: showSettings) {
                     Label { Text(verbatim: l(.agentScreenSettings)) } icon: { Image(systemName: "gearshape") }

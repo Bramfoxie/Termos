@@ -153,7 +153,7 @@ struct MainWindow: View {
         case .forwards: l(.sidebarForwards)
         case .routes: l(.sidebarRoutes)
         case .transfers: l(.sidebarTransfers)
-        case .aiAccess: l(.sidebarAIAccess)
+        case .aiAccess: l(.sidebarAgents)
         case .allHosts: l(.sidebarAllHosts)
         case .folder(let id): environment.library.folder(id)?.name ?? l(.sidebarAllHosts)
         }
@@ -246,7 +246,7 @@ struct DetailView: View {
         case .forwards: ForwardsView(window: model)
         case .routes: RoutesView(window: model)
         case .transfers: TransfersView(window: model)
-        case .aiAccess: AIAccessScreen(window: model)
+        case .aiAccess: AgentsScreen(window: model)
         case .allHosts: HostsView(window: model, folder: nil)
         case .folder(let id): HostsView(window: model, folder: id).id(id)
         }

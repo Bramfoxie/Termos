@@ -16,6 +16,20 @@ struct AgentsScreenTests {
         #expect(paneWhenOpened == .aiAccess)
     }
 
+    @Test func aStoredSidebarSelectionOfTheScreenStillDecodes() throws {
+        let stored = Data(#"{"aiAccess":{}}"#.utf8)
+        #expect(try JSONDecoder().decode(SidebarItem.self, from: stored) == .aiAccess)
+    }
+
+    @Test(arguments: [AppLanguage.english, .russian])
+    func theScreenAndTheSettingsPaneHaveDifferentNames(language: AppLanguage) {
+        let l = Localizer(language: language)
+        #expect(l(.sidebarAgents) != l(.settingsAIAccess))
+        for note in [l(.agentCloseMessage), l(.agentTabHideNote)] {
+            #expect(note.contains(l(.sidebarAgents)), "\(note)")
+        }
+    }
+
     @Test func accessThatIsOffShowsThatEvenWithALog() async throws {
         let environment = try await makeEnvironment()
         let model = AgentsScreenModel(environment: environment)

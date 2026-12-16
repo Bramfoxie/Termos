@@ -721,13 +721,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The agent can keep working without the tab. Its session stays on the AI access screen."
+            "value" : "The agent can keep working without the tab. Its session stays on the Agents screen."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Агент может продолжить работу без вкладки. Его сеанс останется на экране «Доступ для ИИ»."
+            "value" : "Агент может продолжить работу без вкладки. Его сеанс останется на экране «Агенты»."
           }
         }
       }
@@ -2497,13 +2497,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agents connect without a tab. Their sessions are listed under AI access."
+            "value" : "Agents connect without a tab. Their sessions are listed on the Agents screen."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Агенты подключаются без вкладки. Их сеансы видны в разделе «Доступ для ИИ»."
+            "value" : "Агенты подключаются без вкладки. Их сеансы видны на экране «Агенты»."
           }
         }
       }
@@ -15892,23 +15892,6 @@
         }
       }
     },
-    "sidebar.AIAccess" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI access"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Доступ для ИИ"
-          }
-        }
-      }
-    },
     "sidebar.accessibilityLabel" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -15922,6 +15905,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Боковая панель"
+          }
+        }
+      }
+    },
+    "sidebar.agents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенты"
           }
         }
       }

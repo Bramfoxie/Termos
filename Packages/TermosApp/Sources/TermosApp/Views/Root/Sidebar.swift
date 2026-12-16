@@ -26,7 +26,7 @@ struct SidebarView: View {
                     row(.forwards, title: l(.sidebarForwards), icon: .symbol("arrow.left.arrow.right"), trailing: forwardsTrailing)
                     row(.routes, title: l(.sidebarRoutes), icon: .symbol("arrow.triangle.branch"), trailing: routesTrailing)
                     row(.transfers, title: l(.sidebarTransfers), icon: .symbol("arrow.up.arrow.down"), trailing: transfersTrailing)
-                    row(.aiAccess, title: l(.sidebarAIAccess), icon: .symbol("sparkles"), trailing: aiTrailing)
+                    row(.aiAccess, title: l(.sidebarAgents), icon: .symbol("sparkles"), trailing: aiTrailing)
                     SidebarSectionHeader(l(.sidebarFolders))
                     row(.allHosts, title: l(.sidebarAllHosts), icon: .symbol("square.stack.3d.up"), trailing: count(library.hosts.count))
                         .dropDestination(for: LibraryItemReference.self) { items, _ in
