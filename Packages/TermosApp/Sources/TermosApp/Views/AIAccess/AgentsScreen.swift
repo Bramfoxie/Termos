@@ -48,11 +48,14 @@ struct AgentsScreen: View {
                 overline: state == .activity ? l(.agentSessionsCount, center.sessions.sessions.count) : nil,
                 title: l(.sidebarAgents)
             ) {
-                Button(action: showSettings) {
-                    Label { Text(verbatim: l(.agentScreenSettings)) } icon: { Image(systemName: "gearshape") }
+                // The cards of the other states have their own button to the settings.
+                if state == .activity || state == .waiting {
+                    Button(action: showSettings) {
+                        Label { Text(verbatim: l(.agentScreenSettings)) } icon: { Image(systemName: "gearshape") }
+                    }
+                    .buttonStyle(.prism(.secondary, size: .small))
+                    .fixedSize()
                 }
-                .buttonStyle(.prism(.secondary, size: .small))
-                .fixedSize()
             }
             .padding(.bottom, 20)
             if !center.approvals.pending.isEmpty {
