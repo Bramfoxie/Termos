@@ -294,9 +294,10 @@ struct HomeView: View {
                                         .font(PrismTextStyle.bodyEmphasis.font)
                                         .foregroundStyle(PrismColorToken.inkPrimary)
                                     Spacer()
+                                    let waiting = !center.approvals.cards(forSession: watch.id).isEmpty
                                     StatusLabel(
-                                        AIPresentation.stateText(watch, waitingForApproval: !center.approvals.cards(forSession: watch.id).isEmpty, localizer: l),
-                                        status: AIPresentation.status(watch.state), size: .small)
+                                        AIPresentation.stateText(watch, waitingForApproval: waiting, localizer: l),
+                                        status: waiting ? .connecting : AIPresentation.status(watch.state), size: .small)
                                 }
                                 .frame(height: 34)
                                 .contentShape(Rectangle())
