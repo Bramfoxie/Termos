@@ -26,9 +26,9 @@ struct AIAccessSettingsPane: View {
             }
             // One column: in two, the segmented controls and the client tabs of this
             // narrow pane cut their titles.
+            AIDefaultsSection(settings: settings)
             AIServerSection(model: model)
             AIClientSection(model: model)
-            AIDefaultsSection(settings: settings)
             AIHostPolicySection(environment: environment, model: model)
         }
         .onDisappear { model.hideToken() }
