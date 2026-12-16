@@ -5,6 +5,7 @@ import TermosSession
 import TermosSSH
 import TermosStore
 import TermosTerminal
+import Synchronization
 import Testing
 
 @testable import TermosApp
@@ -120,7 +121,22 @@ final class BreakableSecretStore: SecretStore, @unchecked Sendable {
     func creationDate(of ref: UUID) throws -> Date? { try inner.creationDate(of: ref) }
 }
 
+private let nextLoopbackPort = Mutex(Int.random(in: 20_000..<40_000))
+
+/// A free port that no other caller in this process gets. It lies below the ephemeral range:
+/// a port the system picks can be taken by an outgoing connection before the server listens.
 func freeLoopbackPort() throws -> Int {
+    for _ in 0..<200 {
+        let port = nextLoopbackPort.withLock { next in
+            defer { next += 1 }
+            return next
+        }
+        if try canBindLoopback(port) { return port }
+    }
+    throw POSIXError(.EADDRINUSE)
+}
+
+private func canBindLoopback(_ port: Int) throws -> Bool {
     let descriptor = socket(AF_INET, SOCK_STREAM, 0)
     guard descriptor >= 0 else { throw POSIXError(.EIO) }
     defer { close(descriptor) }
@@ -128,18 +144,12 @@ func freeLoopbackPort() throws -> Int {
     address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
     address.sin_family = sa_family_t(AF_INET)
     address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-    address.sin_port = 0
-    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-    let bound = withUnsafeMutablePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { pointer -> Int32 in
-            guard bind(descriptor, pointer, length) == 0 else { return -1 }
-            return getsockname(descriptor, pointer, &length)
+    address.sin_port = in_port_t(port).bigEndian
+    return withUnsafePointer(to: address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
         }
     }
-    guard bound == 0 else { throw POSIXError(.EADDRINUSE) }
-    let port = Int(UInt16(bigEndian: address.sin_port))
-    guard port >= 1024 else { return try freeLoopbackPort() }
-    return port
 }
 
 /// Listens on a loopback port until closed, as another app holding the port would.
