@@ -7,34 +7,104 @@ import TermosStore
 /// the activity log. The settings are on the AI access pane of the settings window.
 struct AIAccessScreen: View {
     @Bindable var window: WindowModel
+    @State private var viewportHeight: CGFloat = 0
+    @State private var topHeight: CGFloat = 0
     @Environment(\.localizer) private var l
+    @Environment(\.openSettings) private var openSettings
+
+    private static let bottomPadding: CGFloat = 24
 
     private var environment: AppEnvironment { window.environment }
+    private var model: AgentsScreenModel { AgentsScreenModel(environment: environment) }
 
     var body: some View {
-        let center = environment.aiAccess
+        let state = model.state
+        let log = environment.aiAccess.activity
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                StorageWarningBanner().padding(.bottom, 16)
-                SettingsTitle(title: l(.sidebarAIAccess))
-                if !center.approvals.pending.isEmpty {
-                    GroupLabel(l(.agentPendingTitle, center.approvals.pending.count)).padding(.bottom, 8)
-                    VStack(spacing: 12) {
-                        ForEach(center.approvals.pending) { card in
-                            AIApprovalCardView(card: card, center: center.approvals, compact: true)
-                        }
-                    }
-                    .padding(.bottom, 24)
+                top(state)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topHeight = $0 }
+                if state == .activity || !log.entries.isEmpty {
+                    // The log reaches the bottom of the window while it is short.
+                    AIActivitySection(
+                        log: log, library: environment.library,
+                        minHeight: max(220, viewportHeight - topHeight - Self.bottomPadding))
                 }
-                AISessionsSection(window: window)
-                AIActivitySection(log: environment.aiAccess.activity, library: environment.library)
             }
             .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 32)
-            .frame(maxWidth: 1200, alignment: .leading)
+            .padding(.bottom, Self.bottomPadding)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
+            viewportHeight = height
         }
         .background(WindowBackdrop(colors: [.pink, .violet], intensity: 0.8))
+    }
+
+    private func top(_ state: AgentsScreenState) -> some View {
+        let center = environment.aiAccess
+        return VStack(alignment: .leading, spacing: 0) {
+            StorageWarningBanner().padding(.bottom, 16)
+            ScreenHeader(
+                overline: state == .activity ? l(.agentSessionsCount, center.sessions.sessions.count) : nil,
+                title: l(.sidebarAIAccess)
+            ) {
+                Button(action: showSettings) {
+                    Label { Text(verbatim: l(.agentScreenSettings)) } icon: { Image(systemName: "gearshape") }
+                }
+                .buttonStyle(.prism(.secondary, size: .small))
+                .fixedSize()
+            }
+            .padding(.bottom, 20)
+            if !center.approvals.pending.isEmpty {
+                GroupLabel(l(.agentPendingTitle, center.approvals.pending.count)).padding(.bottom, 8)
+                VStack(spacing: 12) {
+                    ForEach(center.approvals.pending) { card in
+                        AIApprovalCardView(card: card, center: center.approvals, compact: true)
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+            stateCard(state)
+            if !center.sessions.sessions.isEmpty {
+                AISessionsSection(window: window)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private func stateCard(_ state: AgentsScreenState) -> some View {
+        switch state {
+        case .off:
+            ServiceEmptyCard(systemImage: "sparkles", title: l(.aiDisabledTitle), message: l(.agentOffMessage)) {
+                openSettingsButton
+            }
+            .padding(.bottom, 24)
+        case .serverFailed(let failure):
+            ServiceEmptyCard(
+                systemImage: "exclamationmark.triangle", title: l(.agentServerFailedTitle),
+                message: AIPresentation.serverText(
+                    .failed(failure), enabled: true, port: environment.settings.aiPort, localizer: l)
+            ) {
+                openSettingsButton
+            }
+            .padding(.bottom, 24)
+        case .waiting:
+            ServiceEmptyCard(systemImage: "sparkles", title: l(.agentWaitingTitle), message: l(.agentWaitingMessage)) {
+                EmptyView()
+            }
+        case .activity:
+            EmptyView()
+        }
+    }
+
+    private var openSettingsButton: some View {
+        Button(action: showSettings) { Text(verbatim: l(.agentOpenSettings)) }
+            .buttonStyle(.prismPrimary)
+    }
+
+    private func showSettings() {
+        model.openSettings { openSettings() }
     }
 }
 
@@ -45,18 +115,15 @@ private struct AISessionsSection: View {
     var body: some View {
         let center = window.environment.aiAccess
         let sessions = center.sessions.sessions
-        SettingsSection(title: l(.agentSessionsTitle)) {
-            if sessions.isEmpty {
-                PanelEmptyState(
-                    systemImage: "sparkles",
-                    title: window.environment.settings.aiEnabled ? l(.agentNoSessionsTitle) : l(.aiDisabledTitle),
-                    message: window.environment.settings.aiEnabled ? l(.agentNoSessionsMessage) : l(.agentDisabledMessage))
-                    .padding(12)
-            }
-            ForEach(sessions) { watch in
-                row(watch, center: center)
+        VStack(alignment: .leading, spacing: 0) {
+            GroupLabel(l(.agentSessionsTitle)).padding(.bottom, 8)
+            GlassList {
+                ForEach(sessions) { watch in
+                    row(watch, center: center)
+                }
             }
         }
+        .padding(.bottom, 24)
     }
 
     private func row(_ watch: AIWatchSession, center: AIAccessCenter) -> some View {
@@ -104,9 +171,17 @@ private struct AISessionsSection: View {
 private struct AIActivitySection: View {
     let log: AIActivityLog
     let library: Library
+    let minHeight: CGFloat
+    @State private var width: CGFloat = 0
     @Environment(\.localizer) private var l
 
+    /// Below this width a row takes two lines, so the command keeps a readable part.
+    private static let columnsWidth: CGFloat = 760
+    private static let headerHeight: CGFloat = 28
+    private static let noteHeight: CGFloat = 26
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 GroupLabel(l(.agentActivityTitle))
@@ -114,62 +189,138 @@ private struct AIActivitySection: View {
                 if !log.entries.isEmpty {
                     Button { log.clear() } label: { Text(verbatim: l(.commonClear)) }
                         .buttonStyle(.prismLink)
+                        .fixedSize()
                 }
             }
-            .padding(.bottom, 8)
-            PrismGroup {
+            .frame(height: Self.headerHeight, alignment: .top)
+            VStack(spacing: 0) {
                 if log.entries.isEmpty {
                     PanelEmptyState(systemImage: "list.bullet.rectangle", title: l(.agentActivityEmpty), message: l(.agentActivityEmptyMessage))
-                        .padding(12)
+                        .padding(16)
                 } else {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(log.entries.prefix(200)) { entry in
-                            row(entry)
+                    LazyVStack(spacing: 0) {
+                        ForEach(log.entries) { entry in
+                            row(entry, isFirst: entry.id == log.entries.first?.id)
                         }
                     }
-                    .padding(.vertical, 6)
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: max(0, minHeight - Self.headerHeight - Self.noteHeight), alignment: .top)
+            .prismGlass(in: shape)
+            .clipShape(shape)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             Text(verbatim: l(.agentActivityNote))
                 .font(.system(size: 11.5))
                 .foregroundStyle(PrismColorToken.inkTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
+                .lineLimit(1)
+                .frame(height: Self.noteHeight, alignment: .bottom)
                 .padding(.horizontal, 4)
+                .help(Text(verbatim: l(.agentActivityNote)))
         }
-        .padding(.bottom, 22)
     }
 
-    private func row(_ entry: AIActivityEntry) -> some View {
-        let result = AIPresentation.result(entry.result, localizer: l)
-        let color = entry.hostID.flatMap { library.host($0) }.map { Presentation.summary(for: $0, library: library).color }
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(verbatim: entry.date.formatted(.dateTime.hour().minute().second().locale(l.locale)))
-                .foregroundStyle(PrismColorToken.inkTertiary)
-            if !entry.hostLabel.isEmpty {
-                HStack(spacing: 4) {
-                    Circle().fill(color.map { AnyShapeStyle($0.color) } ?? AnyShapeStyle(PrismColorToken.inkTertiary)).frame(width: 6, height: 6)
-                    Text(verbatim: entry.hostLabel)
-                }
-                .foregroundStyle(PrismColorToken.inkSecondary)
+    private func row(_ entry: AIActivityEntry, isFirst: Bool) -> some View {
+        VStack(spacing: 0) {
+            if !isFirst {
+                Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
             }
-            Text(verbatim: AIPresentation.action(entry.action, localizer: l))
-                .foregroundStyle(PrismColorToken.accent)
-            Text(verbatim: entry.detail)
-                .foregroundStyle(PrismColorToken.inkPrimary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 6)
-            Text(verbatim: result.text)
-                .foregroundStyle(result.isFailure ? PrismColorToken.statusBadText : PrismColorToken.statusOkText)
-            Text(verbatim: AIPresentation.duration(entry.duration, localizer: l))
-                .foregroundStyle(PrismColorToken.inkTertiary)
+            Group {
+                if width >= Self.columnsWidth {
+                    columns(entry)
+                } else {
+                    lines(entry)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
         }
-        .font(PrismTextStyle.monoCaption.font)
-        .lineLimit(1)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
         .help(Text(verbatim: entry.detail))
         .accessibilityElement(children: .combine)
+    }
+
+    private func columns(_ entry: AIActivityEntry) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            time(entry).frame(width: 64, alignment: .leading)
+            host(entry).frame(width: 130, alignment: .leading)
+            action(entry).frame(width: 158, alignment: .leading)
+            detail(entry).frame(maxWidth: .infinity, alignment: .leading)
+            result(entry)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 130, alignment: .trailing)
+            duration(entry).frame(width: 64, alignment: .trailing)
+        }
+    }
+
+    private func lines(_ entry: AIActivityEntry) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                time(entry)
+                host(entry)
+                action(entry)
+                Spacer(minLength: 8)
+                result(entry).multilineTextAlignment(.trailing)
+                duration(entry)
+            }
+            if !entry.detail.isEmpty {
+                detail(entry)
+            }
+        }
+    }
+
+    private func time(_ entry: AIActivityEntry) -> some View {
+        Text(verbatim: entry.date.formatted(.dateTime.hour().minute().second().locale(l.locale)))
+            .font(PrismTextStyle.monoCaption.font)
+            .foregroundStyle(PrismColorToken.inkTertiary)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    @ViewBuilder
+    private func host(_ entry: AIActivityEntry) -> some View {
+        let color = entry.hostID.flatMap { library.host($0) }.map { Presentation.summary(for: $0, library: library).color }
+        HStack(spacing: 6) {
+            if !entry.hostLabel.isEmpty {
+                Circle()
+                    .fill(color.map { AnyShapeStyle($0.color) } ?? AnyShapeStyle(PrismColorToken.inkTertiary))
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Text(verbatim: entry.hostLabel)
+                    .font(PrismTextStyle.bodyEmphasis.font)
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+    }
+
+    private func action(_ entry: AIActivityEntry) -> some View {
+        Text(verbatim: AIPresentation.action(entry.action, localizer: l))
+            .font(PrismTextStyle.caption.font)
+            .foregroundStyle(PrismColorToken.accent)
+            .lineLimit(1)
+    }
+
+    private func detail(_ entry: AIActivityEntry) -> some View {
+        Text(verbatim: entry.detail)
+            .font(PrismTextStyle.monoCaption.font)
+            .foregroundStyle(PrismColorToken.inkPrimary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
+    private func result(_ entry: AIActivityEntry) -> some View {
+        let result = AIPresentation.result(entry.result, localizer: l)
+        return Text(verbatim: result.text)
+            .font(PrismTextStyle.caption.font)
+            .foregroundStyle(result.isFailure ? PrismColorToken.statusBadText : PrismColorToken.statusOkText)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func duration(_ entry: AIActivityEntry) -> some View {
+        Text(verbatim: AIPresentation.duration(entry.duration, localizer: l))
+            .font(PrismTextStyle.caption.font.monospacedDigit())
+            .foregroundStyle(PrismColorToken.inkTertiary)
+            .lineLimit(1)
     }
 }

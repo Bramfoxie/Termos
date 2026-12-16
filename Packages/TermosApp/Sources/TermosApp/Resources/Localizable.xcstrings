@@ -887,23 +887,6 @@
         }
       }
     },
-    "agent.disabledMessage" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Turn on Allow agents to connect above."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Включите «Разрешить агентам подключаться» выше."
-          }
-        }
-      }
-    },
     "agent.driving" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1603,40 +1586,6 @@
         }
       }
     },
-    "agent.noSessionsMessage" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A session appears here when an agent connects to a host."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сеанс появится здесь, когда агент подключится к хосту."
-          }
-        }
-      }
-    },
-    "agent.noSessionsTitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No agent sessions"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нет сеансов агентов"
-          }
-        }
-      }
-    },
     "agent.notificationApprovalBody" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1701,6 +1650,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Подключение агента ждёт ответа"
+          }
+        }
+      }
+    },
+    "agent.offMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agents cannot connect or do anything on your hosts."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Агенты не могут подключиться и что-либо делать на ваших хостах."
+          }
+        }
+      }
+    },
+    "agent.openSettings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open AI access settings"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть настройки доступа для ИИ"
           }
         }
       }
@@ -1996,6 +1979,23 @@
         }
       }
     },
+    "agent.screenSettings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI access settings"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройки доступа для ИИ"
+          }
+        }
+      }
+    },
     "agent.serverCannotListen" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2009,6 +2009,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Сервер не смог открыть порт %@."
+          }
+        }
+      }
+    },
+    "agent.serverFailedTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent server did not start"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер агентов не запустился"
           }
         }
       }
@@ -2640,6 +2657,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Виден агентам: %@"
+          }
+        }
+      }
+    },
+    "agent.waitingMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessions and the activity log appear here once an agent connects. Clients are set up in the AI access settings."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеансы и журнал действий появятся здесь, когда агент подключится. Клиенты настраиваются в настройках доступа для ИИ."
+          }
+        }
+      }
+    },
+    "agent.waitingTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for agents"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ждём подключения агентов"
           }
         }
       }
