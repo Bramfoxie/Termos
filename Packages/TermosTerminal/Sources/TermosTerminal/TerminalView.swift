@@ -105,6 +105,7 @@ public struct TerminalView: NSViewRepresentable {
                   !Self.isFindField(responder, terminal: terminal) else { return false }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if event.keyCode == Self.tabKeyCode, flags.isEmpty { return session?.consumeTab() ?? false }
+            if terminal.sendKeypadAsTyped(event) { return true }
             guard flags == .command || flags == [.command, .shift] else { return false }
             let keys = [event.characters, event.charactersIgnoringModifiers]
             if keys.contains("+") || keys.contains("=") {
