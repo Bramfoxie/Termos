@@ -36,14 +36,14 @@ struct RemoteFilesPanel: View {
             toolbar
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             ZStack {
                 RemoteFileTable(model: model, text: tableText, locale: l.locale, actions: tableActions)
                     .opacity(model.path == nil ? 0 : 1)
                 stateOverlay
             }
             .frame(maxHeight: .infinity)
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             footer
         }
         .frame(width: Self.width)

@@ -23,7 +23,7 @@ struct HostEditorSheet: View {
                     editor.color.fadingWash(0.22, endingAt: UnitPoint(x: 0.5, y: 0.7))
                         .accessibilityHidden(true)
                 }
-            Rectangle().fill(PrismColorToken.hairline).frame(width: 0.5)
+            PrismHairline(.vertical)
             formColumn
         }
         .frame(width: 980, height: 680)
@@ -136,7 +136,7 @@ struct HostEditorSheet: View {
             }
             .padding(.horizontal, 24)
             .frame(height: 60)
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             ScrollView {
                 Group {
                     switch editor.tab {
@@ -154,7 +154,7 @@ struct HostEditorSheet: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 8)
             }
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             footer
         }
     }

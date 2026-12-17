@@ -497,7 +497,7 @@ struct ConnectingCard: View {
                     ForEach(Array(progress.hops.enumerated()), id: \.offset) { index, hop in
                         hopRow(hop, index: index)
                         if index < progress.hops.count - 1 {
-                            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+                            PrismHairline()
                         }
                     }
                 }

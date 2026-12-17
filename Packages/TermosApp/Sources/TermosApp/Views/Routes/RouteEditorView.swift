@@ -65,7 +65,7 @@ struct RouteEditorView: View {
                 }
                 .padding(16)
             }
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             footer
         }
         .background(PrismColorToken.sheetFill)

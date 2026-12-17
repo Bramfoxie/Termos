@@ -74,7 +74,7 @@ struct AIHostPolicySection: View {
     }
 
     private var hairline: some View {
-        Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+        PrismHairline()
     }
 
     private var columnHeader: some View {

@@ -36,7 +36,7 @@ struct HostEditorSheet: View {
             HStack(spacing: 0) {
                 identityColumn
                     .frame(width: 340)
-                Rectangle().fill(PrismColorToken.hairline).frame(width: 0.5)
+                PrismHairline(.vertical)
                 formColumn
             }
         }
@@ -100,7 +100,7 @@ struct HostEditorSheet: View {
             }
             .padding(.horizontal, 24)
             .frame(height: 60)
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading, spacing: 0) {
                     GroupLabel("Connection").padding(.bottom, 8)
@@ -225,7 +225,7 @@ struct HostEditorSheet: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 22)
             .frame(maxHeight: .infinity, alignment: .top)
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             HStack(spacing: 10) {
                 Button {} label: { Text(verbatim: "Delete host") }
                     .buttonStyle(.prismDestructive)

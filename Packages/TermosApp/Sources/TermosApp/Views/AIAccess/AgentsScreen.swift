@@ -225,7 +225,7 @@ private struct AIActivitySection: View {
     private func row(_ entry: AIActivityEntry, isFirst: Bool) -> some View {
         VStack(spacing: 0) {
             if !isFirst {
-                Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+                PrismHairline()
             }
             Group {
                 if width >= Self.columnsWidth {

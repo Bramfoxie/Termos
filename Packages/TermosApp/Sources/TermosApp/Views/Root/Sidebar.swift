@@ -147,7 +147,7 @@ struct SidebarView: View {
 
     private var footer: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             HStack(spacing: 10) {
                 BrandMark(size: 28)
                     .accessibilityHidden(true)

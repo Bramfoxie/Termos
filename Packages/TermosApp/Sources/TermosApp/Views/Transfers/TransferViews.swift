@@ -285,7 +285,7 @@ struct TransferConflictCard: View {
             }
             VStack(spacing: 0) {
                 infoRow(l(.transferConflictExisting), conflict.existing)
-                Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+                PrismHairline()
                 infoRow(l(.transferConflictIncoming), conflict.incoming)
             }
             .padding(.horizontal, 12)

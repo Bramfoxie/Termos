@@ -16,7 +16,7 @@ struct IdentityEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     GroupLabel(l(.identityEditorDetails)).padding(.bottom, 8)
@@ -64,7 +64,7 @@ struct IdentityEditorSheet: View {
                 }
                 .padding(24)
             }
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             footer
         }
         .frame(width: 520, height: 640)

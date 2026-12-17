@@ -413,7 +413,7 @@ public struct InlineHintCapsule: View {
             text
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(PrismColorToken.inkPrimary)
-            Rectangle().fill(PrismColorToken.hairlineStrong).frame(width: 0.5, height: 18)
+            PrismHairline(.vertical, color: .hairlineStrong).frame(height: 18)
             Button(action: onAction) {
                 HStack(spacing: 4) {
                     ForEach(keys, id: \.self) { KeyHint($0) }
@@ -424,7 +424,7 @@ public struct InlineHintCapsule: View {
                 }
             }
             .buttonStyle(.plain)
-            Rectangle().fill(PrismColorToken.hairlineStrong).frame(width: 0.5, height: 18)
+            PrismHairline(.vertical, color: .hairlineStrong).frame(height: 18)
             KeyHint(dismissKey)
         }
         .padding(.leading, 12)

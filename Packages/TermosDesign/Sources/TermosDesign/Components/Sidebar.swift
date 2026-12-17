@@ -284,9 +284,7 @@ public struct PrismGroup<Content: View>: View {
             Group(subviews: content) { subviews in
                 ForEach(Array(subviews.enumerated()), id: \.element.id) { index, subview in
                     if index > 0 {
-                        Rectangle()
-                            .fill(PrismColorToken.hairline)
-                            .frame(height: 0.5)
+                        PrismHairline()
                     }
                     subview
                 }
@@ -312,9 +310,7 @@ public struct GlassList<Content: View>: View {
             Group(subviews: content) { subviews in
                 ForEach(Array(subviews.enumerated()), id: \.element.id) { index, subview in
                     if index > 0 {
-                        Rectangle()
-                            .fill(PrismColorToken.hairline)
-                            .frame(height: 0.5)
+                        PrismHairline()
                     }
                     subview
                 }

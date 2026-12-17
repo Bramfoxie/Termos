@@ -28,7 +28,7 @@ struct SudoFillPill: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: l(.sudoFillTitle, login)))
             .accessibilityHint(Text(verbatim: l(.sudoFillFill)))
-            Rectangle().fill(PrismColorToken.hairlineStrong).frame(width: 0.5, height: 18)
+            PrismHairline(.vertical, color: .hairlineStrong).frame(height: 18)
             PrismIconButton(
                 systemImage: "xmark", accessibilityLabel: l(.sudoFillDismiss), style: .toolbar, diameter: 24, action: onDismiss)
         }

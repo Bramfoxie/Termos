@@ -110,7 +110,7 @@ struct TerminalDropOverlay: View {
                 }
                 if canUseBrowserFolder {
                     Spacer(minLength: 12)
-                    Rectangle().fill(PrismColorToken.hairline).frame(width: 0.5, height: 40)
+                    PrismHairline(.vertical).frame(height: 40)
                     Text(verbatim: l(.filesDropOptionHint))
                         .font(PrismTextStyle.caption.font)
                         .foregroundStyle(PrismColorToken.inkTertiary)

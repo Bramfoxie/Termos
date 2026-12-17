@@ -171,7 +171,7 @@ struct SettingsHero<Trailing: View>: View {
                 ForEach(Array(figures.enumerated()), id: \.offset) { _, phrase in
                     let figure = Self.split(phrase)
                     HStack(spacing: 20) {
-                        Rectangle().fill(PrismColorToken.hairline).frame(width: 0.5, height: 44)
+                        PrismHairline(.vertical).frame(height: 44)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: figure.value)
                                 .font(.system(size: 22, weight: .bold).monospacedDigit())

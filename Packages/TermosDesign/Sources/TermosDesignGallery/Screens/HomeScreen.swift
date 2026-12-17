@@ -156,7 +156,7 @@ struct PanelRows<Content: View>: View {
             Group(subviews: content) { subviews in
                 ForEach(Array(subviews.enumerated()), id: \.element.id) { index, subview in
                     if index > 0 {
-                        Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+                        PrismHairline()
                     }
                     subview
                 }
@@ -182,7 +182,7 @@ struct HomeSidebar: View {
             SidebarRow("Homelab", icon: .folder(.house, .green), trailing: .count("5"), action: {})
             SidebarRow("Clients", icon: .folder(.briefcase, .amber), trailing: .count("2"), action: {})
             Spacer(minLength: 0)
-            Rectangle().fill(PrismColorToken.hairline).frame(height: 0.5)
+            PrismHairline()
             HStack(spacing: 10) {
                 BrandMark(size: 28)
                 Text(verbatim: "Termos")
