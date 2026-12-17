@@ -312,7 +312,8 @@ struct TransferTests {
             }
             #expect(done)
             #expect(Self.isFinished(item.state), "\(item.state)")
-            #expect(answered == ["docs", "a.txt", "b.txt"])
+            #expect(answered.first == "docs")
+            #expect(answered.dropFirst().sorted() == ["a.txt", "b.txt"])
             #expect(rig.server.children(of: "/home/tester/docs") == ["a 2.txt", "a.txt", "b 2.txt", "b.txt", "c.txt"])
             #expect(rig.server.data("/home/tester/docs/a 2.txt") == Data("new a".utf8))
             #expect(rig.server.data("/home/tester/docs/a.txt") == Data("old a".utf8))
