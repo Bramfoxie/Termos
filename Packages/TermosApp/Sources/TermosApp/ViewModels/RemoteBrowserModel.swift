@@ -176,9 +176,16 @@ public final class RemoteBrowserModel {
         }
     }
 
-    public func confirmDeletion() async {
-        guard let entries = pendingDeletion else { return }
+    /// Takes the entries before returning, because an alert clears `pendingDeletion` right after
+    /// its button action.
+    @discardableResult
+    public func confirmDeletion() -> Task<Void, Never>? {
+        guard let entries = pendingDeletion else { return nil }
         pendingDeletion = nil
+        return Task { await delete(entries) }
+    }
+
+    private func delete(_ entries: [RemoteEntry]) async {
         do {
             let summary = try await files.remove(entries.map(\.path))
             if summary.failedCount > 0, case .failed(let error)? = summary.failed.first?.result {

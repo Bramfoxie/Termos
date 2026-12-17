@@ -60,7 +60,7 @@ struct RemoteFilesPanel: View {
         }
         .alert(deleteTitle, isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } })) {
             Button(l(.commonCancel), role: .cancel) { model.pendingDeletion = nil }
-            Button(l(.filesDelete), role: .destructive) { Task { await model.confirmDeletion() } }
+            Button(l(.filesDelete), role: .destructive) { model.confirmDeletion() }
         } message: {
             Text(verbatim: l(.filesDeleteMessage))
         }

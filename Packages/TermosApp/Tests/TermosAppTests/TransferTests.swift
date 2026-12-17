@@ -271,6 +271,26 @@ struct TransferTests {
         #expect(transport.sftp.sessions.count == 1)
     }
 
+    @Test func aConfirmedFileDeletionOutlivesTheDismissedAlert() async throws {
+        let transport = FakeAITransport()
+        let environment = try await makeEnvironment(transport: transport)
+        let host = try await addHost(environment, label: "web-1", hostname: "10.0.0.9")
+        transport.trust("10.0.0.9")
+        let path = transport.sftp.home + "/old.txt"
+        transport.sftp.setFile(path, Data("old".utf8))
+        let browser = RemoteBrowserModel(target: .host(host.id), center: environment.transfers)
+        defer { browser.close() }
+        await browser.open()
+        let entry = try #require(browser.entries.first { $0.path == SFTPPath(path) })
+
+        browser.pendingDeletion = [entry]
+        let deletion = browser.confirmDeletion()
+        browser.pendingDeletion = nil
+        await deletion?.value
+        #expect(transport.sftp.data(path) == nil)
+        #expect(!browser.entries.contains { $0.path == SFTPPath(path) })
+    }
+
     @Test func aTabMakesOneBrowserAndClosesItWithTheTab() async throws {
         let environment = try await makeEnvironment(transport: HangingTransport())
         let host = try await addHost(environment, label: "api")
