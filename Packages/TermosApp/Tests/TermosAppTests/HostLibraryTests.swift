@@ -182,7 +182,7 @@ struct HostLibraryTests {
         let window = WindowModel(environment: environment)
         window.editHost(host.id)
         window.pendingDeletion = .host(host)
-        await window.confirmDeletion()
+        await window.confirmDeletion()?.value
         #expect(window.pendingDeletion == nil)
         #expect(window.sheet == nil)
         #expect(environment.library.hosts.isEmpty)
@@ -290,7 +290,7 @@ struct FolderTests {
         window.selection = .folder(folder.id)
         #expect(FolderEditorModel(editing: folder, environment: environment).memberCount == 1)
         window.pendingDeletion = .folder(folder)
-        await window.confirmDeletion()
+        await window.confirmDeletion()?.value
         #expect(environment.library.hostFolders.isEmpty)
         #expect(environment.library.host(host.id)?.folderID == nil)
         #expect(window.selection == .allHosts)

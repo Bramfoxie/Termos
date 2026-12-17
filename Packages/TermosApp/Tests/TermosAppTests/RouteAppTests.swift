@@ -95,7 +95,22 @@ struct RouteAppTests {
         #expect(RouteRules.rules(from: environment.library.routes).first?.destination == .host(id: host.id, label: "nas", address: "192.0.2.41"))
 
         window.pendingDeletion = .host(try #require(environment.library.host(host.id)))
-        await window.confirmDeletion()
+        await window.confirmDeletion()?.value
+        #expect(environment.library.routes.isEmpty)
+    }
+
+    @Test func aConfirmedDeletionOutlivesTheDismissedAlert() async throws {
+        let environment = try await makeEnvironment()
+        let window = WindowModel(environment: environment)
+        let route = try #require(try await environment.routes.create([
+            NewNetworkRoute(destinationKind: .address, address: "192.0.2.40", via: .direct),
+        ]).first)
+        await environment.library.reload()
+
+        window.pendingDeletion = .route(route)
+        let deletion = window.confirmDeletion()
+        window.pendingDeletion = nil
+        await deletion?.value
         #expect(environment.library.routes.isEmpty)
     }
 

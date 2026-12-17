@@ -312,9 +312,7 @@ private struct DeletionConfirmation: ViewModifier {
             Text(verbatim: title),
             isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } })
         ) {
-            Button(role: .destructive) {
-                Task { await model.confirmDeletion() }
-            } label: { Text(verbatim: l(.commonDelete)) }
+            Button(role: .destructive) { model.confirmDeletion() } label: { Text(verbatim: l(.commonDelete)) }
             Button(role: .cancel) { model.pendingDeletion = nil } label: { Text(verbatim: l(.commonCancel)) }
         } message: {
             Text(verbatim: message)

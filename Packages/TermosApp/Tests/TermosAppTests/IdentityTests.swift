@@ -161,7 +161,7 @@ struct IdentityTests {
 
         let window = WindowModel(environment: environment)
         window.pendingDeletion = .identity(identity)
-        await window.confirmDeletion()
+        await window.confirmDeletion()?.value
         #expect(environment.library.identities.isEmpty)
         #expect(environment.library.host(a.id)?.identityID == nil)
         await #expect(throws: StoreError.recordNotFound) { try await environment.identities.password(for: identity.id) }

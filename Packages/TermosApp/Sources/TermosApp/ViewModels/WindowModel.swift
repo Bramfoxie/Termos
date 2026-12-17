@@ -302,10 +302,17 @@ public final class WindowModel {
     }
 
     /// Runs the deletion the user confirmed.
-    public func confirmDeletion() async {
-        guard let pending = pendingDeletion else { return }
+    /// Takes the target before returning, because an alert clears `pendingDeletion` right after
+    /// its button action.
+    @discardableResult
+    public func confirmDeletion() -> Task<Void, Never>? {
+        guard let pending = pendingDeletion else { return nil }
         pendingDeletion = nil
-        switch pending {
+        return Task { await delete(pending) }
+    }
+
+    private func delete(_ target: PendingDeletion) async {
+        switch target {
         case .host(let host):
             await actions.deleteHost(host.id)
             if case .host(let model) = sheet, model.hostID == host.id { sheet = nil }
