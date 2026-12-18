@@ -108,7 +108,7 @@ public final class Host {
     }
 }
 
-public struct HostSnapshot: Sendable, Equatable, Identifiable {
+public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let label: String
     public let hostname: String

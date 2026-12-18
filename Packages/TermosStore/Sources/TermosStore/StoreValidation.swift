@@ -155,6 +155,23 @@ public enum StoreValidation {
         return jumpHostID
     }
 
+    public static func privateKeyText(_ text: String) throws {
+        guard text.utf8.count <= maxKeyBytes else { throw StoreError.keyTooLarge }
+        guard !text.utf8.contains(0), text.contains("PRIVATE KEY"),
+              text.components(separatedBy: "-----BEGIN ").count == 2,
+              text.components(separatedBy: "-----END ").count == 2 else {
+            throw StoreError.notPrivateKey
+        }
+    }
+
+    public static func identitySecrets(
+        kind: IdentityKind, secretKind: IdentityKind?, hasPassphrase: Bool, allowMissingKey: Bool = false
+    ) throws {
+        if let secretKind, secretKind != kind || kind == .agent { throw StoreError.secretNotAllowed }
+        if hasPassphrase, secretKind != .key { throw StoreError.passphraseNotAllowed }
+        if kind == .key, secretKind == nil, !allowMissingKey { throw StoreError.secretRequired }
+    }
+
     public static func containsControlCharacters(_ string: String) -> Bool {
         string.unicodeScalars.contains { scalar in
             scalar.value < 0x20 || scalar.value == 0x7F
@@ -234,6 +251,7 @@ public enum StoreValidation {
     }
 
     private static func toASCII(_ label: String, as error: StoreError) throws -> String {
+        guard label.unicodeScalars.prefix(64).count <= 63 else { throw error }
         let lower = label.lowercased()
         guard lower.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else {
             throw error

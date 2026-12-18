@@ -93,7 +93,7 @@ public final class Identity {
     }
 }
 
-public struct IdentitySnapshot: Sendable, Equatable, Identifiable {
+public struct IdentitySnapshot: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let name: String
     public let username: String
@@ -145,7 +145,7 @@ public struct IdentitySnapshot: Sendable, Equatable, Identifiable {
     }
 }
 
-public struct IdentityCredentials: Sendable, Equatable {
+public struct IdentityCredentials: Codable, Sendable, Equatable {
     public let username: String
     public let password: String?
     public let privateKey: String?

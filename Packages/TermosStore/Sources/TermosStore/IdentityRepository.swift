@@ -459,18 +459,7 @@ public struct LiveIdentityRepository: IdentityRepository {
         try checkConsistency(kind: kind, secretKind: secret?.kind, passphrase: passphrase)
     }
     private func checkConsistency(kind: IdentityKind, secretKind: IdentityKind?, passphrase: Bool) throws {
-        switch kind {
-        case .password:
-            guard secretKind == nil || secretKind == .password else { throw StoreError.secretNotAllowed }
-            guard !passphrase else { throw StoreError.passphraseNotAllowed }
-        case .key:
-            guard secretKind == .key else {
-                throw secretKind == nil ? StoreError.secretRequired : StoreError.secretNotAllowed
-            }
-        case .agent:
-            guard secretKind == nil else { throw StoreError.secretNotAllowed }
-            guard !passphrase else { throw StoreError.passphraseNotAllowed }
-        }
+        try StoreValidation.identitySecrets(kind: kind, secretKind: secretKind, hasPassphrase: passphrase)
     }
 }
 

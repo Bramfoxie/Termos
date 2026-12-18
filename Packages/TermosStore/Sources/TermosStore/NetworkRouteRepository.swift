@@ -150,6 +150,9 @@ public struct LiveNetworkRouteRepository: NetworkRouteRepository {
     public func setEnabled(_ enabled: Bool, for id: UUID) throws -> NetworkRouteSnapshot {
         let context = ModelContext(container)
         let route = try route(in: context, id: id)
+        if enabled, route.via == .interface, NetworkRoute.decodeInterface(route.interfaceData) == nil {
+            throw StoreError.invalidRouteInterface
+        }
         route.enabled = enabled
         try StoreSupport.save(context)
         return NetworkRouteSnapshot(route)

@@ -50,7 +50,7 @@ public final class Folder {
     }
 }
 
-public struct FolderSnapshot: Sendable, Equatable, Identifiable {
+public struct FolderSnapshot: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let name: String
     public let symbol: String

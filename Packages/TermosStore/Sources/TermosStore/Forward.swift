@@ -123,7 +123,7 @@ public final class Forward {
     }
 }
 
-public struct ForwardSnapshot: Sendable, Equatable, Identifiable {
+public struct ForwardSnapshot: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let name: String
     public let kind: ForwardKind

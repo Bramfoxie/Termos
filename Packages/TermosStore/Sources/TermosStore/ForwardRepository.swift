@@ -89,15 +89,15 @@ public struct LiveForwardRepository: ForwardRepository {
     public func list(folderID: UUID?) throws -> [ForwardSnapshot] {
         let context = ModelContext(container)
         let forwards = try context.fetch(FetchDescriptor<Forward>())
-        return try forwards
+        return forwards
             .filter { folderID == nil || $0.folder?.id == folderID }
             .sorted { ($0.sortIndex, $0.createdAt, $0.id.uuidString) < ($1.sortIndex, $1.createdAt, $1.id.uuidString) }
-            .map(snapshot)
+            .map(Self.snapshot)
     }
 
     public func get(_ id: UUID) throws -> ForwardSnapshot {
         let context = ModelContext(container)
-        return snapshot(try StoreSupport.forward(in: context, id: id))
+        return Self.snapshot(try StoreSupport.forward(in: context, id: id))
     }
 
     public func create(_ input: NewForward) throws -> ForwardSnapshot {
@@ -123,7 +123,7 @@ public struct LiveForwardRepository: ForwardRepository {
         forward.rulesData = rulesData
         context.insert(forward)
         try StoreSupport.save(context)
-        return snapshot(forward)
+        return Self.snapshot(forward)
     }
 
     public func update(_ id: UUID, _ edit: ForwardEdit) throws -> ForwardSnapshot {
@@ -143,7 +143,7 @@ public struct LiveForwardRepository: ForwardRepository {
         forward.autoStart = edit.autoStart
         forward.tint = edit.tint
         try StoreSupport.save(context)
-        return snapshot(forward)
+        return Self.snapshot(forward)
     }
 
     public func delete(_ id: UUID) throws {
@@ -166,7 +166,7 @@ public struct LiveForwardRepository: ForwardRepository {
         let forward = try StoreSupport.forward(in: context, id: id)
         forward.enabled = enabled
         try StoreSupport.save(context)
-        return snapshot(forward)
+        return Self.snapshot(forward)
     }
 
     public func markConnected(_ id: UUID) throws -> ForwardSnapshot {
@@ -174,10 +174,10 @@ public struct LiveForwardRepository: ForwardRepository {
         let forward = try StoreSupport.forward(in: context, id: id)
         forward.lastConnectedAt = Date()
         try StoreSupport.save(context)
-        return snapshot(forward)
+        return Self.snapshot(forward)
     }
 
-    private func snapshot(_ forward: Forward) -> ForwardSnapshot {
+    static func snapshot(_ forward: Forward) -> ForwardSnapshot {
         let decoded = Forward.decodeRules(forward.rulesData)
         return ForwardSnapshot(
             id: forward.id,

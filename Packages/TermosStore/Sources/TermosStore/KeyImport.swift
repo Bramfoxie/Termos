@@ -66,12 +66,8 @@ public enum KeyImport {
 
     private static func workerImport(_ data: Data, timeout: TimeInterval, holder: Invocation) throws -> ImportedKey {
         guard data.count <= StoreValidation.maxKeyBytes else { throw StoreError.keyTooLarge }
-        guard let text = String(data: data, encoding: .utf8),
-              text.contains("PRIVATE KEY"),
-              text.components(separatedBy: "-----BEGIN ").count - 1 == 1,
-              text.components(separatedBy: "-----END ").count - 1 == 1 else {
-            throw StoreError.notPrivateKey
-        }
+        guard let text = String(data: data, encoding: .utf8) else { throw StoreError.notPrivateKey }
+        try StoreValidation.privateKeyText(text)
         if holder.cancelRequested { throw CancellationError() }
         let staging = try makeStaging()
         do {
