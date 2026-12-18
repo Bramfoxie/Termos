@@ -82,14 +82,25 @@ struct GlassSurfaceModifier<S: InsettableShape>: ViewModifier {
             ZStack {
                 switch backing {
                 case .liquid:
-                    Color.clear.glassEffect(.regular.interactive(interactive), in: shape)
+                    Color.clear.glassEffect(.clear.interactive(interactive), in: shape)
                 case .frosted:
                     shape.fill(level == .sheet ? .thinMaterial : .ultraThinMaterial)
+                        .opacity(level == .surface ? 0.72 : 1)
                 }
                 if let tint {
                     shape.fill(tint.withAlpha(tintAmount).color)
                 }
-                shape.fill(fill.color)
+                if level == .surface {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [fill.withAlpha(min(fill.alpha + 0.10, 1)).color, fill.color],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                } else {
+                    shape.fill(fill.color)
+                }
             }
         }
     }
@@ -125,7 +136,7 @@ struct OuterShadow<S: InsettableShape>: View {
             .prismShadow(kind)
             .mask {
                 ZStack {
-                    Rectangle().padding(-160)
+                    Rectangle().padding(kind == .contact ? -12 : -160)
                     shape.blendMode(.destinationOut)
                 }
                 .compositingGroup()
