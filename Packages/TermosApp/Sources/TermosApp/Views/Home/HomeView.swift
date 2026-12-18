@@ -194,7 +194,8 @@ struct HomeView: View {
                                     forward.name,
                                     detail: state.status == .failed ? (state.detail ?? "") : ForwardFormat.route(forward, state: environment.sessions.forwards.state(of: forward.id), library: environment.library, localizer: l),
                                     systemImage: forwardSymbol(forward.kind),
-                                    color: Presentation.color(tint: forward.tint, id: forward.id)
+                                    color: Presentation.color(tint: forward.tint, id: forward.id),
+                                    detailLineLimit: 2
                                 ) {
                                     StatusLabel(state.text, status: state.status, size: .small)
                                 }
