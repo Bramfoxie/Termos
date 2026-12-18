@@ -200,7 +200,6 @@ private struct PrismConfirmationModifier: ViewModifier {
         content.background {
             PrismConfirmationPresenterView(
                 isPresented: isPresented.wrappedValue,
-                fingerprint: fingerprint,
                 windowTitle: title
             ) {
                 PrismConfirmationWindowRoot(
@@ -216,11 +215,6 @@ private struct PrismConfirmationModifier: ViewModifier {
             }
             .frame(width: 0, height: 0)
         }
-    }
-
-    private var fingerprint: String {
-        ([title, message ?? ""] + details + actions.map(\.title) + [cancelTitle ?? ""])
-            .joined(separator: "\u{1F}")
     }
 
     private func dismiss() {
@@ -258,9 +252,8 @@ private struct PrismConfirmationWindowRoot: View {
     }
 }
 
-private struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
+struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
     var isPresented: Bool
-    var fingerprint: String
     var windowTitle: String
     @ViewBuilder var root: () -> Root
 
@@ -271,7 +264,7 @@ private struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: PresenterView, context: Context) {
-        context.coordinator.update(view: nsView, isPresented: isPresented, fingerprint: fingerprint, windowTitle: windowTitle, root: root())
+        context.coordinator.update(view: nsView, isPresented: isPresented, windowTitle: windowTitle, root: root())
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -291,17 +284,21 @@ private struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
 
     @MainActor final class Coordinator {
         private var child: NSWindow?
+        private var hostingView: NSHostingView<AnyView>?
         private var hostWindow: NSWindow?
-        private var fingerprint: String?
         private var previousKey: NSWindow?
         private var observers: [NSObjectProtocol] = []
 
-        func update<ContentView: View>(view: NSView, isPresented: Bool, fingerprint: String, windowTitle: String, root: ContentView) {
+        func update<ContentView: View>(view: NSView, isPresented: Bool, windowTitle: String, root: ContentView) {
             guard let host = view.window else { return }
             track(host)
             if isPresented {
-                if child == nil || self.fingerprint != fingerprint {
-                    install(root: root, host: host, fingerprint: fingerprint, windowTitle: windowTitle)
+                if child == nil {
+                    install(root: root, host: host, windowTitle: windowTitle)
+                } else {
+                    // Closures, appearance and language can change while the card is up.
+                    hostingView?.rootView = AnyView(root)
+                    child?.title = windowTitle
                 }
                 sync()
             } else if child != nil {
@@ -341,9 +338,9 @@ private struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
             observers = []
         }
 
-        private func install<ContentView: View>(root: ContentView, host: NSWindow, fingerprint: String, windowTitle: String) {
+        private func install<ContentView: View>(root: ContentView, host: NSWindow, windowTitle: String) {
             remove(restoreKey: false)
-            let hosting = NSHostingView(rootView: root)
+            let hosting = NSHostingView(rootView: AnyView(root))
             hosting.frame = CGRect(origin: .zero, size: host.frame.size)
             let window = PrismConfirmationWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
             window.backgroundColor = .clear
@@ -357,7 +354,7 @@ private struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
             host.addChildWindow(window, ordered: .above)
             window.makeKeyAndOrderFront(nil)
             child = window
-            self.fingerprint = fingerprint
+            hostingView = hosting
         }
 
         private func remove(restoreKey: Bool) {
@@ -365,7 +362,7 @@ private struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
             if let hostWindow { hostWindow.removeChildWindow(child) }
             child.close()
             self.child = nil
-            fingerprint = nil
+            hostingView = nil
             if restoreKey {
                 (previousKey ?? hostWindow)?.makeKey()
             }
