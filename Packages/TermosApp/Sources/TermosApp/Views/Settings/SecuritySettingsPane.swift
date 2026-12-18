@@ -152,11 +152,13 @@ struct SecuritySettingsPane: View {
                 Text(verbatim: identity.name)
                     .font(PrismTextStyle.bodyEmphasis.font)
                     .foregroundStyle(PrismColorToken.inkPrimary)
+                    .lineLimit(1)
                 Text(verbatim: detail)
                     .font(PrismTextStyle.caption.font)
                     .foregroundStyle(PrismColorToken.inkTertiary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .lineLimit(1)
             Spacer()
             PrismIconButton(systemImage: "pencil", accessibilityLabel: l(.identityEditNamed, identity.name), diameter: 26) {
                 editor = IdentityEditorModel(editing: identity, environment: environment)
