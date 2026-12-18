@@ -132,7 +132,7 @@ public final class AIAccessCenter {
 
     /// Called when the switch or the port changes.
     public func configurationChanged(enabled: Bool, port: Int) async {
-        await apply(enabled: enabled, port: port)
+        await apply(enabled: enabled, port: port, revokingForwards: !enabled)
     }
 
     /// The current token. Shown only after the owner authenticated.
@@ -166,11 +166,14 @@ public final class AIAccessCenter {
         await apply(enabled: false, port: settings.aiPort)
     }
 
-    private func apply(enabled: Bool, port: Int) async {
+    /// Quit, a new token and a new port keep the forwards agents started; only switching AI
+    /// access off revokes them.
+    private func apply(enabled: Bool, port: Int, revokingForwards: Bool = false) async {
         let previous = transition
         let task = Task { @MainActor in
             await previous?.value
             await self.stopServer()
+            if revokingForwards { self.forwards.revokeAll() }
             if enabled { await self.startServer(port: port) }
         }
         transition = task
@@ -185,7 +188,6 @@ public final class AIAccessCenter {
         self.server = nil
         approvals.rejectAll()
         sessions.closeAll()
-        forwards.revokeAll()
         await server.stop()
         serverState = .stopped
     }

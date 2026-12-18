@@ -80,6 +80,73 @@ struct AIRouteTests {
         await rig.stop()
     }
 
+    private func isTurnedOff(_ rig: AIRig, _ id: UUID) async -> Bool {
+        for _ in 0..<200 {
+            if (try? await rig.environment.forwards.get(id))?.enabled == false { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    private func startForward(_ rig: AIRig, confirmation: HostCommandConfirmation, port: Int) async throws -> UUID {
+        let host = try await rig.host("web", confirmation: confirmation)
+        let id = try await AIAccessTests.forward(rig, host, port: port)
+        let asks = AIPolicy.commandPolicy(host, defaults: rig.center.defaults) == .confirmEach
+        let enabling = Task {
+            try await rig.client.call("set_port_forward_enabled", ["forward_id": id.uuidString, "enabled": true])
+        }
+        if asks {
+            #expect(await eventually { rig.approvals.pending.count == 1 })
+            rig.approvals.decide(try #require(rig.approvals.pending.first).id, .allowOnce)
+        }
+        #expect(try await enabling.value.isError == false)
+        #expect(await eventually { rig.environment.sessions.forwards.state(of: id).isRunning })
+        return id
+    }
+
+    @Test func anAgentForwardOutlivesATokenChangeAndQuit() async throws {
+        let rig = try await AIRig.make()
+        let id = try await startForward(rig, confirmation: .neverConfirm, port: 15441)
+
+        _ = try await rig.center.rotateToken()
+        #expect(rig.environment.sessions.forwards.state(of: id).isRunning)
+        await rig.center.shutdown()
+        // Disabling is written to the store from a task of its own.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await rig.environment.forwards.get(id).enabled)
+        #expect(rig.environment.sessions.forwards.state(of: id).isRunning)
+        await rig.stop()
+    }
+
+    @Test func turningAIAccessOffDisablesAgentForwards() async throws {
+        let rig = try await AIRig.make()
+        let id = try await startForward(rig, confirmation: .neverConfirm, port: 15442)
+
+        await rig.center.configurationChanged(enabled: false, port: rig.client.port)
+
+        #expect(rig.environment.sessions.forwards.state(of: id) == .inactive)
+        #expect(await isTurnedOff(rig, id))
+        await rig.stop()
+    }
+
+    @Test func onlyAStricterDefaultStopsAnAgentForward() async throws {
+        let rig = try await AIRig.make()
+        rig.environment.settings.aiConfirmation = .confirmEach
+        #expect(await eventually { rig.center.defaults.confirmation == .confirmEach })
+        let approved = try await startForward(rig, confirmation: .followDefault, port: 15443)
+
+        rig.environment.settings.aiConfirmation = .autoRun
+        #expect(await eventually { rig.center.defaults.confirmation == .autoRun })
+        #expect(rig.environment.sessions.forwards.state(of: approved).isRunning)
+
+        let unasked = try await startForward(rig, confirmation: .followDefault, port: 15444)
+        rig.environment.settings.aiConfirmation = .confirmEach
+
+        #expect(await isTurnedOff(rig, unasked))
+        #expect(rig.environment.sessions.forwards.state(of: approved).isRunning)
+        await rig.stop()
+    }
+
     @Test func forwardApprovalDoesNotEnableAnEditedRule() async throws {
         let rig = try await AIRig.make()
         let host = try await rig.host("web", confirmation: .alwaysConfirm)

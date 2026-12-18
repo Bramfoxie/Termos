@@ -11,7 +11,8 @@ import TermosStore
 /// The forward then connects with the user's host key rules: a changed key disables it again
 /// and fails the call before any credential is sent, and an unknown key waits for the user in
 /// the forwards list. A forward the agent started is stopped and disabled when its host's
-/// route, endpoints, visibility or policy change, and when AI access turns off.
+/// route, endpoints or visibility change, when its host starts to need confirmation, and when
+/// AI access turns off.
 @MainActor
 public final class AIForwardService: AIForwardDirectory {
     private let forwards: any ForwardRepository
@@ -181,8 +182,8 @@ public final class AIForwardService: AIForwardDirectory {
         return describe(updated)
     }
 
-    /// Stops and disables the forwards an agent started whose host, route or policy no longer
-    /// match their start, and those that stopped by other means.
+    /// Stops and disables the forwards an agent started whose host or route no longer match
+    /// their start, or whose policy became stricter. Forgets those that stopped by other means.
     func refresh(hosts snapshot: [HostSnapshot]) {
         let byID = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (id, expected) in started {
@@ -192,8 +193,11 @@ public final class AIForwardService: AIForwardDirectory {
             }
             let host = byID[expected.hostID]
             let current = host.map { (pin: AIRoutePin.make($0.id, in: snapshot), host: $0) }
-            if let current, current.pin == expected.pin, current.host.aiVisible,
-               AIPolicy.commandPolicy(current.host, defaults: defaults) == expected.policy { continue }
+            if let current, current.pin == expected.pin, current.host.aiVisible {
+                // A looser policy takes nothing back from a start that was allowed before.
+                let policy = AIPolicy.commandPolicy(current.host, defaults: defaults)
+                if policy == expected.policy || policy == .autoRun { continue }
+            }
             revoke(id, expected)
         }
     }
