@@ -495,7 +495,8 @@ struct TransferTests {
     /// Partials stay so that the same transfer after the next launch continues them.
     @Test func shutdownCancelsAndKeepsThePartials() async throws {
         let rig = try rig()
-        rig.server.dataDelay = .milliseconds(4)
+        // Neither transfer may finish before the other one is under way.
+        rig.server.stallDataFrom = 1_000_000
         let upload = try rig.scratch.file("up.bin", pattern(3_000_000))
         rig.server.setFile("/home/tester/down.bin", pattern(3_000_000))
         let items = rig.transfers.upload([upload], to: "/home/tester", on: Self.target)

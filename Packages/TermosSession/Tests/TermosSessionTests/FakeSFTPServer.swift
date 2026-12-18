@@ -51,6 +51,13 @@ final class FakeSFTPServer: @unchecked Sendable {
     }
     private var _dataDelay: Duration?
 
+    /// WRITE and READ requests at this offset or past it get no reply, so a transfer stops there.
+    var stallDataFrom: Int? {
+        get { lock.withLock { _stallDataFrom } }
+        set { lock.withLock { _stallDataFrom = newValue } }
+    }
+    private var _stallDataFrom: Int?
+
     /// Requests whose first path starts with this prefix fail with the status.
     var failing: (prefix: String, status: UInt32)? {
         get { lock.withLock { _failing } }
@@ -536,6 +543,10 @@ final class FakeSFTPSession: SSHSubsystemChannel, @unchecked Sendable {
             }
             if (type == 5 || type == 6), let delay = server.dataDelay { try? await Task.sleep(for: delay) }
             guard !isEnded else { throw SSHError.connectionLost }
+            if (type == 5 || type == 6), let limit = server.stallDataFrom {
+                var peek = FakeSFTPServer.Reader(body)
+                if (try? peek.string()) != nil, let offset = try? peek.u64(), offset >= limit { continue }
+            }
             var reader = FakeSFTPServer.Reader(body)
             switch server.respond(type: type, id: id ?? 0, body: &reader) {
             case .packets(let replies):
