@@ -41,6 +41,31 @@ struct WindowsWrapperTests {
     /// Longer than the 8000 characters that fit in the child's command line.
     private static let padding = "$x = '" + String(repeating: "a", count: 9000) + "'\n"
 
+    @Test("A long command has the exit status a short one has", arguments: [
+        ("Write-Output ok", Int32(0)),
+        ("Get-Item /termos-nope", 1),
+        ("Get-Item /termos-nope; Write-Output ok", 0),
+        ("Get-Item /termos-nope # trailing comment", 1),
+        ("throw 'boom'", 1),
+        ("exit 3", 3),
+        ("begin { } end { Write-Output ok }", 0),
+    ])
+    func longCommandStatus(command: String, status: Int32) throws {
+        if !command.hasPrefix("begin") {
+            #expect(try run(command).status == status, "short")
+        }
+        let long = command.hasPrefix("begin") ? "end { \(Self.padding) Write-Output ok }" : Self.padding + command
+        #expect(try run(long).status == status, "long")
+    }
+
+    @Test("A long command that fails at the end keeps its earlier output")
+    func longCommandOutput() throws {
+        let outcome = try run(Self.padding + "Get-ChildItem / | Select-Object -First 1 Name; Get-Item /termos-nope")
+        #expect(outcome.status == 1)
+        #expect(outcome.stdout.contains("Name"), "\(outcome.stdout)")
+        #expect(outcome.stderr.contains("termos-nope"), "\(outcome.stderr)")
+    }
+
     @Test("Error and warning text carries no terminal escape codes", arguments: ["", Self.padding])
     func plainText(prefix: String) throws {
         let outcome = try run(prefix + "Write-Warning careful; Get-ChildItem / | Select-Object -First 1 Name; Get-Item /termos-nope")

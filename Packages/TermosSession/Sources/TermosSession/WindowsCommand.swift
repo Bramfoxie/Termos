@@ -15,11 +15,14 @@ import TermosSSH
 /// shell turns every nonzero status of the wrapper into 1.
 public enum WindowsCommandScript {
     /// PowerShell 5.1 syntax. A PowerShell command of up to 8000 characters is the child's
-    /// script, so its exit status follows the rules of `powershell -c` as under sshd; a longer
+    /// script, so its exit status follows the rules of `powershell -c` as under sshd. A longer
     /// one, past the 32767 character command line of Windows, reaches the child on stdin and is
-    /// dot-sourced, which reports 0 when its last statement fails without `exit`. `$__termos`
-    /// keeps the bootstrap's variable apart from the command's variables in that scope.
-    /// `TERM=dumb` keeps PowerShell 7 from writing color codes into redirected output;
+    /// dot-sourced, so a line appended to it reads `$?` for the same status; a command that
+    /// cannot take that line, such as one made of `begin` and `end` blocks, runs without it.
+    /// A failed status is passed on by ending on a statement that fails silently: `exit` would
+    /// drop output that is not formatted yet, such as tables and error records.
+    /// The `$__termos` names keep the bootstrap's variables apart from the command's in that
+    /// scope. `TERM=dumb` keeps PowerShell 7 from writing color codes into redirected output;
     /// `NO_COLOR` and `$PSStyle.OutputRendering` leave them in error text.
     static let wrapper = #"""
         $ErrorActionPreference='Stop'
@@ -42,7 +45,9 @@ public enum WindowsCommandScript {
         if($k -eq 'cmd'){$i.Arguments='/s /c "'+$c+'"';$c=''}else{
         $b='try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{}'
         if($c.Length -le 8000){$b+=';'+$c;$c=''}else{
-        $b+=';$__termos=(New-Object IO.StreamReader([Console]::OpenStandardInput(),(New-Object Text.UTF8Encoding $false))).ReadToEnd();. ([ScriptBlock]::Create($__termos))'}
+        $b+=';$__termos=(New-Object IO.StreamReader([Console]::OpenStandardInput(),(New-Object Text.UTF8Encoding $false))).ReadToEnd();$__termosOk=$true'
+        $b+=';try{$__termosBlock=[ScriptBlock]::Create($__termos+"`n"+''$__termosOk=$?'')}catch{$__termosBlock=[ScriptBlock]::Create($__termos)}'
+        $b+=';. $__termosBlock;if(-not $__termosOk){Get-Variable __termosNone -ErrorAction SilentlyContinue}'}
         $i.Arguments='-NonInteractive -OutputFormat Text -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($b))}
         $p=[Diagnostics.Process]::Start($i)
         $w=New-Object IO.StreamWriter($p.StandardInput.BaseStream,$u)
