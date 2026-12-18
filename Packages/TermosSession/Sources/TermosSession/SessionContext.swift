@@ -26,10 +26,12 @@ public struct SessionMessages: Sendable {
         reconnected: { date in "Reconnected at \(date.formatted(date: .omitted, time: .standard))" },
         disconnected: { _ in "Disconnected." })
 
-    /// The marker as terminal output: on its own line, dimmed.
+    /// The marker as terminal output: on its own line, in bright black.
+    /// The dim attribute averages foreground and background, which fails
+    /// contrast in the light palette; bright black is the dim tone.
     static func line(_ text: String) -> Data {
         let clean = text.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F }
-        return Data("\r\n\u{1B}[0m\u{1B}[2m-- \(String(String.UnicodeScalarView(clean))) --\u{1B}[0m\r\n".utf8)
+        return Data("\r\n\u{1B}[0m\u{1B}[90m-- \(String(String.UnicodeScalarView(clean))) --\u{1B}[0m\r\n".utf8)
     }
 }
 
