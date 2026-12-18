@@ -91,6 +91,35 @@ struct InputsPage: View {
 struct FeedbackPage: View {
     var body: some View {
         CatalogPage(title: "Feedback") {
+            CatalogSection(title: "Empty state") {
+                GlassCard(padding: PrismSpacing.s32) {
+                    PrismEmptyState(systemImage: "arrow.left.arrow.right", title: "No forwards", message: "Create a forward to reach a service through SSH.") {
+                        Button("New forward") {}.buttonStyle(.prism(.primary))
+                    }
+                }
+                .frame(width: 760)
+            }
+            CatalogSection(title: "Service rows") {
+                VStack(spacing: PrismSpacing.s8) {
+                    ServiceRowCard(symbol: .system("arrow.right"), tint: .teal, title: "Staging database", subtitle: "Local · localhost:5432") {
+                        EmptyView()
+                    } actions: {
+                        StatusLabel("Listening", status: .connected, size: .small)
+                        Toggle("Enable forward", isOn: .constant(true))
+                            .labelsHidden()
+                            .toggleStyle(PrismSwitchToggleStyle())
+                    }
+                    ServiceRowCard(symbol: .globe, tint: .indigo, title: "Staging network", subtitle: "10.10.0.0/16", isSelected: true) {
+                        EmptyView()
+                    } actions: {
+                        StatusLabel("Off", status: .idle, size: .small)
+                        Toggle("Enable route", isOn: .constant(false))
+                            .labelsHidden()
+                            .toggleStyle(PrismSwitchToggleStyle())
+                    }
+                }
+                .frame(width: 760)
+            }
             CatalogSection(title: "Banners") {
                 VStack(spacing: 12) {
                     Banner(.info, title: "Update available", message: "Termos 1.1 adds jump host chains.", actionTitle: "Restart", action: {}, dismissLabel: "Dismiss", onDismiss: {})
