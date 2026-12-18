@@ -134,15 +134,12 @@ struct StorageWarningBanner: View {
 
 extension View {
     func failureAlert(_ failure: Binding<ActionFailure?>, localizer l: Localizer) -> some View {
-        alert(
-            Text(verbatim: l(.errorTitle)),
+        prismConfirmation(
             isPresented: Binding(get: { failure.wrappedValue != nil }, set: { if !$0 { failure.wrappedValue = nil } }),
-            presenting: failure.wrappedValue
-        ) { _ in
-            Button(role: .cancel) {} label: { Text(verbatim: l(.commonOK)) }
-        } message: { failure in
-            Text(verbatim: l.message(for: failure.error))
-        }
+            title: l(.errorTitle),
+            message: failure.wrappedValue.map { l.message(for: $0.error) },
+            actions: [.init(l(.commonOK), role: .primary) { failure.wrappedValue = nil }]
+        )
     }
 }
 

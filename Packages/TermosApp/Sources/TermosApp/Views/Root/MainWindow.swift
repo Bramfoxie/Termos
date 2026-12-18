@@ -296,29 +296,24 @@ private struct TabCloseConfirmation: ViewModifier {
     func body(content: Content) -> some View {
         let name = model.pendingTabClose.flatMap { model.environment.sessions.handle($0) }
             .map { SessionPresentation.summary($0, library: model.environment.library).name } ?? ""
-        content.alert(
-            Text(verbatim: l(.tabCloseConfirmTitle, name)),
-            isPresented: Binding(get: { model.pendingTabClose != nil }, set: { if !$0 { model.pendingTabClose = nil } })
-        ) {
-            Button(role: .destructive) { model.confirmTabClose() } label: { Text(verbatim: l(.commonClose)) }
-            Button(role: .cancel) { model.pendingTabClose = nil } label: { Text(verbatim: l(.commonCancel)) }
-        } message: {
-            Text(verbatim: l(.tabCloseConfirmMessage))
-        }
-        .alert(
-            Text(verbatim: l(.agentCloseTitle, watchName)),
-            isPresented: Binding(get: { model.pendingWatchClose != nil }, set: { if !$0 { model.pendingWatchClose = nil } })
-        ) {
-            Button { if let id = model.pendingWatchClose { model.closeWatch(id, endingSession: false) } } label: {
-                Text(verbatim: l(.aiCloseKeep))
-            }
-            Button(role: .destructive) { if let id = model.pendingWatchClose { model.closeWatch(id, endingSession: true) } } label: {
-                Text(verbatim: l(.aiCloseDisconnect))
-            }
-            Button(role: .cancel) { model.pendingWatchClose = nil } label: { Text(verbatim: l(.commonCancel)) }
-        } message: {
-            Text(verbatim: l(.agentCloseMessage))
-        }
+        content
+            .prismConfirmation(
+                isPresented: Binding(get: { model.pendingTabClose != nil }, set: { if !$0 { model.pendingTabClose = nil } }),
+                title: l(.tabCloseConfirmTitle, name),
+                message: l(.tabCloseConfirmMessage),
+                actions: [.init(l(.commonClose), role: .destructive) { model.confirmTabClose() }],
+                cancelTitle: l(.commonCancel)
+            ) { model.pendingTabClose = nil }
+            .prismConfirmation(
+                isPresented: Binding(get: { model.pendingWatchClose != nil }, set: { if !$0 { model.pendingWatchClose = nil } }),
+                title: l(.agentCloseTitle, watchName),
+                message: l(.agentCloseMessage),
+                actions: [
+                    .init(l(.aiCloseKeep), role: .primary) { if let id = model.pendingWatchClose { model.closeWatch(id, endingSession: false) } },
+                    .init(l(.aiCloseDisconnect), role: .destructive) { if let id = model.pendingWatchClose { model.closeWatch(id, endingSession: true) } },
+                ],
+                cancelTitle: l(.commonCancel)
+            ) { model.pendingWatchClose = nil }
     }
 
     private var watchName: String {
@@ -332,15 +327,19 @@ private struct DeletionConfirmation: ViewModifier {
     @Environment(\.localizer) private var l
 
     func body(content: Content) -> some View {
-        content.alert(
-            Text(verbatim: title),
-            isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } })
-        ) {
-            Button(role: .destructive) { model.confirmDeletion() } label: { Text(verbatim: l(.commonDelete)) }
-            Button(role: .cancel) { model.pendingDeletion = nil } label: { Text(verbatim: l(.commonCancel)) }
-        } message: {
-            Text(verbatim: message)
-        }
+        content.prismConfirmation(
+            isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } }),
+            title: title,
+            message: message,
+            details: details,
+            actions: [.init(l(.commonDelete), role: .destructive) { model.confirmDeletion() }],
+            cancelTitle: l(.commonCancel)
+        ) { model.pendingDeletion = nil }
+    }
+
+    private var details: [String] {
+        guard case .identity(let identity) = model.pendingDeletion else { return [] }
+        return model.environment.library.hosts(using: identity.id).map(\.label)
     }
 
     private var title: String {
@@ -375,8 +374,7 @@ private struct DeletionConfirmation: ViewModifier {
         case .identity(let identity):
             let hosts = library.hosts(using: identity.id)
             if hosts.isEmpty { return l(.deleteIdentityMessage) }
-            let names = hosts.map(\.label).formatted(.list(type: .and).locale(l.locale))
-            return l(.deleteIdentityMessageHosts, hosts.count) + "\n" + names
+            return l(.deleteIdentityMessageHosts, hosts.count)
         case nil:
             return ""
         }
