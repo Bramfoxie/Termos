@@ -6,7 +6,6 @@ struct HostEditorSheet: View {
     @Bindable var editor: HostEditorModel
     @Bindable var window: WindowModel
     @State private var identitySheet: IdentityEditorModel?
-    @State private var confirmDelete = false
     @State private var reveal: SecretRevealModel?
     @Environment(\.localizer) private var l
     @Environment(\.prismAppearance) private var appearance
@@ -36,16 +35,6 @@ struct HostEditorSheet: View {
                 if let saved { editor.identityID = saved.id }
                 identitySheet = nil
             }
-        }
-        .alert(Text(verbatim: l(.deleteHostTitle, editor.label)), isPresented: $confirmDelete) {
-            Button(role: .destructive) {
-                Task {
-                    if await window.actions.deleteHost(editor.hostID) { dismiss() }
-                }
-            } label: { Text(verbatim: l(.commonDelete)) }
-            Button(role: .cancel) {} label: { Text(verbatim: l(.commonCancel)) }
-        } message: {
-            Text(verbatim: l(.deleteHostMessage))
         }
         .onChange(of: editor.identityID, initial: true) { _, identity in
             reveal?.hideAll()
@@ -146,8 +135,11 @@ struct HostEditorSheet: View {
 
     @ViewBuilder
     private var footer: some View {
-        if !editor.isNew {
-            Button { confirmDelete = true } label: { Text(verbatim: l(.commonDelete)) }
+        if !editor.isNew, let host = library.host(editor.hostID) {
+            Button {
+                dismiss()
+                window.pendingDeletion = .host(host)
+            } label: { Text(verbatim: l(.commonDelete)) }
                 .buttonStyle(.prismDestructive)
         }
         Spacer()
