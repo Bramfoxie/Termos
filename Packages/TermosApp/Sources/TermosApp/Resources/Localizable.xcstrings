@@ -8154,13 +8154,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A forward goes through a host. Add one first."
+            "value" : "A forward goes through a host. Add a host to create one."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Проброс идёт через хост. Сначала добавьте хост."
+            "value" : "Проброс идёт через хост. Добавьте хост, чтобы создать проброс."
           }
         }
       }
@@ -8171,13 +8171,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add a host first"
+            "value" : "No hosts yet"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сначала добавьте хост"
+            "value" : "Хостов пока нет"
           }
         }
       }
