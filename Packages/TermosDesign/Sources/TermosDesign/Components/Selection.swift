@@ -17,8 +17,10 @@ struct ArrowSelection: ViewModifier {
             .onKeyPress(.downArrow) { columns > 1 ? move(columns) : move(1) }
     }
 
+    @Environment(\.isEnabled) private var isEnabled
+
     private func move(_ delta: Int) -> KeyPress.Result {
-        guard count > 0 else { return .ignored }
+        guard isEnabled, count > 0 else { return .ignored }
         let current = index ?? 0
         let next = min(max(current + delta, 0), count - 1)
         if next != current || index == nil {
@@ -44,7 +46,6 @@ public struct PrismSegment<Value: Hashable>: Identifiable {
     }
 }
 
-/// A capsule segmented control with a raised glass thumb.
 public struct PrismSegmentedControl<Value: Hashable>: View {
     public enum Style: Sendable {
         /// On the field fill, for forms.
@@ -58,7 +59,6 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
     var style: Style
     var fillsWidth: Bool
 
-    @Namespace private var thumb
     @FocusState private var isFocused: Bool
     @State private var hovered: Value?
     @Environment(\.prismForcedInteraction) private var forced
@@ -73,66 +73,52 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
 
     public var body: some View {
         let selectedIndex = segments.firstIndex { $0.value == selection }
-        HStack(spacing: 2) {
+        let shape = PrismControlSize.regular.shape
+        HStack(spacing: PrismSpacing.s4) {
             ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
                 segmentView(segment, isSelected: index == selectedIndex)
             }
         }
-        .padding(3)
         .background {
-            if style == .field {
-                Capsule()
-                    .fill(PrismColorToken.field)
-                    .overlay(Capsule().strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
-            } else {
-                Capsule().fill(.clear).prismGlass(in: Capsule())
+            if style == .glass {
+                shape.fill(.clear).prismGlass(in: shape)
             }
         }
-        .prismFocusRing(isFocused || forced == .focused, in: Capsule())
+        .prismFocusRing(isEnabled && (isFocused || forced == .focused), in: shape)
         .modifier(ArrowSelection(count: segments.count, columns: 1, index: selectedIndex) { selection = segments[$0].value })
         .focused($isFocused)
         .focusEffectDisabled()
         .accessibilityElement(children: .contain)
-        .prismDisabledAppearance()
         .prismAnimation(PrismMotion.emphasized, value: selection)
     }
 
     private func segmentView(_ segment: PrismSegment<Value>, isSelected: Bool) -> some View {
-        let isHovered = isEnabled && (hovered == segment.value || (forced == .hover && !isSelected && segment.value == segments.last?.value))
-        return HStack(spacing: 6) {
+        let size = PrismControlSize.regular
+        let isHovered = hovered == segment.value || (forced == .hover && !isSelected && segment.value == segments.last?.value)
+        let flags = InteractionFlags(hovered: isHovered, pressed: false, focused: false, enabled: isEnabled, forced: nil)
+        return HStack(spacing: PrismSpacing.s4) {
             if let systemImage = segment.systemImage {
-                Image(systemName: systemImage).font(.system(size: 13, weight: .medium))
+                Image(systemName: systemImage)
             }
             if let title = segment.title {
-                Text(verbatim: title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                Text(verbatim: title).lineLimit(1)
             }
         }
-        .foregroundStyle(isSelected || isHovered ? PrismColorToken.inkPrimary : PrismColorToken.inkSecondary)
-        .padding(.horizontal, segment.title == nil ? 0 : 12)
-        .frame(width: segment.title == nil ? 34 : nil, height: 26)
+        .font(.system(size: size.fontSize, weight: .semibold))
+        .foregroundStyle(!isEnabled ? PrismColorToken.disabledInk : isSelected ? .onAccent : .inkSecondary)
+        .padding(.horizontal, segment.title == nil ? 0 : size.horizontalPadding)
+        .frame(width: segment.title == nil ? size.height : nil, height: size.height)
         .frame(maxWidth: fillsWidth ? .infinity : nil)
-        .background {
-            if isSelected {
-                Capsule()
-                    .fill(PrismColorToken.glassBright)
-                    .overlay(Capsule().strokeBorder(PrismColorToken.rimHighlight, lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
-                    .matchedGeometryEffect(id: "thumb", in: thumb)
-            } else if isHovered {
-                Capsule().fill(PrismColorToken.hairline)
-            }
-        }
-        .contentShape(Capsule())
-        .onTapGesture { selection = segment.value }
+        .controlChrome(size: size, flags: flags, solid: isEnabled && isSelected ? .accent : nil)
+        .onTapGesture { if isEnabled { selection = segment.value } }
         .onHover { hovered = $0 ? segment.value : (hovered == segment.value ? nil : hovered) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: segment.accessibilityLabel))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { selection = segment.value }
+        .accessibilityAction { if isEnabled { selection = segment.value } }
     }
 }
 
-/// The ten host colors as round swatches.
 public struct ColorSwatchPicker: View {
     @Binding var selection: HostColor
     var colors: [HostColor]
@@ -141,13 +127,14 @@ public struct ColorSwatchPicker: View {
 
     @FocusState private var isFocused: Bool
     @State private var hovered: HostColor?
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.prismForcedInteraction) private var forced
 
     /// - Parameter colorName: the localized name of each color, read by VoiceOver.
     public init(
         selection: Binding<HostColor>,
         colors: [HostColor] = HostColor.allCases,
-        spacing: CGFloat = 7,
+        spacing: CGFloat = PrismSpacing.s4,
         colorName: @escaping (HostColor) -> String
     ) {
         self._selection = selection
@@ -163,39 +150,38 @@ public struct ColorSwatchPicker: View {
                 swatch(color, isSelected: color == selection)
             }
         }
-        .padding(4)
+        .padding(PrismSpacing.s4)
         .modifier(ArrowSelection(count: colors.count, columns: 1, index: selectedIndex) { selection = colors[$0] })
         .focused($isFocused)
         .focusEffectDisabled()
         .accessibilityElement(children: .contain)
-        .prismDisabledAppearance()
         .prismAnimation(PrismMotion.quick, value: selection)
     }
 
     private func swatch(_ color: HostColor, isSelected: Bool) -> some View {
+        let size = PrismControlSize.small
         let focused = (isFocused || forced == .focused) && isSelected
         let isHovered = hovered == color || (forced == .hover && color == colors.last && !isSelected)
-        return Circle()
-            .fill(color.color.shadow(.inner(color: .white.opacity(0.4), radius: 0, y: 1)))
-            .overlay(Circle().strokeBorder(.black.opacity(0.15), lineWidth: 0.5))
-            .frame(width: 24, height: 24)
-            .background {
+        let flags = InteractionFlags(hovered: isHovered, pressed: false, focused: focused, enabled: isEnabled, forced: nil)
+        let chip = RoundedRectangle(cornerRadius: PrismRadius.concentric(PrismRadius.field, inset: PrismSpacing.s4))
+        return chip.fill(color.color)
+            .saturation(isEnabled ? 1 : 0.35)
+            .overlay {
                 if isSelected {
-                    Circle()
-                        .inset(by: -4)
-                        .fill(color.color)
-                        .overlay(Circle().inset(by: -2).fill(PrismColorToken.background))
+                    Image(systemName: "checkmark")
+                        .font(.system(size: size.fontSize, weight: .bold))
+                        .foregroundStyle(color.rgba.contrastingInk.color)
                 }
             }
-            .prismFocusRing(focused, in: Circle().inset(by: -4))
-            .scaleEffect(isHovered && !isSelected ? 1.12 : 1)
-            .contentShape(Circle())
-            .onTapGesture { selection = color }
-            .onHover { hovered = $0 ? color : (hovered == color ? nil : hovered) }
+            .padding(PrismSpacing.s4)
+            .frame(width: size.height, height: size.height)
+            .controlChrome(size: size, flags: flags, solid: isSelected ? .accent : nil)
+            .onTapGesture { if isEnabled { selection = color } }
+        .onHover { hovered = $0 ? color : (hovered == color ? nil : hovered) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: colorName(color)))
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { selection = color }
+            .accessibilityAction { if isEnabled { selection = color } }
     }
 }
 
@@ -209,6 +195,7 @@ public struct SymbolPickerGrid: View {
 
     @FocusState private var isFocused: Bool
     @State private var hovered: HostSymbol?
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.prismForcedInteraction) private var forced
 
     /// - Parameter symbolName: the localized name of each symbol, read by VoiceOver.
@@ -228,43 +215,39 @@ public struct SymbolPickerGrid: View {
 
     public var body: some View {
         let selectedIndex = symbols.firstIndex(of: selection)
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 8), count: columns), alignment: .leading, spacing: 8) {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(PrismControlSize.large.height), spacing: PrismSpacing.s8), count: columns), alignment: .leading, spacing: PrismSpacing.s8) {
             ForEach(symbols, id: \.self) { symbol in
                 cell(symbol, isSelected: symbol == selection)
             }
         }
-        .padding(4)
+        .padding(PrismSpacing.s4)
         .modifier(ArrowSelection(count: symbols.count, columns: columns, index: selectedIndex) { selection = symbols[$0] })
         .focused($isFocused)
         .focusEffectDisabled()
         .accessibilityElement(children: .contain)
-        .prismDisabledAppearance()
     }
 
     private func cell(_ symbol: HostSymbol, isSelected: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PrismRadius.symbolCell, style: .continuous)
+        let size = PrismControlSize.large
         let focused = (isFocused || forced == .focused) && isSelected
         let isHovered = hovered == symbol || (forced == .hover && symbol == symbols.last && !isSelected)
-        return HostSymbolImage(symbol, size: 18, weight: .medium)
-            .foregroundStyle(isSelected ? AnyShapeStyle(tint.color) : AnyShapeStyle(isHovered ? PrismColorToken.inkPrimary : PrismColorToken.inkSecondary))
-            .frame(width: 38, height: 38)
-            .background {
-                if isSelected {
-                    shape.fill(tint.wash(0.22)).overlay(shape.strokeBorder(tint.color, lineWidth: 1.5))
-                } else {
-                    shape
-                        .fill(isHovered ? AnyShapeStyle(PrismColorToken.glassBright) : AnyShapeStyle(PrismColorToken.field))
-                        .overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
-                }
+        let flags = InteractionFlags(hovered: isHovered, pressed: false, focused: focused, enabled: isEnabled, forced: nil)
+        return Group {
+            if isSelected && isEnabled {
+                HostTile(symbol: symbol, color: tint, size: PrismControlSize.small.height)
+            } else {
+                HostSymbolImage(symbol, size: size.fontSize, weight: .medium)
+                    .foregroundStyle(isEnabled ? PrismColorToken.inkSecondary : .disabledInk)
             }
-            .prismFocusRing(focused, in: shape)
-            .contentShape(shape)
-            .onTapGesture { selection = symbol }
-            .onHover { hovered = $0 ? symbol : (hovered == symbol ? nil : hovered) }
+        }
+        .frame(width: size.height, height: size.height)
+        .controlChrome(size: size, flags: flags, solid: isSelected ? .accent : nil)
+        .onTapGesture { if isEnabled { selection = symbol } }
+        .onHover { hovered = $0 ? symbol : (hovered == symbol ? nil : hovered) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: symbolName(symbol)))
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { selection = symbol }
+            .accessibilityAction { if isEnabled { selection = symbol } }
     }
 }
 
@@ -279,33 +262,53 @@ public struct PrismSwitchToggleStyle: ToggleStyle {
 
 struct PrismSwitchBody: View {
     var configuration: ToggleStyleConfiguration
+
+    var body: some View {
+        HStack(spacing: PrismSpacing.s12) {
+            configuration.label
+            Spacer(minLength: PrismSpacing.s8)
+            Button {
+                configuration.isOn.toggle()
+            } label: {
+                EmptyView()
+            }
+            .buttonStyle(SwitchButtonStyle(isOn: configuration.isOn))
+        }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+        }
+    }
+}
+
+private struct SwitchButtonStyle: ButtonStyle {
+    var isOn: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        SwitchTrack(isOn: isOn, isPressed: configuration.isPressed)
+    }
+}
+
+private struct SwitchTrack: View {
+    var isOn: Bool
+    var isPressed: Bool
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
     @Environment(\.prismForcedInteraction) private var forced
     @State private var isHovering = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            configuration.label
-            Spacer(minLength: 8)
-            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                Capsule()
-                    .fill(configuration.isOn ? PrismColorToken.statusOkRing : PrismColorToken.hairlineStrong)
-                    .overlay(Capsule().strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
-                Circle()
-                    .fill(.white)
-                    .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
-                    .padding(2)
-                    .scaleEffect(forced == .pressed ? 0.9 : 1)
-            }
-            .frame(width: 38, height: 22)
-            .brightness(isHovering || forced == .hover ? -0.03 : 0)
-            .prismFocusRing(isFocused || forced == .focused, in: Capsule())
-            .onTapGesture { configuration.isOn.toggle() }
+        let size = PrismControlSize.small
+        let flags = InteractionFlags(hovered: isHovering, pressed: isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
+        RoundedRectangle(cornerRadius: PrismRadius.concentric(PrismRadius.field, inset: PrismSpacing.s4))
+            .fill(!isEnabled ? PrismColorToken.disabledInk : isOn ? .onAccent : .controlOutline)
+            .frame(width: size.height - 2 * PrismSpacing.s4, height: size.height - 2 * PrismSpacing.s4)
+            .padding(PrismSpacing.s4)
+            .frame(width: size.height + PrismSpacing.s16, alignment: isOn ? .trailing : .leading)
+            .controlChrome(size: size, flags: flags, solid: isOn ? .statusOkText : nil)
             .onHover { isHovering = $0 }
-        }
-        .focusEffectDisabled()
-        .prismDisabledAppearance()
-        .prismAnimation(PrismMotion.emphasized, value: configuration.isOn)
+            .focusEffectDisabled()
+            .prismAnimation(PrismMotion.quick, value: isOn)
     }
 }
 
@@ -315,6 +318,7 @@ public struct ToggleRow: View {
     var subtitle: String?
     var systemImage: String?
     @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
 
     public init(_ title: String, subtitle: String? = nil, systemImage: String? = nil, isOn: Binding<Bool>) {
         self.title = title
@@ -329,17 +333,17 @@ public struct ToggleRow: View {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(PrismColorToken.inkTertiary)
+                        .foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
                         .frame(width: 16)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: title)
                         .font(PrismTextStyle.body.font)
-                        .foregroundStyle(PrismColorToken.inkPrimary)
+                        .foregroundStyle(isEnabled ? PrismColorToken.inkPrimary : .disabledInk)
                     if let subtitle {
                         Text(verbatim: subtitle)
                             .font(PrismTextStyle.caption.font)
-                            .foregroundStyle(PrismColorToken.inkTertiary)
+                            .foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
                     }
                 }
             }
@@ -394,7 +398,6 @@ public struct MenuRow: View {
                 if let shortcut {
                     Text(verbatim: shortcut)
                         .font(PrismTextStyle.body.font)
-                        .opacity(0.7)
                 }
             }
         }
@@ -422,26 +425,14 @@ struct MenuRowBody: View {
 
     var body: some View {
         let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
-        let highlighted = flags.isHovered || flags.isFocused || flags.isPressed
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let size = PrismControlSize.regular
         configuration.label
-            .foregroundStyle(
-                highlighted
-                    ? PrismColorToken.onAccent
-                    : isDestructive ? PrismColorToken.statusBadText : PrismColorToken.inkPrimary
-            )
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background {
-                if highlighted {
-                    shape.fill(isDestructive ? PrismColorToken.statusBadText : PrismColorToken.accent)
-                        .opacity(flags.isPressed ? 0.85 : 1)
-                }
-            }
-            .contentShape(shape)
+            .foregroundStyle(!isEnabled ? PrismColorToken.disabledInk : isDestructive ? .statusBadText : .inkPrimary)
+            .padding(.horizontal, size.horizontalPadding)
+            .frame(height: size.height)
+            .controlChrome(size: size, flags: flags)
             .onHover { isHovering = $0 }
             .focusEffectDisabled()
-            .prismDisabledAppearance()
     }
 }
 
