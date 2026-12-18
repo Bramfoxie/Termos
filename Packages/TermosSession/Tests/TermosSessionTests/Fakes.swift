@@ -170,6 +170,8 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     let beforeExec = Locked<(@Sendable () async -> Void)?>(nil)
     /// Awaited by addForward after the forward is registered, as a slow transport reply.
     let afterAddForward = Locked<(@Sendable () async -> Void)?>(nil)
+    /// Awaited by cancelForward before the listener is gone.
+    let beforeCancelForward = Locked<(@Sendable () async -> Void)?>(nil)
 
     init(endpoint: SSHEndpoint, busyPorts: Set<Int>, sftp: FakeSFTPServer? = nil) {
         self.endpoint = endpoint
@@ -247,6 +249,7 @@ final class FakeConnection: SSHConnection, @unchecked Sendable {
     }
 
     func cancelForward(_ forward: SSHPortForward) async throws {
+        if let hook = beforeCancelForward.get() { await hook() }
         cancelled.update { $0.append(forward) }
     }
 

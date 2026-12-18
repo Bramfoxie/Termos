@@ -55,6 +55,7 @@ public final class ForwardEngine {
     /// Counts intent changes. Take it before reading the records that go to `sync`.
     @ObservationIgnored public private(set) var intentMark = 0
     @ObservationIgnored private var intentMarks: [UUID: Int] = [:]
+    @ObservationIgnored private var withdrawals: [UUID: Task<Void, Never>] = [:]
 
     init(context: SessionContext) {
         self.context = context
@@ -136,8 +137,8 @@ public final class ForwardEngine {
             if forward.enabled { suspended?[forward.id] = forward }
             return
         }
-        runners[forward.id]?.stop()
-        let runner = ForwardRunner(record: forward, context: context) { [weak self] state in
+        stopRunner(forward.id)
+        let runner = ForwardRunner(record: forward, context: context, after: withdrawals[forward.id]) { [weak self] state in
             self?.states[forward.id] = state
         }
         runners[forward.id] = runner
@@ -150,7 +151,7 @@ public final class ForwardEngine {
     }
 
     private func stopRunner(_ id: UUID) {
-        runners[id]?.stop()
+        if let runner = runners[id] { withdrawals[id] = runner.stop() }
         runners[id] = nil
         states[id] = .inactive
     }
@@ -239,6 +240,10 @@ final class ForwardRunner {
     private var key: RouteKey?
     private var connection: (any SSHConnection)?
     private var added: [SSHPortForward] = []
+    private var installing = false
+    /// Ends when the listeners of this runner and of those it replaced are withdrawn. The same
+    /// listener installed before that would be removed by the late withdrawal.
+    private var withdrawal: Task<Void, Never>?
     private var backoff: BackoffCounter
     private var activeSince: Date?
     private var reconnecting = false
@@ -249,7 +254,11 @@ final class ForwardRunner {
         didSet { report(state) }
     }
 
-    init(record: ForwardSnapshot, context: SessionContext, report: @escaping (ForwardState) -> Void) {
+    init(
+        record: ForwardSnapshot, context: SessionContext, after withdrawal: Task<Void, Never>?,
+        report: @escaping (ForwardState) -> Void
+    ) {
+        self.withdrawal = withdrawal
         self.record = record
         self.context = context
         self.report = report
@@ -269,15 +278,20 @@ final class ForwardRunner {
 
     func retryNow() { retrySignal.fire() }
 
-    func stop() {
+    /// Returns the withdrawal that a runner replacing this one waits for.
+    @discardableResult
+    func stop() -> Task<Void, Never>? {
         stopped = true
+        // A listener still being installed is withdrawn by the activation itself.
+        let activating = installing ? task : nil
         task?.cancel()
         task = nil
-        teardown()
+        teardown(after: activating)
         state = .inactive
+        return withdrawal
     }
 
-    private func teardown() {
+    private func teardown(after activating: Task<Void, Never>? = nil) {
         let connection = self.connection
         let forwards = added
         let key = self.key
@@ -287,12 +301,15 @@ final class ForwardRunner {
         added = []
         activeSince = nil
         guard let key else { return }
-        guard let connection, !forwards.isEmpty else {
+        guard let connection, !forwards.isEmpty || activating != nil else {
             pool.release(user: user, key: key)
             return
         }
         // Cancel before release: when a session shares the connection it stays open.
-        Task {
+        let earlier = withdrawal
+        withdrawal = Task {
+            await earlier?.value
+            await activating?.value
             for forward in forwards { try? await connection.cancelForward(forward) }
             await MainActor.run { pool.release(user: user, key: key) }
         }
@@ -357,7 +374,11 @@ final class ForwardRunner {
         }
         try Task.checkCancellation()
         self.connection = connection
+        await withdrawal?.value
+        try Task.checkCancellation()
         var ports: [UUID: Int] = [:]
+        installing = true
+        defer { installing = false }
         for rule in record.rules {
             let forward = ForwardEngine.sshForward(kind: record.kind, rule: rule)
             do {

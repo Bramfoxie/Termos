@@ -55,6 +55,38 @@ struct ForwardTests {
         await engine.shutdown(deadline: .seconds(1))
     }
 
+    @Test(arguments: [false, true])
+    func aRestartWaitsUntilTheOldListenerIsWithdrawn(installing: Bool) async throws {
+        let transport = FakeTransport()
+        let engine = engine(transport)
+        let session = engine.open(.host(Fixture.hostID))
+        try #require(await eventually { session.state == .connected })
+        let connection = try #require(transport.last)
+        let released = Locked(false)
+        let gate = Task { while !released.get() { try? await Task.sleep(for: .milliseconds(5)) } }
+        // Holds back either the reply to the first listener or its withdrawal.
+        if installing {
+            connection.afterAddForward.set { if connection.forwards.get().count == 1 { await gate.value } }
+        } else {
+            connection.beforeCancelForward.set { await gate.value }
+        }
+        let forward = Fixture.forward()
+        engine.forwards.start(forward)
+        try #require(await eventually { connection.forwards.get().count == 1 })
+        if !installing { try #require(await eventually { active(engine, forward.id) != nil }) }
+
+        engine.forwards.stop(forward.id)
+        engine.forwards.start(forward)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(connection.forwards.get().count == 1)
+        released.set(true)
+
+        try #require(await eventually { active(engine, forward.id) != nil })
+        #expect(connection.forwards.get().count == 2)
+        #expect(connection.cancelled.get().count == 1)
+        await engine.shutdown(deadline: .seconds(1))
+    }
+
     func engine(_ transport: FakeTransport) -> SessionEngine {
         SessionEngine(transport: transport, resolver: Fixture.resolver(), clock: clock)
     }
