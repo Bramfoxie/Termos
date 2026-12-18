@@ -369,7 +369,6 @@ public enum L10n: String, CaseIterable, Sendable {
     case forwardDelete = "forward.delete"
     case forwardDisable = "forward.disable"
     case forwardDuplicate = "forward.duplicate"
-    case forwardDynamicSuffix = "forward.dynamicSuffix"
     case forwardEdit = "forward.edit"
     case forwardEditHint = "forward.editHint"
     case forwardEnable = "forward.enable"

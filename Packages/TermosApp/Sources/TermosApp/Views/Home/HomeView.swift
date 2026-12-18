@@ -363,7 +363,7 @@ extension View {
 }
 
 enum ForwardFormat {
-    /// `localhost:15432 -> 10.0.6.20:5432`, `api-eu-1:8080 -> localhost:4000`, `localhost:1080 dynamic`.
+    /// `localhost:15432 -> 10.0.6.20:5432`, `api-eu-1:8080 -> localhost:4000`, `Dynamic · localhost:1080`.
     /// Pass `namesDynamicKind: false` where the kind is already shown next to the route.
     @MainActor
     /// A remote rule with port 0 shows the port the server picked while the forward is active.
@@ -386,7 +386,7 @@ enum ForwardFormat {
         case .remote:
             return "\(forward.hostLabel):\(listen) \u{2192} \(destination)" + more
         case .dynamic:
-            return "\(bind):\(listen)" + (namesDynamicKind ? " " + l(.forwardDynamicSuffix) : "") + more
+            return (namesDynamicKind ? l.forwardKindName(.dynamic) + " \u{00B7} " : "") + "\(bind):\(listen)" + more
         }
     }
 

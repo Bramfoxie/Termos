@@ -6833,23 +6833,6 @@
         }
       }
     },
-    "forward.dynamicSuffix" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "dynamic"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "динамический"
-          }
-        }
-      }
-    },
     "forward.edit" : {
       "extractionState" : "manual",
       "localizations" : {
