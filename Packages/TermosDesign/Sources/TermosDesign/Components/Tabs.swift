@@ -135,8 +135,8 @@ public struct TabCapsule<ID: Hashable & Sendable>: View {
 
     private var row: some View {
         HStack(spacing: compact ? 6 : 8) {
-            HostTile(symbol: item.symbol, color: item.color, size: compact ? 18 : 22)
-                .opacity(item.status == .connecting || item.status == .failed ? 0.7 : 1)
+            SymbolTile(symbol: item.symbol, color: item.color, size: compact ? 18 : 22)
+                .accessibilityHidden(true)
             Text(verbatim: item.title)
                 .font(.system(size: compact ? 12 : 13, weight: .semibold))
                 .foregroundStyle(isActive || isHovered ? PrismColorToken.inkPrimary : PrismColorToken.inkSecondary)
@@ -145,7 +145,7 @@ public struct TabCapsule<ID: Hashable & Sendable>: View {
             if item.isAgentActive {
                 Image(systemName: "sparkles")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(PrismGradient.brand)
+                    .foregroundStyle(PrismColorToken.accent)
             }
             if let onClose, !compact, isActive || isHovered {
                 closeButton(onClose)
@@ -154,25 +154,18 @@ public struct TabCapsule<ID: Hashable & Sendable>: View {
     }
 
     private func closeButton(_ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(PrismColorToken.inkTertiary)
-                .frame(width: 16, height: 16)
-                .background(Circle().fill(PrismColorToken.hairline).opacity(isHovered ? 1 : 0))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: closeLabel))
+        PrismIconButton(
+            systemImage: "xmark", accessibilityLabel: closeLabel,
+            diameter: PrismControlSize.small.height, action: action
+        )
     }
 
     @ViewBuilder private var statusView: some View {
         switch item.status {
         case .connected:
             Circle()
-                .fill(PrismColorToken.statusOkRing)
+                .fill(PrismColorToken.statusOkText)
                 .frame(width: 7, height: 7)
-                .background(Circle().fill(PrismColorToken.statusOkRing).opacity(0.3).padding(-2))
         case .connecting:
             HStack(spacing: 6) {
                 TabSpinner()
@@ -186,7 +179,7 @@ public struct TabCapsule<ID: Hashable & Sendable>: View {
             if let text = item.statusText {
                 StatusLabel(text, status: .failed, size: .small)
             } else {
-                StatusGlyph(status: .failed)
+                StatusGlyph(status: .failed).foregroundStyle(PrismColorToken.statusBadText)
             }
         case .idle:
             EmptyView()
@@ -229,7 +222,7 @@ struct TabSpinner: View {
     private func arc(_ rotation: Angle) -> some View {
         ZStack {
             Circle().inset(by: 1).stroke(PrismColorToken.statusWarnRing.opacity(0.3), lineWidth: 2)
-            Circle().inset(by: 1).trim(from: 0, to: 0.5).stroke(PrismColorToken.statusWarnRing, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            Circle().inset(by: 1).trim(from: 0, to: 0.5).stroke(PrismColorToken.statusWarnText, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(rotation - .degrees(90))
         }
     }

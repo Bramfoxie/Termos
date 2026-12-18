@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The glossy squircle of a host: its color with its symbol in white.
-///
 /// `size` is clamped to 20...96 points. Without `accessibilityLabel` the tile is decorative and
 /// hidden from VoiceOver, because the host name is next to it in every layout.
 public struct HostTile: View {
@@ -20,34 +18,28 @@ public struct HostTile: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PrismRadius.tile(size), style: .continuous)
-        ZStack {
-            shape
-                .fill(
-                    RadialGradient(
-                        stops: [
-                            .init(color: color.tileHighlight.color, location: 0),
-                            .init(color: color.color, location: 0.55),
-                            .init(color: color.tileShade.color, location: 1),
-                        ],
-                        center: UnitPoint(x: 0.3, y: 0),
-                        startRadius: 0,
-                        endRadius: size * 1.08
-                    )
-                    .shadow(.inner(color: .white.opacity(0.55), radius: 0, x: 0, y: max(1, size / 44)))
-                    .shadow(.inner(color: .black.opacity(0.18), radius: 1, x: 0, y: -1))
-                )
-                .shadow(color: color.wash(0.5), radius: size * 0.1, y: size * 0.12)
-            HostSymbolImage(symbol, size: size * 0.52, weight: size < 30 ? .bold : .semibold)
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.18), radius: 0.5, y: 1)
-        }
-        .frame(width: size, height: size)
+        SymbolTile(symbol: symbol, color: color, size: size)
         .prismDisabledAppearance()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
         .accessibilityAddTraits(.isImage)
         .accessibilityHidden(accessibilityLabel == nil)
+    }
+}
+
+struct SymbolTile: View {
+    var symbol: HostSymbol
+    var color: HostColor
+    var size: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.tile(size), style: .continuous)
+        ZStack {
+            shape.fill(color.color)
+            HostSymbolImage(symbol, size: size * 0.52, weight: size < PrismControlSize.regular.height ? .bold : .semibold)
+                .foregroundStyle(color.rgba.contrastingInk.color)
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -68,16 +60,10 @@ public struct BrandMark: View {
     }
 
     public var body: some View {
-        let radius = size * (size >= 60 ? 0.24 : 0.29)
+        let radius = PrismRadius.tile(size)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
-            shape
-                .fill(
-                    PrismGradient.brand
-                        .shadow(.inner(color: .white.opacity(0.5), radius: 0, x: 0, y: max(1, size / 40)))
-                        .shadow(.inner(color: .black.opacity(0.2), radius: 1.5, x: 0, y: -1))
-                )
-                .shadow(color: PrismGradient.brandStops[1].withAlpha(0.45).color, radius: size * 0.14, y: size * 0.14)
+            shape.fill(markGradient)
             switch glyph {
             case .prompt:
                 PromptGlyph()
@@ -91,6 +77,12 @@ public struct BrandMark: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+
+    private var markGradient: LinearGradient {
+        let black = PrismRGBA(hex: 0x000000)
+        let colors = PrismGradient.brandStops.map { $0.mixed(with: black, amount: 0.36).color }
+        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 

@@ -330,7 +330,7 @@ struct ListRowBody: View {
             .overlay {
                 // Inside the highlight: the usual ring outside the shape would cover the separators.
                 if flags.isFocused {
-                    shape.strokeBorder(PrismFocusRingStyle(), lineWidth: 2.5)
+                    shape.strokeBorder(PrismColorToken.accent, lineWidth: PrismStroke.focus)
                         .padding(inset)
                         .allowsHitTesting(false)
                 }
@@ -363,9 +363,9 @@ public struct SummaryRow<Trailing: View>: View {
         HStack(spacing: 10) {
             Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(color.color)
-                .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.wash(0.16)))
+                .foregroundStyle(color.rgba.contrastingInk.color)
+                .frame(width: PrismControlSize.small.height, height: PrismControlSize.small.height)
+                .background(PrismControlSize.small.shape.fill(color.color))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: title)
@@ -409,7 +409,7 @@ public struct InlineHintCapsule: View {
         HStack(spacing: 10) {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(tint.color)
+                .foregroundStyle(PrismColorToken.inkPrimary)
             text
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(PrismColorToken.inkPrimary)
@@ -565,7 +565,7 @@ public struct HostAppearancePreview: View {
     }
 }
 
-/// The block cursor in the host color with its soft glow.
+/// The block cursor in the host color.
 public struct TerminalCursor: View {
     var color: HostColor
     var width: CGFloat
@@ -581,7 +581,6 @@ public struct TerminalCursor: View {
         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
             .fill(color.color)
             .frame(width: width, height: height)
-            .shadow(color: color.wash(0.7), radius: 6)
             .accessibilityHidden(true)
     }
 }

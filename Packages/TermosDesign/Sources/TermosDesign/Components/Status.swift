@@ -28,15 +28,13 @@ public enum ConnectionStatus: String, CaseIterable, Sendable, Codable {
 /// The ring drawn around a host tile of side `tileSize`. Idle draws nothing. Connecting is a
 /// dashed ring that turns slowly unless Reduce Motion is on. Failed adds an exclamation badge.
 ///
-/// The ring lies outside the tile frame and does not take layout space. A ring is never the
-/// only sign of a status: put a `StatusLabel` next to it.
+/// Pair the ring with a `StatusLabel` when displaying connection state.
 public struct StatusRing: View {
     var status: ConnectionStatus
     var tileSize: CGFloat
     var showsFailureBadge: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.prismAppearance) private var appearance
 
     public init(status: ConnectionStatus, tileSize: CGFloat, showsFailureBadge: Bool = true) {
         self.status = status
@@ -44,12 +42,13 @@ public struct StatusRing: View {
         self.showsFailureBadge = showsFailureBadge
     }
 
-    private var inset: CGFloat { tileSize >= 64 ? 6 : 4 }
+    fileprivate var inset: CGFloat { PrismSpacing.s4 }
     private var lineWidth: CGFloat { tileSize >= 64 ? 3 : 2 }
 
     public var body: some View {
         ZStack {
-            if let ring = status.ringToken {
+            if status.ringToken != nil {
+                let ring = status.textToken
                 let shape = RoundedRectangle(cornerRadius: PrismRadius.tile(tileSize) + inset, style: .continuous)
                 if status == .connecting {
                     if reduceMotion {
@@ -67,7 +66,6 @@ public struct StatusRing: View {
             if status == .failed && showsFailureBadge {
                 FailureBadge(diameter: tileSize >= 64 ? 26 : 18)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .offset(x: inset * 0.75, y: inset * 0.75)
             }
         }
         .frame(width: tileSize + inset * 2, height: tileSize + inset * 2)
@@ -89,19 +87,17 @@ struct FailureBadge: View {
     var body: some View {
         Text(verbatim: "!")
             .font(.system(size: diameter * 0.6, weight: .heavy))
-            .foregroundStyle(.white)
+            .foregroundStyle(PrismColorToken.onAccent)
             .frame(width: diameter, height: diameter)
-            .background(Circle().fill(PrismColorToken.statusBadRing))
-            .background(Circle().inset(by: -2).fill(PrismColorToken.background))
+            .background(Circle().fill(PrismColorToken.statusBadText))
     }
 }
 
 extension View {
     /// Overlays a `StatusRing` on a host tile of side `tileSize`.
     public func statusRing(_ status: ConnectionStatus, tileSize: CGFloat, showsFailureBadge: Bool = true) -> some View {
-        overlay {
-            StatusRing(status: status, tileSize: tileSize, showsFailureBadge: showsFailureBadge)
-        }
+        let ring = StatusRing(status: status, tileSize: tileSize, showsFailureBadge: showsFailureBadge)
+        return padding(ring.inset).overlay { ring }
     }
 }
 

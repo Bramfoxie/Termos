@@ -42,16 +42,10 @@ struct PrismFocusRing<S: InsettableShape>: ViewModifier {
             if isVisible {
                 shape
                     .inset(by: -PrismStroke.focus)
-                    .stroke(PrismFocusRingStyle(), lineWidth: PrismStroke.focus)
+                    .stroke(PrismColorToken.accent, lineWidth: PrismStroke.focus)
                     .allowsHitTesting(false)
             }
         }
-    }
-}
-
-struct PrismFocusRingStyle: ShapeStyle {
-    func resolve(in environment: EnvironmentValues) -> Color.Resolved {
-        PrismColorToken.accent.resolve(in: environment)
     }
 }
 

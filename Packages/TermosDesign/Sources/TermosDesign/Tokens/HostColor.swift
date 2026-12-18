@@ -32,12 +32,6 @@ public enum HostColor: String, CaseIterable, Sendable, Codable, Identifiable {
 
     public var color: Color { rgba.color }
 
-    /// Top-left highlight of the glossy tile.
-    public var tileHighlight: PrismRGBA { rgba.mixed(with: PrismRGBA(hex: 0xFFFFFF), amount: 0.45) }
-
-    /// Bottom shade of the glossy tile.
-    public var tileShade: PrismRGBA { rgba.mixed(with: PrismRGBA(hex: 0x000000), amount: 0.22) }
-
     /// The color at `opacity`, for washes, glows and tinted fills.
     public func wash(_ opacity: Double) -> Color { rgba.withAlpha(opacity).color }
 

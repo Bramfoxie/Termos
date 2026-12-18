@@ -205,7 +205,7 @@ struct ApprovalCountdown: View {
                     Circle().stroke(PrismColorToken.hairlineStrong, lineWidth: 2)
                     Circle()
                         .trim(from: 0, to: fraction)
-                        .stroke(remaining < 10 ? PrismColorToken.statusWarnRing : PrismColorToken.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .stroke(remaining < 10 ? PrismColorToken.statusWarnText : PrismColorToken.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
                 .frame(width: 12, height: 12)
@@ -341,7 +341,7 @@ public struct HostKeyCard: View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottomTrailing) {
                 BrandMark(size: 64)
-                badge.offset(x: 8, y: 8)
+                badge
             }
             Text(verbatim: title)
                 .font(.system(size: 15, weight: .bold))
@@ -375,10 +375,10 @@ public struct HostKeyCard: View {
         let isChanged = variant == .changed
         return Image(systemName: isChanged ? "exclamationmark.shield" : "touchid")
             .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 32, height: 32)
-            .background(Circle().fill(isChanged ? AnyShapeStyle(PrismColorToken.statusBadRing) : AnyShapeStyle(HostColor.blue.color)))
-            .background(Circle().inset(by: -3).fill(PrismColorToken.glassBright))
+            .foregroundStyle(PrismColorToken.onAccent)
+            .frame(width: PrismControlSize.regular.height, height: PrismControlSize.regular.height)
+            .background(Circle().fill(isChanged ? PrismColorToken.statusBadText : .accent))
+            .overlay(Circle().strokeBorder(PrismColorToken.sheetFill, lineWidth: PrismStroke.outline))
             .accessibilityHidden(true)
     }
 

@@ -66,6 +66,8 @@ public struct SidebarRow: View {
         }
     }
 
+    @Environment(\.prismAppearance) private var appearance
+
     @ViewBuilder private var trailingView: some View {
         switch trailing {
         case .none:
@@ -77,9 +79,8 @@ public struct SidebarRow: View {
         case .live(let text):
             HStack(spacing: 5) {
                 Circle()
-                    .fill(PrismColorToken.statusOkRing)
+                    .fill(PrismColorToken.statusOkText)
                     .frame(width: 6, height: 6)
-                    .background(Circle().fill(PrismColorToken.statusOkRing).opacity(0.25).padding(-3))
                 Text(verbatim: text)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(PrismColorToken.statusOkText)
@@ -87,7 +88,7 @@ public struct SidebarRow: View {
         case .attention(let text):
             Text(verbatim: text)
                 .font(.system(size: 11, weight: .bold).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(PrismColorToken.statusWarnRing.rgba(in: appearance).contrastingInk.color)
                 .padding(.horizontal, 6)
                 .frame(minWidth: 18, minHeight: 18)
                 .background(Capsule().fill(PrismColorToken.statusWarnRing))
@@ -151,7 +152,6 @@ struct PrismSelectionStroke: ShapeStyle {
     }
 }
 
-/// A folder symbol in its color on a tinted rounded square.
 public struct FolderBadge: View {
     var symbol: HostSymbol
     var color: HostColor
@@ -164,13 +164,7 @@ public struct FolderBadge: View {
     }
 
     public var body: some View {
-        HostSymbolImage(symbol, size: size * 0.66, weight: .semibold)
-            .foregroundStyle(color.color)
-            .frame(width: size, height: size)
-            .background(
-                RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
-                    .fill(color.wash(0.18))
-            )
+        SymbolTile(symbol: symbol, color: color, size: size)
             .accessibilityHidden(true)
     }
 }
