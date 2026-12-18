@@ -1,5 +1,6 @@
 import AppKit
 import ObjectiveC
+import SwiftUI
 import Testing
 @testable import TermosDesign
 
@@ -17,5 +18,33 @@ struct ConfirmationWindowTests {
         let mainOverride = (class_getInstanceMethod(PrismConfirmationWindow.self, mainSelector).map { method_getImplementation($0) })
         #expect(keyOverride != nil && keyOverride != keyBase)
         #expect(mainOverride != nil && mainOverride != mainBase)
+    }
+
+    @Test("The confirmation root paints nothing outside the window corners")
+    @MainActor func cornersAreClipped() {
+        let root = PrismConfirmationWindowRoot(
+            card: PrismConfirmationCard(title: "Delete?", actions: []),
+            colorScheme: .light,
+            reduceTransparencyOverride: nil,
+            increasedContrastOverride: nil
+        )
+        let renderer = ImageRenderer(content: root)
+        renderer.scale = 1
+        renderer.proposedSize = ProposedViewSize(width: 240, height: 180)
+        let image = renderer.cgImage!
+        let provider = image.dataProvider!
+        let data = provider.data! as Data
+        let bytesPerPixel = image.bitsPerPixel / 8
+        func alpha(x: Int, y: Int) -> UInt8 {
+            // CGImage rows run top to bottom here; y counts from the top row.
+            data[(y * image.bytesPerRow) + x * bytesPerPixel + 3]
+        }
+        let right = image.width - 1
+        let bottom = image.height - 1
+        #expect(alpha(x: 0, y: 0) == 0)
+        #expect(alpha(x: right, y: 0) == 0)
+        #expect(alpha(x: 0, y: bottom) == 0)
+        #expect(alpha(x: right, y: bottom) == 0)
+        #expect(alpha(x: image.width / 2, y: image.height / 2) > 0)
     }
 }

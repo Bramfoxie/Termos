@@ -229,7 +229,7 @@ final class PrismConfirmationWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 }
 
-private struct PrismConfirmationWindowRoot: View {
+struct PrismConfirmationWindowRoot: View {
     var card: PrismConfirmationCard
     var colorScheme: ColorScheme
     var reduceTransparencyOverride: Bool?
@@ -243,6 +243,7 @@ private struct PrismConfirmationWindowRoot: View {
                 .accessibilityHidden(true)
             card
         }
+        .clipShape(RoundedRectangle(cornerRadius: PrismRadius.window, style: .continuous))
         .opacity(shown ? 1 : 0)
         .animation(.smooth(duration: 0.18), value: shown)
         .onAppear { shown = true }
