@@ -188,6 +188,8 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     /// Ended sessions kept with their terminals. Past it the oldest ended session is released.
     @ObservationIgnored var endedLimit = 20
     @ObservationIgnored private var endedCount: UInt64 = 0
+    /// The hosts of released sessions, so a late transfer on one is logged under its host.
+    @ObservationIgnored private var released: [(session: UUID, hostID: UUID, hostLabel: String)] = []
     @ObservationIgnored let makeTerminal: (HostSnapshot, AIWatchFeed) -> TerminalSession
     @ObservationIgnored let now: () -> Date
     /// Ends the approvals and session grants of a host.
@@ -394,14 +396,29 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     }
 
     public func upload(_ request: AIUploadRequest, source: any AIByteSource) async -> AITransferOutcome {
-        guard let watch = session(request.sessionID) else { return .notFound }
+        guard let watch = session(request.sessionID) else {
+            await abandon(AIAbandonedTransfer(
+                sessionID: request.sessionID, direction: .upload, remotePath: request.remotePath,
+                localPath: request.localPath, failure: nil))
+            return .notFound
+        }
         return await watch.perform { await self.upload(request, source: source, watch: watch) }
     }
 
     private func upload(_ request: AIUploadRequest, source: any AIByteSource, watch: AIWatchSession) async -> AITransferOutcome {
         let mark = recorder.start()
-        if let refusal = await check(watch, revision: request.revision) { return refusal.transfer }
-        guard let shown = await shownPath(request.remotePath, watch: watch) else { return .notFound }
+        if let refusal = await check(watch, revision: request.revision) {
+            await logUnstarted(
+                request.sessionID, .upload, remotePath: request.remotePath, localPath: request.localPath,
+                refusal: refusal, mark: mark)
+            return refusal.transfer
+        }
+        guard let shown = await shownPath(request.remotePath, watch: watch) else {
+            await logUnstarted(
+                request.sessionID, .upload, remotePath: request.remotePath, localPath: request.localPath,
+                refusal: .notFound, mark: mark)
+            return .notFound
+        }
         let entry = watch.begin(.upload, text: shown, at: mark.date)
         let outcome = await performUpload(request, source: source, watch: watch, shown: shown)
         let logged = await loggedPath(shown, local: request.localPath, watch: watch, localIsSource: true)
@@ -410,14 +427,29 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     }
 
     public func download(_ request: AIDownloadRequest, sink: any AIByteSink) async -> AITransferOutcome {
-        guard let watch = session(request.sessionID) else { return .notFound }
+        guard let watch = session(request.sessionID) else {
+            await abandon(AIAbandonedTransfer(
+                sessionID: request.sessionID, direction: .download, remotePath: request.remotePath,
+                localPath: request.localPath, failure: nil))
+            return .notFound
+        }
         return await watch.perform { await self.download(request, sink: sink, watch: watch) }
     }
 
     private func download(_ request: AIDownloadRequest, sink: any AIByteSink, watch: AIWatchSession) async -> AITransferOutcome {
         let mark = recorder.start()
-        if let refusal = await check(watch, revision: request.revision) { return refusal.transfer }
-        guard let shown = await shownPath(request.remotePath, watch: watch) else { return .notFound }
+        if let refusal = await check(watch, revision: request.revision) {
+            await logUnstarted(
+                request.sessionID, .download, remotePath: request.remotePath, localPath: request.localPath,
+                refusal: refusal, mark: mark)
+            return refusal.transfer
+        }
+        guard let shown = await shownPath(request.remotePath, watch: watch) else {
+            await logUnstarted(
+                request.sessionID, .download, remotePath: request.remotePath, localPath: request.localPath,
+                refusal: .notFound, mark: mark)
+            return .notFound
+        }
         let entry = watch.begin(.download, text: shown, at: mark.date)
         let outcome = await performDownload(request, sink: sink, watch: watch, shown: shown)
         let logged = await loggedPath(shown, local: request.localPath, watch: watch, localIsSource: false)
@@ -554,6 +586,47 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             result = .notFound
         }
         recorder.record(action, from: mark, hostID: watch.hostID, hostLabel: watch.hostLabel, detail: path, result: result)
+    }
+
+    public func abandon(_ transfer: AIAbandonedTransfer) async {
+        await logUnstarted(
+            transfer.sessionID, transfer.direction, remotePath: transfer.remotePath, localPath: transfer.localPath,
+            refusal: transfer.failure.map(Refusal.failed) ?? .notFound, mark: recorder.start())
+    }
+
+    private func logUnstarted(
+        _ sessionID: UUID, _ direction: AIAbandonedTransfer.Direction, remotePath: String, localPath: String?,
+        refusal: Refusal, mark: AIActivityRecorder.Mark
+    ) async {
+        let former = released.last { $0.session == sessionID }
+        let hostID = session(sessionID)?.hostID ?? former?.hostID
+        var secrets: [String] = []
+        if let hostID { secrets = await AIRoutePin.redactionValues(hostID: hostID, hosts: hosts) }
+        let remote = AIRedaction.redact(remotePath, secrets: secrets)
+        let local = localPath.map { AIRedaction.redact($0, secrets: secrets) }
+        let watch = session(sessionID)
+        let result: AIActivityEntry.Result
+        let shown: AIServiceFailure
+        switch refusal {
+        case .notFound:
+            shown = watch?.hasEnded == true ? .unreachable : .unavailable
+            result = .failed(shown)
+        case .stale:
+            shown = .cancelled
+            result = .stale
+        case .failed(let failure):
+            shown = failure
+            result = .failed(failure)
+        }
+        let isUpload = direction == .upload
+        if let watch {
+            let entry = watch.begin(isUpload ? .upload : .download, text: remote, at: mark.date)
+            watch.end(entry, outcome: .failed(shown), duration: ContinuousClock.now - mark.clock)
+        }
+        let detail = local.map { isUpload ? "\($0) -> \(remote)" : "\(remote) -> \($0)" } ?? remote
+        recorder.record(
+            isUpload ? .upload : .download, from: mark, hostID: hostID,
+            hostLabel: watch?.hostLabel ?? former?.hostLabel ?? "", detail: detail, result: result)
     }
 
     /// The user stops an agent session from its tab or the agents screen.
@@ -733,6 +806,8 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     private func end(_ watch: AIWatchSession, notify: Bool) {
         guard let index = sessions.firstIndex(where: { $0 === watch }) else { return }
         sessions.remove(at: index)
+        released.append((watch.id, watch.hostID, watch.hostLabel))
+        if released.count > 100 { released.removeFirst() }
         watch.cancelOperations()
         watch.command.close()
         watch.feed.close()

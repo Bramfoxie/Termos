@@ -96,6 +96,7 @@ private func approve(
     let missing = try await call(harness, "ssh_upload", upload(session, local: scratch.path("missing")))
     #expect(missing.text == "Could not read the local file.")
     #expect(await harness.app.uploads.isEmpty)
+    #expect(await harness.app.abandoned.map(\.failure) == [.localIO])
     let viaLink = try object(try await call(harness, "ssh_download", download(session, local: scratch.path("link"))))
     #expect(viaLink["saved_to"] as? String == target)
     #expect(scratch.contents("real") == Data("hello".utf8))
@@ -371,6 +372,7 @@ private func approve(
     #expect(try await send(["content_base64": "!!!"]).text == "content_base64 is not valid base64")
     #expect(!(try await send(["content": String(repeating: "a", count: 16)])).isError)
     #expect(await harness.app.uploads.count == 1)
+    #expect(await harness.app.abandoned.map(\.failure) == [.limitExceeded, .limitExceeded])
 }
 
 @Test func cancelBeforeDownloadPublicationDiscardsTheStagedFile() async throws {

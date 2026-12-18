@@ -103,6 +103,14 @@ extension AIToolExecutor {
         }
     }
 
+    private func abandon(
+        _ sessionID: UUID, _ direction: AIAbandonedTransfer.Direction, _ remotePath: String,
+        localPath: String? = nil, failure: AIServiceFailure? = nil
+    ) async {
+        await dependencies.transfers.abandon(AIAbandonedTransfer(
+            sessionID: sessionID, direction: direction, remotePath: remotePath, localPath: localPath, failure: failure))
+    }
+
     private enum UploadSource {
         case inline(Data)
         case local(AILocalFile)
@@ -120,10 +128,6 @@ extension AIToolExecutor {
         } else {
             throw AIToolFailure(result: .failure("Provide exactly one of 'content', 'content_base64', or 'local_path'."))
         }
-        guard data.count <= configuration.maxInlineBytes else {
-            throw AIToolFailure(result: .failure(
-                "File exceeds the \(configuration.maxInlineBytes)-byte inline transfer limit."))
-        }
         return data
     }
 
@@ -133,7 +137,10 @@ extension AIToolExecutor {
             return .failure("session_id and remote_path are required")
         }
         let generation = await broker.generation
-        guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
+        guard let authority = await authority(for: sessionID) else {
+            await abandon(sessionID, .upload, remotePath, localPath: a.string("local_path"))
+            return Self.notFound("session")
+        }
         let source: UploadSource
         let operationSource: AIOperation.Source
         if let localPath = a.string("local_path") {
@@ -144,6 +151,10 @@ extension AIToolExecutor {
         } else {
             do throws(AIToolFailure) {
                 let data = try inlineUploadBytes(a)
+                guard data.count <= configuration.maxInlineBytes else {
+                    await abandon(sessionID, .upload, remotePath, failure: .limitExceeded)
+                    return .failure("File exceeds the \(configuration.maxInlineBytes)-byte inline transfer limit.")
+                }
                 source = .inline(data)
                 operationSource = .inline(byteCount: data.count, sha256: AIOperation.digest(data))
             } catch {
@@ -173,6 +184,7 @@ extension AIToolExecutor {
                 localPath = file.path
                 byteCount = file.byteCount ?? 0
             } catch {
+                await abandon(sessionID, .upload, remotePath, localPath: file.path, failure: .localIO)
                 return .failure((error as? AILocalFileError) == .changed
                     ? "The local file changed after approval."
                     : "Could not read the local file.")
@@ -212,7 +224,10 @@ extension AIToolExecutor {
             return .failure("session_id and remote_path are required")
         }
         let generation = await broker.generation
-        guard let authority = await authority(for: sessionID) else { return Self.notFound("session") }
+        guard let authority = await authority(for: sessionID) else {
+            await abandon(sessionID, .download, remotePath, localPath: a.string("local_path"))
+            return Self.notFound("session")
+        }
         let destination: AIOperation.Destination
         if let localPath = a.string("local_path") {
             let file = (try? await AIFileIO.run { AILocalPaths.resolveDestination(localPath) })
@@ -268,6 +283,7 @@ extension AIToolExecutor {
         do {
             writer = try await AIFileIO.run { try AILocalPaths.openDestination(file) }
         } catch {
+            await abandon(request.sessionID, .download, request.remotePath, localPath: file.path, failure: .localIO)
             return .failure("Could not write the local file.")
         }
         let result = await finishDownload(request, file: file, writer: writer, generation: generation, scope: scope)

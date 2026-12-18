@@ -206,6 +206,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     var transferLatch: Latch?
     private(set) var uploads: [(request: AIUploadRequest, data: Data, reads: [Int])] = []
     private(set) var downloads: [AIDownloadRequest] = []
+    private(set) var abandoned: [AIAbandonedTransfer] = []
     private(set) var disconnectAllCount = 0
     var disconnectLatch: Latch?
 
@@ -523,6 +524,10 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         }
         if let failure, !downloadIgnoresSinkErrors { return .failed(failure) }
         return .completed(bytes: downloadReportsBytes ?? Int64(downloadContent.count))
+    }
+
+    func abandon(_ transfer: AIAbandonedTransfer) async {
+        abandoned.append(transfer)
     }
 
 }

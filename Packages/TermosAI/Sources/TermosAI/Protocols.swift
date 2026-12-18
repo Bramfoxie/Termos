@@ -93,6 +93,31 @@ public protocol AISessionService: Sendable {
     func disconnectOwned(by owner: UUID) async
 }
 
+/// An upload or download that ended before `upload` or `download` was called.
+public struct AIAbandonedTransfer: Sendable, Equatable {
+    public enum Direction: Sendable, Equatable {
+        case upload
+        case download
+    }
+
+    public let sessionID: UUID
+    public let direction: Direction
+    public let remotePath: String
+    public let localPath: String?
+    /// Nil when the session cannot be used; the service knows the reason.
+    public let failure: AIServiceFailure?
+
+    public init(
+        sessionID: UUID, direction: Direction, remotePath: String, localPath: String?, failure: AIServiceFailure?
+    ) {
+        self.sessionID = sessionID
+        self.direction = direction
+        self.remotePath = remotePath
+        self.localPath = localPath
+        self.failure = failure
+    }
+}
+
 public protocol AITransferService: Sendable {
     /// Streams `source` to `request.remotePath` after the same visibility and revision check as
     /// `run`. Read in bounded chunks through EOF. Stage the remote write until the source
@@ -103,6 +128,9 @@ public protocol AITransferService: Sendable {
     /// `.failed(.limitExceeded)` when `sink.write` throws or when the remote size exceeds
     /// `sink.maximumByteCount`.
     func download(_ request: AIDownloadRequest, sink: any AIByteSink) async -> AITransferOutcome
+
+    /// Records a transfer the user would otherwise not learn about.
+    func abandon(_ transfer: AIAbandonedTransfer) async
 }
 
 /// Shows approval cards to the user.
