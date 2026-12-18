@@ -94,7 +94,8 @@ struct AITokenRow: View {
                         .font(model.revealedToken == nil ? PrismTextStyle.caption.font : PrismTextStyle.monoCaption.font)
                         .foregroundStyle(model.revealedToken == nil ? PrismColorToken.inkTertiary : PrismColorToken.inkPrimary)
                         .textSelection(.enabled)
-                        .lineLimit(1)
+                        .lineLimit(model.revealedToken == nil ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: true)
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
