@@ -81,7 +81,7 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
         }
         .background {
             if style == .glass {
-                shape.fill(.clear).prismGlass(in: shape)
+                shape.fill(.clear).prismGlass(in: shape, level: .regular)
             }
         }
         .prismFocusRing(isEnabled && (isFocused || forced == .focused), in: shape)

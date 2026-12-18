@@ -270,7 +270,7 @@ public struct PanelHeader: View {
     }
 }
 
-/// A rounded group of rows on the field fill, with hairlines between rows.
+/// A rounded group with hairlines between rows.
 public struct PrismGroup<Content: View>: View {
     var content: Content
 
@@ -290,13 +290,13 @@ public struct PrismGroup<Content: View>: View {
                 }
             }
         }
-        .background(shape.fill(PrismColorToken.field))
-        .overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
         .clipShape(shape)
+        .prismGlass(in: shape)
+        .containerShape(shape)
     }
 }
 
-/// A list of rows on glass with hairlines between rows, as the recent hosts on home.
+/// A list with hairlines between rows, as on the recent hosts screen.
 public struct GlassList<Content: View>: View {
     var content: Content
 

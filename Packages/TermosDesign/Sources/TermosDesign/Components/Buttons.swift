@@ -189,7 +189,7 @@ public struct ToolbarGroup<Content: View>: View {
             content
         }
         .padding(PrismSpacing.s4)
-        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.group))
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.group), level: .regular)
     }
 }
 

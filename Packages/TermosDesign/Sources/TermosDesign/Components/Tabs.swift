@@ -111,7 +111,6 @@ public struct TabCapsule<ID: Hashable & Sendable>: View {
             .prismGlass(
                 in: Capsule(),
                 level: isActive || isHovered ? .strong : .regular,
-                shadow: compact && !isActive ? nil : .glass,
                 tint: isActive ? item.color.rgba : nil,
                 interactive: true
             )

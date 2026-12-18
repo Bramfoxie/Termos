@@ -2,17 +2,20 @@ import SwiftUI
 
 /// How thick a glass surface is. Each level maps to a fill token.
 public enum GlassLevel: String, CaseIterable, Sendable {
-    /// White 56 percent in light: sidebar, cards, inactive tab capsules.
+    /// Opaque fill for in-page groups, cards and panels.
+    case surface
+    /// Sidebar and inactive tab capsules.
     case regular
-    /// White 74 percent in light: quick connect field, buttons, sudo hint.
+    /// Active tab capsules and bars.
     case strong
-    /// White 90 percent in light: selected segment and toolbar thumb.
+    /// High-opacity glass for overlays.
     case bright
     /// Near opaque: sheets, alerts, popovers.
     case sheet
 
     public var fill: PrismColorToken {
         switch self {
+        case .surface: .surface
         case .regular: .glassFill
         case .strong: .glassStrong
         case .bright: .glassBright
@@ -69,8 +72,7 @@ struct GlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                         shape.strokeBorder(rimGradient, lineWidth: 1)
                     }
                     shape
-                        .inset(by: -0.25)
-                        .stroke(hairline.color, lineWidth: 0.5)
+                        .strokeBorder(PrismColorToken.surfaceOutline, lineWidth: PrismStroke.outline)
                 }
                 .allowsHitTesting(false)
             }
@@ -91,13 +93,6 @@ struct GlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                     .overlay { shape.fill(fill.color) }
             }
         }
-    }
-
-    private var hairline: PrismRGBA {
-        if let tint {
-            return tint.withAlpha(0.55)
-        }
-        return PrismShadow.recipe(shadow ?? .glass, in: appearance).hairline
     }
 
     private var rimGradient: LinearGradient {
@@ -149,10 +144,10 @@ extension View {
     ///   - interactive: lets Liquid Glass react to the pointer; ignored by the frosted backing.
     public func prismGlass<S: InsettableShape>(
         in shape: S,
-        level: GlassLevel = .regular,
-        shadow: PrismShadow.Kind? = .glass,
+        level: GlassLevel = .surface,
+        shadow: PrismShadow.Kind? = nil,
         tint: PrismRGBA? = nil,
-        tintAmount: Double = 0.26,
+        tintAmount: Double = 0.14,
         rim: Bool = true,
         interactive: Bool = false
     ) -> some View {
@@ -163,7 +158,7 @@ extension View {
                 shadow: shadow,
                 tint: tint,
                 tintAmount: tintAmount,
-                rim: rim,
+                rim: rim && level != .surface,
                 interactive: interactive
             )
         )
@@ -184,13 +179,12 @@ public struct GlassPanel<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous))
+            .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous), level: .regular)
             .containerShape(RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous))
     }
 }
 
-/// A glass card with the 16 point card radius. `wash` adds the host colored light in the
-/// top leading corner, as on pinned host cards.
+/// `wash` adds host color to the top leading corner of the card.
 public struct GlassCard<Content: View>: View {
     var padding: CGFloat
     var wash: HostColor?

@@ -12,7 +12,7 @@ public struct PrismBlur: Hashable, Sendable {
     public static let sheet = PrismBlur(radius: 44, saturation: 2.1)
 }
 
-/// A shadow made of a hairline outline and soft drops.
+/// Soft drops for a floating layer.
 public struct PrismShadow: Hashable, Sendable {
     public struct Drop: Hashable, Sendable {
         public var color: PrismRGBA
@@ -21,37 +21,17 @@ public struct PrismShadow: Hashable, Sendable {
     }
 
     public enum Kind: String, CaseIterable, Sendable {
-        /// Glass on the window: sidebar, cards, capsules.
-        case glass
         /// Layers that float above content: sheets, alerts, popovers.
         case float
     }
 
-    public var hairline: PrismRGBA
     public var drops: [Drop]
 
     public static func recipe(_ kind: Kind, in appearance: PrismAppearance) -> PrismShadow {
         // CSS spreads of -10 to -20 points are folded into smaller radii and alphas.
         switch (kind, appearance.isDark) {
-        case (.glass, false):
-            PrismShadow(
-                hairline: PrismRGBA(hex: 0x1E143C, alpha: 0.10),
-                drops: [
-                    Drop(color: PrismRGBA(hex: 0x1E143C, alpha: 0.06), radius: 1, y: 1),
-                    Drop(color: PrismRGBA(hex: 0x281A5A, alpha: 0.16), radius: 12, y: 12),
-                ]
-            )
-        case (.glass, true):
-            PrismShadow(
-                hairline: PrismRGBA(hex: 0x000000, alpha: 0.5),
-                drops: [
-                    Drop(color: PrismRGBA(hex: 0x000000, alpha: 0.3), radius: 1, y: 1),
-                    Drop(color: PrismRGBA(hex: 0x000000, alpha: 0.45), radius: 14, y: 14),
-                ]
-            )
         case (.float, false):
             PrismShadow(
-                hairline: PrismRGBA(hex: 0x1E143C, alpha: 0.12),
                 drops: [
                     Drop(color: PrismRGBA(hex: 0x281A5A, alpha: 0.28), radius: 28, y: 28),
                     Drop(color: PrismRGBA(hex: 0x281A5A, alpha: 0.12), radius: 8, y: 8),
@@ -59,7 +39,6 @@ public struct PrismShadow: Hashable, Sendable {
             )
         case (.float, true):
             PrismShadow(
-                hairline: PrismRGBA(hex: 0x000000, alpha: 0.6),
                 drops: [
                     Drop(color: PrismRGBA(hex: 0x000000, alpha: 0.6), radius: 32, y: 32),
                     Drop(color: PrismRGBA(hex: 0x000000, alpha: 0.4), radius: 9, y: 9),
@@ -82,7 +61,6 @@ struct PrismShadowModifier: ViewModifier {
 }
 
 extension View {
-    /// Adds the soft drops of a shadow recipe. The hairline is drawn by the glass surfaces.
     public func prismShadow(_ kind: PrismShadow.Kind) -> some View {
         modifier(PrismShadowModifier(kind: kind))
     }

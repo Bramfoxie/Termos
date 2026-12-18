@@ -215,7 +215,7 @@ struct MetricTokensPage: View {
                                 .multilineTextAlignment(.center)
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .frame(width: 160, height: 110)
-                                .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous), level: level, shadow: level == .sheet ? .float : .glass)
+                                .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous), level: level, shadow: level == .sheet ? .float : nil)
                         }
                     }
                 }
