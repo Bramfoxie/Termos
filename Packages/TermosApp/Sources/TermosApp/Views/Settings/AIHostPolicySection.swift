@@ -51,8 +51,7 @@ struct AIHostPolicySection: View {
     }
 
     private func list(hosts: [HostSnapshot], shown: [HostSnapshot]) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PrismRadius.group, style: .continuous)
-        return VStack(spacing: 0) {
+        PrismGroup {
             if hosts.isEmpty {
                 PanelEmptyState(systemImage: "server.rack", title: l(.hostsEmptyTitle), message: l(.agentNoHostsMessage))
                     .padding(12)
@@ -61,21 +60,11 @@ struct AIHostPolicySection: View {
                     .padding(12)
             } else {
                 columnHeader
-                LazyVStack(spacing: 0) {
-                    ForEach(shown) { host in
-                        hairline
-                        row(host)
-                    }
+                ForEach(shown) { host in
+                    row(host)
                 }
             }
         }
-        .background(shape.fill(PrismColorToken.field))
-        .overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
-        .clipShape(shape)
-    }
-
-    private var hairline: some View {
-        PrismHairline()
     }
 
     private var columnHeader: some View {

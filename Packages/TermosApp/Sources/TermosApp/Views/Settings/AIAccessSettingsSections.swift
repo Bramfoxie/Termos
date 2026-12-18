@@ -110,24 +110,24 @@ struct AITokenRow: View {
                 .buttonStyle(.prism(.secondary, size: .small))
                 .fixedSize()
                 .disabled(model.token == .authenticating)
-            }
-            HStack {
-                if let note {
-                    Text(verbatim: note.text)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(note.isError ? PrismColorToken.statusBadText : PrismColorToken.inkTertiary)
-                }
-                if model.token == .failed(.accessDenied) {
-                    Button { Task { await model.toggleToken(reason: l(.agentTokenRevealReason)) } } label: { Text(verbatim: l(.commonTryAgain)) }
-                        .buttonStyle(.prismLink)
-                }
-                Spacer()
                 Button(action: onRotate) {
                     Label { Text(verbatim: l(.aiRegenerate)) } icon: { Image(systemName: "arrow.triangle.2.circlepath") }
                 }
-                .buttonStyle(.prismLink)
+                .buttonStyle(.prism(.secondary, size: .small))
+                .fixedSize()
             }
-            .padding(.leading, 28)
+            if let note {
+                HStack {
+                    Text(verbatim: note.text)
+                        .prismText(.caption)
+                        .foregroundStyle(note.isError ? PrismColorToken.statusBadText : PrismColorToken.inkTertiary)
+                    if model.token == .failed(.accessDenied) {
+                        Button { Task { await model.toggleToken(reason: l(.agentTokenRevealReason)) } } label: { Text(verbatim: l(.commonTryAgain)) }
+                            .buttonStyle(.prismLink)
+                    }
+                }
+                .padding(.leading, 28)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -166,8 +166,9 @@ struct AIClientSection: View {
             VStack(alignment: .leading, spacing: 10) {
                 PrismSegmentedControl(
                     selection: $model.client,
-                    segments: AIClientKind.allCases.map { PrismSegment($0, title: $0.title) },
-                    fillsWidth: true)
+                    segments: AIClientKind.allCases.map { PrismSegment($0, title: $0.title) }
+                )
+                .fixedSize()
                 Text(verbatim: model.snippet(for: model.client))
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(PrismColorToken.terminalForeground)
@@ -175,13 +176,10 @@ struct AIClientSection: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
-                    .background {
-                        let shape = RoundedRectangle(cornerRadius: PrismRadius.group, style: .continuous)
-                        shape.fill(PrismColorToken.terminalBackground).overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
-                    }
+                    .background(PrismColorToken.terminalBackground, in: RoundedRectangle(cornerRadius: PrismRadius.group, style: .continuous))
                     .accessibilityLabel(Text(verbatim: l(.agentSnippetLabel, model.client.title)))
                 HStack {
-                    Text(verbatim: model.client.location)
+                    Text(verbatim: model.client == .claudeCode ? l(.menuTerminal) : model.client.location)
                         .font(PrismTextStyle.monoCaption.font)
                         .foregroundStyle(PrismColorToken.inkTertiary)
                     Spacer()
@@ -191,7 +189,7 @@ struct AIClientSection: View {
                             .foregroundStyle(PrismColorToken.statusOkText)
                     }
                     Button { Task { await model.copySnippet(model.client, reason: l(.agentTokenCopyReason)) } } label: {
-                        Label { Text(verbatim: l(.aiCopyConfig)) } icon: { Image(systemName: "doc.on.doc") }
+                        Label { Text(verbatim: l(.secretCopy)) } icon: { Image(systemName: "doc.on.doc") }
                     }
                     .buttonStyle(.prism(.secondary, size: .small))
                     .fixedSize()
@@ -216,7 +214,8 @@ struct AIDefaultsSection: View {
                 PrismSegmentedControl(selection: $settings.aiConfirmation, segments: [
                     PrismSegment(AICommandConfirmation.confirmEach, title: l(.aiPolicyConfirm)),
                     PrismSegment(AICommandConfirmation.autoRun, title: l(.aiPolicyAutoRun)),
-                ], fillsWidth: true)
+                ])
+                .fixedSize()
                 Text(verbatim: AIPresentation.defaultConfirmationNote(localizer: l))
                     .font(PrismTextStyle.caption.font)
                     .lineSpacing(2)
@@ -231,7 +230,8 @@ struct AIDefaultsSection: View {
                 PrismSegmentedControl(selection: $settings.aiShowsTabs, segments: [
                     PrismSegment(true, title: l(.agentTabShow)),
                     PrismSegment(false, title: l(.agentTabHide)),
-                ], fillsWidth: true)
+                ])
+                .fixedSize()
                 .accessibilityLabel(Text(verbatim: l(.agentShowTabs)))
                 Text(verbatim: AIPresentation.defaultTabNote(showsTabs: settings.aiShowsTabs, localizer: l))
                     .font(PrismTextStyle.caption.font)
@@ -248,7 +248,8 @@ struct AIDefaultsSection: View {
                     PrismSegment(AICloseBehavior.ask, title: l(.aiCloseAsk)),
                     PrismSegment(AICloseBehavior.keepAlive, title: l(.aiCloseKeep)),
                     PrismSegment(AICloseBehavior.disconnect, title: l(.aiCloseDisconnect)),
-                ], fillsWidth: true)
+                ])
+                .fixedSize()
             }
             .padding(12)
         }
