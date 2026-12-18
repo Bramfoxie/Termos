@@ -88,50 +88,9 @@ public struct SFTPTransferOptions: Sendable {
         stopOnError: Bool = false,
         maximumDepth: Int = 128,
         maximumEntriesPerDirectory: Int = 1_000_000,
-        resumeIdentity: String? = nil
-    ) {
-        self.init(
-            pipelineDepth: pipelineDepth, chunkSize: chunkSize, conflict: conflict, atomic: atomic,
-            preserveAttributes: preserveAttributes, symlinks: symlinks, stopOnError: stopOnError,
-            maximumDepth: maximumDepth, maximumEntriesPerDirectory: maximumEntriesPerDirectory,
-            resumeIdentity: resumeIdentity, fullDurability: false
-        )
-    }
-
-    public init(
-        pipelineDepth: Int = 64,
-        chunkSize: Int = 32 * 1024,
-        conflict: SFTPConflictPolicy = .fail,
-        atomic: Bool = true,
-        preserveAttributes: Bool = false,
-        symlinks: SFTPSymlinkPolicy = .skip,
-        stopOnError: Bool = false,
-        maximumDepth: Int = 128,
-        maximumEntriesPerDirectory: Int = 1_000_000,
-        resumeIdentity: String? = nil,
-        fullDurability: Bool
-    ) {
-        self.init(
-            pipelineDepth: pipelineDepth, chunkSize: chunkSize, conflict: conflict, atomic: atomic,
-            preserveAttributes: preserveAttributes, symlinks: symlinks, stopOnError: stopOnError,
-            maximumDepth: maximumDepth, maximumEntriesPerDirectory: maximumEntriesPerDirectory,
-            resumeIdentity: resumeIdentity, fullDurability: fullDurability, expectedLocalDirectory: nil
-        )
-    }
-
-    public init(
-        pipelineDepth: Int = 64,
-        chunkSize: Int = 32 * 1024,
-        conflict: SFTPConflictPolicy = .fail,
-        atomic: Bool = true,
-        preserveAttributes: Bool = false,
-        symlinks: SFTPSymlinkPolicy = .skip,
-        stopOnError: Bool = false,
-        maximumDepth: Int = 128,
-        maximumEntriesPerDirectory: Int = 1_000_000,
         resumeIdentity: String? = nil,
         fullDurability: Bool = false,
-        expectedLocalDirectory: SFTPLocalDirectoryIdentity?
+        expectedLocalDirectory: SFTPLocalDirectoryIdentity? = nil
     ) {
         self.expectedLocalDirectory = expectedLocalDirectory
         self.pipelineDepth = min(256, max(1, pipelineDepth))

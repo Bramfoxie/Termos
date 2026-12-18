@@ -23,7 +23,7 @@ extension SFTPClient {
     /// Sends an extended request. The payload is appended to the request after
     /// the extension name. The result is the extended reply, or empty data for
     /// a plain OK status.
-    public func extendedRequest(_ name: String, payload: Data = Data()) async throws -> Data {
+    func extendedRequest(_ name: String, payload: Data = Data()) async throws -> Data {
         try await extendedRequest(name, payload: payload, changesTheServer: true)
     }
 
@@ -59,7 +59,7 @@ extension SFTPClient {
     }
 
     /// Resolves a leading tilde on the server. Needs expand-path@openssh.com.
-    public func expandPath(_ path: some SFTPPathConvertible) async throws -> SFTPPath {
+    func expandPath(_ path: some SFTPPathConvertible) async throws -> SFTPPath {
         try requireExtension("expand-path@openssh.com")
         let entries = try requireName(
             try await exchange(type: .extended, changesTheServer: false) { writer in
@@ -74,7 +74,7 @@ extension SFTPClient {
     }
 
     /// Needs hardlink@openssh.com.
-    public func hardlink(at path: some SFTPPathConvertible, to existing: some SFTPPathConvertible) async throws {
+    func hardlink(at path: some SFTPPathConvertible, to existing: some SFTPPathConvertible) async throws {
         try requireExtension("hardlink@openssh.com")
         try checked(
             try await exchange(type: .extended) { writer in
@@ -87,7 +87,7 @@ extension SFTPClient {
 
     /// Copies bytes between two open remote files on the server. A length of
     /// zero copies to the end of the source. Needs copy-data.
-    public func copyData(
+    func copyData(
         from source: SFTPHandle, offset: UInt64, length: UInt64,
         to destination: SFTPHandle, at destinationOffset: UInt64
     ) async throws {
@@ -116,11 +116,11 @@ extension SFTPClient {
         }
     }
 
-    public func setPermissions(_ path: some SFTPPathConvertible, to permissions: UInt32) async throws {
+    func setPermissions(_ path: some SFTPPathConvertible, to permissions: UInt32) async throws {
         try await setStat(path, attributes: SFTPAttributes(permissions: permissions & 0o7777))
     }
 
-    public func setOwner(_ path: some SFTPPathConvertible, user: UInt32, group: UInt32) async throws {
+    func setOwner(_ path: some SFTPPathConvertible, user: UInt32, group: UInt32) async throws {
         try await setStat(path, attributes: SFTPAttributes(userID: user, groupID: group))
     }
 

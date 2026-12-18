@@ -278,7 +278,7 @@ public actor SFTPClient {
     }
 
     /// Opens a file, runs body and closes the handle on every path.
-    public func withFile<T: Sendable>(
+    func withFile<T: Sendable>(
         _ path: some SFTPPathConvertible,
         flags: SFTPOpenFlags,
         attributes: SFTPAttributes = SFTPAttributes(),
@@ -394,7 +394,7 @@ public actor SFTPClient {
         )
     }
 
-    public func statVFS(at path: some SFTPPathConvertible) async throws -> SFTPStatVFS {
+    func statVFS(at path: some SFTPPathConvertible) async throws -> SFTPStatVFS {
         guard serverExtensions.keys.contains("statvfs@openssh.com") else {
             throw SFTPError.unsupportedExtension("statvfs@openssh.com")
         }

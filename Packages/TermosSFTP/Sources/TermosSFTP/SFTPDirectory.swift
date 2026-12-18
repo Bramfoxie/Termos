@@ -177,7 +177,7 @@ public struct SFTPDirectoryBatches: AsyncSequence, Sendable {
 }
 
 extension SFTPClient {
-    public nonisolated func directoryEntries(at path: some SFTPPathConvertible) -> SFTPDirectoryListing {
+    nonisolated func directoryEntries(at path: some SFTPPathConvertible) -> SFTPDirectoryListing {
         SFTPDirectoryListing(client: self, path: path.sftpPath)
     }
 
