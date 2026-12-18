@@ -148,7 +148,7 @@ private struct SecretPromptCard: View {
                 .padding(.top, 16)
             if let saveLabel {
                 Toggle(isOn: $save) { Text(verbatim: saveLabel).font(PrismTextStyle.callout.font) }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(PrismSwitchToggleStyle())
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 10)
             }
