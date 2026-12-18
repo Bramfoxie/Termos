@@ -20,21 +20,30 @@ let package = Package(
         .target(
             name: "TermosTerminal",
             dependencies: [
-                "TermosTerminalPTY",
                 .product(name: "TermosCore", package: "TermosKit"),
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ],
             path: "Sources/TermosTerminal"
         ),
+        .target(
+            name: "TermosTerminalSupport",
+            dependencies: [
+                "TermosTerminal",
+                "TermosTerminalPTY",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ],
+            path: "Sources/TermosTerminalSupport"
+        ),
         .testTarget(
             name: "TermosTerminalTests",
-            dependencies: ["TermosTerminal"],
+            dependencies: ["TermosTerminal", "TermosTerminalSupport"],
             path: "Tests/TermosTerminalTests"
         ),
         .executableTarget(
             name: "terminal-benchmark",
             dependencies: [
                 "TermosTerminal",
+                "TermosTerminalSupport",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ],
             path: "Sources/terminal-benchmark"

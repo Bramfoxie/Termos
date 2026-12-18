@@ -2,8 +2,8 @@ import Foundation
 
 /// The byte source and sink a terminal session attaches to.
 ///
-/// The app adapts an SSH shell to this protocol. `LocalProcessIO` in this
-/// package is a PTY backed implementation for tests, previews and benchmarks.
+/// The app adapts an SSH shell to this protocol. The package support
+/// target provides a PTY backed implementation for tests and benchmarks.
 ///
 /// Pull based: the session calls `read` only when its bounded queue has
 /// room, so backpressure is structural and no unbounded buffer can form
@@ -33,7 +33,7 @@ public protocol TerminalIO: Sendable {
 /// Failures a `TerminalIO` operation can report.
 ///
 /// Cancellation uses `CancellationError`, and a local child exit status
-/// stays on `LocalProcessIO.exitCode`; neither is mixed in here.
+/// stays on the local process type; neither is mixed in here.
 public enum TerminalIOError: Error, Sendable, Equatable {
     /// The source ended from the outside, usually `close` racing a read.
     case closed

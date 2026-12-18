@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import TermosTerminal
+import TermosTerminalSupport
 
 struct RunRecord: Codable {
     var workload: String

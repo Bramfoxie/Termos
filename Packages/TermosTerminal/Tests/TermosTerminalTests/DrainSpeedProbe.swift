@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import TermosTerminal
+@testable import TermosTerminalSupport
 
 @Suite("Drain speed probe")
 struct DrainSpeedProbe {

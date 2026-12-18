@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import TermosTerminal
+import TermosTerminalSupport
 
 setlinebuf(stdout)
 

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import TermosTerminal
+@testable import TermosTerminalSupport
 
 final class ScriptIO: TerminalIO, @unchecked Sendable {
     private let lock = NSLock()

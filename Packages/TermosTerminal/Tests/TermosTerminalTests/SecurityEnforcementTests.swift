@@ -3,6 +3,7 @@ import CryptoKit
 import SwiftTerm
 import Testing
 @testable import TermosTerminal
+@testable import TermosTerminalSupport
 
 @MainActor final class TestBoard: TerminalClipboard {
     var value = "safe"

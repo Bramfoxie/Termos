@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import TermosTerminal
+@testable import TermosTerminalSupport
 
 struct Deadline: Error {}
 

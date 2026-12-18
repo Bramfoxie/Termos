@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SwiftTerm
+import TermosTerminal
 import TermosTerminalPTY
 
 /// Failures from launching the local process.
