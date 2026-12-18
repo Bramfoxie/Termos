@@ -16,7 +16,7 @@ public struct OSLabel: View {
             Text(verbatim: text)
                 .font(.system(size: 12))
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(.middle)
         }
         .foregroundStyle(PrismColorToken.inkSecondary)
         .accessibilityElement(children: .combine)
