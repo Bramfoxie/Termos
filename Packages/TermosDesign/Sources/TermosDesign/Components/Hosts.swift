@@ -161,6 +161,7 @@ public struct LiveSessionCard: View {
                         Text(verbatim: subtitle)
                             .font(.system(size: 12))
                             .foregroundStyle(PrismColorToken.inkSecondary)
+                            .truncationMode(.middle)
                     }
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
