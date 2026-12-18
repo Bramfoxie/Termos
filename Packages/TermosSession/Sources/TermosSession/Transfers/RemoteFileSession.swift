@@ -273,11 +273,7 @@ public final class RemoteFileSession {
         }
         let client: SFTPClient
         do {
-            let channel = try await connection.openSubsystem("sftp")
-            client = SFTPClient(
-                channel: SubsystemSFTPChannel(channel: channel),
-                configuration: SFTPClientConfiguration(stallTimeout: .seconds(30)))
-            try await client.start()
+            client = try await connection.openSFTP(configuration: SFTPClientConfiguration(stallTimeout: .seconds(30)))
         } catch {
             if error is CancellationError { throw error }
             if context.pool.connection(for: route.key) != nil { throw TransferFailure.sftpUnavailable }

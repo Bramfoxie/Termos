@@ -300,17 +300,7 @@ public final class CommandSession: Identifiable {
     /// A new SFTP client on the session's connection. The caller closes it.
     public func openFiles() async throws -> SFTPClient {
         guard let connection, state == .connected else { throw SSHError.connectionLost }
-        let channel = try await connection.openSubsystem("sftp")
-        let client = SFTPClient(
-            channel: SubsystemSFTPChannel(channel: channel),
-            configuration: SFTPClientConfiguration(stallTimeout: .seconds(30)))
-        do {
-            try await client.start()
-        } catch {
-            await client.close()
-            throw error
-        }
-        return client
+        return try await connection.openSFTP(configuration: SFTPClientConfiguration(stallTimeout: .seconds(30)))
     }
 
     /// Gives up the session's place on the connection. Commands in flight fail.

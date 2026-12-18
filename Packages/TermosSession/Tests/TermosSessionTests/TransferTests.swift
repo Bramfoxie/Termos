@@ -100,6 +100,18 @@ struct TransferTests {
         name.hasSuffix(".sftp-resume") || name.hasSuffix(".sftp-resume.meta") || name.hasSuffix(".sftp-part")
     }
 
+    @Test func openSFTPStartsAClientOnTheSubsystem() async throws {
+        let connection = FakeConnection(endpoint: Fixture.hop.endpoint, busyPorts: [], sftp: FakeSFTPServer())
+        let client = try await connection.openSFTP(configuration: SFTPClientConfiguration(stallTimeout: .seconds(30)))
+        #expect(try await client.realpath(".").string == "/home/tester")
+        await client.close()
+
+        let refused = FakeConnection(endpoint: Fixture.hop.endpoint, busyPorts: [])
+        await #expect(throws: SSHError.sessionFailed) {
+            _ = try await refused.openSFTP()
+        }
+    }
+
     @Test func pausedTransferDoesNotResumeOnAnEditedRoute() async throws {
         let transport = FakeTransport()
         let server = FakeSFTPServer()

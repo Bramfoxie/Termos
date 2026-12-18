@@ -378,10 +378,8 @@ public final class TransferEngine {
                 return remote
             }
             defer { context.pool.release(user: user, key: route.key) }
-            guard !Task.isCancelled, let channel = try? await connection.openSubsystem("sftp") else { return remote }
-            let client = SFTPClient(channel: SubsystemSFTPChannel(channel: channel))
+            guard !Task.isCancelled, let client = try? await connection.openSFTP() else { return remote }
             defer { Task { await client.close() } }
-            guard (try? await client.start()) != nil else { return remote }
             return await PartialCleanup.removeRemote(remote, identity: identity, client: client)
         }
         abort.task = work
@@ -577,12 +575,8 @@ final class TransferRunner {
         try Task.checkCancellation()
         let client: SFTPClient
         do {
-            let channel = try await connection.openSubsystem("sftp")
-            client = SFTPClient(
-                channel: SubsystemSFTPChannel(channel: channel),
-                configuration: SFTPClientConfiguration(stallTimeout: .seconds(30)))
+            client = try await connection.openSFTP(configuration: SFTPClientConfiguration(stallTimeout: .seconds(30)))
             self.client = client
-            try await client.start()
         } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
             // A connection that is still open refused the subsystem itself.

@@ -12,6 +12,22 @@ struct SubsystemSFTPChannel: SFTPChannel {
     func close() async { await channel.close() }
 }
 
+extension SSHConnection {
+    /// Opens the sftp subsystem on this connection and starts a client on it.
+    /// A client that fails to start is closed before the error is rethrown.
+    func openSFTP(configuration: SFTPClientConfiguration = SFTPClientConfiguration()) async throws -> SFTPClient {
+        let channel = try await openSubsystem("sftp")
+        let client = SFTPClient(channel: SubsystemSFTPChannel(channel: channel), configuration: configuration)
+        do {
+            try await client.start()
+        } catch {
+            await client.close()
+            throw error
+        }
+        return client
+    }
+}
+
 /// What lstat says about a local path.
 struct LocalInfo: Sendable {
     enum Kind: Sendable { case regular, directory, symlink, other }
