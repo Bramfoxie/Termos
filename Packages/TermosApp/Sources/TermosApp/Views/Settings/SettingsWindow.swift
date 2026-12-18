@@ -19,6 +19,10 @@ struct SettingsWindow: View {
                 .frame(width: 220)
             if SettingsNavigation.showsStoreProblem(for: pane, status: environment.recordStatus) {
                 StoreUnavailableView(model: StoreUnavailableModel(status: environment.recordStatus))
+            } else if pane == .backup, let service = environment.backup {
+                BackupSettingsPane(
+                    operations: .live(service: service, library: environment.library), environment: environment
+                )
             } else {
                 detail
             }
@@ -43,6 +47,9 @@ struct SettingsWindow: View {
                 case .forwarding: ForwardingSettingsPane(environment: environment)
                 case .aiAccess: AIAccessSettingsPane(environment: environment)
                 case .security: SecuritySettingsPane(environment: environment)
+                case .backup:
+                    SettingsTitle(title: l(.backupTitle))
+                    Text(verbatim: l(.backupErrorHostKeyStoreUnavailable))
                 case .about: AboutSettingsPane()
                 }
             }

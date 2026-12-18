@@ -233,7 +233,7 @@ struct MainWindow: View {
             model.focusQuickConnect()
         case .deleteHost:
             if let sample { model.pendingDeletion = .host(sample) }
-        case .settingsGeneral, .settingsTerminal, .settingsForwarding, .settingsAI, .settingsSecurity, .settingsAbout:
+        case .settingsGeneral, .settingsTerminal, .settingsForwarding, .settingsAI, .settingsSecurity, .settingsBackup, .settingsAbout:
             if let pane = screen.settingsPane {
                 environment.settingsNavigation.open(pane) { openSettings() }
             }

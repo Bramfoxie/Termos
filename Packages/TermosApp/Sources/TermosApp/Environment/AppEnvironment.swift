@@ -2,6 +2,7 @@ import Foundation
 import os
 import SwiftData
 import SwiftUI
+import TermosBackup
 import TermosCore
 import TermosRoutes
 import TermosSession
@@ -78,6 +79,7 @@ public final class AppEnvironment {
     public let recordStatus: RecordStorageStatus
     public let settings: AppSettings
     public let library: Library
+    let backup: BackupService?
     /// Terminal tabs and forwards of every window, on one SSH engine.
     public let sessions: SessionCenter
     public let quit = QuitCoordinator()
@@ -140,7 +142,14 @@ public final class AppEnvironment {
             forwardRepository: forwards,
             messages: SessionMarkers.messages(settings.localizer))
         sessions = SessionCenter(engine: engine, settings: settings, library: library)
+        library.beforePublishingRestoredForwards = { [weak sessions] ids in
+            for id in ids { sessions?.forwards.stop(id) }
+        }
         self.sshStateDirectory = sshStateDirectory
+        backup = sshStateDirectory.map {
+            BackupService(library: LiveLibraryArchiveRepository(container: container), secrets: secretStore,
+                          hostKeys: OpenSSHBackupHostKeyStore(stateDirectory: $0))
+        }
         transfers = TransferCenter(engine: engine.transfers, library: library, settings: settings, notifier: notifier)
         aiTokens = AITokenStore(store: tokenStore)
         aiAccess = AIAccessCenter(

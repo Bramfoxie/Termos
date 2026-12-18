@@ -26,6 +26,7 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
     case settingsForwarding = "settings-forwarding"
     case settingsAI = "settings-ai"
     case settingsSecurity = "settings-security"
+    case settingsBackup = "settings-backup"
     case settingsAbout = "settings-about"
 
     /// The host editor tab the screen opens, for the host editor screens.
@@ -46,6 +47,7 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
         case .settingsForwarding: .forwarding
         case .settingsAI: .aiAccess
         case .settingsSecurity: .security
+        case .settingsBackup: .backup
         case .settingsAbout: .about
         default: nil
         }

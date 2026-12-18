@@ -3,7 +3,7 @@ import Observation
 
 /// A pane of the settings window.
 public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
-    case general, terminal, forwarding, aiAccess, security, about
+    case general, terminal, forwarding, aiAccess, security, backup, about
 
     public var id: String { rawValue }
 
@@ -14,6 +14,7 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
         case .forwarding: "arrow.left.arrow.right"
         case .aiAccess: "sparkles"
         case .security: "lock"
+        case .backup: "externaldrive.badge.timemachine"
         case .about: "info.circle"
         }
     }
@@ -25,6 +26,7 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
         case .forwarding: .settingsForwarding
         case .aiAccess: .settingsAIAccess
         case .security: .settingsSecurity
+        case .backup: .backupTitle
         case .about: .settingsAbout
         }
     }
@@ -37,6 +39,7 @@ public enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
         case .forwarding: .settingsForwardingKeywords
         case .aiAccess: .settingsAIAccessKeywords
         case .security: .settingsSecurityKeywords
+        case .backup: .backupKeywords
         case .about: .settingsAboutKeywords
         }
     }

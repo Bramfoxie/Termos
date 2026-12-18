@@ -15,6 +15,7 @@
 		B20000000000000000000035 /* TermosAI in Frameworks */ = {isa = PBXBuildFile; productRef = B20000000000000000000015 /* TermosAI */;};
 		B20000000000000000000036 /* TermosApp in Frameworks */ = {isa = PBXBuildFile; productRef = B20000000000000000000017 /* TermosApp */;};
 		B20000000000000000000037 /* TermosDesign in Frameworks */ = {isa = PBXBuildFile; productRef = B20000000000000000000018 /* TermosDesign */;};
+		B20000000000000000000038 /* TermosBackup in Frameworks */ = {isa = PBXBuildFile; productRef = B2000000000000000000001A /* TermosBackup */;};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,7 +27,7 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		A1000000000000000000000E /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000A /* TermosCore in Frameworks */, B20000000000000000000031 /* TermosStore in Frameworks */, B20000000000000000000032 /* TermosTerminal in Frameworks */, B20000000000000000000033 /* TermosSSH in Frameworks */, B20000000000000000000034 /* TermosSFTP in Frameworks */, B20000000000000000000035 /* TermosAI in Frameworks */, B20000000000000000000036 /* TermosApp in Frameworks */, B20000000000000000000037 /* TermosDesign in Frameworks */); runOnlyForDeploymentPostprocessing = 0;};
+		A1000000000000000000000E /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000A /* TermosCore in Frameworks */, B20000000000000000000031 /* TermosStore in Frameworks */, B20000000000000000000032 /* TermosTerminal in Frameworks */, B20000000000000000000033 /* TermosSSH in Frameworks */, B20000000000000000000034 /* TermosSFTP in Frameworks */, B20000000000000000000035 /* TermosAI in Frameworks */, B20000000000000000000036 /* TermosApp in Frameworks */, B20000000000000000000037 /* TermosDesign in Frameworks */, B20000000000000000000038 /* TermosBackup in Frameworks */); runOnlyForDeploymentPostprocessing = 0;};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -36,11 +37,11 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		A1000000000000000000000B /* Termos */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000011 /* Build configuration list for PBXNativeTarget "Termos" */; buildPhases = (A1000000000000000000000D /* Sources */, A1000000000000000000000E /* Frameworks */, A1000000000000000000000F /* Resources */, B20000000000000000000041 /* Embed termos-askpass Helper */, B20000000000000000000042 /* Embed termos-route-helper Helper */); buildRules = (); dependencies = (A10000000000000000000009 /* PBXTargetDependency */, B20000000000000000000021 /* PBXTargetDependency */, B20000000000000000000022 /* PBXTargetDependency */, B20000000000000000000023 /* PBXTargetDependency */, B20000000000000000000024 /* PBXTargetDependency */, B20000000000000000000025 /* PBXTargetDependency */, B20000000000000000000026 /* PBXTargetDependency */, B20000000000000000000027 /* PBXTargetDependency */, B20000000000000000000028 /* PBXTargetDependency */, B20000000000000000000029 /* PBXTargetDependency */); fileSystemSynchronizedGroups = (A10000000000000000000003 /* App */); name = Termos; packageProductDependencies = (A10000000000000000000008 /* TermosCore */, B20000000000000000000011 /* TermosStore */, B20000000000000000000012 /* TermosTerminal */, B20000000000000000000013 /* TermosSSH */, B20000000000000000000014 /* TermosSFTP */, B20000000000000000000015 /* TermosAI */, B20000000000000000000017 /* TermosApp */, B20000000000000000000018 /* TermosDesign */); productName = Termos; productReference = A1000000000000000000000C /* Termos.app */; productType = "com.apple.product-type.application";};
+		A1000000000000000000000B /* Termos */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000011 /* Build configuration list for PBXNativeTarget "Termos" */; buildPhases = (A1000000000000000000000D /* Sources */, A1000000000000000000000E /* Frameworks */, A1000000000000000000000F /* Resources */, B20000000000000000000041 /* Embed termos-askpass Helper */, B20000000000000000000042 /* Embed termos-route-helper Helper */); buildRules = (); dependencies = (A10000000000000000000009 /* PBXTargetDependency */, B20000000000000000000021 /* PBXTargetDependency */, B20000000000000000000022 /* PBXTargetDependency */, B20000000000000000000023 /* PBXTargetDependency */, B20000000000000000000024 /* PBXTargetDependency */, B20000000000000000000025 /* PBXTargetDependency */, B20000000000000000000026 /* PBXTargetDependency */, B20000000000000000000027 /* PBXTargetDependency */, B20000000000000000000028 /* PBXTargetDependency */, B20000000000000000000029 /* PBXTargetDependency */, B2000000000000000000002A /* PBXTargetDependency */); fileSystemSynchronizedGroups = (A10000000000000000000003 /* App */); name = Termos; packageProductDependencies = (A10000000000000000000008 /* TermosCore */, B20000000000000000000011 /* TermosStore */, B20000000000000000000012 /* TermosTerminal */, B20000000000000000000013 /* TermosSSH */, B20000000000000000000014 /* TermosSFTP */, B20000000000000000000015 /* TermosAI */, B20000000000000000000017 /* TermosApp */, B20000000000000000000018 /* TermosDesign */, B2000000000000000000001A /* TermosBackup */); productName = Termos; productReference = A1000000000000000000000C /* Termos.app */; productType = "com.apple.product-type.application";};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		A10000000000000000000001 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2720; TargetAttributes = {A1000000000000000000000B /* Termos */ = {CreatedOnToolsVersion = 27.2;};};}; buildConfigurationList = A10000000000000000000010 /* Build configuration list for PBXProject "Termos" */; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, ru, Base); mainGroup = A10000000000000000000002; packageReferences = (A10000000000000000000007 /* XCLocalSwiftPackageReference "TermosKit" */, B20000000000000000000001 /* XCLocalSwiftPackageReference "TermosStore" */, B20000000000000000000002 /* XCLocalSwiftPackageReference "TermosTerminal" */, B20000000000000000000003 /* XCLocalSwiftPackageReference "TermosSSH" */, B20000000000000000000004 /* XCLocalSwiftPackageReference "TermosSFTP" */, B20000000000000000000005 /* XCLocalSwiftPackageReference "TermosAI" */, B20000000000000000000006 /* XCLocalSwiftPackageReference "TermosApp" */, B20000000000000000000009 /* XCLocalSwiftPackageReference "TermosDesign" */, B2000000000000000000000A /* XCLocalSwiftPackageReference "TermosSession" */, B2000000000000000000000B /* XCLocalSwiftPackageReference "TermosRoutes" */); productRefGroup = A10000000000000000000004 /* Products */; projectDirPath = ""; targets = (A1000000000000000000000B /* Termos */);};
+		A10000000000000000000001 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2720; TargetAttributes = {A1000000000000000000000B /* Termos */ = {CreatedOnToolsVersion = 27.2;};};}; buildConfigurationList = A10000000000000000000010 /* Build configuration list for PBXProject "Termos" */; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, ru, Base); mainGroup = A10000000000000000000002; packageReferences = (A10000000000000000000007 /* XCLocalSwiftPackageReference "TermosKit" */, B20000000000000000000001 /* XCLocalSwiftPackageReference "TermosStore" */, B20000000000000000000002 /* XCLocalSwiftPackageReference "TermosTerminal" */, B20000000000000000000003 /* XCLocalSwiftPackageReference "TermosSSH" */, B20000000000000000000004 /* XCLocalSwiftPackageReference "TermosSFTP" */, B20000000000000000000005 /* XCLocalSwiftPackageReference "TermosAI" */, B20000000000000000000006 /* XCLocalSwiftPackageReference "TermosApp" */, B20000000000000000000009 /* XCLocalSwiftPackageReference "TermosDesign" */, B2000000000000000000000A /* XCLocalSwiftPackageReference "TermosSession" */, B2000000000000000000000B /* XCLocalSwiftPackageReference "TermosRoutes" */, B2000000000000000000000C /* XCLocalSwiftPackageReference "TermosBackup" */); productRefGroup = A10000000000000000000004 /* Products */; projectDirPath = ""; targets = (A1000000000000000000000B /* Termos */);};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
@@ -67,6 +68,7 @@
 		B20000000000000000000027 /* PBXTargetDependency */ = {isa = PBXTargetDependency; productRef = B20000000000000000000017 /* TermosApp */;};
 		B20000000000000000000028 /* PBXTargetDependency */ = {isa = PBXTargetDependency; productRef = B20000000000000000000018 /* TermosDesign */;};
 		B20000000000000000000029 /* PBXTargetDependency */ = {isa = PBXTargetDependency; productRef = B20000000000000000000019 /* termos-route-helper */;};
+		B2000000000000000000002A /* PBXTargetDependency */ = {isa = PBXTargetDependency; productRef = B2000000000000000000001A /* TermosBackup */;};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -250,6 +252,7 @@
 		B20000000000000000000009 /* XCLocalSwiftPackageReference "TermosDesign" */ = {isa = XCLocalSwiftPackageReference; relativePath = Packages/TermosDesign;};
 		B2000000000000000000000A /* XCLocalSwiftPackageReference "TermosSession" */ = {isa = XCLocalSwiftPackageReference; relativePath = Packages/TermosSession;};
 		B2000000000000000000000B /* XCLocalSwiftPackageReference "TermosRoutes" */ = {isa = XCLocalSwiftPackageReference; relativePath = Packages/TermosRoutes;};
+		B2000000000000000000000C /* XCLocalSwiftPackageReference "TermosBackup" */ = {isa = XCLocalSwiftPackageReference; relativePath = Packages/TermosBackup;};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -263,6 +266,7 @@
 		B20000000000000000000017 /* TermosApp */ = {isa = XCSwiftPackageProductDependency; package = B20000000000000000000006 /* XCLocalSwiftPackageReference "TermosApp" */; productName = TermosApp;};
 		B20000000000000000000018 /* TermosDesign */ = {isa = XCSwiftPackageProductDependency; package = B20000000000000000000009 /* XCLocalSwiftPackageReference "TermosDesign" */; productName = TermosDesign;};
 		B20000000000000000000019 /* termos-route-helper */ = {isa = XCSwiftPackageProductDependency; package = B2000000000000000000000B /* XCLocalSwiftPackageReference "TermosRoutes" */; productName = termos-route-helper;};
+		B2000000000000000000001A /* TermosBackup */ = {isa = XCSwiftPackageProductDependency; package = B2000000000000000000000C /* XCLocalSwiftPackageReference "TermosBackup" */; productName = TermosBackup;};
 /* End XCSwiftPackageProductDependency section */
 
 	};

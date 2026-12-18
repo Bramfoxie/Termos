@@ -11,6 +11,7 @@ let package = Package(
     dependencies: [
         .package(path: "../TermosKit"),
         .package(path: "../TermosStore"),
+        .package(path: "../TermosBackup"),
         .package(path: "../TermosDesign"),
         .package(path: "../TermosSSH"),
         .package(path: "../TermosTerminal"),
@@ -25,6 +26,7 @@ let package = Package(
             dependencies: [
                 .product(name: "TermosCore", package: "TermosKit"),
                 .product(name: "TermosStore", package: "TermosStore"),
+                .product(name: "TermosBackup", package: "TermosBackup"),
                 .product(name: "TermosDesign", package: "TermosDesign"),
                 .product(name: "TermosSSH", package: "TermosSSH"),
                 .product(name: "TermosTerminal", package: "TermosTerminal"),
@@ -39,6 +41,7 @@ let package = Package(
             name: "TermosAppTests",
             dependencies: [
                 "TermosApp",
+                .product(name: "TermosBackup", package: "TermosBackup"),
                 .product(name: "TermosSSH", package: "TermosSSH"),
                 .product(name: "TermosSession", package: "TermosSession"),
                 .product(name: "TermosTerminal", package: "TermosTerminal"),
