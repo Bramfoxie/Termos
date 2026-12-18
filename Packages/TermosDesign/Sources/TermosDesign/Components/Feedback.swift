@@ -95,50 +95,6 @@ public struct Banner: View {
     }
 }
 
-/// The centered welcome or empty state: a mark, a title, a message and actions.
-public struct EmptyState<Actions: View>: View {
-    var title: String
-    var message: String
-    var markSize: CGFloat
-    var mark: BrandMark.Glyph
-    var actions: Actions
-
-    public init(title: String, message: String, mark: BrandMark.Glyph = .prompt, markSize: CGFloat = 104, @ViewBuilder actions: () -> Actions) {
-        self.title = title
-        self.message = message
-        self.mark = mark
-        self.markSize = markSize
-        self.actions = actions()
-    }
-
-    public var body: some View {
-        VStack(spacing: 0) {
-            BrandMark(size: markSize, glyph: mark)
-            Text(verbatim: title)
-                .prismText(.title)
-                .foregroundStyle(PrismColorToken.inkPrimary)
-                .multilineTextAlignment(.center)
-                .padding(.top, 36)
-                .accessibilityAddTraits(.isHeader)
-            Text(verbatim: message)
-                .font(.system(size: 15))
-                .lineSpacing(4)
-                .foregroundStyle(PrismColorToken.inkSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 470)
-                .padding(.top, 14)
-            HStack(spacing: 10) { actions }
-                .padding(.top, 32)
-        }
-    }
-}
-
-extension EmptyState where Actions == EmptyView {
-    public init(title: String, message: String, mark: BrandMark.Glyph = .prompt, markSize: CGFloat = 104) {
-        self.init(title: title, message: message, mark: mark, markSize: markSize) { EmptyView() }
-    }
-}
-
 /// A 5 point progress capsule. A `nil` value is indeterminate and sweeps unless Reduce
 /// Motion is on.
 public struct PrismProgressBar: View {
