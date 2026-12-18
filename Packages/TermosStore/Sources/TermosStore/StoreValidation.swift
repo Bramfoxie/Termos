@@ -145,14 +145,35 @@ public enum StoreValidation {
         links: [(id: UUID, jumpHostID: UUID?)]
     ) throws -> UUID? {
         guard let jumpHostID else { return nil }
-        guard jumpHostID != hostID else { throw StoreError.jumpHostCycle }
-        var seen: Set<UUID> = [hostID]
-        var next = links.first(where: { $0.id == jumpHostID })?.jumpHostID
-        while let current = next {
-            guard seen.insert(current).inserted else { throw StoreError.jumpHostCycle }
-            next = links.first(where: { $0.id == current })?.jumpHostID
-        }
+        var jumps: [UUID: UUID] = [:]
+        for link in links where jumps[link.id] == nil { jumps[link.id] = link.jumpHostID }
+        jumps[hostID] = jumpHostID
+        guard cyclicJumpChains(from: [hostID], in: jumps).isEmpty else { throw StoreError.jumpHostCycle }
         return jumpHostID
+    }
+
+    /// The hosts on the chains from `starts` that loop or lead into a loop. `jumpHosts`
+    /// maps a host to the host it jumps through.
+    public static func cyclicJumpChains(
+        from starts: some Sequence<UUID>, in jumpHosts: [UUID: UUID]
+    ) -> Set<UUID> {
+        var checked = Set<UUID>()
+        var cyclic = Set<UUID>()
+        for start in starts where !checked.contains(start) {
+            var chain = Set<UUID>()
+            var next: UUID? = start
+            while let current = next {
+                if cyclic.contains(current) || chain.contains(current) {
+                    cyclic.formUnion(chain)
+                    break
+                }
+                if checked.contains(current) { break }
+                chain.insert(current)
+                next = jumpHosts[current]
+            }
+            checked.formUnion(chain)
+        }
+        return cyclic
     }
 
     public static func privateKeyText(_ text: String) throws {

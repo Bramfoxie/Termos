@@ -190,6 +190,13 @@ import Testing
         hostID: carol, jumpHostID: bob, links: [(alice, bob), (bob, nil)]) == bob)
 }
 
+@Test func reportsEveryHostThatLoopsOrLeadsIntoALoop() {
+    let ids = (0..<6).map { _ in UUID() }
+    let jumps = [ids[0]: ids[1], ids[1]: ids[2], ids[2]: ids[1], ids[3]: ids[4], ids[5]: ids[5]]
+    #expect(StoreValidation.cyclicJumpChains(from: ids, in: jumps) == [ids[0], ids[1], ids[2], ids[5]])
+    #expect(StoreValidation.cyclicJumpChains(from: [ids[3]], in: jumps).isEmpty)
+}
+
 @Test func canonicalizesHostnames() throws {
     #expect(try StoreValidation.hostname("example.com.") == "example.com")
     #expect(try StoreValidation.hostname("0:0:0:0:0:0:0:1") == "::1")

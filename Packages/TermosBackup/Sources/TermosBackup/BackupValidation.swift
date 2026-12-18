@@ -126,7 +126,7 @@ struct BackupValidation {
         let hosts = indexed(destination.hosts + restored.hosts)
         let identities = Set((destination.identities + restored.identities).map(\.id))
         let forwards = indexed(destination.forwards + restored.forwards)
-        let cyclic = cyclicHostChains(in: hosts)
+        let cyclic = StoreValidation.cyclicJumpChains(from: hosts.keys, in: hosts.compactMapValues(\.jumpHostID))
         let restoredHosts = Set(restored.hosts.map(\.id))
         let restoredFolders = Set(restored.folders.map(\.id))
         var problems: [BackupProblem] = []
@@ -158,26 +158,6 @@ struct BackupValidation {
             problems.append(.invalidRecord(.route, route.id, .unknownHost))
         }
         return problems
-    }
-
-    private func cyclicHostChains(in hosts: [UUID: HostSnapshot]) -> Set<UUID> {
-        var checked = Set<UUID>()
-        var cyclic = Set<UUID>()
-        for id in hosts.keys where !checked.contains(id) {
-            var chain = Set<UUID>()
-            var next: UUID? = id
-            while let current = next {
-                if cyclic.contains(current) || chain.contains(current) {
-                    cyclic.formUnion(chain)
-                    break
-                }
-                if checked.contains(current) { break }
-                chain.insert(current)
-                next = hosts[current]?.jumpHostID
-            }
-            checked.formUnion(chain)
-        }
-        return cyclic
     }
 
     private func check(
