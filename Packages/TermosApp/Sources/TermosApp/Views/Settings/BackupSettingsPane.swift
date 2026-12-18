@@ -29,7 +29,6 @@ struct BackupSettingsPane: View {
                 .padding(.top, 20)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if let failure = flow.failure { message(failure.text(l), icon: "exclamationmark.circle", color: .red) }
                     content
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -38,6 +37,11 @@ struct BackupSettingsPane: View {
             }
             .defaultScrollAnchor(.top)
             .id(flow.stage)
+            if let failure = flow.failure {
+                Banner(.error, title: l(.errorTitle), message: failure.text(l))
+                    .padding(.horizontal, PrismSpacing.s32)
+                    .padding(.bottom, PrismSpacing.s12)
+            }
             if flow.stage != .idle && flow.stage != .openPanel {
                 PrismHairline()
                 HStack(spacing: 10) {
@@ -79,13 +83,12 @@ struct BackupSettingsPane: View {
                 systemImage: "externaldrive.badge.timemachine", colors: [.violet, .blue],
                 title: l(.backupHeroTitle), message: l(.backupHeroMessage), figures: []
             )
-            SettingsSection(title: l(.backupTitle)) {
+            PrismGroup {
                 SettingsRow(title: l(.backupExport), subtitle: l(.backupExportDescription), systemImage: "square.and.arrow.up") {
                     Button(l(.backupExport), action: flow.beginExport).buttonStyle(.prismSecondary)
                 }
-                PrismHairline()
                 SettingsRow(title: l(.backupImport), subtitle: l(.backupImportDescription), systemImage: "square.and.arrow.down") {
-                    Button(l(.backupChooseFile), action: flow.beginImport).buttonStyle(.prismPrimary)
+                    Button(l(.backupChooseFile), action: flow.beginImport).buttonStyle(.prismSecondary)
                 }
             }
         case .exportForm:
@@ -93,7 +96,10 @@ struct BackupSettingsPane: View {
         case .exporting, .savePanel, .saving:
             progress(l(flow.stage == .saving ? .backupSaving : .backupEncrypting))
         case .exported:
-            message(l(.backupExported, flow.fileName ?? ""), icon: "checkmark.circle", color: .green)
+            SettingsHero(
+                systemImage: "checkmark.shield", colors: [.green, .teal],
+                title: l(.backupExportedTitle), message: l(.backupExported, flow.fileName ?? ""), figures: []
+            )
         case .reading:
             progress(l(.backupReading))
         case .unlock:
@@ -175,7 +181,6 @@ struct BackupSettingsPane: View {
                 GroupLabel(l(.backupRestoreMode))
                 PrismGroup {
                     modeRow(.addMissing, title: .backupAddMissing, message: .backupAddMissingDetail)
-                    PrismHairline()
                     modeRow(.replaceMatching, title: .backupReplaceMatching, message: .backupReplaceMatchingDetail)
                 }
             }
@@ -185,7 +190,7 @@ struct BackupSettingsPane: View {
                     GroupLabel(l(.backupProblemsCount, Int64(preview.problems.count)))
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(preview.problems.enumerated()), id: \.offset) { _, problem in
-                            message(problem.text(l, records: records), icon: "exclamationmark.circle", color: .red)
+                            message(problem.text(l, records: records), icon: "exclamationmark.circle", color: .statusBadText)
                         }
                     }
                 }
@@ -212,7 +217,7 @@ struct BackupSettingsPane: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(selected ? selectedModeStyle(mode) : AnyShapeStyle(PrismColorToken.inkTertiary))
+                    .foregroundStyle(selected ? (mode == .replaceMatching ? PrismColorToken.statusBadText : .accent) : .inkTertiary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: l(title))
@@ -233,10 +238,6 @@ struct BackupSettingsPane: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func selectedModeStyle(_ mode: BackupApplyMode) -> AnyShapeStyle {
-        mode == .replaceMatching ? AnyShapeStyle(Color.red) : AnyShapeStyle(PrismColorToken.accent)
-    }
-
     private func recordList(_ records: [BackupRecord], title: String, icon: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -248,13 +249,10 @@ struct BackupSettingsPane: View {
             }
             GlassCard(padding: 12) {
                 if records.isEmpty {
-                    Text(verbatim: l(.backupEmptyList))
-                        .font(PrismTextStyle.caption.font)
-                        .foregroundStyle(PrismColorToken.inkSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PrismEmptyState(systemImage: icon, title: l(.backupEmptyList))
                 } else {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(records.enumerated()), id: \.offset) { _, record in
+                        ForEach(Array(sortedRecords(records).enumerated()), id: \.offset) { _, record in
                             HStack(spacing: 8) {
                                 Image(systemName: record.kind.symbol)
                                     .foregroundStyle(PrismColorToken.inkTertiary)
@@ -279,6 +277,15 @@ struct BackupSettingsPane: View {
         .accessibilityLabel(title)
     }
 
+    private func sortedRecords(_ records: [BackupRecord]) -> [BackupRecord] {
+        records.sorted { left, right in
+            if left.kind != right.kind { return left.kind.rawValue < right.kind.rawValue }
+            let comparison = left.name.compare(right.name, options: [.caseInsensitive, .numeric], locale: l.locale)
+            if comparison != .orderedSame { return comparison == .orderedAscending }
+            return left.id.uuidString < right.id.uuidString
+        }
+    }
+
     private func restoredContent(_ result: BackupApplyResult) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsHero(
@@ -286,10 +293,10 @@ struct BackupSettingsPane: View {
                 message: l(.backupRestoredCount, Int64(result.restored.count)), figures: []
             )
             if result.restored.contains(where: { $0.kind == .route }) {
-                message(l(.backupRoutesOff), icon: "point.topleft.down.to.point.bottomright.curvepath", color: HostColor.violet.color)
+                message(l(.backupRoutesOff), icon: "point.topleft.down.to.point.bottomright.curvepath", color: .inkSecondary)
             }
             if environment.library.loadFailed {
-                message(l(.backupReloadFailed), icon: "exclamationmark.circle", color: .orange)
+                message(l(.backupReloadFailed), icon: "exclamationmark.circle", color: .statusWarnText)
             }
             if !result.identitiesWithoutSecrets.isEmpty {
                 recordList(result.identitiesWithoutSecrets, title: l(.backupMissingSecrets), icon: "key.slash")
@@ -307,7 +314,7 @@ struct BackupSettingsPane: View {
         }
     }
 
-    private func message(_ text: String, icon: String, color: Color) -> some View {
+    private func message(_ text: String, icon: String, color: PrismColorToken) -> some View {
         GlassCard(padding: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 Image(systemName: icon).foregroundStyle(color).accessibilityHidden(true)
