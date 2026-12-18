@@ -58,6 +58,12 @@ public struct BackupRecord: Sendable, Equatable {
     public let kind: Kind
     public let id: UUID
     public let name: String
+
+    public init(kind: Kind, id: UUID, name: String) {
+        self.kind = kind
+        self.id = id
+        self.name = name
+    }
 }
 
 public enum BackupProblem: Sendable, Equatable {
@@ -75,6 +81,17 @@ public struct BackupPreview: Sendable, Equatable {
     public let identitiesWithoutSecrets: [BackupRecord]
     public let problems: [BackupProblem]
     public let replacesSettings: Bool
+
+    public init(
+        newRecords: [BackupRecord], existingRecords: [BackupRecord], identitiesWithoutSecrets: [BackupRecord],
+        problems: [BackupProblem], replacesSettings: Bool
+    ) {
+        self.newRecords = newRecords
+        self.existingRecords = existingRecords
+        self.identitiesWithoutSecrets = identitiesWithoutSecrets
+        self.problems = problems
+        self.replacesSettings = replacesSettings
+    }
 }
 
 public struct BackupInspection: Sendable, CustomReflectable {
@@ -101,6 +118,12 @@ public struct BackupApplyResult: Sendable, Equatable {
     public let identitiesWithoutSecrets: [BackupRecord]
     /// The caller applies these AppSettings values after the library commit.
     public let settings: BackupSettings?
+
+    public init(restored: [BackupRecord], identitiesWithoutSecrets: [BackupRecord], settings: BackupSettings?) {
+        self.restored = restored
+        self.identitiesWithoutSecrets = identitiesWithoutSecrets
+        self.settings = settings
+    }
 }
 
 struct BackupPayload: Codable, Sendable {
