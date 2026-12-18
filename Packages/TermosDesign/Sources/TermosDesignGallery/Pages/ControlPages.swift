@@ -28,7 +28,7 @@ struct ButtonsPage: View {
                     .frame(width: 360)
             }
             CatalogSection(title: "Icon buttons") {
-                StatesRow(title: "glass", spacing: 34) { state in
+                StatesRow(title: "Standalone", spacing: 34) { state in
                     PrismIconButton(systemImage: "plus", accessibilityLabel: "New tab", isActive: state.isSelected) {}
                 }
                 StatesRow(title: "toolbar", spacing: 34) { state in
@@ -107,7 +107,7 @@ struct NavigationPage: View {
                         .frame(width: 640)
                 }
                 .padding(12)
-                .background(RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous).fill(PrismColorToken.glassFill))
+                .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous))
             }
             CatalogSection(title: "List rows", note: "The highlight keeps the same gap to the list edge and the separators, with corners concentric with the list.") {
                 Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 28) {

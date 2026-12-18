@@ -100,7 +100,7 @@ struct GlassPage: View {
     var body: some View {
         CatalogPage(title: "Glass") {
             ForEach([GlassBacking.frosted, .liquid], id: \.self) { backing in
-                CatalogSection(title: backing == .frosted ? "Frosted backing (default)" : "Liquid Glass backing", note: backing == .frosted ? "Material blur under the token fill, rim light and hairline." : "System glassEffect tinted with the token fill.") {
+                CatalogSection(title: backing == .frosted ? "Frosted backing (default)" : "Liquid Glass backing", note: backing == .frosted ? "Material blur behind translucent surfaces." : "System glassEffect tinted with the token fill.") {
                     surfaces
                         .environment(\.prismGlassBacking, backing)
                 }
@@ -122,7 +122,7 @@ struct GlassPage: View {
                 GlassPanel {
                     VStack(alignment: .leading, spacing: 6) {
                         PanelHeader("Panel", systemImage: "square.stack.3d.up")
-                        Text(verbatim: "Body text on regular glass").prismText(.body)
+                        Text(verbatim: "Body text on the sidebar").prismText(.body)
                         Text(verbatim: "Secondary text").prismText(.callout).foregroundStyle(PrismColorToken.inkSecondary)
                     }
                     .frame(width: 210, alignment: .leading)

@@ -110,8 +110,9 @@ struct ContrastTable: View {
         let background = PrismColorToken.background.rgba(in: appearance)
         let surfaces: [(String, PrismRGBA)] = [
             ("background", background),
-            ("glassFill", PrismColorToken.glassFill.rgba(in: appearance).composited(over: background)),
-            ("glassStrong", PrismColorToken.glassStrong.rgba(in: appearance).composited(over: background)),
+            ("surface", PrismColorToken.surface.rgba(in: appearance)),
+            ("control", PrismColorToken.field.rgba(in: appearance)),
+            ("glass", PrismColorToken.glassStrong.rgba(in: appearance).composited(over: background)),
             ("sheetFill", PrismColorToken.sheetFill.rgba(in: appearance).composited(over: background)),
             ("terminal", PrismColorToken.terminalBackground.rgba(in: appearance)),
         ]
@@ -207,11 +208,11 @@ struct MetricTokensPage: View {
                     }
                 }
             }
-            CatalogSection(title: "Shadows and blur", note: "Glass: hairline plus a soft drop. Float: deeper, for sheets. Blur: bar 28 at 190 percent saturation, sheet 44 at 210 percent.") {
+            CatalogSection(title: "Shadows and blur", note: "Surfaces have a solid fill and an outline. Floating sheets cast a shadow over the content.") {
                 GlassBackdrop(height: 220) {
                     HStack(spacing: 40) {
                         ForEach(GlassLevel.allCases, id: \.self) { level in
-                            Text(verbatim: "\(level.rawValue)\nblur \(Int(level.blur.radius))")
+                            Text(verbatim: level == .surface ? "Opaque surface" : "\(level.rawValue)\nblur \(Int(level.blur.radius))")
                                 .multilineTextAlignment(.center)
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .frame(width: 160, height: 110)
