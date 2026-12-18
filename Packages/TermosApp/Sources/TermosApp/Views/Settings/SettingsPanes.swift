@@ -183,7 +183,12 @@ struct ForwardingSettingsPane: View {
             SettingsTitle(title: l(.settingsForwarding))
             SettingsSection(title: l(.settingsForwardingLaunch), note: l(.settingsForwardingLaunchNote)) {
                 ToggleRow(l(.settingsRestoreForwards), subtitle: l(.settingsRestoreForwardsNote), systemImage: "arrow.clockwise", isOn: $settings.restoreForwardsAtLaunch)
-                KeyValueRow(l(.settingsForwardsSaved), value: l(.forwardsSummary, forwards.count, enabled), keyWidth: 160)
+                SettingsRow(title: l(.settingsForwardsSaved), systemImage: "arrow.left.arrow.right") {
+                    Text(verbatim: l(.forwardsSummary, forwards.count, enabled))
+                        .prismText(.body)
+                        .foregroundStyle(PrismColorToken.inkSecondary)
+                        .multilineTextAlignment(.trailing)
+                }
             }
         }
     }
