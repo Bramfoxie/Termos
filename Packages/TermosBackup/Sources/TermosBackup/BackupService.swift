@@ -1,7 +1,7 @@
 import Foundation
 import TermosStore
 
-public enum BackupError: LocalizedError, Equatable, Sendable {
+public enum BackupError: Error, Equatable, Sendable {
     case invalidPassword
     case unsupportedVersion(UInt16)
     case unsupportedEncryption
@@ -16,25 +16,6 @@ public enum BackupError: LocalizedError, Equatable, Sendable {
     case rollbackFailed
     case hostKeyRollbackFailed
     case stalePreview
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalidPassword: "Use a password between 1 and 1024 UTF-8 bytes."
-        case .unsupportedVersion(let version): "This version of Termos cannot read backup format \(version)."
-        case .unsupportedEncryption: "This backup uses unsupported encryption parameters."
-        case .damagedFile: "The backup file is damaged or incomplete."
-        case .authenticationFailed: "The password is incorrect or the backup failed authentication."
-        case .sizeLimit: "The backup exceeds the size limit."
-        case .invalidContents: "The backup contents are invalid."
-        case .encryptionFailed: "Termos could not encrypt or decrypt the backup."
-        case .storeUnavailable: "Termos could not access the library."
-        case .secretStoreUnavailable: "Termos could not access stored credentials."
-        case .hostKeyStoreUnavailable: "Termos could not access saved SSH host keys."
-        case .rollbackFailed: "Termos could not remove all staged credentials after restore failed."
-        case .hostKeyRollbackFailed: "Termos could not revert saved SSH host keys after restore failed."
-        case .stalePreview: "The library changed. Inspect the backup again before restoring."
-        }
-    }
 }
 
 public enum BackupApplyMode: Sendable, CaseIterable {
