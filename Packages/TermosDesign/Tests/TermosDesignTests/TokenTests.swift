@@ -135,6 +135,23 @@ struct ColorTokenTests {
         }
     }
 
+    @Test("Switch tracks and thumbs stay visible in every state", arguments: allVariants)
+    func switchContrast(_ appearance: PrismAppearance) {
+        for enabled in [false, true] {
+            let flags = InteractionFlags(hovered: false, pressed: false, focused: false, enabled: enabled, forced: nil)
+            let off = ControlChrome(shape: Capsule(), flags: flags, solid: nil, hasError: false, disabledOutline: .controlOutline)
+            let on = ControlChrome(shape: Capsule(), flags: flags, solid: .statusOkText, hasError: false, disabledOutline: .controlOutline)
+            let offThumb = enabled ? PrismColorToken.controlOutline : .disabledInk
+            let onThumb = enabled ? PrismColorToken.onAccent : .disabledInk
+            for token in [PrismColorToken.surface, .glassSurface, .sheetFill] {
+                let backdrop = surface(token, in: appearance)
+                #expect(off.outline.rgba(in: appearance).contrastRatio(with: backdrop) >= 3)
+                #expect(offThumb.rgba(in: appearance).contrastRatio(with: off.fill(in: appearance).composited(over: backdrop)) >= 3)
+                #expect(onThumb.rgba(in: appearance).contrastRatio(with: on.fill(in: appearance).composited(over: backdrop)) >= 3)
+            }
+        }
+    }
+
     @Test("Control labels remain readable in every state", arguments: allVariants)
     func controlContrast(_ appearance: PrismAppearance) {
         for fill in [PrismColorToken.field, .controlHover, .controlPressed] {

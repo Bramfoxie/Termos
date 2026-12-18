@@ -1,11 +1,12 @@
 import SwiftUI
 
-struct ControlChrome: ViewModifier {
-    var shape: RoundedRectangle
+struct ControlChrome<Outline: InsettableShape>: ViewModifier {
+    var shape: Outline
     var flags: InteractionFlags
     var solid: PrismColorToken?
     var hasError: Bool
     var neutralFill: PrismColorToken = .field
+    var disabledOutline: PrismColorToken = .disabledOutline
 
     @Environment(\.prismAppearance) private var appearance
 
@@ -39,7 +40,7 @@ struct ControlChrome: ViewModifier {
     }
 
     var outline: PrismColorToken {
-        guard flags.isEnabled else { return .disabledOutline }
+        guard flags.isEnabled else { return disabledOutline }
         if hasError { return .statusBadText }
         return solid ?? .controlOutline
     }

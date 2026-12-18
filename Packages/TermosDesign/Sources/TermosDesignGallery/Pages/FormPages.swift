@@ -65,7 +65,8 @@ struct InputsPage: View {
                         ToggleRow("Keep alive", subtitle: "Send a packet every 30 s", systemImage: "heart", isOn: $on)
                         ToggleRow("Agent forwarding", systemImage: "person.badge.key", isOn: $off)
                         ToggleRow("Compression", isOn: $on).prismForcedInteraction(.focused)
-                        ToggleRow("X11 forwarding", isOn: $off).disabled(true)
+                        ToggleRow("X11 forwarding", subtitle: "Disabled, off", isOn: .constant(false)).disabled(true)
+                        ToggleRow("Terminal alerts", subtitle: "Disabled, on", isOn: .constant(true)).disabled(true)
                     }
                     .frame(width: 520)
                 }

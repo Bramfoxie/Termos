@@ -312,12 +312,15 @@ private struct SwitchTrack: View {
     var body: some View {
         let size = PrismControlSize.small
         let flags = InteractionFlags(hovered: isHovering, pressed: isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
-        RoundedRectangle(cornerRadius: PrismRadius.concentric(PrismRadius.field, inset: PrismSpacing.s4))
+        Circle()
             .fill(!isEnabled ? PrismColorToken.disabledInk : isOn ? .onAccent : .controlOutline)
             .frame(width: size.height - 2 * PrismSpacing.s4, height: size.height - 2 * PrismSpacing.s4)
             .padding(PrismSpacing.s4)
             .frame(width: size.height + PrismSpacing.s16, alignment: isOn ? .trailing : .leading)
-            .controlChrome(size: size, flags: flags, solid: isOn ? .statusOkText : nil)
+            .modifier(ControlChrome(
+                shape: Capsule(), flags: flags, solid: isOn ? .statusOkText : nil,
+                hasError: false, disabledOutline: .controlOutline
+            ))
             .onHover { isHovering = $0 }
             .focusEffectDisabled()
             .prismAnimation(PrismMotion.quick, value: isOn)
