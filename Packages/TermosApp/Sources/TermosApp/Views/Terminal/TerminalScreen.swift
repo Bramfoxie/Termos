@@ -704,19 +704,22 @@ private struct SecurityQuestionCard: View {
     @Environment(\.localizer) private var l
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Label {
-                Text(verbatim: title)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-            } icon: {
-                Image(systemName: symbol)
-                    .foregroundStyle(PrismColorToken.statusWarnText)
-            }
-            .accessibilityAddTraits(.isHeader)
+        VStack(spacing: 0) {
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(PrismColorToken.statusWarnText)
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(PrismColorToken.inkPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 14)
+                .accessibilityAddTraits(.isHeader)
             Text(verbatim: message)
                 .font(PrismTextStyle.callout.font)
                 .foregroundStyle(PrismColorToken.inkSecondary)
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
             ScrollView {
@@ -733,18 +736,25 @@ private struct SecurityQuestionCard: View {
                 let shape = RoundedRectangle(cornerRadius: PrismRadius.group, style: .continuous)
                 shape.fill(PrismColorToken.field).overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
             }
-            .padding(.top, 12)
-            HStack(spacing: 8) {
-                Spacer()
-                Button { onAnswer(false) } label: { Text(verbatim: l(.securityDeny)) }
-                    .buttonStyle(.prism(.secondary))
-                    .keyboardShortcut(.cancelAction)
-                Button { onAnswer(true) } label: { Text(verbatim: confirm) }
-                    .buttonStyle(.prism(.primary))
+            .padding(.top, 14)
+            if notShown > 0 {
+                Text(verbatim: l(.securityPreviewNotShown, notShown))
+                    .font(PrismTextStyle.caption.font)
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
             }
-            .padding(.top, 16)
+            VStack(spacing: 8) {
+                Button { onAnswer(true) } label: { Text(verbatim: confirm) }
+                    .buttonStyle(.prism(.primary, fullWidth: true))
+                    .keyboardShortcut(.defaultAction)
+                Button { onAnswer(false) } label: { Text(verbatim: l(.commonCancel)) }
+                    .buttonStyle(.prism(.secondary, fullWidth: true))
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.top, 18)
         }
-        .padding(22)
+        .padding(24)
         .frame(width: 460)
         .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.alert, style: .continuous), level: .sheet, shadow: .float)
         .accessibilityElement(children: .contain)
@@ -782,21 +792,17 @@ private struct SecurityQuestionCard: View {
         }
     }
 
-    /// Control characters are shown as visible symbols so nothing hides in the preview.
-    private var preview: String {
-        let text: String
+    private var rawText: String {
         switch question {
-        case .paste(let value), .clipboardWrite(let value): text = value
-        case .link(let url): text = url.absoluteString
+        case .paste(let value), .clipboardWrite(let value): value
+        case .link(let url): url.absoluteString
         }
-        let limited = String(text.prefix(4000))
-        return String(String.UnicodeScalarView(limited.unicodeScalars.map { scalar in
-            switch scalar.value {
-            case 0x0A: scalar
-            case 0x00..<0x20: Unicode.Scalar(0x2400 + scalar.value) ?? scalar
-            case 0x7F: Unicode.Scalar(0x2421) ?? scalar
-            default: scalar
-            }
-        }))
     }
+
+    /// Hidden characters are written as code points so nothing hides in the preview.
+    private var preview: String {
+        TerminalTextVisibility.visible(String(rawText.prefix(4000)))
+    }
+
+    private var notShown: Int { max(0, rawText.count - 4000) }
 }
