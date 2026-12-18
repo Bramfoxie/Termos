@@ -63,3 +63,24 @@ public final class SettingsNavigation {
         status.isUnavailable && pane != .about
     }
 }
+
+/// A host that a window other than a main one asked to edit. The editor is a sheet of a main
+/// window, so one of them takes the request.
+@MainActor
+@Observable
+public final class HostEditRequests {
+    public private(set) var host: UUID?
+
+    public init() {}
+
+    /// Asks for the editor of `host`; `openWindow` runs when no main window can take the request.
+    public func ask(_ host: UUID, mainWindows: [UUID], openWindow: () -> Void) {
+        self.host = host
+        if mainWindows.isEmpty { openWindow() }
+    }
+
+    func take() -> UUID? {
+        defer { host = nil }
+        return host
+    }
+}

@@ -263,6 +263,16 @@ public final class WindowModel {
         sheet = .host(HostEditorModel(editing: host, environment: environment))
     }
 
+    /// Opens the host editor another window asked for, when this is the window to show it. A
+    /// sheet that is already open stays. Returns whether the window has to come to the front.
+    func takeHostEditRequest() -> Bool {
+        let preferred = environment.preferredWindow
+        guard environment.hostEdits.host != nil, preferred == nil || preferred == id,
+              let host = environment.hostEdits.take() else { return false }
+        if sheet == nil { editHost(host) }
+        return true
+    }
+
     public func newFolder(_ kind: FolderKind = .hosts) {
         sheet = .folder(FolderEditorModel(newOf: kind, environment: environment))
     }

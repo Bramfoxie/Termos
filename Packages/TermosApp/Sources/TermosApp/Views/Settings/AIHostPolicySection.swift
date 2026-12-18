@@ -13,6 +13,7 @@ struct AIHostPolicySection: View {
     let model: AIAccessModel
     @State private var search = ""
     @Environment(\.localizer) private var l
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let hosts = environment.library.hosts
@@ -95,19 +96,24 @@ struct AIHostPolicySection: View {
     private func row(_ host: HostSnapshot) -> some View {
         let summary = Presentation.summary(for: host, library: environment.library)
         return HStack(spacing: 10) {
-            HStack(spacing: 10) {
-                HostTile(symbol: summary.symbol, color: summary.color, size: 26)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: host.label)
-                        .font(PrismTextStyle.bodyEmphasis.font)
-                        .foregroundStyle(host.aiVisible ? PrismColorToken.inkPrimary : PrismColorToken.inkTertiary)
-                    Text(verbatim: host.hostname)
-                        .font(PrismTextStyle.monoCaption.font)
-                        .foregroundStyle(PrismColorToken.inkTertiary)
+            Button { edit(host.id) } label: {
+                HStack(spacing: 10) {
+                    HostTile(symbol: summary.symbol, color: summary.color, size: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: host.label)
+                            .font(PrismTextStyle.bodyEmphasis.font)
+                            .foregroundStyle(host.aiVisible ? PrismColorToken.inkPrimary : PrismColorToken.inkTertiary)
+                        Text(verbatim: host.hostname)
+                            .font(PrismTextStyle.monoCaption.font)
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                    }
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 }
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(Text(verbatim: l(.hostEdit)))
             .frame(maxWidth: .infinity, alignment: .leading)
             confirmationMenu(host)
             tabMenu(host)
@@ -122,6 +128,12 @@ struct AIHostPolicySection: View {
         .padding(.horizontal, 12)
         .frame(minHeight: 46)
         .accessibilityElement(children: .contain)
+    }
+
+    private func edit(_ host: UUID) {
+        environment.hostEdits.ask(host, mainWindows: environment.sessions.windowIDs) {
+            openWindow(id: MainWindowID.value)
+        }
     }
 
     /// A hidden host keeps the column empty, so the switches stay in line.

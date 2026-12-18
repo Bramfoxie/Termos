@@ -8,6 +8,7 @@ struct MainWindow: View {
     @State private var model: WindowModel
     @SceneStorage("termos.window.selection") private var storedSelection: Data?
     @State private var didApplyLaunchScreen = false
+    @State private var hostWindow = HostWindow()
     @Environment(\.localizer) private var l
     @Environment(\.openSettings) private var openSettings
     @Environment(\.controlActiveState) private var controlActiveState
@@ -66,6 +67,10 @@ struct MainWindow: View {
         .focusedSceneValue(\.windowActions, WindowActions(model: model))
         .frame(minWidth: 900, minHeight: 600)
         .background(LaunchWindowSize(size: environment.launch.windowSize))
+        .background(HostWindowReader(host: hostWindow))
+        .onChange(of: environment.hostEdits.host, initial: true) { _, _ in
+            if model.takeHostEditRequest() { hostWindow.window?.makeKeyAndOrderFront(nil) }
+        }
         .onChange(of: controlActiveState, initial: true) { _, state in
             if state == .key { environment.quit.lastKeyWindow = model.id }
         }

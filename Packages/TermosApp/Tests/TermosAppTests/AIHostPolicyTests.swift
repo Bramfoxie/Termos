@@ -24,6 +24,46 @@ struct AIHostPolicyTests {
         #expect(model.policyError == nil)
     }
 
+    @Test func theKeyMainWindowOpensTheEditorThatSettingsAsksFor() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "api-eu-1")
+        let first = WindowModel(environment: environment)
+        let second = WindowModel(environment: environment)
+        environment.sessions.registerWindow(first.id)
+        environment.sessions.registerWindow(second.id)
+        environment.quit.lastKeyWindow = second.id
+        var opened = 0
+
+        environment.hostEdits.ask(host.id, mainWindows: environment.sessions.windowIDs) { opened += 1 }
+        #expect(!first.takeHostEditRequest())
+        #expect(second.takeHostEditRequest())
+
+        guard case .host(let editor) = second.sheet else {
+            Issue.record("no host editor")
+            return
+        }
+        #expect(editor.hostID == host.id && first.sheet == nil && opened == 0)
+        #expect(environment.hostEdits.host == nil)
+
+        // A sheet with unsaved input is not replaced.
+        editor.label = "typed"
+        environment.hostEdits.ask(host.id, mainWindows: environment.sessions.windowIDs) { opened += 1 }
+        #expect(second.takeHostEditRequest())
+        guard case .host(let kept) = second.sheet else { return }
+        #expect(kept.label == "typed")
+    }
+
+    @Test func aMainWindowOpensWhenNoneIsThereToTakeTheRequest() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "api-eu-1")
+        var opened = 0
+        environment.hostEdits.ask(host.id, mainWindows: []) { opened += 1 }
+        #expect(opened == 1)
+        let window = WindowModel(environment: environment)
+        #expect(window.takeHostEditRequest())
+        #expect(window.sheet?.id != nil)
+    }
+
     @Test func aFailedChangeShowsAnError() async throws {
         let environment = try await makeEnvironment()
         let model = AIAccessModel(environment: environment)

@@ -82,6 +82,7 @@ public final class AppEnvironment {
     public let sessions: SessionCenter
     public let quit = QuitCoordinator()
     public let settingsNavigation = SettingsNavigation()
+    public let hostEdits = HostEditRequests()
     /// Uploads and downloads of every window, on the same SSH engine.
     public let transfers: TransferCenter
     public let aiAccess: AIAccessCenter
@@ -146,9 +147,7 @@ public final class AppEnvironment {
             settings: settings, library: library, sessionCenter: sessions, hosts: hosts, identities: identities,
             folders: folders, forwardRepository: forwards, tokens: aiTokens, sleeper: sleeper)
         aiAccess.preferredWindow = { [weak sessions, weak quit] in
-            let windows = sessions?.windowIDs ?? []
-            if let last = quit?.lastKeyWindow, windows.contains(last) { return last }
-            return windows.first
+            Self.preferredWindow(sessions: sessions, quit: quit)
         }
         aiAccess.onAttention = { [weak settings] attention in
             guard let settings, !notifier.appIsActive else { return }
@@ -160,6 +159,15 @@ public final class AppEnvironment {
         clipboard = ClipboardGuard(pasteboard: pasteboard, sleeper: sleeper)
         self.sleeper = sleeper
         self.launch = launch
+    }
+
+    /// The main window that was key last, or the first one.
+    var preferredWindow: UUID? { Self.preferredWindow(sessions: sessions, quit: quit) }
+
+    private static func preferredWindow(sessions: SessionCenter?, quit: QuitCoordinator?) -> UUID? {
+        let windows = sessions?.windowIDs ?? []
+        if let last = quit?.lastKeyWindow, windows.contains(last) { return last }
+        return windows.first
     }
 
     private static func title(of attention: AIAttention, _ l: Localizer) -> String {
