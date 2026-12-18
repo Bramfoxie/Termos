@@ -172,12 +172,15 @@ struct QuitCard: View {
                             Text(verbatim: summary.name)
                                 .font(PrismTextStyle.bodyEmphasis.font)
                                 .foregroundStyle(PrismColorToken.inkPrimary)
-                            Spacer()
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 12)
                             Text(verbatim: summary.address)
                                 .font(PrismTextStyle.monoCaption.font)
                                 .foregroundStyle(PrismColorToken.inkTertiary)
+                                .lineLimit(1)
                         }
-                        .frame(height: 34)
+                        .padding(.vertical, 7)
                     }
                     if forwards > 0 {
                         HStack(spacing: 10) {
@@ -187,9 +190,10 @@ struct QuitCard: View {
                             Text(verbatim: l(.quitForwards, forwards))
                                 .font(PrismTextStyle.bodyEmphasis.font)
                                 .foregroundStyle(PrismColorToken.inkPrimary)
+                                .lineLimit(1)
                             Spacer()
                         }
-                        .frame(height: 34)
+                        .padding(.vertical, 7)
                     }
                     if transfers > 0 {
                         HStack(spacing: 10) {
@@ -199,12 +203,14 @@ struct QuitCard: View {
                             Text(verbatim: l(.quitTransfers, transfers))
                                 .font(PrismTextStyle.bodyEmphasis.font)
                                 .foregroundStyle(PrismColorToken.inkPrimary)
+                                .lineLimit(1)
                             Spacer()
                         }
-                        .frame(height: 34)
+                        .padding(.vertical, 7)
                     }
                 }
                 .padding(.horizontal, 12)
+                .padding(.vertical, 4)
                 .background {
                     let shape = RoundedRectangle(cornerRadius: PrismRadius.group, style: .continuous)
                     shape.fill(PrismColorToken.field).overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
