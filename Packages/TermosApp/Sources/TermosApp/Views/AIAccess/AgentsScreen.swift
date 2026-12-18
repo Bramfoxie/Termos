@@ -46,7 +46,7 @@ struct AgentsScreen: View {
         return VStack(alignment: .leading, spacing: 0) {
             StorageWarningBanner().padding(.bottom, 16)
             ScreenHeader(
-                overline: state == .activity ? l(.agentSessionsCount, center.sessions.sessions.count) : nil,
+                overline: l(.agentSessionsCount, center.sessions.sessions.count),
                 title: l(.sidebarAgents)
             ) {
                 // The cards of the other states have their own button to the settings.
@@ -56,6 +56,8 @@ struct AgentsScreen: View {
                     }
                     .buttonStyle(.prism(.secondary, size: .small))
                     .fixedSize()
+                    // Centres the button on the title line.
+                    .padding(.bottom, 6)
                 }
             }
             .padding(.bottom, 20)
