@@ -46,12 +46,13 @@ struct AIServerSection: View {
         }
         .onAppear { portText = String(settings.aiPort) }
         .onDisappear(perform: commitPort)
-        .alert(Text(verbatim: l(.aiRegenerateTitle)), isPresented: $confirmRotate) {
-            Button(role: .destructive) { Task { await model.rotateToken() } } label: { Text(verbatim: l(.aiRegenerate)) }
-            Button(role: .cancel) {} label: { Text(verbatim: l(.commonCancel)) }
-        } message: {
-            Text(verbatim: l(.aiRegenerateMessage))
-        }
+        .prismConfirmation(
+            isPresented: $confirmRotate,
+            title: l(.aiRegenerateTitle),
+            message: l(.aiRegenerateMessage),
+            actions: [.init(l(.aiRegenerate), role: .destructive) { Task { await model.rotateToken() } }],
+            cancelTitle: l(.commonCancel)
+        )
     }
 
     private func glyph(_ state: AIServerState) -> ConnectionStatus {

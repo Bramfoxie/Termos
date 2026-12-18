@@ -67,12 +67,13 @@ struct BackupSettingsPane: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
             if let window = notification.object as? NSWindow, window === host.window { flow.close() }
         }
-        .alert(l(.backupReplaceConfirmTitle), isPresented: $confirmsReplacement) {
-            Button(l(.commonCancel), role: .cancel) {}
-            Button(l(.backupReplaceRestore), role: .destructive) { flow.apply() }
-        } message: {
-            Text(verbatim: l(.backupReplaceConfirmMessage))
-        }
+        .prismConfirmation(
+            isPresented: $confirmsReplacement,
+            title: l(.backupReplaceConfirmTitle),
+            message: l(.backupReplaceConfirmMessage),
+            actions: [.init(l(.backupReplaceRestore), role: .destructive) { flow.apply() }],
+            cancelTitle: l(.commonCancel)
+        )
     }
 
     @ViewBuilder

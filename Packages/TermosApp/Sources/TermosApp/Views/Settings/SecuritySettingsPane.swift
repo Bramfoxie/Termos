@@ -49,18 +49,16 @@ struct SecuritySettingsPane: View {
         .sheet(item: $editor) { editor in
             IdentityEditorSheet(editor: editor) { _ in self.editor = nil }
         }
-        .alert(
-            Text(verbatim: pendingDeletion.map { l(.deleteIdentityTitle, $0.name) } ?? ""),
+        .prismConfirmation(
             isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
-            presenting: pendingDeletion
-        ) { identity in
-            Button(role: .destructive) {
-                Task { await actions.deleteIdentity(identity.id) }
-            } label: { Text(verbatim: l(.commonDelete)) }
-            Button(role: .cancel) {} label: { Text(verbatim: l(.commonCancel)) }
-        } message: { identity in
-            Text(verbatim: deletionMessage(identity))
-        }
+            title: pendingDeletion.map { l(.deleteIdentityTitle, $0.name) } ?? "",
+            message: pendingDeletion.map { deletionMessage($0) } ?? "",
+            details: pendingDeletion.map { model.hosts(using: $0.id).map(\.label) } ?? [],
+            actions: [.init(l(.commonDelete), role: .destructive) {
+                if let pendingDeletion { Task { await actions.deleteIdentity(pendingDeletion.id) } }
+            }],
+            cancelTitle: l(.commonCancel)
+        ) { pendingDeletion = nil }
         .failureAlert(Binding(get: { actions.failure }, set: { actions.failure = $0 }), localizer: l)
     }
 
@@ -189,7 +187,6 @@ struct SecuritySettingsPane: View {
     private func deletionMessage(_ identity: IdentitySnapshot) -> String {
         let hosts = model.hosts(using: identity.id)
         if hosts.isEmpty { return l(.deleteIdentityMessage) }
-        let names = hosts.map(\.label).formatted(.list(type: .and).locale(l.locale))
-        return l(.deleteIdentityMessageHosts, hosts.count) + "\n" + names
+        return l(.deleteIdentityMessageHosts, hosts.count)
     }
 }
