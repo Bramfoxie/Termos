@@ -103,7 +103,8 @@ public struct TerminalView: NSViewRepresentable {
             guard let terminal, !terminal.isHidden,
                   responder === terminal || responder.isDescendant(of: terminal),
                   !Self.isFindField(responder, terminal: terminal) else { return false }
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            // Keypad keys also carry .numericPad, so only the held modifiers are compared.
+            let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
             if event.keyCode == Self.tabKeyCode, flags.isEmpty { return session?.consumeTab() ?? false }
             if terminal.sendKeypadAsTyped(event) { return true }
             guard flags == .command || flags == [.command, .shift] else { return false }
