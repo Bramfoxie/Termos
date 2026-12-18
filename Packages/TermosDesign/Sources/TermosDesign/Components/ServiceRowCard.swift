@@ -42,8 +42,9 @@ public struct ServiceRowCard<Details: View, Actions: View>: View {
                     Text(verbatim: subtitle)
                         .prismText(.caption)
                         .foregroundStyle(PrismColorToken.inkSecondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
                     details
                 }
                 .layoutPriority(1)
