@@ -4,6 +4,7 @@ import TermosAI
 import TermosDesign
 import TermosSession
 import TermosStore
+import TermosTerminal
 
 /// How agent sessions, approvals and log entries look.
 @MainActor
@@ -70,7 +71,7 @@ enum AIPresentation {
             switch operation.kind {
             case .command(let command):
                 var effects: [AIApprovalEffect] = []
-                if hasHiddenCharacters(command) {
+                if TerminalTextVisibility.hasHiddenCharacters(command) {
                     effects.append(AIApprovalEffect(systemImage: "exclamationmark.triangle", text: l(.agentEffectHidden), isWarning: true))
                 }
                 if operation.primesSudo {
@@ -81,7 +82,7 @@ enum AIPresentation {
                 }
                 return OperationText(
                     title: l(.agentApproveCommandTitle, host), reason: l(.agentApproveCommandReason),
-                    body: visible(command), prompt: "$", effects: effects)
+                    body: TerminalTextVisibility.visible(command), prompt: "$", effects: effects)
             case .upload(let remotePath, let source):
                 let from: String
                 var effects: [AIApprovalEffect] = []
@@ -89,14 +90,14 @@ enum AIPresentation {
                 case .inline(let byteCount, _):
                     from = l(.agentApproveFromAgent, bytes(Int64(byteCount), l))
                 case .localFile(let file):
-                    from = visible(file.path)
+                    from = TerminalTextVisibility.visible(file.path)
                     effects.append(AIApprovalEffect(systemImage: "internaldrive", text: l(.agentEffectReadsLocal), isWarning: true))
                     if let size = file.byteCount { effects.append(AIApprovalEffect(systemImage: "doc", text: bytes(size, l), isWarning: false)) }
                 }
                 effects.append(AIApprovalEffect(systemImage: "square.and.pencil", text: l(.agentEffectReplaces), isWarning: false))
                 return OperationText(
                     title: l(.agentApproveUploadTitle, host), reason: l(.agentApproveUploadReason),
-                    body: from + "\n\u{2192} " + visible(remotePath), prompt: "\u{2191}", effects: effects)
+                    body: from + "\n\u{2192} " + TerminalTextVisibility.visible(remotePath), prompt: "\u{2191}", effects: effects)
             case .download(let remotePath, let destination):
                 let to: String
                 var effects: [AIApprovalEffect] = []
@@ -104,36 +105,36 @@ enum AIPresentation {
                 case .inline:
                     to = l(.agentApproveToAgent)
                 case .localFile(let file):
-                    to = visible(file.path)
+                    to = TerminalTextVisibility.visible(file.path)
                     effects.append(AIApprovalEffect(systemImage: "internaldrive", text: l(.agentEffectWritesLocal), isWarning: true))
                 }
                 return OperationText(
                     title: l(.agentApproveDownloadTitle, host), reason: l(.agentApproveDownloadReason),
-                    body: visible(remotePath) + "\n\u{2192} " + to, prompt: "\u{2193}", effects: effects)
+                    body: TerminalTextVisibility.visible(remotePath) + "\n\u{2192} " + to, prompt: "\u{2193}", effects: effects)
             }
         case .forward(let forward):
             let lines = forward.rules.map { rule in
                 forward.direction == .localToRemote
-                    ? l(.agentForwardLocal, rule.listenPort, visible(rule.destHost), rule.destPort)
-                    : l(.agentForwardRemote, rule.listenPort, visible(rule.destHost), rule.destPort)
+                    ? l(.agentForwardLocal, rule.listenPort, TerminalTextVisibility.visible(rule.destHost), rule.destPort)
+                    : l(.agentForwardRemote, rule.listenPort, TerminalTextVisibility.visible(rule.destHost), rule.destPort)
             }
             var effects = [AIApprovalEffect(systemImage: "network", text: l(.agentEffectOpensPort), isWarning: false)]
             if !forward.exposedAddresses.isEmpty {
                 effects.append(AIApprovalEffect(
                     systemImage: "exclamationmark.triangle",
-                    text: l(.agentEffectListensBeyondLoopback, forward.exposedAddresses.map(visible).joined(separator: ", ")),
+                    text: l(.agentEffectListensBeyondLoopback, forward.exposedAddresses.map(TerminalTextVisibility.visible).joined(separator: ", ")),
                     isWarning: true))
             }
             return OperationText(
                 title: l(.agentApproveForwardTitle, host), reason: l(.agentApproveForwardReason),
-                body: (forward.name.isEmpty ? "" : visible(forward.name) + "\n") + lines.joined(separator: "\n"),
+                body: (forward.name.isEmpty ? "" : TerminalTextVisibility.visible(forward.name) + "\n") + lines.joined(separator: "\n"),
                 prompt: "\u{21C4}",
                 effects: effects)
         case .deleteHost(let deletion):
             func names(_ items: [AIHostDeletionApproval.Item]) -> String {
-                items.map { visible($0.name) }.joined(separator: ", ")
+                items.map { TerminalTextVisibility.visible($0.name) }.joined(separator: ", ")
             }
-            var lines = [visible(deletion.address)]
+            var lines = [TerminalTextVisibility.visible(deletion.address)]
             if !deletion.dependentHosts.isEmpty { lines.append(l(.agentDeleteHostDependents, names(deletion.dependentHosts))) }
             if !deletion.forwards.isEmpty { lines.append(l(.agentDeleteHostForwards, names(deletion.forwards))) }
             if !deletion.dependentForwards.isEmpty {
@@ -144,39 +145,9 @@ enum AIPresentation {
                 effects.append(AIApprovalEffect(systemImage: "arrow.triangle.branch", text: l(.agentEffectChangesRoutes), isWarning: true))
             }
             return OperationText(
-                title: l(.agentApproveDeleteHostTitle, visible(host)), reason: l(.agentApproveDeleteHostReason),
+                title: l(.agentApproveDeleteHostTitle, TerminalTextVisibility.visible(host)), reason: l(.agentApproveDeleteHostReason),
                 body: lines.joined(separator: "\n"), prompt: "\u{2715}", effects: effects)
         }
-    }
-
-    /// Characters that change how text looks without being seen: controls, direction marks
-    /// and zero-width characters.
-    static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x0A, 0x09: false
-        case 0x00...0x1F, 0x7F...0x9F: true
-        case 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x2064, 0x2066...0x2069, 0xFEFF, 0x061C, 0x00AD: true
-        default: false
-        }
-    }
-
-    static func hasHiddenCharacters(_ text: String) -> Bool {
-        text.unicodeScalars.contains(where: isHidden)
-    }
-
-    /// The text with every hidden character written out as its code point, so what the user
-    /// approves is what they see.
-    static func visible(_ text: String) -> String {
-        guard hasHiddenCharacters(text) else { return text }
-        var out = ""
-        for scalar in text.unicodeScalars {
-            if isHidden(scalar) {
-                out += "\u{27E8}U+" + String(scalar.value, radix: 16, uppercase: true).leftPadded(to: 4) + "\u{27E9}"
-            } else {
-                out.unicodeScalars.append(scalar)
-            }
-        }
-        return out
     }
 
     static func bytes(_ count: Int64, _ l: Localizer) -> String {
@@ -309,10 +280,4 @@ struct AIApprovalEffect: Hashable {
     var systemImage: String
     var text: String
     var isWarning: Bool
-}
-
-private extension String {
-    func leftPadded(to width: Int) -> String {
-        count >= width ? self : String(repeating: "0", count: width - count) + self
-    }
 }

@@ -548,10 +548,10 @@ struct AIAccessTests {
 
     @Test func hiddenCharactersAreShownOnTheCard() {
         let command = "echo safe\u{202E}gnp.exe\u{200B}"
-        #expect(AIPresentation.hasHiddenCharacters(command))
-        let shown = AIPresentation.visible(command)
+        #expect(TerminalTextVisibility.hasHiddenCharacters(command))
+        let shown = TerminalTextVisibility.visible(command)
         #expect(shown == "echo safe\u{27E8}U+202E\u{27E9}gnp.exe\u{27E8}U+200B\u{27E9}")
-        #expect(AIPresentation.visible("ls -la\n\tpwd") == "ls -la\n\tpwd")
+        #expect(TerminalTextVisibility.visible("ls -la\n\tpwd") == "ls -la\n\tpwd")
     }
 
     @Test func sudoIsRecognizedOnlyWhereItRunsAsACommand() {
