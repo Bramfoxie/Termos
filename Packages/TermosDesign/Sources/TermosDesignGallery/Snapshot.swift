@@ -108,23 +108,25 @@ public enum GallerySnapshot {
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(450))
 
-        // The window server can report the window before it has its final size; a capture
-        // taken then draws the page scaled down inside the image.
+        // The hosting view can change the window height after laying out its AppKit controls.
         var match: SCWindow?
+        var previousSize: CGSize?
         for _ in 0..<10 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            let found = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
-            if let found, abs(found.frame.width - size.width) < 1, abs(found.frame.height - size.height) < 1 {
-                match = found
-                break
+            if let found = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) {
+                if found.frame.size == previousSize {
+                    match = found
+                    break
+                }
+                previousSize = found.frame.size
             }
             try await Task.sleep(for: .milliseconds(150))
         }
         guard let scWindow = match else { return nil }
         let filter = SCContentFilter(desktopIndependentWindow: scWindow)
         let configuration = SCStreamConfiguration()
-        configuration.width = Int(size.width * scale)
-        configuration.height = Int(size.height * scale)
+        configuration.width = Int(scWindow.frame.width * scale)
+        configuration.height = Int(scWindow.frame.height * scale)
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
         configuration.captureResolution = .best
