@@ -670,6 +670,11 @@ struct FindBar: View {
         .onChange(of: handle.findRequest, initial: true) {
             DispatchQueue.main.async { focused = true }
         }
+        // Reopening recreates this view while the query stays on the handle:
+        // run it again instead of reporting no matches for a query never run.
+        .onAppear {
+            if !handle.findText.isEmpty { step(forward: true) }
+        }
         .onChange(of: handle.findText) { _, _ in step(forward: true) }
     }
 
