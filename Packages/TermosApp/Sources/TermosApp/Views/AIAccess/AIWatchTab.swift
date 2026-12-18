@@ -25,14 +25,13 @@ struct AIWatchTabContent: View {
                     .accessibilityLabel(Text(verbatim: l(.agentTerminalLabel, summary.name)))
                 overlay
                 if !cards.isEmpty {
-                    VStack(spacing: 10) {
-                        ForEach(cards) { card in
-                            AIApprovalCardView(card: card, center: approvals)
-                        }
+                    // Cards that do not fit scroll inside the tab; the oldest, which expires
+                    // first, stays at the top.
+                    ViewThatFits(in: .vertical) {
+                        cardStack(cards)
+                        ScrollView { cardStack(cards) }
+                            .clipped()
                     }
-                    .frame(maxWidth: 760)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -44,6 +43,17 @@ struct AIWatchTabContent: View {
                 .padding(.trailing, 12)
                 .padding(.bottom, 12)
         }
+    }
+
+    private func cardStack(_ cards: [AIPendingApproval]) -> some View {
+        VStack(spacing: 10) {
+            ForEach(cards) { card in
+                AIApprovalCardView(card: card, center: approvals)
+            }
+        }
+        .frame(maxWidth: 760)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 20)
     }
 
     @ViewBuilder private var overlay: some View {
