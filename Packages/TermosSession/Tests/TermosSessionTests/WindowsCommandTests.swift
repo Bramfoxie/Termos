@@ -28,6 +28,7 @@ struct WindowsCommandTests {
         #expect(wrapper.contains(#"$i.Arguments='/s /c "'+$c+'"'"#))
         #expect(wrapper.contains("'-NonInteractive -OutputFormat Text -EncodedCommand '"))
         #expect(wrapper.contains("if($c.Length -le 8000){$b+=';'+$c;$c=''}"))
+        #expect(wrapper.contains("$i.EnvironmentVariables['TERM']='dumb'"))
         #expect(wrapper.contains("termos-pgid "))
         #expect(wrapper.contains("'termos-exit '+$p.ExitCode"))
         #expect(wrapper.hasSuffix("exit $p.ExitCode"))

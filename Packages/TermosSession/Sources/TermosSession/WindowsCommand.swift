@@ -19,6 +19,8 @@ public enum WindowsCommandScript {
     /// one, past the 32767 character command line of Windows, reaches the child on stdin and is
     /// dot-sourced, which reports 0 when its last statement fails without `exit`. `$__termos`
     /// keeps the bootstrap's variable apart from the command's variables in that scope.
+    /// `TERM=dumb` keeps PowerShell 7 from writing color codes into redirected output;
+    /// `NO_COLOR` and `$PSStyle.OutputRendering` leave them in error text.
     static let wrapper = #"""
         $ErrorActionPreference='Stop'
         $u=New-Object Text.UTF8Encoding $false
@@ -36,6 +38,7 @@ public enum WindowsCommandScript {
         $i.FileName=$f
         $i.UseShellExecute=$false
         $i.RedirectStandardInput=$true
+        $i.EnvironmentVariables['TERM']='dumb'
         if($k -eq 'cmd'){$i.Arguments='/s /c "'+$c+'"';$c=''}else{
         $b='try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{}'
         if($c.Length -le 8000){$b+=';'+$c;$c=''}else{
