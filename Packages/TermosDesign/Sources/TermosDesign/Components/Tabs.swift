@@ -310,7 +310,13 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
     var onClose: (ID) -> Void
     var onMove: ((ID, ID) -> Void)?
 
-    @State private var overflows = false
+    private struct Overflow: Equatable {
+        var leading = false
+        var trailing = false
+        var hasHiddenTabs: Bool { leading || trailing }
+    }
+
+    @State private var overflow = Overflow()
     @State private var dragging: ID?
     @State private var isOverflowHovered = false
     @FocusState private var isOverflowFocused: Bool
@@ -352,17 +358,21 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
                 }
                 .scrollIndicators(.never)
                 .mask {
-                    // Fades the cut edge so a clipped capsule reads as "more to scroll".
                     HStack(spacing: 0) {
+                        LinearGradient(colors: [.black.opacity(overflow.leading ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: PrismSpacing.s24)
                         Rectangle()
-                        LinearGradient(colors: [.black, .black.opacity(overflows ? 0 : 1)], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: 28)
+                        LinearGradient(colors: [.black, .black.opacity(overflow.trailing ? 0 : 1)], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: PrismSpacing.s24)
                     }
                 }
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentSize.width > geometry.containerSize.width + 1
+                .onScrollGeometryChange(for: Overflow.self) { geometry in
+                    Overflow(
+                        leading: geometry.visibleRect.minX > 1,
+                        trailing: geometry.visibleRect.maxX < geometry.contentSize.width - 1
+                    )
                 } action: { _, value in
-                    overflows = value
+                    overflow = value
                 }
                 .onChange(of: selection) { _, id in
                     guard let id else { return }
@@ -370,12 +380,12 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
                 }
                 // A strip shown with a selection, or one that starts to overflow, must reveal
                 // the active tab as well: onChange(of: selection) does not fire for either.
-                .onChange(of: overflows, initial: true) { _, _ in
+                .onChange(of: overflow.hasHiddenTabs, initial: true) { _, _ in
                     if let selection { proxy.scrollTo(selection) }
                 }
             }
             .padding(.vertical, -12)
-            if overflows {
+            if overflow.hasHiddenTabs {
                 let size = PrismControlSize.regular
                 let flags = InteractionFlags(
                     hovered: isOverflowHovered, pressed: false, focused: isOverflowFocused,
