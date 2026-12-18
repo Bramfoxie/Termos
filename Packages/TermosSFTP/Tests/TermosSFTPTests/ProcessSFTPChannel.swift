@@ -1,14 +1,15 @@
 import Foundation
+import TermosSFTP
 
 /// Runs an executable with piped stdin, stdout and stderr as an SFTP channel.
-/// Used with /usr/libexec/sftp-server in tests, and later with ssh -s sftp.
+/// Used with /usr/libexec/sftp-server in tests.
 ///
 /// No call blocks a thread. close() ends the child and everything it started
 /// within terminationGrace plus two seconds: it closes stdin, sends SIGTERM
 /// to the child's process group, then SIGKILL, and returns when the group is
 /// empty and the child is reaped. Releasing the last reference does the same
 /// in the background. SIGPIPE is disabled on the stdin descriptor only.
-public final class ProcessSFTPChannel: SFTPChannel, @unchecked Sendable {
+final class ProcessSFTPChannel: SFTPChannel, @unchecked Sendable {
     private let engine: ProcessEngine
     private let lock = NSLock()
     private var closeTask: Task<Void, Never>?
@@ -30,11 +31,11 @@ public final class ProcessSFTPChannel: SFTPChannel, @unchecked Sendable {
     }
 
     /// The child's process identifier.
-    public var processIdentifier: Int32 {
+    var processIdentifier: Int32 {
         engine.pid
     }
 
-    public init(
+    init(
         executableURL: URL,
         arguments: [String] = [],
         environment: [String: String]? = nil,
@@ -53,31 +54,31 @@ public final class ProcessSFTPChannel: SFTPChannel, @unchecked Sendable {
 
     /// The last 8 KiB the child wrote to stderr. For ssh this holds the reason
     /// for a failed connection.
-    public var standardErrorTail: String {
+    var standardErrorTail: String {
         engine.standardErrorTail
     }
 
     /// The exit code, or 128 plus the signal number, once the child has been
     /// reaped. Nil while it runs.
-    public var exitStatus: Int32? {
+    var exitStatus: Int32? {
         engine.exitStatus
     }
 
     /// Suspends until bytes arrive. Returns nil when the child closed stdout
     /// or the channel was closed. Cancelling the task ends the call with
     /// CancellationError and leaves the channel usable.
-    public func read() async throws -> Data? {
+    func read() async throws -> Data? {
         try await engine.read()
     }
 
     /// Returns after every byte reached the pipe. A write that has started
     /// cannot be cancelled, because a half written packet would corrupt the
     /// stream. close() ends a write that cannot finish.
-    public func write(_ data: Data) async throws {
+    func write(_ data: Data) async throws {
         try await engine.write(data)
     }
 
-    public func close() async {
+    func close() async {
         let task: Task<Void, Never> = lock.withLock {
             if let closeTask {
                 return closeTask
@@ -688,11 +689,5 @@ final class ProcessEngine: @unchecked Sendable {
             }
             confirmGroupGone(after: 0.05, killing: false, attempts: attempts - 1)
         }
-    }
-}
-
-extension Duration {
-    fileprivate var seconds: Double {
-        Double(components.seconds) + Double(components.attoseconds) / 1e18
     }
 }
