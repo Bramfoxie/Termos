@@ -10,7 +10,7 @@ struct GalleryTests {
     func pages() {
         let ids = GalleryCatalog.pages.map(\.id)
         #expect(Set(ids).count == ids.count)
-        for id in ["tokens-color", "tokens-type", "identity", "glass", "buttons", "navigation", "inputs", "feedback", "agent", "home", "terminal", "editor"] {
+        for id in ["tokens-color", "tokens-type", "identity", "glass", "buttons", "navigation", "inputs", "feedback", "confirmation", "agent", "home", "terminal", "editor"] {
             #expect(ids.contains(id), "\(id)")
         }
     }

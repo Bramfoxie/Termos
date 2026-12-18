@@ -73,6 +73,7 @@ public enum GalleryCatalog {
         GalleryPage(id: "navigation", title: "Tabs and sidebar", kind: .catalog(width: 1200)) { NavigationPage() },
         GalleryPage(id: "inputs", title: "Fields and pickers", kind: .catalog(width: 1200)) { InputsPage() },
         GalleryPage(id: "feedback", title: "Feedback and progress", kind: .catalog(width: 1200)) { FeedbackPage() },
+        GalleryPage(id: "confirmation", title: "Confirmations", kind: .catalog(width: 1200)) { ConfirmationPage() },
         GalleryPage(id: "agent", title: "Approval and host keys", kind: .catalog(width: 1200)) { AgentPage() },
         GalleryPage(id: "home", title: "Screen: home", kind: .screen) { HomeScreen() },
         GalleryPage(id: "terminal", title: "Screen: terminal", kind: .screen) { TerminalScreen() },

@@ -135,6 +135,22 @@ struct ColorTokenTests {
         }
     }
 
+    @Test("Confirmation text and actions stay readable on the sheet glass", arguments: allVariants)
+    func confirmationContrast(_ appearance: PrismAppearance) {
+        for backdrop in [PrismRGBA(hex: 0x000000), PrismRGBA(hex: 0xFFFFFF)] {
+            let sheet = PrismColorToken.sheetFill.rgba(in: appearance).composited(over: backdrop)
+            for ink in [PrismColorToken.inkPrimary, .inkSecondary] {
+                #expect(ink.rgba(in: appearance).contrastRatio(with: sheet) >= 4.5, "\(ink) on sheetFill over \(backdrop)")
+            }
+            let detailFill = PrismColorToken.field.rgba(in: appearance).composited(over: sheet)
+            #expect(PrismColorToken.inkPrimary.rgba(in: appearance).contrastRatio(with: detailFill) >= 4.5)
+            #expect(PrismColorToken.onAccent.rgba(in: appearance).contrastRatio(with: PrismColorToken.accent.rgba(in: appearance)) >= 4.5)
+            #expect(PrismColorToken.onAccent.rgba(in: appearance).contrastRatio(with: PrismColorToken.statusBadText.rgba(in: appearance)) >= 4.5)
+            let cancelFill = PrismColorToken.field.rgba(in: appearance).composited(over: sheet)
+            #expect(PrismColorToken.inkPrimary.rgba(in: appearance).contrastRatio(with: cancelFill) >= 4.5)
+        }
+    }
+
     @Test("A sheet or popover remains distinct from the glass groups it contains", arguments: allVariants)
     func sheetGroupSeparation(_ appearance: PrismAppearance) {
         for underneath in [PrismRGBA(hex: 0x000000), PrismRGBA(hex: 0xFFFFFF)] {

@@ -178,6 +178,51 @@ struct FeedbackPage: View {
     }
 }
 
+struct ConfirmationPage: View {
+    var body: some View {
+        CatalogPage(title: "Confirmations") {
+            CatalogSection(title: "Destructive", note: "Cancel takes focus; Return presses Cancel and Escape cancels.") {
+                PrismConfirmationCard(
+                    title: "Delete the host \"api-eu-1\"?",
+                    message: "The host and its settings are removed. Identities stay.",
+                    details: ["api-eu-1", "db-primary-eu-west-1"],
+                    actions: [.init("Delete", role: .destructive) {}],
+                    cancelTitle: "Cancel"
+                )
+            }
+            CatalogSection(title: "Primary") {
+                PrismConfirmationCard(
+                    title: "Replace the token?",
+                    message: "The current token stops working.",
+                    actions: [.init("Regenerate", role: .primary) {}],
+                    cancelTitle: "Cancel"
+                )
+            }
+            CatalogSection(title: "Two actions") {
+                PrismConfirmationCard(
+                    title: "Close the agent tab?",
+                    message: "The command it runs stops with the session.",
+                    actions: [
+                        .init("Keep session", role: .primary) {},
+                        .init("Disconnect", role: .destructive) {},
+                    ],
+                    cancelTitle: "Cancel"
+                )
+            }
+            CatalogSection(title: "Reduce transparency and increase contrast") {
+                PrismConfirmationCard(
+                    title: "Delete the identity \"deploy\"?",
+                    details: ["api-eu-1", "db-primary-eu-west-1"],
+                    actions: [.init("Delete", role: .destructive) {}],
+                    cancelTitle: "Cancel"
+                )
+                .environment(\.prismReduceTransparencyOverride, true)
+                .environment(\.prismIncreasedContrastOverride, true)
+            }
+        }
+    }
+}
+
 struct AgentPage: View {
     private let labels = ApprovalCard.Labels(reject: "Reject", rejectHint: "Explain why, the agent reads your reply", allowForSession: "Allow for this session", allowOnce: "Allow once")
 
