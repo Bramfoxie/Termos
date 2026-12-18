@@ -16,18 +16,21 @@ struct HostEditorSheet: View {
     private var library: Library { environment.library }
 
     var body: some View {
-        HStack(spacing: 0) {
-            identityColumn.frame(width: 300)
-                // Outside the scroll view: a background set on it draws 16 pt past its trailing edge.
-                .background {
-                    editor.color.fadingWash(0.22, endingAt: UnitPoint(x: 0.5, y: 0.7))
-                        .accessibilityHidden(true)
-                }
-            PrismHairline(.vertical)
-            formColumn
+        EditorLayout(
+            title: editor.isNew ? l(.hostEditorNewTitle) : l(.hostEditorEditTitle),
+            subtitle: summary.address
+        ) {
+            HostTile(symbol: editor.symbol, color: editor.color, size: 40)
+        } form: {
+            HStack(spacing: 0) {
+                identityColumn.frame(width: 296)
+                PrismHairline(.vertical)
+                formColumn
+            }
+        } footer: {
+            footer
         }
-        .frame(width: 980, height: 680)
-        .background(PrismColorToken.sheetFill)
+        .frame(width: 920, height: 680)
         .sheet(item: $identitySheet) { model in
             IdentityEditorSheet(editor: model) { saved in
                 if let saved { editor.identityID = saved.id }
@@ -64,28 +67,13 @@ struct HostEditorSheet: View {
     private var identityColumn: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(spacing: 0) {
-                    HostTile(symbol: editor.symbol, color: editor.color, size: 96)
-                    Text(verbatim: summary.name)
-                        .prismText(.sheetTitle)
-                        .foregroundStyle(PrismColorToken.inkPrimary)
-                        .lineLimit(1)
-                        .padding(.top, 20)
-                    Text(verbatim: summary.address)
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .foregroundStyle(PrismColorToken.inkSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .padding(.top, 3)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 8)
-                GroupLabel(l(.hostEditorColor)).padding(.top, 26).padding(.bottom, 4)
-                ColorSwatchPicker(selection: $editor.color, colors: Presentation.selectableColors, spacing: 4, colorName: l.colorName)
+                GroupLabel(l(.hostEditorColor)).padding(.bottom, PrismSpacing.s4)
+                ColorSwatchPicker(selection: $editor.color, colors: Presentation.selectableColors, columns: 5, colorName: l.colorName)
                 GroupLabel(l(.hostEditorSymbol)).padding(.top, 18).padding(.bottom, 4)
                 SymbolPickerGrid(selection: $editor.symbol, tint: editor.color, columns: 6, symbolName: l.symbolName)
                 GroupLabel(l(.hostEditorPreview)).padding(.top, 18).padding(.bottom, 8)
                 HostAppearancePreview(host: summary, lines: previewLines)
+                    .environment(\.colorScheme, previewAppearance.colorScheme)
                     .frame(height: 112)
                 Text(verbatim: l(.hostEditorPreviewNote))
                     .font(.system(size: 12))
@@ -120,22 +108,16 @@ struct HostEditorSheet: View {
 
     private var formColumn: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 20) {
-                Text(verbatim: editor.isNew ? l(.hostEditorNewTitle) : l(.hostEditorEditTitle))
-                    .prismText(.heading)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                PrismSegmentedControl(selection: $editor.tab, segments: [
-                    PrismSegment(HostEditorModel.Tab.general, title: l(.hostEditorTabGeneral)),
-                    PrismSegment(HostEditorModel.Tab.terminal, title: l(.hostEditorTabTerminal)),
-                    PrismSegment(HostEditorModel.Tab.ai, title: l(.hostEditorTabAI)),
-                    PrismSegment(HostEditorModel.Tab.advanced, title: l(.hostEditorTabAdvanced)),
-                ])
-                .fixedSize()
-                Spacer()
-            }
-            .padding(.horizontal, 24)
-            .frame(height: 60)
+            PrismSegmentedControl(selection: $editor.tab, segments: [
+                PrismSegment(HostEditorModel.Tab.general, title: l(.hostEditorTabGeneral)),
+                PrismSegment(HostEditorModel.Tab.terminal, title: l(.hostEditorTabTerminal)),
+                PrismSegment(HostEditorModel.Tab.ai, title: l(.hostEditorTabAI)),
+                PrismSegment(HostEditorModel.Tab.advanced, title: l(.hostEditorTabAdvanced)),
+            ])
+            .fixedSize()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(PrismSpacing.s12)
+            .padding(.horizontal, PrismSpacing.s12)
             PrismHairline()
             ScrollView {
                 Group {
@@ -159,35 +141,30 @@ struct HostEditorSheet: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 8)
             }
-            PrismHairline()
-            footer
         }
     }
 
+    @ViewBuilder
     private var footer: some View {
-        HStack(spacing: 10) {
-            if !editor.isNew {
-                Button { confirmDelete = true } label: { Text(verbatim: l(.hostDelete)) }
-                    .buttonStyle(.prismDestructive)
-            }
-            Spacer()
-            Button { dismiss() } label: { Text(verbatim: l(.commonCancel)) }
-                .buttonStyle(.prismSecondary)
-                .keyboardShortcut(.cancelAction)
-            Button {
-                Task {
-                    if await editor.save() != nil { dismiss() } else { editor.showFirstError() }
-                }
-            } label: { Text(verbatim: l(.commonSave)) }
-                .buttonStyle(.prismPrimary)
-                .keyboardShortcut(.defaultAction)
-                .disabled(editor.isSaving)
+        if !editor.isNew {
+            Button { confirmDelete = true } label: { Text(verbatim: l(.commonDelete)) }
+                .buttonStyle(.prismDestructive)
         }
-        .padding(.horizontal, 24)
-        .frame(height: 64)
+        Spacer()
+        Button { dismiss() } label: { Text(verbatim: l(.commonCancel)) }
+            .buttonStyle(.prismSecondary)
+            .keyboardShortcut(.cancelAction)
+        Button {
+            Task {
+                if await editor.save() != nil { dismiss() } else { editor.showFirstError() }
+            }
+        } label: { Text(verbatim: editor.isNew ? l(.commonCreate) : l(.commonSave)) }
+            .buttonStyle(.prismPrimary)
+            .keyboardShortcut(.defaultAction)
+            .disabled(editor.isSaving)
     }
 
-    private let labelWidth: CGFloat = 112
+    private let labelWidth = EditorMetrics.labelWidth
 
     private var generalTab: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -227,22 +204,8 @@ struct HostEditorSheet: View {
             GroupLabel(l(.hostEditorAppearance)).padding(.bottom, 8)
             terminalGroup
             GroupLabel(l(.hostEditorStartupCommand)).padding(.top, 22).padding(.bottom, 8)
-            PrismGroup {
-                HStack(spacing: 10) {
-                    PromptGlyph()
-                        .stroke(PrismColorToken.accent, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-                        .frame(width: 16, height: 16)
-                        .accessibilityHidden(true)
-                    TextField(text: $editor.startupCommand, prompt: Text(verbatim: l(.hostEditorStartupPrompt)).foregroundStyle(PrismColorToken.inkTertiary)) {
-                        Text(verbatim: l(.hostEditorStartupCommand))
-                    }
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 40)
-            }
+            PrismTextField(nil, text: $editor.startupCommand, prompt: l(.hostEditorStartupPrompt), monospaced: true)
+                .accessibilityLabel(Text(verbatim: l(.hostEditorStartupCommand)))
         }
     }
 
@@ -374,41 +337,23 @@ struct HostEditorSheet: View {
                 inlineError(l(.storeErrorInvalidFontSize))
             }
             FormRow(l(.hostEditorPalette), labelWidth: labelWidth) {
-                HStack(spacing: 8) {
-                    TerminalPaletteSwatch(palette: .night, isSelected: editor.palette == .night, accessibilityLabel: l(.paletteNight)) {
-                        editor.palette = editor.palette == .night ? nil : .night
-                    }
-                    TerminalPaletteSwatch(palette: .day, isSelected: editor.palette == .day, accessibilityLabel: l(.paletteDay)) {
-                        editor.palette = editor.palette == .day ? nil : .day
+                VStack(alignment: .leading, spacing: PrismSpacing.s8) {
+                    TerminalPalettePicker(selection: Binding(
+                        get: { editor.palette ?? settings.defaultPalette },
+                        set: { editor.palette = $0 }
+                    ))
+                    if editor.palette != nil {
+                        Button { editor.palette = nil } label: { Text(verbatim: l(.hostEditorUseDefault)) }
+                            .buttonStyle(.prismLink)
+                    } else {
+                        Text(verbatim: l(.hostEditorDefaultValue, l.paletteName(settings.defaultPalette)))
+                            .prismText(.caption)
+                            .foregroundStyle(PrismColorToken.inkSecondary)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, PrismSpacing.s4)
             }
-            HStack(spacing: 8) {
-                Text(verbatim: paletteDescription)
-                    .font(PrismTextStyle.caption.font)
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                if editor.palette != nil {
-                    Button { editor.palette = nil } label: { Text(verbatim: l(.hostEditorUseDefault)) }
-                        .buttonStyle(.prismLink)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
         }
-    }
-
-    private var paletteDescription: String {
-        let choice = editor.palette ?? environment.settings.defaultPalette
-        let text: String = switch choice {
-        case .automatic: l(.paletteAutomaticDescription)
-        case .night: l(.paletteNightDescription)
-        case .day: l(.paletteDayDescription)
-        }
-        return editor.palette == nil ? l(.hostEditorFromSettings, text) : text
     }
 
     private var aiTab: some View {

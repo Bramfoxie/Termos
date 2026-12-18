@@ -132,6 +132,7 @@ public struct ColorSwatchPicker: View {
     @Binding var selection: HostColor
     var colors: [HostColor]
     var spacing: CGFloat
+    var columns: Int?
     var colorName: (HostColor) -> String
 
     @FocusState private var isFocused: Bool
@@ -144,27 +145,40 @@ public struct ColorSwatchPicker: View {
         selection: Binding<HostColor>,
         colors: [HostColor] = HostColor.allCases,
         spacing: CGFloat = PrismSpacing.s4,
+        columns: Int? = nil,
         colorName: @escaping (HostColor) -> String
     ) {
         self._selection = selection
         self.colors = colors
         self.spacing = spacing
+        self.columns = columns
         self.colorName = colorName
     }
 
     public var body: some View {
         let selectedIndex = colors.firstIndex(of: selection)
-        HStack(spacing: spacing) {
-            ForEach(colors) { color in
-                swatch(color, isSelected: color == selection)
+        Group {
+            if let columns, columns > 0 {
+                let cell = GridItem(.fixed(PrismControlSize.small.height), spacing: spacing)
+                LazyVGrid(columns: Array(repeating: cell, count: columns), alignment: .leading, spacing: spacing) {
+                    swatches
+                }
+            } else {
+                HStack(spacing: spacing) { swatches }
             }
         }
         .padding(PrismSpacing.s4)
-        .modifier(ArrowSelection(count: colors.count, columns: 1, index: selectedIndex) { selection = colors[$0] })
+        .modifier(ArrowSelection(count: colors.count, columns: columns ?? 1, index: selectedIndex) { selection = colors[$0] })
         .focused($isFocused)
         .focusEffectDisabled()
         .accessibilityElement(children: .contain)
         .prismAnimation(PrismMotion.quick, value: selection)
+    }
+
+    private var swatches: some View {
+        ForEach(colors) { color in
+            swatch(color, isSelected: color == selection)
+        }
     }
 
     private func swatch(_ color: HostColor, isSelected: Bool) -> some View {
