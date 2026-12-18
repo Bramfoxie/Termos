@@ -811,7 +811,7 @@ private enum PendingInput: Sendable {
     }
 }
 
-extension TerminalPalette {
+extension TerminalAnsiPalette {
     var swiftTermColors: [SwiftTerm.Color] {
         ansi.map { hex in
             let scale = { (v: TerminalHexColor) -> UInt16 in UInt16(v) * 257 }

@@ -6,9 +6,8 @@ public typealias TerminalHexColor = UInt32
 
 /// A 16 color ANSI palette with the surrounding surface colors.
 ///
-/// The five built-ins are widely used schemes under permissive licenses.
-/// Each names its source in its doc comment.
-public struct TerminalPalette: Sendable, Equatable, Hashable, Identifiable {
+/// The default value is the Dracula scheme.
+public struct TerminalAnsiPalette: Sendable, Equatable, Hashable, Identifiable {
     public var id: String { name }
 
     public let name: String
@@ -104,7 +103,7 @@ public struct TerminalPalette: Sendable, Equatable, Hashable, Identifiable {
     }
 
     /// Dracula, MIT license, https://github.com/dracula/dracula-theme.
-    public static let dracula = TerminalPalette(
+    public static let dracula = TerminalAnsiPalette(
         name: "Dracula",
         ansi: [
             0x21222C, 0xFF5555, 0x50FA7B, 0xF1FA8C,
@@ -117,71 +116,6 @@ public struct TerminalPalette: Sendable, Equatable, Hashable, Identifiable {
         cursor: 0xFF79C6,
         selection: 0x44475A
     )
-
-    /// Solarized Dark, MIT license, https://github.com/altercation/solarized.
-    public static let solarizedDark = TerminalPalette(
-        name: "Solarized Dark",
-        ansi: [
-            0x073642, 0xDC322F, 0x859900, 0xB58900,
-            0x268BD2, 0xD33682, 0x2AA198, 0xEEE8D5,
-            0x002B36, 0xCB4B16, 0x586E75, 0x657B83,
-            0x839496, 0x6C71C4, 0x93A1A4, 0xFDF6E3,
-        ],
-        foreground: 0x839496,
-        background: 0x002B36,
-        cursor: 0x93A1A4,
-        selection: 0x073642
-    )
-
-    /// Nord, MIT license, https://github.com/nordtheme/nord.
-    public static let nord = TerminalPalette(
-        name: "Nord",
-        ansi: [
-            0x3B4252, 0xBF616A, 0xA3BE8C, 0xEBCB8B,
-            0x81A1C1, 0xB48EAD, 0x88C0D0, 0xE5E9F0,
-            0x4C566A, 0xBF616A, 0xA3BE8C, 0xEBCB8B,
-            0x81A1C1, 0xB48EAD, 0x8FBCBB, 0xECEFF4,
-        ],
-        foreground: 0xD8DEE9,
-        background: 0x2E3440,
-        cursor: 0x88C0D0,
-        selection: 0x434C5E
-    )
-
-    /// Gruvbox Dark, MIT license, https://github.com/morhetz/gruvbox.
-    public static let gruvboxDark = TerminalPalette(
-        name: "Gruvbox Dark",
-        ansi: [
-            0x282828, 0xCC241D, 0x98971A, 0xD79921,
-            0x458588, 0xB16286, 0x689D6A, 0xA89984,
-            0x928374, 0xFB4934, 0xB8BB26, 0xFABD2F,
-            0x83A598, 0xD3869B, 0x8EC07C, 0xFBF1C7,
-        ],
-        foreground: 0xEBDBB2,
-        background: 0x282828,
-        cursor: 0xFE8019,
-        selection: 0x3C3836
-    )
-
-    /// Solarized Light, MIT license, https://github.com/altercation/solarized.
-    public static let solarizedLight = TerminalPalette(
-        name: "Solarized Light",
-        ansi: [
-            0x073642, 0xDC322F, 0x859900, 0xB58900,
-            0x268BD2, 0xD33682, 0x2AA198, 0xEEE8D5,
-            0x002B36, 0xCB4B16, 0x586E75, 0x657B83,
-            0x839496, 0x6C71C4, 0x93A1A4, 0xFDF6E3,
-        ],
-        foreground: 0x657B83,
-        background: 0xFDF6E3,
-        cursor: 0x586E75,
-        selection: 0xEEE8D5
-    )
-
-    /// The palettes shipped with the app, in menu order.
-    public static let builtIn: [TerminalPalette] = [
-        .dracula, .solarizedDark, .nord, .gruvboxDark, .solarizedLight,
-    ]
 }
 
 extension Color {

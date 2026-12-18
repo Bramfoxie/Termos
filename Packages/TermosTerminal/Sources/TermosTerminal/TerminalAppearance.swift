@@ -10,7 +10,7 @@ public struct TerminalAppearance: Sendable, Equatable, Hashable {
     /// name selects the system monospaced font.
     public var fontName: String
     public var fontSize: CGFloat
-    public var palette: TerminalPalette
+    public var palette: TerminalAnsiPalette
     public var cursor: TerminalCursorStyle
     /// Points of padding between the view edge and the grid.
     public var padding: CGFloat
@@ -25,7 +25,7 @@ public struct TerminalAppearance: Sendable, Equatable, Hashable {
     public init(
         fontName: String = "",
         fontSize: CGFloat = 13,
-        palette: TerminalPalette = .dracula,
+        palette: TerminalAnsiPalette = .dracula,
         cursor: TerminalCursorStyle = .blinkingBlock,
         padding: CGFloat = 0,
         backgroundOpacity: CGFloat = 1

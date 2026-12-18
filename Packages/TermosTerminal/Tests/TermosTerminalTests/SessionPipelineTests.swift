@@ -105,7 +105,9 @@ struct SessionPipelineTests {
         await MainActor.run {
             var appearance = session.appearance
             appearance.fontSize = 18
-            appearance.palette = .solarizedLight
+            appearance.palette = TerminalAnsiPalette(
+                name: "Light", ansi: TerminalAnsiPalette.dracula.ansi, foreground: 0x657B83,
+                background: 0xFDF6E3, cursor: 0x586E75, selection: 0xEEE8D5)
             session.appearance = appearance
         }
         let sameView = await MainActor.run { session.terminalView === view }

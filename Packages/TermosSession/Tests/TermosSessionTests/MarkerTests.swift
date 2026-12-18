@@ -20,7 +20,7 @@ struct MarkerTests {
             (0x12101A, 0x9E9AAD),
         ]
         for palette in palettes {
-            #expect(TerminalPalette.contrast(palette.brightBlack, palette.background) >= 4.5)
+            #expect(TerminalAnsiPalette.contrast(palette.brightBlack, palette.background) >= 4.5)
         }
     }
 }

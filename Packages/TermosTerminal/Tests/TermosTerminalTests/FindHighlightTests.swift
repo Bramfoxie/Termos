@@ -13,9 +13,9 @@ private func distance(_ a: TerminalHexColor, _ b: TerminalHexColor) -> Double {
 
 @Suite("Find highlights")
 struct FindHighlightTests {
-    @Test(arguments: TerminalPalette.builtIn)
-    func matchesReadAndStandOut(palette: TerminalPalette) {
-        let contrast = TerminalPalette.contrast
+    @Test(arguments: [TerminalAnsiPalette.dracula])
+    func matchesReadAndStandOut(palette: TerminalAnsiPalette) {
+        let contrast = TerminalAnsiPalette.contrast
         #expect(contrast(palette.currentMatchText, palette.currentMatch) >= 6)
         #expect(contrast(palette.searchMatchText, palette.searchMatch) >= 4.5)
         #expect(contrast(palette.selectionText, palette.selection) >= 4.5)
@@ -26,21 +26,21 @@ struct FindHighlightTests {
     }
 
     @Test func mixBlendsEachChannel() {
-        #expect(TerminalPalette.mix(0xFFFFFF, into: 0x000000, amount: 0.5) == 0x808080)
-        #expect(TerminalPalette.mix(0xF5A524, into: 0x102030, amount: 0) == 0x102030)
-        #expect(TerminalPalette.mix(0xF5A524, into: 0x102030, amount: 1) == 0xF5A524)
+        #expect(TerminalAnsiPalette.mix(0xFFFFFF, into: 0x000000, amount: 0.5) == 0x808080)
+        #expect(TerminalAnsiPalette.mix(0xF5A524, into: 0x102030, amount: 0) == 0x102030)
+        #expect(TerminalAnsiPalette.mix(0xF5A524, into: 0x102030, amount: 1) == 0xF5A524)
     }
 
     @Test func readableKeepsThePaletteTextWhenItReads() {
-        #expect(TerminalPalette.readable(0xFFFFFF, on: 0x000000) == 0xFFFFFF)
-        #expect(TerminalPalette.readable(0x777777, on: 0x888888) == 0x17151E)
-        #expect(TerminalPalette.readable(0x777777, on: 0x333333) == 0xF4F2F8)
-        #expect(abs(TerminalPalette.contrast(0x000000, 0xFFFFFF) - 21) < 0.01)
+        #expect(TerminalAnsiPalette.readable(0xFFFFFF, on: 0x000000) == 0xFFFFFF)
+        #expect(TerminalAnsiPalette.readable(0x777777, on: 0x888888) == 0x17151E)
+        #expect(TerminalAnsiPalette.readable(0x777777, on: 0x333333) == 0xF4F2F8)
+        #expect(abs(TerminalAnsiPalette.contrast(0x000000, 0xFFFFFF) - 21) < 0.01)
     }
 
     @MainActor
     @Test func currentMatchTakesTheSelectionWhileSearching() async throws {
-        let palette = TerminalPalette.builtIn.first { !$0.isLight }!
+        let palette = TerminalAnsiPalette.dracula
         let io = ScriptIO([Data("alpha beta alpha".utf8)])
         let session = TerminalSession(io: io, appearance: TerminalAppearance(palette: palette))
         defer { session.dispose() }

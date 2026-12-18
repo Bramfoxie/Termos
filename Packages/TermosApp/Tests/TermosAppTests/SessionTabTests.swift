@@ -153,7 +153,7 @@ struct SessionTabTests {
     }
 
     @Test(arguments: [TerminalStyle.night, TerminalStyle.day])
-    func findMatchesReadInThePrismPalettes(palette: TermosTerminal.TerminalPalette) {
+    func findMatchesReadInThePrismPalettes(palette: TermosTerminal.TerminalAnsiPalette) {
         func luminance(_ color: UInt32) -> Double {
             func linear(_ shift: UInt32) -> Double {
                 let value = Double((color >> shift) & 0xFF) / 255

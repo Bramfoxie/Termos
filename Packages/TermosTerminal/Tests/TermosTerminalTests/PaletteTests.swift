@@ -2,36 +2,26 @@ import Foundation
 import Testing
 @testable import TermosTerminal
 
-@Suite("Built-in palettes")
+@Suite("Default palette")
 struct PaletteTests {
-    @Test("Five palettes ship, exactly one light")
-    func builtInSet() {
-        #expect(TerminalPalette.builtIn.count == 5)
-        #expect(Set(TerminalPalette.builtIn.map(\.name)).count == 5)
-        #expect(TerminalPalette.builtIn.filter(\.isLight).count == 1)
+    @Test("The default palette carries a full ANSI set")
+    func ansiSet() {
+        #expect(TerminalAnsiPalette.dracula.ansi.count == 16)
+        #expect(Set(TerminalAnsiPalette.dracula.ansi).count > 8)
     }
 
-    @Test("Every palette carries a full ANSI set")
-    func ansiSets() {
-        for palette in TerminalPalette.builtIn {
-            #expect(palette.ansi.count == 16)
-            #expect(Set(palette.ansi).count > 8)
-        }
-    }
-
-    @Test("Light palette is Solarized Light, dark ones are dark")
+    @Test("The default palette is dark")
     func lightAndDark() {
-        #expect(TerminalPalette.solarizedLight.isLight)
-        for palette in [TerminalPalette.dracula, .solarizedDark, .nord, .gruvboxDark] {
-            #expect(!palette.isLight)
-        }
+        #expect(!TerminalAnsiPalette.dracula.isLight)
     }
 
     @Test("Palettes copy by value")
     func valueSemantics() {
-        var copy = TerminalPalette.dracula
+        var copy = TerminalAnsiPalette.dracula
         let original = copy
-        copy = .nord
+        copy = TerminalAnsiPalette(
+            name: "Other", ansi: copy.ansi, foreground: copy.foreground,
+            background: copy.background, cursor: copy.cursor, selection: copy.selection)
         #expect(copy != original)
         #expect(original == .dracula)
     }
@@ -67,7 +57,7 @@ struct AppearanceTests {
 @Suite("Extended colors")
 struct ExtendedColorTests {
     /// Asks the terminal for colors with OSC 4 and returns its replies, in order.
-    private func query(_ indexes: [Int], palette: TerminalPalette) async throws -> [String] {
+    private func query(_ indexes: [Int], palette: TerminalAnsiPalette) async throws -> [String] {
         let request = indexes.map { "\u{1b}]4;\($0);?\u{07}" }.joined()
         let io = ScriptIO([Data(request.utf8)])
         let session = TerminalSession(io: io, appearance: TerminalAppearance(palette: palette))
@@ -78,8 +68,8 @@ struct ExtendedColorTests {
         }
     }
 
-    @Test(arguments: TerminalPalette.builtIn)
-    func cubeAndGrayRampAreXterm(palette: TerminalPalette) async throws {
+    @Test(arguments: [TerminalAnsiPalette.dracula])
+    func cubeAndGrayRampAreXterm(palette: TerminalAnsiPalette) async throws {
         let replies = try await query([1, 16, 21, 46, 196, 231, 232, 255], palette: palette)
         let red = palette.ansi[1]
         let hex = { (v: UInt32) -> String in String(format: "%04x", v * 257) }

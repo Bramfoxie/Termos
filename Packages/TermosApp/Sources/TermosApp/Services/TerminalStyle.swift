@@ -7,7 +7,7 @@ import TermosTerminal
 enum TerminalStyle {
     /// The terminal palette of a Prism palette. Prism defines eight tones; black, white and
     /// the bright row are derived so that every ANSI color stays legible on the background.
-    static func palette(_ prism: TermosDesign.TerminalPalette, isDark: Bool) -> TermosTerminal.TerminalPalette {
+    static func palette(_ prism: TermosDesign.TerminalPalette, isDark: Bool) -> TermosTerminal.TerminalAnsiPalette {
         let background = hex(prism.background)
         let foreground = hex(prism.foreground)
         // The dim tone (ANSI bright black) also carries session marker lines,
@@ -22,12 +22,12 @@ enum TerminalStyle {
         let brightWhite: UInt32 = isDark ? foreground : 0x7A7686
         let ansi = [black] + normal + [white] + [dim] + bright + [brightWhite]
         let selection = hex(over(prism.selection, background: prism.background))
-        return TermosTerminal.TerminalPalette(
+        return TermosTerminal.TerminalAnsiPalette(
             name: prism.name, ansi: ansi, foreground: foreground, background: background,
             cursor: hex(prism.magenta), selection: selection)
     }
 
-    static func palette(for choice: TerminalPaletteChoice, isDark: Bool) -> TermosTerminal.TerminalPalette {
+    static func palette(for choice: TerminalPaletteChoice, isDark: Bool) -> TermosTerminal.TerminalAnsiPalette {
         switch choice {
         case .automatic: isDark ? night : day
         case .night: night
