@@ -457,7 +457,7 @@ struct TransferTests {
             #expect(await wait { item.progress.completedBytes > 500_000 })
             rig.transfers.pause(item.id)
             #expect(await wait { item.state == .paused })
-            rig.transport.enqueue(.prompt(.password(endpoint: Fixture.hop.endpoint), expected: "secret"))
+            rig.transport.enqueue(.prompt(.passwordAttempt(endpoint: Fixture.hop.endpoint, hop: 0, attempt: 1), expected: "secret"))
             rig.transfers.cancel(item.id)
             #expect(await wait { item.memory.openPartials.count == 1 })
             #expect(rig.server.children(of: "/home/tester").filter(Self.isStaging).count == 2)

@@ -193,7 +193,7 @@ struct SessionTests {
 
     @Test("A typed password is saved only after the connection succeeds")
     func savesPassword() async throws {
-        let prompt = SSHPrompt.password(endpoint: Fixture.hop.endpoint)
+        let prompt = SSHPrompt.passwordAttempt(endpoint: Fixture.hop.endpoint, hop: 0, attempt: 1)
         transport.enqueue(.prompt(prompt, expected: "right"), .prompt(prompt, expected: "right"))
         let engine = engine()
         let session = engine.open(.host(Fixture.hostID))
@@ -257,7 +257,7 @@ struct SessionTests {
     @Test("A key trusted before a mistyped password is not asked again")
     func trustedKeySurvivesRetry() async throws {
         let key = SSHPrompt.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "SHA256:abc")
-        let password = SSHPrompt.password(endpoint: Fixture.hop.endpoint)
+        let password = SSHPrompt.passwordAttempt(endpoint: Fixture.hop.endpoint, hop: 0, attempt: 1)
         transport.enqueue(.prompts([key, password], expected: "right"), .prompts([key, password], expected: "right"))
         let engine = engine()
         let session = engine.open(.host(Fixture.hostID))
@@ -324,7 +324,7 @@ struct SessionTests {
 
     @Test("Declining a password prompt ends that session's attempt only")
     func declinedPassword() async throws {
-        transport.enqueue(.prompt(.password(endpoint: Fixture.hop.endpoint), expected: "right"))
+        transport.enqueue(.prompt(.passwordAttempt(endpoint: Fixture.hop.endpoint, hop: 0, attempt: 1), expected: "right"))
         let engine = engine()
         let first = engine.open(.host(Fixture.hostID))
         let second = engine.open(.host(Fixture.hostID))

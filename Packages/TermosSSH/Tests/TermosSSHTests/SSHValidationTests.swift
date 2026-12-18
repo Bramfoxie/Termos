@@ -154,6 +154,29 @@ struct SSHValidationTests {
         }
     }
 
+    @Test("Connect maps an invalid setting to a failure naming it")
+    func connectMapsValidationErrors() async {
+        let transport = OpenSSHTransport(
+            configuration: OpenSSHConfiguration(
+                stateDirectory: "/tmp/termos-validation-test", askpassPath: "/bin/true"))
+        let handler: SSHPromptHandler = { _ in .decline }
+        await #expect(throws: SSHError.invalidHost) {
+            _ = try await transport.connect(
+                to: SSHEndpoint(host: "-bad", username: "user"),
+                credentials: [], jumpHosts: [], promptHandler: handler)
+        }
+        await #expect(throws: SSHError.invalidUsername) {
+            _ = try await transport.connect(
+                to: SSHEndpoint(host: "example.com", username: "a b"),
+                credentials: [], jumpHosts: [], promptHandler: handler)
+        }
+        await #expect(throws: SSHError.invalidPort) {
+            _ = try await transport.connect(
+                to: SSHEndpoint(host: "example.com", port: 0, username: "user"),
+                credentials: [], jumpHosts: [], promptHandler: handler)
+        }
+    }
+
     @Test("Config values are quoted and escaped")
     func configQuoting() {
         #expect(SSHInputValidation.configValue("plain") == "\"plain\"")

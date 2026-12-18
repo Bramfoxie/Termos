@@ -158,15 +158,6 @@ final class ConnectAttempt {
             return .hostKeyUnknown(hop: hop(for: endpoint), keyType: keyType, fingerprint: fingerprint)
         case .hostKeyChanged(let endpoint, let keyType, let old, let new):
             return .hostKeyChanged(hop: hop(for: endpoint), keyType: keyType, oldFingerprint: old, newFingerprint: new)
-        case .password(let endpoint):
-            let hop = hop(for: endpoint)
-            return .password(hop: hop, canSave: hop.identityKind == .password && hop.identityID != nil)
-        case .passphrase(let description):
-            // OpenSSH loads keys hop by hop, so the passphrase belongs to the first hop
-            // that uses a key and has not finished authentication.
-            let start = progress.activeHop ?? 0
-            let hop = route.hops[min(start, route.hops.count - 1)...].first { $0.identityKind == .key }
-            return .passphrase(hop: hop, keyDescription: description, canSave: hop?.identityID != nil)
         case .passwordAttempt(let endpoint, let index, let attempt):
             let hop = route.hops.indices.contains(index) ? route.hops[index] : hop(for: endpoint)
             return .password(hop: hop, canSave: hop.identityKind == .password && hop.identityID != nil, attempt: attempt)

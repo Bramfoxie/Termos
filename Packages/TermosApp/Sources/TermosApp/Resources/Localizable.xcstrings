@@ -17796,6 +17796,40 @@
         }
       }
     },
+    "ssh.error.invalidHost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The host name is not valid. Check the host setting."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Имя хоста недействительно. Проверьте настройку хоста."
+          }
+        }
+      }
+    },
+    "ssh.error.invalidPort" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The port is not valid. Check the port setting."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Порт недействителен. Проверьте настройку порта."
+          }
+        }
+      }
+    },
     "ssh.error.invalidTrustStore" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17809,6 +17843,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Список доверенных ключей хостов повреждён."
+          }
+        }
+      }
+    },
+    "ssh.error.invalidUsername" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The user name is not valid. Check the user name setting."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Имя пользователя недействительно. Проверьте настройку имени пользователя."
           }
         }
       }

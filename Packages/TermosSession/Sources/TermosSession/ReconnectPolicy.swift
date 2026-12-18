@@ -44,6 +44,7 @@ public struct ReconnectPolicy: Sendable, Equatable {
             true
         case .authenticationFailed, .tooManyAuthenticationFailures, .authenticationMethodsUnsupported,
             .missingTool, .keyLoadFailed, .agentUnavailable, .hostKeyRejected, .hostKeyChanged, .invalidTrustStore,
+            .invalidHost, .invalidUsername, .invalidPort,
             .trustChangedDuringConnect, .forwardFailed, .localPortInUse, .cancelled:
             false
         }

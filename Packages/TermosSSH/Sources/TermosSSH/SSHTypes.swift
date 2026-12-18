@@ -46,10 +46,6 @@ public enum SSHPrompt: Sendable {
     case hostKeyChanged(
         endpoint: SSHEndpoint, keyType: String, oldFingerprint: String?,
         newFingerprint: String)
-    /// Not sent by OpenSSHTransport, which sends passwordAttempt.
-    case password(endpoint: SSHEndpoint)
-    /// Not sent by OpenSSHTransport, which sends keyPassphrase.
-    case passphrase(keyDescription: String)
     /// A password for one hop. `hop` is the position in the route, jump
     /// hosts first and the target last. `attempt` counts from 1 within one
     /// connection attempt; above 1 the server rejected the previous answer.
@@ -350,6 +346,12 @@ public enum SSHError: Error, Sendable, Equatable {
     case hostKeyRejected(endpoint: SSHEndpoint)
     case hostKeyChanged(endpoint: SSHEndpoint)
     case invalidTrustStore
+    /// The host setting of a hop failed validation before connecting.
+    case invalidHost
+    /// The user name setting of a hop failed validation before connecting.
+    case invalidUsername
+    /// The port setting of a hop failed validation before connecting.
+    case invalidPort
     case trustChangedDuringConnect
     case execQueueFull
     case forwardFailed(SSHForwardFailure)
@@ -394,6 +396,9 @@ extension SSHError: DomainError {
         case .hostKeyRejected: return "ssh.hostKeyRejected"
         case .hostKeyChanged: return "ssh.hostKeyChanged"
         case .invalidTrustStore: return "ssh.invalidTrustStore"
+        case .invalidHost: return "ssh.invalidHost"
+        case .invalidUsername: return "ssh.invalidUsername"
+        case .invalidPort: return "ssh.invalidPort"
         case .trustChangedDuringConnect: return "ssh.trustChangedDuringConnect"
         case .execQueueFull: return "ssh.execQueueFull"
         case .forwardFailed(let reason): return "ssh.forwardFailed." + reason.rawValue
@@ -422,6 +427,9 @@ extension SSHError: DomainError {
         case .hostKeyRejected: return "ssh.error.hostKeyRejected"
         case .hostKeyChanged: return "ssh.error.hostKeyChanged"
         case .invalidTrustStore: return "ssh.error.invalidTrustStore"
+        case .invalidHost: return "ssh.error.invalidHost"
+        case .invalidUsername: return "ssh.error.invalidUsername"
+        case .invalidPort: return "ssh.error.invalidPort"
         case .trustChangedDuringConnect: return "ssh.error.trustChangedDuringConnect"
         case .execQueueFull: return "ssh.error.execQueueFull"
         case .forwardFailed(let reason): return "ssh.error.forwardFailed." + reason.rawValue

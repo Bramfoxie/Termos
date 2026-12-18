@@ -185,7 +185,10 @@ public struct OpenSSHTransport: SSHTransport {
         } catch {
             let failure: SSHError =
                 Task.isCancelled || error is CancellationError
-                ? .cancelled : (error as? SSHError ?? .unknown(text: "SSH connection failed"))
+                ? .cancelled
+                : (error as? SSHError
+                    ?? (error as? SSHValidationError)?.sshError
+                    ?? .unknown(text: "SSH connection failed"))
             SSHDebugLog.record(failure == .cancelled ? .cancelled : .failed)
             emit(.disconnected(failure == .cancelled ? .cancelled : .lost(failure)))
             await connection.discard()

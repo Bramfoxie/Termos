@@ -4,6 +4,14 @@ enum SSHValidationError: Error, Equatable {
     case invalidHost(String)
     case invalidUser(String)
     case invalidPort(Int)
+
+    var sshError: SSHError {
+        switch self {
+        case .invalidHost: .invalidHost
+        case .invalidUser: .invalidUsername
+        case .invalidPort: .invalidPort
+        }
+    }
 }
 
 enum SSHInputValidation {
