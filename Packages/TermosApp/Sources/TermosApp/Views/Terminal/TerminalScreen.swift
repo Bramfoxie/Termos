@@ -221,12 +221,18 @@ private struct TerminalTabContent: View {
         }
     }
 
+    /// Height the reconnecting banner occupies at the top, plus its offset.
+    private static let reconnectingBannerSpace: CGFloat = 64
+
     private var terminal: some View {
         let session = handle.session
+        let reconnecting: Bool = if case .reconnecting = session.state { true } else { false }
         return ZStack(alignment: .top) {
             TerminalView(session: handle.terminal, wantsFocus: session.prompt == nil && handle.security.question == nil && !handle.isFinding)
                 .padding(.horizontal, 28)
-                .padding(.top, Self.topInset)
+                // Reserve the banner strip so it floats over blank space,
+                // not over the first terminal lines.
+                .padding(.top, reconnecting ? Self.reconnectingBannerSpace : Self.topInset)
                 .padding(.bottom, 52)
                 .accessibilityLabel(Text(verbatim: summary.name))
             overlay(for: session.state)
