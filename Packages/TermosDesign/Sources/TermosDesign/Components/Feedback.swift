@@ -92,9 +92,9 @@ public struct Banner: View {
         .padding(12)
         .background {
             shape
-                .fill(PrismColorToken.glassStrong)
-                .overlay(shape.fill(tint.withAlpha(appearance.isDark ? 0.16 : 0.1).color))
-                .overlay(shape.strokeBorder(tint.withAlpha(0.4).color, lineWidth: 0.5))
+                .fill(PrismColorToken.surface)
+                .overlay(shape.fill(tint.withAlpha(appearance.isDark ? 0.09 : 0.06).color))
+                .overlay(shape.strokeBorder(PrismColorToken.surfaceOutline, lineWidth: PrismStroke.outline))
         }
         .accessibilityElement(children: .combine)
     }
