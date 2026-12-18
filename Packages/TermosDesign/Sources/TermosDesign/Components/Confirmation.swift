@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// A question that stops the user before an action runs: a title, an optional message and
@@ -163,8 +164,9 @@ private struct EscapeShortcut: ViewModifier {
 }
 
 extension View {
-    /// Shows a Prism confirmation over the view while `isPresented` holds. Focus starts on the
-    /// safe button; Return presses it and Escape cancels.
+    /// Shows a Prism confirmation in a child window over the whole window while `isPresented`
+    /// holds, so the title bar dims with the content and toolbar controls cannot be used.
+    /// Focus starts on the safe button; Return presses it and Escape cancels.
     public func prismConfirmation(
         isPresented: Binding<Bool>,
         title: String,
@@ -190,24 +192,177 @@ private struct PrismConfirmationModifier: ViewModifier {
     var cancelTitle: String?
     var onCancel: (() -> Void)?
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.prismReduceTransparencyOverride) private var reduceTransparencyOverride
+    @Environment(\.prismIncreasedContrastOverride) private var increasedContrastOverride
+
     func body(content: Content) -> some View {
-        content.overlay {
-            if isPresented.wrappedValue {
-                ZStack {
-                    Rectangle().fill(PrismColorToken.scrim)
-                    PrismConfirmationCard(
+        content.background {
+            PrismConfirmationPresenterView(
+                isPresented: isPresented.wrappedValue,
+                fingerprint: fingerprint,
+                windowTitle: title
+            ) {
+                PrismConfirmationWindowRoot(
+                    card: PrismConfirmationCard(
                         title: title, message: message, details: details,
                         actions: actions.map { action in PrismConfirmationCard.Action(action.title, role: action.role) { action.handler(); dismiss() } },
                         cancelTitle: cancelTitle
-                    ) { onCancel?(); dismiss() }
-                }
-                .transition(.opacity)
+                    ) { onCancel?(); dismiss() },
+                    colorScheme: colorScheme,
+                    reduceTransparencyOverride: reduceTransparencyOverride,
+                    increasedContrastOverride: increasedContrastOverride
+                )
             }
+            .frame(width: 0, height: 0)
         }
-        .animation(.smooth(duration: 0.18), value: isPresented.wrappedValue)
+    }
+
+    private var fingerprint: String {
+        ([title, message ?? ""] + details + actions.map(\.title) + [cancelTitle ?? ""])
+            .joined(separator: "\u{1F}")
     }
 
     private func dismiss() {
         isPresented.wrappedValue = false
+    }
+}
+
+private struct PrismConfirmationWindowRoot: View {
+    var card: PrismConfirmationCard
+    var colorScheme: ColorScheme
+    var reduceTransparencyOverride: Bool?
+    var increasedContrastOverride: Bool?
+
+    @State private var shown = false
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(PrismColorToken.scrim)
+                .accessibilityHidden(true)
+            card
+        }
+        .opacity(shown ? 1 : 0)
+        .animation(.smooth(duration: 0.18), value: shown)
+        .onAppear { shown = true }
+        .environment(\.colorScheme, colorScheme)
+        .environment(\.prismReduceTransparencyOverride, reduceTransparencyOverride)
+        .environment(\.prismIncreasedContrastOverride, increasedContrastOverride)
+    }
+}
+
+private struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
+    var isPresented: Bool
+    var fingerprint: String
+    var windowTitle: String
+    @ViewBuilder var root: () -> Root
+
+    func makeNSView(context: Context) -> PresenterView {
+        let view = PresenterView(frame: .zero)
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateNSView(_ nsView: PresenterView, context: Context) {
+        context.coordinator.update(view: nsView, isPresented: isPresented, fingerprint: fingerprint, windowTitle: windowTitle, root: root())
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    static func dismantleNSView(_ nsView: PresenterView, coordinator: Coordinator) {
+        coordinator.teardown()
+    }
+
+    final class PresenterView: NSView {
+        weak var coordinator: Coordinator?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            coordinator?.sync()
+        }
+    }
+
+    @MainActor final class Coordinator {
+        private var child: NSWindow?
+        private var hostWindow: NSWindow?
+        private var fingerprint: String?
+        private var previousKey: NSWindow?
+        private var observers: [NSObjectProtocol] = []
+
+        func update<ContentView: View>(view: NSView, isPresented: Bool, fingerprint: String, windowTitle: String, root: ContentView) {
+            guard let host = view.window else { return }
+            track(host)
+            if isPresented {
+                if child == nil || self.fingerprint != fingerprint {
+                    install(root: root, host: host, fingerprint: fingerprint, windowTitle: windowTitle)
+                }
+                sync()
+            } else if child != nil {
+                remove(restoreKey: true)
+            }
+        }
+
+        func sync() {
+            guard let child, let hostWindow else { return }
+            child.setFrame(hostWindow.frame, display: true)
+        }
+
+        func teardown() {
+            remove(restoreKey: false)
+            stopObserving()
+            hostWindow = nil
+        }
+
+        private func track(_ host: NSWindow) {
+            guard hostWindow !== host else { return }
+            stopObserving()
+            remove(restoreKey: false)
+            hostWindow = host
+            let center = NotificationCenter.default
+            observers = [
+                center.addObserver(forName: NSWindow.didResizeNotification, object: host, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.sync() }
+                },
+                center.addObserver(forName: NSWindow.didMoveNotification, object: host, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.sync() }
+                },
+            ]
+        }
+
+        private func stopObserving() {
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+            observers = []
+        }
+
+        private func install<ContentView: View>(root: ContentView, host: NSWindow, fingerprint: String, windowTitle: String) {
+            remove(restoreKey: false)
+            let hosting = NSHostingView(rootView: root)
+            hosting.frame = CGRect(origin: .zero, size: host.frame.size)
+            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.backgroundColor = .clear
+            window.isOpaque = false
+            window.hasShadow = false
+            window.appearance = host.appearance
+            window.title = windowTitle
+            window.contentView = hosting
+            window.isReleasedWhenClosed = false
+            previousKey = NSApp.keyWindow
+            host.addChildWindow(window, ordered: .above)
+            window.makeKeyAndOrderFront(nil)
+            child = window
+            self.fingerprint = fingerprint
+        }
+
+        private func remove(restoreKey: Bool) {
+            guard let child else { return }
+            if let hostWindow { hostWindow.removeChildWindow(child) }
+            child.close()
+            self.child = nil
+            fingerprint = nil
+            if restoreKey {
+                (previousKey ?? hostWindow)?.makeKey()
+            }
+            previousKey = nil
+        }
     }
 }
