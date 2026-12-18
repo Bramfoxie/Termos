@@ -78,9 +78,9 @@ struct ForwardsView: View {
     private func filterTitle(_ filter: ForwardsViewModel.Filter) -> String {
         switch filter {
         case .all: l(.forwardsFilterAll, model.count(.all))
-        case .local: l(.forwardKindLocal)
-        case .remote: l(.forwardKindRemote)
-        case .dynamic: l(.forwardKindDynamic)
+        case .local: l(.forwardsFilterLocal)
+        case .remote: l(.forwardsFilterRemote)
+        case .dynamic: l(.forwardsFilterDynamic)
         }
     }
 
