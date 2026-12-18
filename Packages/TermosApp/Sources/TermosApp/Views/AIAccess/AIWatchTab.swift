@@ -217,29 +217,15 @@ private struct AIWatchPanel: View {
             .frame(maxHeight: .infinity)
             .background(panelBackground)
             .padding(.top, 8)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { panelButtons }
-                VStack(spacing: 8) { panelButtons }
-            }
-            .padding(.top, 14)
+            Button { confirmStop = true } label: { Text(verbatim: l(.agentStop)) }
+                .buttonStyle(.prism(.destructive, fullWidth: true))
+                .padding(.top, 14)
         }
         .padding(16)
         .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous), level: .bright)
         .agentStopConfirmation(isPresented: $confirmStop, host: summary.name, localizer: l) {
             window.closeWatch(watch.id, endingSession: true)
         }
-    }
-
-    @ViewBuilder private var panelButtons: some View {
-        if watch.isTakenOver {
-            Button { window.handBack(watch.id) } label: { Text(verbatim: l(.agentHandBack)).fixedSize() }
-                .buttonStyle(.prism(.secondary, fullWidth: true))
-        } else {
-            Button { window.takeOver(watch.id) } label: { Text(verbatim: l(.agentTakeOver)).fixedSize() }
-                .buttonStyle(.prism(.secondary, fullWidth: true))
-        }
-        Button { confirmStop = true } label: { Text(verbatim: l(.agentStop)).fixedSize() }
-            .buttonStyle(.prism(.destructive, fullWidth: true))
     }
 
     private var panelBackground: some View {
