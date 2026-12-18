@@ -100,7 +100,7 @@ struct GlassPage: View {
     var body: some View {
         CatalogPage(title: "Glass") {
             ForEach([GlassBacking.frosted, .liquid], id: \.self) { backing in
-                CatalogSection(title: backing == .frosted ? "Frosted backing (default)" : "Liquid Glass backing", note: backing == .frosted ? "Material blur behind translucent surfaces." : "System glassEffect tinted with the token fill.") {
+                CatalogSection(title: backing == .frosted ? "Frosted backing (default)" : "Liquid Glass backing", note: backing == .frosted ? "Material blur behind translucent surfaces." : "System refraction below the contrast tint.") {
                     surfaces
                         .environment(\.prismGlassBacking, backing)
                 }

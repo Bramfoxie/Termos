@@ -176,7 +176,7 @@ struct PrismIconButtonBody: View {
     }
 }
 
-/// A glass capsule that holds toolbar icon buttons and text buttons side by side.
+/// A glass backing for adjacent toolbar controls.
 public struct ToolbarGroup<Content: View>: View {
     var content: Content
 
@@ -190,6 +190,7 @@ public struct ToolbarGroup<Content: View>: View {
         }
         .padding(PrismSpacing.s4)
         .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.group), level: .regular)
+        .environment(\.prismGlassBacking, .liquid)
     }
 }
 

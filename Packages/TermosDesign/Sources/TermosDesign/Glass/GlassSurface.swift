@@ -2,7 +2,7 @@ import SwiftUI
 
 /// How thick a glass surface is. Each level maps to a fill token.
 public enum GlassLevel: String, CaseIterable, Sendable {
-    /// Opaque fill for in-page groups, cards and panels.
+    /// Glass for in-page groups, cards and panels.
     case surface
     /// Sidebar and inactive tab capsules.
     case regular
@@ -15,7 +15,7 @@ public enum GlassLevel: String, CaseIterable, Sendable {
 
     public var fill: PrismColorToken {
         switch self {
-        case .surface: .surface
+        case .surface: .glassSurface
         case .regular: .glassFill
         case .strong: .glassStrong
         case .bright: .glassBright
@@ -61,18 +61,14 @@ struct GlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                         OuterShadow(shape: shape, kind: shadow)
                     }
                     backingView
-                    if let tint {
-                        shape.fill(tint.withAlpha(tintAmount).color)
-                    }
                 }
             }
             .overlay {
                 ZStack {
+                    shape.strokeBorder(PrismColorToken.surfaceOutline, lineWidth: 0.5)
                     if rim {
-                        shape.strokeBorder(rimGradient, lineWidth: 1)
+                        shape.inset(by: 0.5).strokeBorder(PrismGlassRim(), lineWidth: 1)
                     }
-                    shape
-                        .strokeBorder(PrismColorToken.surfaceOutline, lineWidth: PrismStroke.outline)
                 }
                 .allowsHitTesting(false)
             }
@@ -83,32 +79,36 @@ struct GlassSurfaceModifier<S: InsettableShape>: ViewModifier {
         if appearance.reduceTransparency || fill.isOpaque {
             shape.fill(fill.color)
         } else {
-            switch backing {
-            case .liquid:
-                Color.clear
-                    .glassEffect(.regular.tint(fill.withAlpha(fill.alpha * 0.7).color).interactive(interactive), in: shape)
-            case .frosted:
-                shape
-                    .fill(level == .sheet ? .thinMaterial : .ultraThinMaterial)
-                    .overlay { shape.fill(fill.color) }
+            ZStack {
+                switch backing {
+                case .liquid:
+                    Color.clear.glassEffect(.regular.interactive(interactive), in: shape)
+                case .frosted:
+                    shape.fill(level == .sheet ? .thinMaterial : .ultraThinMaterial)
+                }
+                if let tint {
+                    shape.fill(tint.withAlpha(tintAmount).color)
+                }
+                shape.fill(fill.color)
             }
         }
     }
+}
 
-    private var rimGradient: LinearGradient {
-        let a = PrismColorToken.rimHighlight.rgba(in: appearance).color
-        let b = PrismColorToken.rimSoft.rgba(in: appearance).color
-        // CSS 165 degrees: from the top, slightly left, to the bottom, slightly right.
+struct PrismGlassRim: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> LinearGradient {
+        let appearance = environment.prismAppearance
+        let highlight = PrismColorToken.rimHighlight.color(in: appearance)
+        let secondary = PrismColorToken.rimSoft.color(in: appearance)
         return LinearGradient(
             stops: [
-                .init(color: a, location: 0),
-                .init(color: b, location: 0.28),
-                .init(color: .clear, location: 0.55),
-                .init(color: b, location: 0.85),
-                .init(color: a, location: 1),
+                .init(color: highlight, location: 0),
+                .init(color: secondary, location: 0.28),
+                .init(color: .clear, location: 0.67),
+                .init(color: secondary, location: 1),
             ],
-            startPoint: UnitPoint(x: 0.37, y: 0),
-            endPoint: UnitPoint(x: 0.63, y: 1)
+            startPoint: .top,
+            endPoint: .bottom
         )
     }
 }
@@ -155,10 +155,10 @@ extension View {
             GlassSurfaceModifier(
                 shape: shape,
                 level: level,
-                shadow: shadow,
+                shadow: shadow ?? (level == .surface ? .contact : nil),
                 tint: tint,
                 tintAmount: tintAmount,
-                rim: rim && level != .surface,
+                rim: rim,
                 interactive: interactive
             )
         )
@@ -266,6 +266,11 @@ struct CornerWash: View {
     var color: HostColor
     @Environment(\.prismAppearance) private var appearance
 
+    static func opacity(in appearance: PrismAppearance) -> Double {
+        if appearance.increasedContrast || appearance.reduceTransparency { return 0 }
+        return 0.08
+    }
+
     var body: some View {
         Canvas { context, size in
             let center = CGPoint(x: 0, y: 0)
@@ -275,7 +280,7 @@ struct CornerWash: View {
                 Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
                 with: .radialGradient(
                     Gradient(stops: [
-                        .init(color: color.wash(appearance.isDark ? 0.24 : 0.22), location: 0),
+                        .init(color: color.wash(Self.opacity(in: appearance)), location: 0),
                         .init(color: color.wash(0), location: 0.7),
                     ]),
                     center: center,

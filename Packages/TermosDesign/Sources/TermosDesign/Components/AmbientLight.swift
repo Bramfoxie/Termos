@@ -49,19 +49,26 @@ public struct AmbientWash: View {
                 blob.draw(in: &context, size: size)
             }
         }
-        .opacity(appearance.isDark ? 1 : 0.75)
+        .opacity(Self.opacity(in: appearance))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
+    static let peakOpacity = 0.58
+
+    static func opacity(in appearance: PrismAppearance) -> Double {
+        if appearance.increasedContrast || appearance.reduceTransparency { return 0 }
+        return appearance.isDark ? 1 : 0.88
+    }
+
     private var blobs: [LightBlob] {
         let layouts: [(UnitPoint, CGFloat, CGFloat, Double)] = switch colors.count {
-        case 1: [(UnitPoint(x: 0.5, y: -0.08), 720, 380, 0.34)]
-        case 2: [(UnitPoint(x: 0.25, y: -0.06), 560, 340, 0.34), (UnitPoint(x: 0.75, y: -0.08), 560, 340, 0.3)]
+        case 1: [(UnitPoint(x: 0.5, y: -0.08), 720, 380, Self.peakOpacity)]
+        case 2: [(UnitPoint(x: 0.25, y: -0.06), 560, 340, Self.peakOpacity), (UnitPoint(x: 0.75, y: -0.08), 560, 340, 0.50)]
         default: [
-            (UnitPoint(x: 0.18, y: -0.06), 520, 340, 0.34),
-            (UnitPoint(x: 0.52, y: -0.1), 560, 360, 0.30),
-            (UnitPoint(x: 0.86, y: -0.08), 520, 300, 0.26),
+            (UnitPoint(x: 0.18, y: -0.06), 520, 340, Self.peakOpacity),
+            (UnitPoint(x: 0.52, y: -0.1), 560, 360, 0.50),
+            (UnitPoint(x: 0.86, y: -0.08), 520, 300, 0.48),
         ]
         }
         return zip(colors, layouts).map { color, layout in
@@ -70,7 +77,7 @@ public struct AmbientWash: View {
                 center: layout.0,
                 radiusX: layout.1,
                 radiusY: layout.2,
-                fade: 0.7
+                fade: 0.82
             )
         }
     }

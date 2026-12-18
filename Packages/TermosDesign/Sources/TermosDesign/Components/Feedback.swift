@@ -90,12 +90,7 @@ public struct Banner: View {
             }
         }
         .padding(12)
-        .background {
-            shape
-                .fill(PrismColorToken.surface)
-                .overlay(shape.fill(tint.withAlpha(appearance.isDark ? 0.09 : 0.06).color))
-                .overlay(shape.strokeBorder(PrismColorToken.surfaceOutline, lineWidth: PrismStroke.outline))
-        }
+        .prismGlass(in: shape, tint: tint, tintAmount: 0.26)
         .accessibilityElement(children: .combine)
     }
 }

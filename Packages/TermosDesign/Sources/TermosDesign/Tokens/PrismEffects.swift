@@ -12,7 +12,7 @@ public struct PrismBlur: Hashable, Sendable {
     public static let sheet = PrismBlur(radius: 44, saturation: 2.1)
 }
 
-/// Soft drops for a floating layer.
+/// Drop shadows for glass surfaces.
 public struct PrismShadow: Hashable, Sendable {
     public struct Drop: Hashable, Sendable {
         public var color: PrismRGBA
@@ -21,6 +21,7 @@ public struct PrismShadow: Hashable, Sendable {
     }
 
     public enum Kind: String, CaseIterable, Sendable {
+        case contact
         /// Layers that float above content: sheets, alerts, popovers.
         case float
     }
@@ -30,6 +31,16 @@ public struct PrismShadow: Hashable, Sendable {
     public static func recipe(_ kind: Kind, in appearance: PrismAppearance) -> PrismShadow {
         // CSS spreads of -10 to -20 points are folded into smaller radii and alphas.
         switch (kind, appearance.isDark) {
+        case (.contact, false):
+            PrismShadow(drops: [
+                Drop(color: PrismRGBA(hex: 0x241546, alpha: 0.17), radius: 3, y: 2),
+                Drop(color: PrismRGBA(hex: 0x241546, alpha: 0.07), radius: 1, y: 0),
+            ])
+        case (.contact, true):
+            PrismShadow(drops: [
+                Drop(color: PrismRGBA(hex: 0x080411, alpha: 0.50), radius: 3, y: 2),
+                Drop(color: PrismRGBA(hex: 0x080411, alpha: 0.22), radius: 1, y: 0),
+            ])
         case (.float, false):
             PrismShadow(
                 drops: [

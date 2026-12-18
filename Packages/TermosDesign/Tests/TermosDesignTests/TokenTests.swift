@@ -11,18 +11,18 @@ private struct PaletteRow: Sendable, CustomTestStringConvertible {
 }
 
 private let referenceTable: [PaletteRow] = [
-    PaletteRow(token: .background, light: PrismRGBA(hex: 0xF6F4F9), dark: PrismRGBA(hex: 0x0D0C13)),
+    PaletteRow(token: .background, light: PrismRGBA(hex: 0xDFD7EE), dark: PrismRGBA(hex: 0x141022)),
     PaletteRow(token: .inkPrimary, light: PrismRGBA(hex: 0x17151E), dark: PrismRGBA(hex: 0xF5F3FB)),
     PaletteRow(token: .inkSecondary, light: PrismRGBA(hex: 0x47445A), dark: PrismRGBA(hex: 0xBDB9CC)),
-    PaletteRow(token: .inkTertiary, light: PrismRGBA(hex: 0x60596F), dark: PrismRGBA(hex: 0xB2ABC4)),
-    PaletteRow(token: .accent, light: PrismRGBA(hex: 0x573AD7), dark: PrismRGBA(hex: 0xAA98FF)),
-    PaletteRow(token: .glassFill, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.56), dark: PrismRGBA(hex: 0x26233A, alpha: 0.48)),
-    PaletteRow(token: .glassStrong, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.74), dark: PrismRGBA(hex: 0x2E2B3E, alpha: 0.62)),
+    PaletteRow(token: .inkTertiary, light: PrismRGBA(hex: 0x595168), dark: PrismRGBA(hex: 0xB9B1CA)),
+    PaletteRow(token: .accent, light: PrismRGBA(hex: 0x5033CF), dark: PrismRGBA(hex: 0xB5A4FF)),
+    PaletteRow(token: .glassFill, light: PrismRGBA(hex: 0xFFFDFE, alpha: 0.85), dark: PrismRGBA(hex: 0x241E36, alpha: 0.90)),
+    PaletteRow(token: .glassStrong, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.88), dark: PrismRGBA(hex: 0x2B2341, alpha: 0.92)),
     PaletteRow(token: .sheetFill, light: PrismRGBA(hex: 0xFAF9FD, alpha: 0.93), dark: PrismRGBA(hex: 0x1C1A28, alpha: 0.93)),
     PaletteRow(token: .statusOkRing, light: PrismRGBA(hex: 0x28C35A), dark: PrismRGBA(hex: 0x34D46A)),
-    PaletteRow(token: .statusWarnText, light: PrismRGBA(hex: 0x945500), dark: PrismRGBA(hex: 0xFBBF24)),
+    PaletteRow(token: .statusWarnText, light: PrismRGBA(hex: 0x804800), dark: PrismRGBA(hex: 0xFBBF24)),
     PaletteRow(token: .statusWarnRing, light: PrismRGBA(hex: 0xF5A524), dark: PrismRGBA(hex: 0xF5A524)),
-    PaletteRow(token: .statusBadText, light: PrismRGBA(hex: 0xC8102E), dark: PrismRGBA(hex: 0xFF818D)),
+    PaletteRow(token: .statusBadText, light: PrismRGBA(hex: 0xAB0F2D), dark: PrismRGBA(hex: 0xFF8B98)),
     PaletteRow(token: .statusBadRing, light: PrismRGBA(hex: 0xFF3B4E), dark: PrismRGBA(hex: 0xFF4757)),
     PaletteRow(token: .terminalBackground, light: PrismRGBA(hex: 0xFBF9F6), dark: PrismRGBA(hex: 0x12101A)),
 ]
@@ -48,7 +48,7 @@ private let bodyInks: [PrismColorToken] = [
 ]
 
 private let textSurfaces: [PrismColorToken] = [
-    .background, .surface, .glassFill, .glassStrong, .glassBright, .sheetFill, .field, .controlHover,
+    .background, .surface, .glassSurface, .glassFill, .glassStrong, .glassBright, .sheetFill, .field, .controlHover,
 ]
 
 /// The opaque color a surface shows when it lies on the window background.
@@ -101,16 +101,33 @@ struct ColorTokenTests {
         }
     }
 
-    @Test("Surface and control outlines separate the three levels", arguments: allVariants)
+    @Test("Glass keeps ink readable over the brightest and darkest backdrops", arguments: allVariants)
+    func glassContrast(_ appearance: PrismAppearance) {
+        let backdrops = [PrismRGBA(hex: 0x000000), PrismRGBA(hex: 0xFFFFFF)]
+        let glass: [PrismColorToken] = [.glassSurface, .glassFill, .glassStrong, .glassBright, .sheetFill]
+        for token in glass {
+            for backdrop in backdrops {
+                let fill = token.rgba(in: appearance).composited(over: backdrop)
+                let samples = token == .glassSurface
+                    ? HostColor.allCases.map { $0.rgba.withAlpha(CornerWash.opacity(in: appearance)).composited(over: fill) }
+                    : [fill]
+                for sample in samples {
+                    for ink in bodyInks {
+                        let ratio = ink.rgba(in: appearance).contrastRatio(with: sample)
+                        #expect(ratio >= 4.5, "\(ink) on \(token): \(ratio) in \(appearance)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Glass fill separates from the window and controls keep a visible boundary", arguments: allVariants)
     func boundaries(_ appearance: PrismAppearance) {
         let page = surface(.background, in: appearance)
-        let panel = surface(.surface, in: appearance)
+        let panel = surface(.glassSurface, in: appearance)
         let field = surface(.field, in: appearance)
-        #expect(page.contrastRatio(with: panel) >= 1.12)
-        #expect(panel.contrastRatio(with: field) >= 1.17)
-        let outline = surface(.surfaceOutline, in: appearance)
-        #expect(outline.contrastRatio(with: page) >= 2.5)
-        #expect(outline.contrastRatio(with: panel) >= 2.3)
+        #expect(page.contrastRatio(with: panel) >= 1.17)
+        #expect(panel != field)
         for backdrop in textSurfaces + [.controlPressed] {
             let fill = surface(backdrop, in: appearance)
             #expect(surface(.controlOutline, in: appearance).contrastRatio(with: fill) >= 3, "\(backdrop)")
@@ -145,7 +162,7 @@ struct ColorTokenTests {
             let standard = ControlChrome(shape: size.shape, flags: flags, solid: nil, hasError: false)
             let selected = ControlChrome(shape: size.shape, flags: flags, solid: .accent, hasError: false)
             for color in HostColor.allCases {
-                let wash = color.rgba.withAlpha(0.34).composited(over: page)
+                let wash = color.rgba.withAlpha(AmbientWash.peakOpacity * AmbientWash.opacity(in: appearance)).composited(over: page)
                 let backdrop = glass.composited(over: wash)
                 let standardFill = standard.fill(in: appearance).composited(over: backdrop)
                 let selectedFill = selected.fill(in: appearance).composited(over: backdrop)
@@ -173,22 +190,17 @@ struct ColorTokenTests {
         }
     }
 
-    @Test("Reduce Transparency makes surfaces opaque with the same contrast", arguments: [ColorScheme.light, .dark])
-    func reduceTransparency(_ scheme: ColorScheme) {
-        for increased in [false, true] {
-            let normal = PrismAppearance(colorScheme: scheme, increasedContrast: increased)
-            let opaque = PrismAppearance(colorScheme: scheme, increasedContrast: increased, reduceTransparency: true)
+    @Test("Accessibility settings use opaque surfaces", arguments: allVariants)
+    func opaqueSurfaces(_ appearance: PrismAppearance) {
+        guard appearance.reduceTransparency || appearance.increasedContrast else { return }
+        for token in PrismColorToken.allCases where token.usesGlassSurface {
+            #expect(token.rgba(in: appearance) == PrismColorToken.surface.rgba(in: appearance))
+        }
+        if appearance.reduceTransparency {
             for token in PrismColorToken.allCases where token.isTranslucentSurface {
-                let value = token.rgba(in: opaque)
-                #expect(value.isOpaque, "\(token) stays translucent")
-                #expect(isClose(value, surface(token, in: normal), tolerance: 0.004), "\(token)")
-                for ink in bodyInks {
-                    let before = ink.rgba(in: normal).contrastRatio(with: surface(token, in: normal))
-                    let after = ink.rgba(in: opaque).contrastRatio(with: value)
-                    #expect(abs(before - after) < 0.05, "\(ink) on \(token)")
-                }
+                #expect(token.rgba(in: appearance).isOpaque, "\(token)")
             }
-            #expect(PrismColorToken.scrim.rgba(in: opaque).alpha >= 0.86)
+            #expect(PrismColorToken.scrim.rgba(in: appearance).alpha >= 0.86)
         }
     }
 

@@ -110,7 +110,7 @@ struct ContrastTable: View {
         let background = PrismColorToken.background.rgba(in: appearance)
         let surfaces: [(String, PrismRGBA)] = [
             ("background", background),
-            ("surface", PrismColorToken.surface.rgba(in: appearance)),
+            ("surface", PrismColorToken.glassSurface.rgba(in: appearance).composited(over: background)),
             ("control", PrismColorToken.field.rgba(in: appearance)),
             ("glass", PrismColorToken.glassStrong.rgba(in: appearance).composited(over: background)),
             ("sheetFill", PrismColorToken.sheetFill.rgba(in: appearance).composited(over: background)),
@@ -208,11 +208,11 @@ struct MetricTokensPage: View {
                     }
                 }
             }
-            CatalogSection(title: "Shadows and blur", note: "Surfaces have a solid fill and an outline. Floating sheets cast a shadow over the content.") {
+            CatalogSection(title: "Shadows and blur", note: "In-page glass has a short contact shadow. Floating sheets cast a wider shadow.") {
                 GlassBackdrop(height: 220) {
                     HStack(spacing: 40) {
                         ForEach(GlassLevel.allCases, id: \.self) { level in
-                            Text(verbatim: level == .surface ? "Opaque surface" : "\(level.rawValue)\nblur \(Int(level.blur.radius))")
+                            Text(verbatim: level == .surface ? "In-page glass" : "\(level.rawValue)\nblur \(Int(level.blur.radius))")
                                 .multilineTextAlignment(.center)
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .frame(width: 160, height: 110)
