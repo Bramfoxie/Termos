@@ -205,7 +205,7 @@ struct IdentityEditorSheet: View {
 
     private var agentSection: some View {
         PrismGroup {
-            SummaryRow(l(.secretAgent), detail: l(.identityEditorAgentNote), systemImage: "person.badge.key", color: .teal, horizontalPadding: PrismSpacing.s12) { EmptyView() }
+            SummaryRow(l(.secretAgent), detail: l(.identityEditorAgentNote), systemImage: "person.badge.key", color: .teal, detailLineLimit: 2, horizontalPadding: PrismSpacing.s12) { EmptyView() }
         }
     }
 
