@@ -17,6 +17,7 @@ struct RemoteFilesPanel: View {
     @State private var naming: Naming?
     @State private var nameText = ""
     @FocusState private var pathFocused: Bool
+    @State private var host = HostWindow()
 
     enum Naming: Identifiable {
         case newFolder
@@ -47,6 +48,7 @@ struct RemoteFilesPanel: View {
             footer
         }
         .frame(width: Self.width)
+        .background(HostWindowReader(host: host))
         .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous), level: .strong, shadow: .float)
         // Runs again when the tab's connection goes live, so a panel opened while the tab
         // still connected, or one whose first open failed, loads then.
@@ -292,10 +294,8 @@ struct RemoteFilesPanel: View {
         panel.allowsMultipleSelection = true
         panel.prompt = l(.filesUpload)
         panel.message = l(.filesUploadMessage, model.path?.string ?? "", summary.name)
-        panel.begin { response in
-            guard response == .OK else { return }
-            let urls = panel.urls
-            Task { @MainActor in model.upload(urls) }
+        host.present(panel) { response in
+            if response == .OK { model.upload(panel.urls) }
         }
     }
 
@@ -315,9 +315,8 @@ struct RemoteFilesPanel: View {
         guard !entries.isEmpty else { return }
         if entries.count == 1, let entry = entries.first, entry.kind == .file {
             let panel = Self.savePanel(name: entry.name, prompt: l(.filesDownload))
-            panel.begin { response in
-                guard response == .OK, let url = panel.url else { return }
-                Task { @MainActor in model.download(entry, toFile: url) }
+            host.present(panel) { response in
+                if response == .OK, let url = panel.url { model.download(entry, toFile: url) }
             }
             return
         }
@@ -328,9 +327,8 @@ struct RemoteFilesPanel: View {
         panel.allowsMultipleSelection = false
         panel.prompt = l(.filesDownloadHere)
         panel.message = l(.filesDownloadMessage, entries.count)
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor in model.download(entries, to: url) }
+        host.present(panel) { response in
+            if response == .OK, let url = panel.url { model.download(entries, to: url) }
         }
     }
 }
