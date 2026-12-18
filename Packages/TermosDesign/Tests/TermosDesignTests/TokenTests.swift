@@ -2,8 +2,7 @@ import SwiftUI
 import Testing
 @testable import TermosDesign
 
-/// Token values from the Prism table of the design notes.
-private struct NotesRow: Sendable, CustomTestStringConvertible {
+private struct PaletteRow: Sendable, CustomTestStringConvertible {
     var token: PrismColorToken
     var light: PrismRGBA
     var dark: PrismRGBA
@@ -11,21 +10,21 @@ private struct NotesRow: Sendable, CustomTestStringConvertible {
     var testDescription: String { token.rawValue }
 }
 
-private let notesTable: [NotesRow] = [
-    NotesRow(token: .background, light: PrismRGBA(hex: 0xF6F4F9), dark: PrismRGBA(hex: 0x0D0C13)),
-    NotesRow(token: .inkPrimary, light: PrismRGBA(hex: 0x17151E), dark: PrismRGBA(hex: 0xF5F3FB)),
-    NotesRow(token: .inkSecondary, light: PrismRGBA(hex: 0x47445A), dark: PrismRGBA(hex: 0xBDB9CC)),
-    NotesRow(token: .inkTertiary, light: PrismRGBA(hex: 0x656274), dark: PrismRGBA(hex: 0x9894AA)),
-    NotesRow(token: .accent, light: PrismRGBA(hex: 0x6246EA), dark: PrismRGBA(hex: 0x8F7CFF)),
-    NotesRow(token: .glassFill, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.56), dark: PrismRGBA(hex: 0x26233A, alpha: 0.48)),
-    NotesRow(token: .glassStrong, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.74), dark: PrismRGBA(hex: 0x2E2B3E, alpha: 0.62)),
-    NotesRow(token: .sheetFill, light: PrismRGBA(hex: 0xFAF9FD, alpha: 0.93), dark: PrismRGBA(hex: 0x1C1A28, alpha: 0.93)),
-    NotesRow(token: .statusOkRing, light: PrismRGBA(hex: 0x28C35A), dark: PrismRGBA(hex: 0x34D46A)),
-    NotesRow(token: .statusWarnText, light: PrismRGBA(hex: 0xA35F00), dark: PrismRGBA(hex: 0xFBBF24)),
-    NotesRow(token: .statusWarnRing, light: PrismRGBA(hex: 0xF5A524), dark: PrismRGBA(hex: 0xF5A524)),
-    NotesRow(token: .statusBadText, light: PrismRGBA(hex: 0xC8102E), dark: PrismRGBA(hex: 0xFF6B78)),
-    NotesRow(token: .statusBadRing, light: PrismRGBA(hex: 0xFF3B4E), dark: PrismRGBA(hex: 0xFF4757)),
-    NotesRow(token: .terminalBackground, light: PrismRGBA(hex: 0xFBF9F6), dark: PrismRGBA(hex: 0x12101A)),
+private let referenceTable: [PaletteRow] = [
+    PaletteRow(token: .background, light: PrismRGBA(hex: 0xF6F4F9), dark: PrismRGBA(hex: 0x0D0C13)),
+    PaletteRow(token: .inkPrimary, light: PrismRGBA(hex: 0x17151E), dark: PrismRGBA(hex: 0xF5F3FB)),
+    PaletteRow(token: .inkSecondary, light: PrismRGBA(hex: 0x47445A), dark: PrismRGBA(hex: 0xBDB9CC)),
+    PaletteRow(token: .inkTertiary, light: PrismRGBA(hex: 0x60596F), dark: PrismRGBA(hex: 0xB2ABC4)),
+    PaletteRow(token: .accent, light: PrismRGBA(hex: 0x573AD7), dark: PrismRGBA(hex: 0xAA98FF)),
+    PaletteRow(token: .glassFill, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.56), dark: PrismRGBA(hex: 0x26233A, alpha: 0.48)),
+    PaletteRow(token: .glassStrong, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.74), dark: PrismRGBA(hex: 0x2E2B3E, alpha: 0.62)),
+    PaletteRow(token: .sheetFill, light: PrismRGBA(hex: 0xFAF9FD, alpha: 0.93), dark: PrismRGBA(hex: 0x1C1A28, alpha: 0.93)),
+    PaletteRow(token: .statusOkRing, light: PrismRGBA(hex: 0x28C35A), dark: PrismRGBA(hex: 0x34D46A)),
+    PaletteRow(token: .statusWarnText, light: PrismRGBA(hex: 0x945500), dark: PrismRGBA(hex: 0xFBBF24)),
+    PaletteRow(token: .statusWarnRing, light: PrismRGBA(hex: 0xF5A524), dark: PrismRGBA(hex: 0xF5A524)),
+    PaletteRow(token: .statusBadText, light: PrismRGBA(hex: 0xC8102E), dark: PrismRGBA(hex: 0xFF818D)),
+    PaletteRow(token: .statusBadRing, light: PrismRGBA(hex: 0xFF3B4E), dark: PrismRGBA(hex: 0xFF4757)),
+    PaletteRow(token: .terminalBackground, light: PrismRGBA(hex: 0xFBF9F6), dark: PrismRGBA(hex: 0x12101A)),
 ]
 
 private func isClose(_ a: PrismRGBA, _ b: PrismRGBA, tolerance: Double = 0.002) -> Bool {
@@ -49,7 +48,7 @@ private let bodyInks: [PrismColorToken] = [
 ]
 
 private let textSurfaces: [PrismColorToken] = [
-    .background, .glassFill, .glassStrong, .glassBright, .sheetFill, .field,
+    .background, .surface, .glassFill, .glassStrong, .glassBright, .sheetFill, .field, .controlHover,
 ]
 
 /// The opaque color a surface shows when it lies on the window background.
@@ -60,8 +59,8 @@ private func surface(_ token: PrismColorToken, in appearance: PrismAppearance) -
 
 @Suite("Color tokens")
 struct ColorTokenTests {
-    @Test("Values match the notes table", arguments: notesTable)
-    fileprivate func matchesNotes(_ row: NotesRow) {
+    @Test("Palette values match the reference table", arguments: referenceTable)
+    fileprivate func matchesNotes(_ row: PaletteRow) {
         #expect(isClose(row.token.rgba(in: .light), row.light), "light \(row.token)")
         #expect(isClose(row.token.rgba(in: .dark), row.dark), "dark \(row.token)")
     }
@@ -99,6 +98,40 @@ struct ColorTokenTests {
                 let ratio = ink.rgba(in: appearance).contrastRatio(with: surface(token, in: appearance))
                 #expect(ratio >= 4.5, "\(ink) on \(token): \(ratio) in \(appearance)")
             }
+        }
+    }
+
+    @Test("Surface and control outlines separate the three levels", arguments: allVariants)
+    func boundaries(_ appearance: PrismAppearance) {
+        let page = surface(.background, in: appearance)
+        let panel = surface(.surface, in: appearance)
+        let field = surface(.field, in: appearance)
+        #expect(page.contrastRatio(with: panel) >= 1.12)
+        #expect(panel.contrastRatio(with: field) >= 1.17)
+        let outline = surface(.surfaceOutline, in: appearance)
+        #expect(outline.contrastRatio(with: page) >= 2.5)
+        #expect(outline.contrastRatio(with: panel) >= 2.3)
+        for backdrop in textSurfaces + [.controlPressed] {
+            let fill = surface(backdrop, in: appearance)
+            #expect(surface(.controlOutline, in: appearance).contrastRatio(with: fill) >= 3, "\(backdrop)")
+            #expect(surface(.accent, in: appearance).contrastRatio(with: fill) >= 3, "\(backdrop)")
+        }
+    }
+
+    @Test("Control labels remain readable in every state", arguments: allVariants)
+    func controlContrast(_ appearance: PrismAppearance) {
+        for fill in [PrismColorToken.field, .controlHover, .controlPressed] {
+            for ink in [PrismColorToken.inkPrimary, .inkSecondary, .inkTertiary, .accent, .statusBadText] {
+                #expect(surface(ink, in: appearance).contrastRatio(with: surface(fill, in: appearance)) >= 4.5, "\(ink) on \(fill)")
+            }
+        }
+        for fill in [PrismColorToken.accent, .statusBadText, .statusOkText] {
+            #expect(surface(.onAccent, in: appearance).contrastRatio(with: surface(fill, in: appearance)) >= 4.5)
+        }
+        let disabled = surface(.disabledFill, in: appearance)
+        #expect(surface(.disabledInk, in: appearance).contrastRatio(with: disabled) >= 3)
+        for backdrop in textSurfaces + [.disabledFill] {
+            #expect(surface(.disabledOutline, in: appearance).contrastRatio(with: surface(backdrop, in: appearance)) >= 2)
         }
     }
 

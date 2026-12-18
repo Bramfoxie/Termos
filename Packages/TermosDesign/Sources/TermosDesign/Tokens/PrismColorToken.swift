@@ -7,6 +7,15 @@ import SwiftUI
 /// the environment it is drawn in. Use `rgba(in:)` or `color(in:)` where a plain `Color` is needed.
 public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
     case background
+    case surface
+    case surfaceOutline
+    case field
+    case controlHover
+    case controlPressed
+    case controlOutline
+    case disabledFill
+    case disabledInk
+    case disabledOutline
     case inkPrimary
     case inkSecondary
     case inkTertiary
@@ -16,10 +25,8 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
     case accentSoft
     case glassFill
     case glassStrong
-    /// The raised thumb of segmented controls and selected toolbar items.
     case glassBright
     case sheetFill
-    case field
     case hairline
     case hairlineStrong
     /// Bright end of the glass rim light.
@@ -49,7 +56,7 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
     /// they resolve to the same color composited over `background`, so text contrast is unchanged.
     public var isTranslucentSurface: Bool {
         switch self {
-        case .glassFill, .glassStrong, .glassBright, .sheetFill, .field, .accentSoft: true
+        case .glassFill, .glassStrong, .glassBright, .sheetFill, .accentSoft: true
         default: false
         }
     }
@@ -100,18 +107,36 @@ enum PrismColorTable {
         switch token {
         case .background:
             PrismColorEntry(light: c(0xF6F4F9), dark: c(0x0D0C13))
+        case .surface:
+            PrismColorEntry(light: c(0xEBE5F5), dark: c(0x242036))
+        case .surfaceOutline:
+            PrismColorEntry(light: c(0x9A8CA9), dark: c(0x736487), lightContrast: c(0x746585), darkContrast: c(0x9D8DAF))
+        case .field:
+            PrismColorEntry(light: c(0xFDFCFF), dark: c(0x322D45))
+        case .controlHover:
+            PrismColorEntry(light: c(0xF4EFFF), dark: c(0x37304A))
+        case .controlPressed:
+            PrismColorEntry(light: c(0xEBE1FD), dark: c(0x3E3455))
+        case .controlOutline:
+            PrismColorEntry(light: c(0x7C6E8F), dark: c(0xA294B7), lightContrast: c(0x5C4C71), darkContrast: c(0xC4B4D9))
+        case .disabledFill:
+            PrismColorEntry(light: c(0xE9E2F2), dark: c(0x2D273C))
+        case .disabledInk:
+            PrismColorEntry(light: c(0x71667F), dark: c(0xA398B3), lightContrast: c(0x61556E), darkContrast: c(0xB7AAC7))
+        case .disabledOutline:
+            PrismColorEntry(light: c(0x998AA8), dark: c(0x827395), lightContrast: c(0x857493), darkContrast: c(0x9989AD))
         case .inkPrimary:
             PrismColorEntry(light: c(0x17151E), dark: c(0xF5F3FB), lightContrast: c(0x0B0A10), darkContrast: c(0xFFFFFF))
         case .inkSecondary:
             PrismColorEntry(light: c(0x47445A), dark: c(0xBDB9CC), lightContrast: c(0x2C2939), darkContrast: c(0xDCD9E8))
         case .inkTertiary:
-            PrismColorEntry(light: c(0x656274), dark: c(0x9894AA), lightContrast: c(0x433F52), darkContrast: c(0xBDB9CC))
+            PrismColorEntry(light: c(0x60596F), dark: c(0xB2ABC4), lightContrast: c(0x433F52), darkContrast: c(0xBDB9CC))
         case .accent:
-            PrismColorEntry(light: c(0x6246EA), dark: c(0x8F7CFF), lightContrast: c(0x4B2FD6), darkContrast: c(0xA99BFF))
+            PrismColorEntry(light: c(0x573AD7), dark: c(0xAA98FF), lightContrast: c(0x4B2FD6), darkContrast: c(0xBDADFF))
         case .onAccent:
             PrismColorEntry(light: c(0xFFFFFF), dark: c(0x0D0C13))
         case .accentSoft:
-            PrismColorEntry(light: c(0x6246EA, 0.12), dark: c(0x8F7CFF, 0.18), lightContrast: c(0x4B2FD6, 0.16), darkContrast: c(0xA99BFF, 0.24))
+            PrismColorEntry(light: c(0x573AD7, 0.12), dark: c(0xAA98FF, 0.18), lightContrast: c(0x4B2FD6, 0.16), darkContrast: c(0xBDADFF, 0.24))
         case .glassFill:
             PrismColorEntry(light: c(0xFFFFFF, 0.56), dark: c(0x26233A, 0.48), lightContrast: c(0xFFFFFF, 0.82), darkContrast: c(0x26233A, 0.82))
         case .glassStrong:
@@ -120,8 +145,6 @@ enum PrismColorTable {
             PrismColorEntry(light: c(0xFFFFFF, 0.9), dark: c(0x34304A, 0.68), lightContrast: c(0xFFFFFF, 0.96), darkContrast: c(0x34304A, 0.9))
         case .sheetFill:
             PrismColorEntry(light: c(0xFAF9FD, 0.93), dark: c(0x1C1A28, 0.93), lightContrast: c(0xFAF9FD, 0.98), darkContrast: c(0x1C1A28, 0.98))
-        case .field:
-            PrismColorEntry(light: c(0xFFFFFF, 0.7), dark: c(0xFFFFFF, 0.06), lightContrast: c(0xFFFFFF, 0.9), darkContrast: c(0xFFFFFF, 0.12))
         case .hairline:
             PrismColorEntry(light: c(0x171528, 0.09), dark: c(0xFFFFFF, 0.08), lightContrast: c(0x171528, 0.22), darkContrast: c(0xFFFFFF, 0.2))
         case .hairlineStrong:
@@ -133,20 +156,19 @@ enum PrismColorTable {
         case .scrim:
             PrismColorEntry(light: c(0xF0ECF8, 0.55), dark: c(0x06050C, 0.6))
         case .statusOkText:
-            // #17883E from the Prism table is 4.15:1 on the light background; #137B38 reaches 4.9:1.
-            PrismColorEntry(light: c(0x137B38), dark: c(0x4ADE80), lightContrast: c(0x0E6B2F), darkContrast: c(0x6EE7A0))
+            PrismColorEntry(light: c(0x126D33), dark: c(0x4ADE80), lightContrast: c(0x0E6B2F), darkContrast: c(0x6EE7A0))
         case .statusOkRing:
             PrismColorEntry(light: c(0x28C35A), dark: c(0x34D46A), lightContrast: c(0x1E9E47), darkContrast: c(0x4ADE80))
         case .statusWarnText:
-            PrismColorEntry(light: c(0xA35F00), dark: c(0xFBBF24), lightContrast: c(0x8A4F00), darkContrast: c(0xFCD34D))
+            PrismColorEntry(light: c(0x945500), dark: c(0xFBBF24), lightContrast: c(0x8A4F00), darkContrast: c(0xFCD34D))
         case .statusWarnRing:
             PrismColorEntry(light: c(0xF5A524), dark: c(0xF5A524), lightContrast: c(0xD98A00), darkContrast: c(0xFBBF24))
         case .statusBadText:
-            PrismColorEntry(light: c(0xC8102E), dark: c(0xFF6B78), lightContrast: c(0xA80C25), darkContrast: c(0xFF8A94))
+            PrismColorEntry(light: c(0xC8102E), dark: c(0xFF818D), lightContrast: c(0xA80C25), darkContrast: c(0xFF9BA8))
         case .statusBadRing:
             PrismColorEntry(light: c(0xFF3B4E), dark: c(0xFF4757), lightContrast: c(0xE0283C), darkContrast: c(0xFF6B78))
         case .statusIdle:
-            PrismColorEntry(light: c(0x656274), dark: c(0x9894AA), lightContrast: c(0x433F52), darkContrast: c(0xBDB9CC))
+            PrismColorEntry(light: c(0x60596F), dark: c(0xB2ABC4), lightContrast: c(0x433F52), darkContrast: c(0xBDB9CC))
         case .terminalBackground:
             PrismColorEntry(light: c(0xFBF9F6), dark: c(0x12101A))
         case .terminalForeground:
@@ -166,7 +188,7 @@ enum PrismColorTable {
         case .terminalCyan:
             PrismColorEntry(light: c(0x0D7A8A), dark: c(0x62D8EA))
         case .terminalSelection:
-            PrismColorEntry(light: c(0x6246EA, 0.14), dark: c(0x8F7CFF, 0.22))
+            PrismColorEntry(light: c(0x573AD7, 0.14), dark: c(0xAA98FF, 0.22))
         }
     }
 }

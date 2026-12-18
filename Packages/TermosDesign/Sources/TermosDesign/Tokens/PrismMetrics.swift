@@ -66,11 +66,15 @@ public enum PrismControlSize: CaseIterable, Sendable {
         }
     }
 
+    var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: PrismRadius.field, style: .continuous)
+    }
+
     var horizontalPadding: CGFloat {
         switch self {
-        case .small: 10
-        case .regular: 14
-        case .large: 18
+        case .small: PrismSpacing.s8
+        case .regular: PrismSpacing.s12
+        case .large: PrismSpacing.s16
         }
     }
 
@@ -81,4 +85,9 @@ public enum PrismControlSize: CaseIterable, Sendable {
         case .large: 14
         }
     }
+}
+
+enum PrismStroke {
+    static let outline: CGFloat = 1
+    static let focus: CGFloat = 2
 }
