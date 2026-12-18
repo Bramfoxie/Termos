@@ -27,6 +27,47 @@ extension SFTPClient {
         return outcome
     }
 
+    /// Uploads what `next` produces until it returns empty data, replacing an existing file
+    /// or link. The data is staged beside the target and published only when complete. A
+    /// replaced file keeps its mode and a new one gets `newFileMode`.
+    ///
+    /// `next` is asked for at most `maximumLength` bytes at a time. `willPublish` receives the
+    /// size of the staged file and can still stop the upload. Errors of both are rethrown.
+    @discardableResult
+    public func upload(
+        to remotePath: some SFTPPathConvertible,
+        newFileMode: UInt32 = 0o644,
+        willPublish: @Sendable (_ size: UInt64) async throws -> Void = { _ in },
+        from next: @Sendable (_ maximumLength: Int) async throws -> Data
+    ) async throws -> (bytes: UInt64, attributeError: SFTPError?) {
+        let remote = remotePath.sftpPath
+        let name = remote.lastComponent.bytes
+        guard !name.isEmpty else { throw SFTPError.typeMismatch(path: remote.string) }
+        var mode = newFileMode
+        if var existing = try await lstatIfPresent(remote) {
+            if existing.isDirectory {
+                throw SFTPError.typeMismatch(path: remote.string)
+            }
+            if existing.isSymbolicLink, let followed = try? await stat(remote) {
+                existing = followed
+            }
+            if !existing.isSymbolicLink, let permissions = existing.permissions {
+                mode = permissions & 0o7777
+            }
+        }
+        let options = SFTPTransferOptions()
+        let chunk = effectiveChunk(options, limits: try await transferLimits(), writing: true)
+        let staged = StagedUpload(
+            remote: remote, target: remote.parent.appending(SFTPPath(bytes: PartialName.random(for: name))),
+            atomic: true, flags: [.write, .create, .exclusive], openMode: 0o600, finalMode: mode,
+            appliesCreationMask: false, times: nil, replacing: true, keepsPartial: false
+        )
+        let written = try await writeStaged(staged, willPublish: willPublish) { handle in
+            try await push(handle: handle, depth: options.pipelineDepth, chunk: chunk, from: next)
+        }
+        return (written.size, written.attributeError)
+    }
+
     /// Removes this source's resume record if the target exists and the staging file is gone.
     /// Used by callers that recognize a previously published upload without calling `upload` again.
     @discardableResult
@@ -137,60 +178,101 @@ extension SFTPClient {
             )
         }
         let requestedMode = local.mode & (options.preserveAttributes ? 0o777 : 0o666)
-        let openAttributes = SFTPAttributes(permissions: atomic ? 0o600 : requestedMode)
-        let handle: SFTPHandle
-        if flags.contains(.create), flags.contains(.exclusive) {
-            handle = try await openNewFile(
-                target, flags: flags, attributes: openAttributes, removeLateStagingFile: atomic
-            )
-        } else {
-            handle = try await open(target, flags: flags, attributes: openAttributes)
-        }
-        let keepsPartial = resuming
-        var attributeError: SFTPError?
-        var finalMode: UInt32? = requestedMode
-        let writtenAttributes: SFTPAttributes
-        do {
-            if atomic, flags.contains(.create) {
-                try await setPrivateModeIfNeeded(handle)
-            }
+        let requestedTimes = options.preserveAttributes
+            ? (accessed: clampedProtocolTime(local.accessedAt), modified: clampedProtocolTime(local.modifiedAt))
+            : nil
+        let staged = StagedUpload(
+            remote: remote, target: target, atomic: atomic, flags: flags,
+            openMode: atomic ? 0o600 : requestedMode, finalMode: requestedMode,
+            appliesCreationMask: !options.preserveAttributes && requestedMode != 0, times: requestedTimes,
+            replacing: options.conflict == .overwrite, keepsPartial: resuming
+        )
+        let written = try await writeStaged(staged) { handle in
             tracker.advance(bytes: startOffset)
             try await push(
                 handle: handle, from: startOffset, total: local.size, file: file, io: io,
                 depth: depth, chunk: chunk, tracker: tracker
             )
+            return local.size
+        }
+        if key != nil {
+            try await bestEffort { try await self.remove(recordPath) }
+        }
+        return .transferred(bytes: local.size - startOffset, attributeError: written.attributeError)
+    }
+
+    private struct StagedUpload {
+        var remote: SFTPPath
+        /// The name that is written, `remote` itself unless `atomic`.
+        var target: SFTPPath
+        var atomic: Bool
+        var flags: SFTPOpenFlags
+        var openMode: UInt32
+        var finalMode: UInt32
+        /// Narrows `finalMode` by the server's creation mask before an atomic publication.
+        var appliesCreationMask: Bool
+        var times: (accessed: UInt32, modified: UInt32)?
+        var replacing: Bool
+        var keepsPartial: Bool
+    }
+
+    /// Opens the staged file, lets `fill` write it, checks its size, publishes it and sets its
+    /// mode and times. `fill` returns the size the file must have.
+    private func writeStaged(
+        _ staged: StagedUpload,
+        willPublish: (UInt64) async throws -> Void = { _ in },
+        fill: (SFTPHandle) async throws -> UInt64
+    ) async throws -> (size: UInt64, attributeError: SFTPError?) {
+        let (remote, target, atomic) = (staged.remote, staged.target, staged.atomic)
+        let openAttributes = SFTPAttributes(permissions: staged.openMode)
+        let handle: SFTPHandle
+        if staged.flags.contains(.create), staged.flags.contains(.exclusive) {
+            handle = try await openNewFile(
+                target, flags: staged.flags, attributes: openAttributes, removeLateStagingFile: atomic
+            )
+        } else {
+            handle = try await open(target, flags: staged.flags, attributes: openAttributes)
+        }
+        var attributeError: SFTPError?
+        var finalMode: UInt32? = staged.finalMode
+        let writtenAttributes: SFTPAttributes
+        let size: UInt64
+        do {
+            if atomic, staged.flags.contains(.create) {
+                try await setPrivateModeIfNeeded(handle)
+            }
+            size = try await fill(handle)
             if serverExtensions.keys.contains("fsync@openssh.com") {
                 try await bestEffort { try await self.fsync(handle) }
             }
             writtenAttributes = try await fstat(handle)
-            if let written = writtenAttributes.size, written != local.size {
-                throw SFTPError.sizeMismatch(path: remote.string, expected: local.size, actual: written)
+            if let written = writtenAttributes.size, written != size {
+                throw SFTPError.sizeMismatch(path: remote.string, expected: size, actual: written)
             }
             if atomic {
-                if !options.preserveAttributes, requestedMode != 0 {
+                if staged.appliesCreationMask {
                     do {
-                        finalMode = try await remoteCreationMode(requestedMode, in: directoryPath)
+                        finalMode = try await remoteCreationMode(staged.finalMode, in: remote.parent)
                     } catch let error as SFTPError where !isFatalTransferError(error) {
-                        finalMode = writtenAttributes.permissions.map { $0 & requestedMode }
+                        finalMode = writtenAttributes.permissions.map { $0 & staged.finalMode }
                         attributeError = error
                     }
                 }
-                try await publishRemoteFile(from: target, to: remote, replacing: options.conflict == .overwrite)
+                try await willPublish(size)
+                try await publishRemoteFile(from: target, to: remote, replacing: staged.replacing)
             }
         } catch {
             await closeQuietly(handle)
-            if !keepsPartial {
+            if !staged.keepsPartial {
                 await removeQuietly(target)
             }
             throw error
         }
         do {
             let stagedMode = writtenAttributes.permissions.map { $0 & 0o7777 }
-            if let finalMode, options.preserveAttributes || (atomic && finalMode != stagedMode) {
+            if let finalMode, staged.times != nil || (atomic && finalMode != stagedMode) {
                 let attributes = SFTPAttributes(
-                    permissions: finalMode,
-                    accessedAt: options.preserveAttributes ? clampedProtocolTime(local.accessedAt) : nil,
-                    modifiedAt: options.preserveAttributes ? clampedProtocolTime(local.modifiedAt) : nil
+                    permissions: finalMode, accessedAt: staged.times?.accessed, modifiedAt: staged.times?.modified
                 )
                 do {
                     try checked(try await exchange(type: .fsetstat, cancellable: false) { writer in
@@ -209,10 +291,7 @@ extension SFTPClient {
             }
             throw error
         }
-        if key != nil {
-            try await bestEffort { try await self.remove(recordPath) }
-        }
-        return .transferred(bytes: local.size - startOffset, attributeError: attributeError)
+        return (size, attributeError)
     }
 
     private func uploadResumeKey(identity: String, path: SFTPPath, local: LocalStat) -> ResumeKey {
@@ -455,5 +534,29 @@ extension SFTPClient {
                 tracker.advance(bytes: written)
             }
         }
+    }
+
+    private func push(
+        handle: SFTPHandle, depth: Int, chunk: Int, from next: (Int) async throws -> Data
+    ) async throws -> UInt64 {
+        var offset: UInt64 = 0
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            var inFlight = 0
+            while true {
+                if inFlight == depth {
+                    try await group.next()
+                    inFlight -= 1
+                }
+                let data = try await next(chunk)
+                if data.isEmpty { break }
+                guard data.count <= chunk else { throw SFTPError.requestTooLarge(length: data.count) }
+                let position = offset
+                group.addTask { try await self.write(handle, offset: position, data: data) }
+                inFlight += 1
+                offset += UInt64(data.count)
+            }
+            while try await group.next() != nil {}
+        }
+        return offset
     }
 }

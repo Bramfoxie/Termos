@@ -467,51 +467,35 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             return .failed(Self.category(error))
         }
         defer { Task { await client.close() } }
-        let target = SFTPPath(request.remotePath)
-        guard !target.lastComponent.isEmpty, target.lastComponent.string != "/" else { return .failed(.remoteRejected) }
-        let staging = target.parent.appending(".\(target.lastComponent.string).termos-\(UUID().uuidString.prefix(8)).part")
-        let handle: SFTPHandle
         do {
-            handle = try await client.open(
-                staging, flags: [.write, .create, .exclusive], attributes: SFTPAttributes(permissions: 0o600))
-        } catch {
-            return .failed(Self.category(error))
-        }
-        var offset: UInt64 = 0
-        var open = true
-        do {
-            while true {
-                try Task.checkCancellation()
-                guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
-                let chunk: Data
-                do {
-                    chunk = try await source.read(maxLength: 255 * 1024)
-                } catch {
-                    throw AITransferStop.failed(error)
-                }
-                if chunk.isEmpty { break }
-                guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
-                try await client.write(handle, offset: offset, data: chunk)
-                offset += UInt64(chunk.count)
-            }
-            open = false
-            try await client.closeHandle(handle)
-            if let expected = request.byteCount, expected != Int64(offset) { throw AITransferStop.failed(.localIO) }
-            guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
-            let existing = try? await client.stat(target)
-            try await client.setStat(staging, attributes: SFTPAttributes(permissions: existing?.permissions.map { $0 & 0o7777 } ?? 0o644))
-            guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
-            try await client.rename(staging, to: target)
+            let uploaded = try await client.upload(
+                to: SFTPPath(request.remotePath),
+                willPublish: { @MainActor size in
+                    if let expected = request.byteCount, expected != Int64(size) { throw AITransferStop.failed(.localIO) }
+                    guard self.isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
+                },
+                from: { @MainActor maximumLength in
+                    try Task.checkCancellation()
+                    guard self.isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
+                    let chunk: Data
+                    do throws(AIServiceFailure) {
+                        chunk = try await source.read(maxLength: maximumLength)
+                    } catch {
+                        throw AITransferStop.failed(error)
+                    }
+                    guard chunk.isEmpty || self.isCurrent(watch, revision: request.revision) else {
+                        throw AITransferStop.stale
+                    }
+                    return chunk
+                })
             await watch.feed.push(Self.noticeLine("\u{2191} \(shown)"))
-            return .completed(bytes: Int64(offset))
+            return .completed(bytes: Int64(uploaded.bytes))
+        } catch AITransferStop.stale {
+            return .stale
+        } catch AITransferStop.failed(let failure) {
+            return .failed(failure)
         } catch {
-            if open { try? await client.closeHandle(handle) }
-            try? await client.remove(staging)
-            switch error {
-            case AITransferStop.stale: return .stale
-            case AITransferStop.failed(let failure): return .failed(failure)
-            default: return .failed(Task.isCancelled ? .cancelled : Self.category(error))
-            }
+            return .failed(Task.isCancelled ? .cancelled : Self.category(error))
         }
     }
 

@@ -44,6 +44,13 @@ final class FakeSFTPServer: @unchecked Sendable {
     }
     private var _readOnly: Set<String> = []
 
+    /// Whether the version reply names posix-rename@openssh.com.
+    var offersPosixRename: Bool {
+        get { lock.withLock { _offersPosixRename } }
+        set { lock.withLock { _offersPosixRename = newValue } }
+    }
+    private var _offersPosixRename = true
+
     /// Delay of every WRITE and READ request, to make a transfer slow enough to stop.
     var dataDelay: Duration? {
         get { lock.withLock { _dataDelay } }
@@ -370,6 +377,7 @@ final class FakeSFTPServer: @unchecked Sendable {
         }
         nodes[to] = node
         nodes[from] = nil
+        for (handle, open) in handles where open.path == from { handles[handle]?.path = to }
         if case .directory = node.kind {
             for key in nodes.keys where key.hasPrefix(from + "/") {
                 nodes[to + key.dropFirst(from.count)] = nodes[key]
@@ -529,8 +537,10 @@ final class FakeSFTPSession: SSHSubsystemChannel, @unchecked Sendable {
             if type == 1 {
                 var w = FakeSFTPServer.Writer(type: 2, id: nil)
                 w.u32(3)
-                w.string(Data("posix-rename@openssh.com".utf8))
-                w.string(Data("1".utf8))
+                if server.offersPosixRename {
+                    w.string(Data("posix-rename@openssh.com".utf8))
+                    w.string(Data("1".utf8))
+                }
                 deliver(w.packet)
                 continue
             }

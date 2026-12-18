@@ -601,6 +601,22 @@ struct AIAccessTests {
         await rig.stop()
     }
 
+    @Test func uploadReplacesAFileWithoutPosixRename() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .neverConfirm)
+        rig.transport.sftp.offersPosixRename = false
+        rig.transport.sftp.setFile("/home/tester/run.sh", Data("old".utf8), mode: 0o750)
+        let session = try await rig.connect(host)
+        let uploaded = try await rig.client.call("ssh_upload", [
+            "session_id": session.uuidString, "remote_path": "/home/tester/run.sh", "content": "new",
+        ])
+        #expect(uploaded.string("status") == nil && !uploaded.isError, "\(uploaded.text)")
+        #expect(rig.transport.sftp.data("/home/tester/run.sh") == Data("new".utf8))
+        #expect(rig.transport.sftp.node("/home/tester/run.sh")?.mode == 0o750)
+        #expect(rig.transport.sftp.children(of: "/home/tester") == ["run.sh"])
+        await rig.stop()
+    }
+
     @Test func autoRunHostTransfersLocalFilesWithoutACardAndLogsBothPaths() async throws {
         let rig = try await AIRig.make()
         let host = try await rig.host("web", confirmation: .neverConfirm)
@@ -916,12 +932,12 @@ struct AIAccessTests {
                 ])
             }
             let staging = await eventually {
-                rig.transport.sftp.allPaths(under: "/home/tester").contains { $0.contains(".termos-") }
+                rig.transport.sftp.allPaths(under: "/home/tester").contains { $0.hasSuffix(".sftp-part") }
             }
             try await rig.edit(host) { $0.aiConfirmation = .alwaysConfirm }
             let downloaded = try await download.value
             let uploaded = try await upload.value
-            let remoteLeftovers = rig.transport.sftp.allPaths(under: "/home/tester").filter { $0.contains(".termos-") }
+            let remoteLeftovers = rig.transport.sftp.allPaths(under: "/home/tester").filter { $0.hasSuffix(".sftp-part") }
             let localFiles = try FileManager.default.contentsOfDirectory(atPath: directory.path)
             return passes(scenario, [
                 "upload staged": staging, "download stopped": downloaded.isError, "upload stopped": uploaded.isError,
