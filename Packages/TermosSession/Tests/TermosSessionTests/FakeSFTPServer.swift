@@ -51,6 +51,13 @@ final class FakeSFTPServer: @unchecked Sendable {
     }
     private var _dataDelay: Duration?
 
+    /// Called with the path after a directory is made. Runs under the server lock.
+    var onMakeDirectory: ((String) -> Void)? {
+        get { lock.withLock { _onMakeDirectory } }
+        set { lock.withLock { _onMakeDirectory = newValue } }
+    }
+    private var _onMakeDirectory: ((String) -> Void)?
+
     /// WRITE and READ requests at this offset or past it get no reply, so a transfer stops there.
     var stallDataFrom: Int? {
         get { lock.withLock { _stallDataFrom } }
@@ -318,6 +325,7 @@ final class FakeSFTPServer: @unchecked Sendable {
                 guard case .directory? = nodes[Self.parent(path)]?.kind else { return status(id, 2, "No such file") }
                 guard canChange(Self.parent(path)) else { return status(id, 3, "Permission denied") }
                 nodes[path] = Node(kind: .directory, mode: (attrs.permissions ?? 0o755) & 0o7777)
+                _onMakeDirectory?(path)
                 return status(id, 0)
             case 15:  // rmdir
                 let path = absolute(try body.text())

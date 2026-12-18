@@ -27,9 +27,23 @@ struct LocalInfo: Sendable {
 
     /// Nil when nothing is at the path. `follow` resolves a link at the last component.
     static func of(_ path: String, follow: Bool = false) -> LocalInfo? {
+        switch read(path, follow: follow) {
+        case .success(let info): return info
+        case .failure: return nil
+        }
+    }
+
+    enum StatResult {
+        case success(LocalInfo)
+        case failure(Int32)
+    }
+
+    /// The info of a path, or the errno of the failed stat. `follow` resolves a link
+    /// at the last component.
+    static func read(_ path: String, follow: Bool = false) -> StatResult {
         var info = stat()
         let result = follow ? stat(path, &info) : lstat(path, &info)
-        guard result == 0 else { return nil }
+        guard result == 0 else { return .failure(errno) }
         let kind: Kind
         switch info.st_mode & S_IFMT {
         case S_IFREG: kind = .regular
@@ -38,9 +52,9 @@ struct LocalInfo: Sendable {
         default: kind = .other
         }
         let seconds = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9
-        return LocalInfo(
+        return .success(LocalInfo(
             kind: kind, size: UInt64(max(0, info.st_size)), modified: Date(timeIntervalSince1970: seconds),
-            mode: UInt32(info.st_mode) & 0o7777)
+            mode: UInt32(info.st_mode) & 0o7777))
     }
 }
 

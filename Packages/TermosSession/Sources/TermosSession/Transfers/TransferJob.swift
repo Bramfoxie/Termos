@@ -59,6 +59,23 @@ struct TransferJob: Sendable {
         relative.isEmpty ? name : relative + "/" + name
     }
 
+    /// The names in a directory, or the errno of the failed listing. "." and ".." are left out.
+    private static func localNames(_ directory: URL) -> (names: [String]?, errno: Int32) {
+        guard let stream = opendir(directory.path) else { return (nil, errno) }
+        defer { closedir(stream) }
+        var names: [String] = []
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else { break }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: 1024) { String(cString: $0) }
+            }
+            if name != "." && name != ".." { names.append(name) }
+        }
+        if errno != 0 { return (nil, errno) }
+        return (names, 0)
+    }
+
     private func remoteInfo(_ path: SFTPPath) async throws -> SFTPAttributes? {
         do {
             return try await client.lstat(path)
@@ -162,18 +179,23 @@ struct TransferJob: Sendable {
             meter.fail(relative, .directoryTooDeep(path: relative), bytes: 0)
             return
         }
-        let names: [String]
-        do {
-            names = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
-        } catch {
-            meter.fail(relative, .localFailure(path: directory.path, code: EACCES), bytes: 0)
+        let listing = Self.localNames(directory)
+        guard let names = listing.names else {
+            meter.fail(relative, .localFailure(path: directory.path, code: listing.errno), bytes: 0)
             return
         }
-        for name in names {
+        for name in names.sorted() {
             try Task.checkCancellation()
             let child = directory.appendingPathComponent(name)
             let childRelative = Self.join(relative, name)
-            guard let info = LocalInfo.of(child.path) else { continue }
+            let info: LocalInfo
+            switch LocalInfo.read(child.path) {
+            case .success(let value):
+                info = value
+            case .failure(let code):
+                meter.fail(childRelative, .localFailure(path: child.path, code: code), bytes: 0)
+                continue
+            }
             switch info.kind {
             case .directory:
                 let target = remote.appending(name)

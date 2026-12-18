@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import TermosSFTP
 import TermosSSH
@@ -231,6 +232,42 @@ struct TransferTests {
             let link = try FileManager.default.destinationOfSymbolicLink(atPath: back.appendingPathComponent("site/current").path)
             #expect(link == "assets")
             #expect(rig.scratch.names("back/site") == [".env", "assets", "current", "empty", "index.html"])
+        }
+    }
+
+    @Test func entryVanishedDuringUploadedTreeIsRecorded() async throws {
+        try await withRig { rig in
+            try FileManager.default.createDirectory(
+                at: rig.scratch.url.appendingPathComponent("site/adir"), withIntermediateDirectories: true)
+            _ = try rig.scratch.file("site/bfile.txt", Data("gone".utf8))
+            _ = try rig.scratch.file("site/ok.txt", Data("ok".utf8))
+            let gone = rig.scratch.url.appendingPathComponent("site/bfile.txt")
+            rig.server.onMakeDirectory = { path in
+                if path == "/home/tester/site/adir" { try? FileManager.default.removeItem(at: gone) }
+            }
+            let item = try #require(rig.transfers.upload([rig.scratch.url.appendingPathComponent("site")], to: "/home/tester", on: Self.target).first)
+            let failure = SFTPError.localFailure(path: gone.path, code: ENOENT)
+            #expect(await settled(item) == .failed(.entries(failed: 1, first: failure, path: "bfile.txt")))
+            #expect(item.failedCount == 1)
+            #expect(item.failedEntries == [TransferEntryFailure(path: "bfile.txt", error: failure)])
+            #expect(rig.server.data("/home/tester/site/ok.txt") == Data("ok".utf8))
+        }
+    }
+
+    @Test func directoryVanishedDuringUploadedTreeIsRecordedWithItsErrno() async throws {
+        try await withRig { rig in
+            _ = try rig.scratch.file("site/adir/inner.txt", Data("x".utf8))
+            _ = try rig.scratch.file("site/ok.txt", Data("ok".utf8))
+            let gone = rig.scratch.url.appendingPathComponent("site/adir")
+            rig.server.onMakeDirectory = { path in
+                if path == "/home/tester/site/adir" { try? FileManager.default.removeItem(at: gone) }
+            }
+            let item = try #require(rig.transfers.upload([rig.scratch.url.appendingPathComponent("site")], to: "/home/tester", on: Self.target).first)
+            let failure = SFTPError.localFailure(path: gone.path, code: ENOENT)
+            #expect(await settled(item) == .failed(.entries(failed: 1, first: failure, path: "adir")))
+            #expect(item.failedCount == 1)
+            #expect(item.failedEntries == [TransferEntryFailure(path: "adir", error: failure)])
+            #expect(rig.server.data("/home/tester/site/ok.txt") == Data("ok".utf8))
         }
     }
 
