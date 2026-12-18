@@ -17,6 +17,7 @@ struct RemoteFilesPanel: View {
     @State private var naming: Naming?
     @State private var nameText = ""
     @FocusState private var pathFocused: Bool
+    @FocusState private var nameFocused: Bool
     @State private var host = HostWindow()
 
     enum Naming: Identifiable {
@@ -55,10 +56,13 @@ struct RemoteFilesPanel: View {
         .task(id: handle.session.state == .connected) { await model.open(at: handle.terminal.currentDirectory) }
         .onChange(of: model.path, initial: true) { _, path in if !editingPath { pathText = path?.string ?? "" } }
         .onChange(of: center.settledCount) { _, _ in if let item = center.lastSettled { model.transferSettled(item) } }
-        .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField(l(.filesNamePlaceholder), text: $nameText)
-            Button(l(.commonCancel), role: .cancel) { naming = nil }
-            Button(namingConfirm) { commitNaming() }
+        .overlay {
+            if naming != nil {
+                ZStack {
+                    Scrim()
+                    namingCard
+                }
+            }
         }
         .alert(deleteTitle, isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } })) {
             Button(l(.commonCancel), role: .cancel) { model.pendingDeletion = nil }
@@ -68,6 +72,39 @@ struct RemoteFilesPanel: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: l(.filesTitle)))
+    }
+
+    private var namingCard: some View {
+        VStack(spacing: 0) {
+            HostTile(symbol: .system("folder.fill"), color: summary.color, size: 56)
+                .accessibilityHidden(true)
+            Text(verbatim: namingTitle)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(PrismColorToken.inkPrimary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 18)
+                .accessibilityAddTraits(.isHeader)
+            PrismTextField(
+                nil, text: $nameText, prompt: l(.filesNamePlaceholder), labelWidth: nil,
+                focus: $nameFocused)
+                .onSubmit(commitNaming)
+                .padding(.top, 16)
+            VStack(spacing: 8) {
+                Button(action: commitNaming) { Text(verbatim: namingConfirm) }
+                    .buttonStyle(.prism(.primary, fullWidth: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(nameText.isEmpty)
+                Button { naming = nil } label: { Text(verbatim: l(.commonCancel)) }
+                    .buttonStyle(.prism(.secondary, fullWidth: true))
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.top, 18)
+        }
+        .padding(24)
+        .frame(width: 360)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.alert, style: .continuous), level: .sheet, shadow: .float)
+        .accessibilityElement(children: .contain)
+        .onAppear { nameFocused = true }
     }
 
     private var header: some View {
@@ -108,17 +145,9 @@ struct RemoteFilesPanel: View {
                 }
                 .disabled(!model.canGoUp)
                 .help(Text(verbatim: l(.filesUp)))
-                TextField(l(.filesPathPlaceholder), text: $pathText)
-                    .textFieldStyle(.plain)
-                    .font(PrismTextStyle.monoCaption.font)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
-                    .background {
-                        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        shape.fill(PrismColorToken.field).overlay(shape.strokeBorder(PrismColorToken.hairline, lineWidth: 0.5))
-                    }
-                    .focused($pathFocused)
+                PrismTextField(
+                    nil, text: $pathText, prompt: l(.filesPathPlaceholder), monospaced: true,
+                    labelWidth: nil, focus: $pathFocused)
                     .onChange(of: pathFocused) { _, focused in
                         editingPath = focused
                         if !focused { pathText = model.path?.string ?? "" }
