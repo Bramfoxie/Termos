@@ -212,6 +212,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case backupExport = "backup.export"
     case backupExportDescription = "backup.exportDescription"
     case backupExported = "backup.exported"
+    case backupExportedTitle = "backup.exportedTitle"
     case backupHeroMessage = "backup.heroMessage"
     case backupHeroTitle = "backup.heroTitle"
     case backupImport = "backup.import"
