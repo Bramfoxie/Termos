@@ -62,17 +62,25 @@ public struct StoreRouteResolver: RouteResolving {
                 } catch {
                     throw SessionFailure.secretsUnavailable
                 }
-                hops.insert(hop(for: snapshot), at: 0)
+                hops.insert(try hop(for: snapshot), at: 0)
                 next = snapshot.jumpHostID
             }
             return ConnectionRoute(hops: hops)
         }
     }
 
-    @StoreActor private func hop(for host: HostSnapshot) -> RouteHop {
+    @StoreActor private func hop(for host: HostSnapshot) throws -> RouteHop {
         var identity: IdentitySnapshot?
         if let identityID = host.identityID {
-            identity = try? identities.get(identityID)
+            do {
+                identity = try identities.get(identityID)
+            } catch StoreError.recordNotFound {
+                identity = nil
+            } catch StoreError.secretAccessDenied {
+                throw SessionFailure.secretAccessDenied
+            } catch {
+                throw SessionFailure.secretsUnavailable
+            }
         }
         let username = nonEmpty(host.usernameOverride.trimmingCharacters(in: .whitespacesAndNewlines))
             ?? nonEmpty(identity?.username) ?? localUser
@@ -91,7 +99,7 @@ public struct StoreRouteResolver: RouteResolving {
         }
         let secrets: HostConnectionSecrets
         do {
-            let current = self.hop(for: try hosts.get(hostID))
+            let current = try self.hop(for: try hosts.get(hostID))
             guard current.endpoint == hop.endpoint, current.identityID == hop.identityID,
                   current.identityKind == hop.identityKind else { throw SessionFailure.secretsUnavailable }
             guard hop.identityID != nil else { return agent + [.none] }

@@ -651,6 +651,39 @@ struct HostRecordTests {
         }
     }
 
+    @Test func routeReportsAnUnreadableIdentity() async throws {
+        let container = try makeStoreContainer(inMemory: true)
+        let secrets = InMemorySecretStore()
+        let hosts = LiveHostRepository(container: container, secretStore: secrets)
+        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
+        let identity = try await identities.create(
+            NewIdentity(name: "Login", username: "deploy", kind: .password, secret: .password("one")))
+        let host = try await hosts.create(NewHost(label: "host", hostname: "10.0.0.1", identityID: identity.id))
+        let failing = FailingIdentityRepository(base: identities, error: .saveFailed)
+        let resolver = StoreRouteResolver(hosts: hosts, identities: failing, agentSocket: nil, localUser: "tester")
+
+        await #expect(throws: SessionFailure.secretsUnavailable) {
+            _ = try await resolver.route(for: .host(host.id))
+        }
+    }
+
+    @Test func routeTreatsAMissingIdentityAsNoIdentity() async throws {
+        let container = try makeStoreContainer(inMemory: true)
+        let secrets = InMemorySecretStore()
+        let hosts = LiveHostRepository(container: container, secretStore: secrets)
+        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
+        let identity = try await identities.create(
+            NewIdentity(name: "Login", username: "deploy", kind: .password, secret: .password("one")))
+        let host = try await hosts.create(NewHost(label: "host", hostname: "10.0.0.1", identityID: identity.id))
+        let missing = FailingIdentityRepository(base: identities, error: .recordNotFound)
+        let resolver = StoreRouteResolver(hosts: hosts, identities: missing, agentSocket: nil, localUser: "tester")
+
+        let route = try await resolver.route(for: .host(host.id))
+        #expect(route.target.identityID == nil)
+        #expect(route.target.identityKind == nil)
+        #expect(route.target.endpoint.username == "tester")
+    }
+
     @Test("A connection stores its time and the detected OS and reports both")
     func recordsConnection() async throws {
         let container = try makeStoreContainer(inMemory: true)
@@ -685,4 +718,27 @@ final class DenyingSecretStore: SecretStore, @unchecked Sendable {
     func delete(_ ref: UUID) throws { try base.delete(ref) }
     func listReferences() throws -> Set<UUID> { try base.listReferences() }
     func creationDate(of ref: UUID) throws -> Date? { try base.creationDate(of: ref) }
+}
+
+/// An identity repository whose reads fail with `error`, for the errors a route must not hide.
+struct FailingIdentityRepository: IdentityRepository {
+    let base: any IdentityRepository
+    let error: StoreError
+
+    @StoreActor func list() throws -> [IdentitySnapshot] { try base.list() }
+    @StoreActor func get(_ id: UUID) throws -> IdentitySnapshot { throw error }
+    @StoreActor func create(_ input: NewIdentity) throws -> IdentitySnapshot { try base.create(input) }
+    @StoreActor func update(_ id: UUID, _ edit: IdentityEdit) throws -> IdentitySnapshot {
+        try base.update(id, edit)
+    }
+    @StoreActor func delete(_ id: UUID) throws { try base.delete(id) }
+    @StoreActor func reorder(_ ids: [UUID]) throws -> [IdentitySnapshot] { try base.reorder(ids) }
+    @StoreActor func credentials(for id: UUID) throws -> IdentityCredentials { try base.credentials(for: id) }
+    @StoreActor func password(for id: UUID) throws -> String? { try base.password(for: id) }
+    @StoreActor func privateKey(for id: UUID) throws -> String? { try base.privateKey(for: id) }
+    @StoreActor func passphrase(for id: UUID) throws -> String? { try base.passphrase(for: id) }
+    @StoreActor func reconcileOrphanSecrets() throws -> Int { try base.reconcileOrphanSecrets() }
+    @StoreActor func reconcileOrphanSecrets(gracePeriod: TimeInterval) throws -> Int {
+        try base.reconcileOrphanSecrets(gracePeriod: gracePeriod)
+    }
 }
