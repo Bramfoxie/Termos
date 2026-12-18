@@ -109,13 +109,7 @@ public final class ConnectionPool {
         guard let entry = entries[key], entry.users.removeValue(forKey: user) != nil else { return }
         guard entry.users.isEmpty else { return }
         entries[key] = nil
-        entry.attempt.cancelPrompt()
-        entry.task?.cancel()
-        entry.monitor?.cancel()
-        entry.platform?.cancel()
-        if let connection = entry.connection {
-            retire(connection)
-        }
+        tearDown(entry)
     }
 
     /// Treats the connection of `key` as lost, for example after a failed liveness probe.
@@ -154,14 +148,7 @@ public final class ConnectionPool {
     /// Closes every connection, waiting at most until `deadline`.
     public func closeAll(deadline: Duration) async {
         for entry in entries.values {
-            entry.attempt.cancelPrompt()
-            entry.task?.cancel()
-            entry.monitor?.cancel()
-            entry.platform?.cancel()
-        entry.platform?.cancel()
-            if let connection = entry.connection {
-                retire(connection)
-            }
+            tearDown(entry)
         }
         entries.removeAll()
         let pending = Array(closing.values)
@@ -178,6 +165,16 @@ public final class ConnectionPool {
                 try? await Task.sleep(for: deadline)
                 race.finish()
             }
+        }
+    }
+
+    private func tearDown(_ entry: Entry) {
+        entry.attempt.cancelPrompt()
+        entry.task?.cancel()
+        entry.monitor?.cancel()
+        entry.platform?.cancel()
+        if let connection = entry.connection {
+            retire(connection)
         }
     }
 
@@ -272,11 +269,7 @@ public final class ConnectionPool {
     private func lose(_ entry: Entry, reason: SSHError) {
         guard entries[entry.key] === entry else { return }
         entries[entry.key] = nil
-        entry.monitor?.cancel()
-        entry.platform?.cancel()
-        if let connection = entry.connection {
-            retire(connection)
-        }
+        tearDown(entry)
         let users = entry.users.values
         entry.users.removeAll()
         for user in users { user(.lost(reason)) }
