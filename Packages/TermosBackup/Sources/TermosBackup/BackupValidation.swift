@@ -213,7 +213,15 @@ extension LibraryArchive {
             + hosts.map { BackupRecord(kind: .host, id: $0.id, name: $0.label) }
             + identities.map { BackupRecord(kind: .identity, id: $0.id, name: $0.name) }
             + forwards.map { BackupRecord(kind: .forward, id: $0.id, name: $0.name) }
-            + routes.map { BackupRecord(kind: .route, id: $0.id, name: $0.name) }
+            + routes.map { BackupRecord(kind: .route, id: $0.id, name: $0.name.isEmpty ? destination(of: $0) : $0.name) }
+    }
+
+    /// Empty for a route to a host the archive does not contain.
+    private func destination(of route: ArchivedRoute) -> String {
+        switch route.destinationKind {
+        case .address: route.address
+        case .host: hosts.first { $0.id == route.hostID }?.label ?? ""
+        }
     }
 
     var ordered: LibraryArchive {

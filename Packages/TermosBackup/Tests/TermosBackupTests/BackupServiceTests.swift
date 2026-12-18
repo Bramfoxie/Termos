@@ -56,6 +56,18 @@ func restoresEveryRecordKindAndPortableField(includeSecrets: Bool) async throws 
 
 @StoreActor
 @Test
+func anUntitledRouteIsListedByItsDestination() throws {
+    let source = try LibraryFixture(populate: true)
+    let context = ModelContext(source.container)
+    for route in try context.fetch(FetchDescriptor<NetworkRoute>()) { route.name = "" }
+    try context.save()
+
+    let records = try source.library.snapshot().records.filter { $0.kind == .route }
+    #expect(records.map(\.name).sorted() == ["10.42.0.0/16", "Main"])
+}
+
+@StoreActor
+@Test
 func bothApplyModesKeepUnrelatedRecordsAndUseThePreviewedIDs() async throws {
     let source = try LibraryFixture(populate: true)
     let archive = try source.library.snapshot()
