@@ -65,12 +65,13 @@ struct RemoteFilesPanel: View {
                 }
             }
         }
-        .alert(deleteTitle, isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } })) {
-            Button(l(.commonCancel), role: .cancel) { model.pendingDeletion = nil }
-            Button(l(.filesDelete), role: .destructive) { model.confirmDeletion() }
-        } message: {
-            Text(verbatim: l(.filesDeleteMessage))
-        }
+        .prismConfirmation(
+            isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } }),
+            title: deleteTitle,
+            message: l(.filesDeleteMessage),
+            actions: [.init(l(.filesDelete), role: .destructive) { model.confirmDeletion() }],
+            cancelTitle: l(.commonCancel)
+        ) { model.pendingDeletion = nil }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: l(.filesTitle)))
     }

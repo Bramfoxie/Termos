@@ -10,6 +10,7 @@ struct AgentsScreen: View {
     @Bindable var window: WindowModel
     @State private var viewportHeight: CGFloat = 0
     @State private var topHeight: CGFloat = 0
+    @State private var stopping: (id: UUID, host: String)?
     @Environment(\.localizer) private var l
     @Environment(\.openSettings) private var openSettings
 
@@ -40,6 +41,12 @@ struct AgentsScreen: View {
         }
         .fadingUnderToolbar()
         .background(WindowBackdrop(colors: [.pink, .violet], intensity: 0.8))
+        .agentStopConfirmation(
+            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
+            host: stopping?.host ?? "", localizer: l
+        ) {
+            if let stopping { window.closeWatch(stopping.id, endingSession: true) }
+        }
     }
 
     private func top(_ state: AgentsScreenState) -> some View {
@@ -73,7 +80,7 @@ struct AgentsScreen: View {
             }
             stateCard(state)
             if !center.sessions.sessions.isEmpty {
-                AISessionsSection(window: window)
+                AISessionsSection(window: window, stopping: $stopping)
             }
         }
         .padding(.top, 8)
@@ -117,7 +124,7 @@ struct AgentsScreen: View {
 
 private struct AISessionsSection: View {
     let window: WindowModel
-    @State private var stopping: (id: UUID, host: String)?
+    @Binding var stopping: (id: UUID, host: String)?
     @Environment(\.localizer) private var l
 
     var body: some View {
@@ -132,12 +139,6 @@ private struct AISessionsSection: View {
             }
         }
         .padding(.bottom, 24)
-        .agentStopConfirmation(
-            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
-            host: stopping?.host ?? "", localizer: l
-        ) {
-            if let stopping { window.closeWatch(stopping.id, endingSession: true) }
-        }
     }
 
     private func row(_ watch: AIWatchSession, center: AIAccessCenter) -> some View {

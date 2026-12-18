@@ -10,6 +10,7 @@ struct AIWatchTabContent: View {
     let window: WindowModel
     let watch: AIWatchSession
     let summary: HostSummary
+    @State private var confirmStop = false
     @Environment(\.localizer) private var l
 
     private var approvals: AIApprovalCenter { window.environment.aiAccess.approvals }
@@ -37,11 +38,14 @@ struct AIWatchTabContent: View {
             }
             .animation(.smooth(duration: 0.2), value: cards.map(\.id))
             .agentEdge(watch.isRunning || !cards.isEmpty, cornerRadius: 0)
-            AIWatchPanel(window: window, watch: watch, summary: summary)
+            AIWatchPanel(window: window, watch: watch, summary: summary) { confirmStop = true }
                 .frame(width: 300)
                 .padding(.top, 8)
                 .padding(.trailing, 12)
                 .padding(.bottom, 12)
+        }
+        .agentStopConfirmation(isPresented: $confirmStop, host: summary.name, localizer: l) {
+            window.closeWatch(watch.id, endingSession: true)
         }
     }
 
@@ -151,12 +155,13 @@ struct AIDrivingCapsule: View {
 extension View {
     /// Asks before an agent session is stopped, which ends the command it runs.
     func agentStopConfirmation(isPresented: Binding<Bool>, host: String, localizer l: Localizer, stop: @escaping () -> Void) -> some View {
-        alert(Text(verbatim: l(.agentStopTitle, host)), isPresented: isPresented) {
-            Button(role: .destructive, action: stop) { Text(verbatim: l(.agentStop)) }
-            Button(role: .cancel) {} label: { Text(verbatim: l(.commonCancel)) }
-        } message: {
-            Text(verbatim: l(.agentStopMessage))
-        }
+        prismConfirmation(
+            isPresented: isPresented,
+            title: l(.agentStopTitle, host),
+            message: l(.agentStopMessage),
+            actions: [.init(l(.agentStop), role: .destructive, handler: stop)],
+            cancelTitle: l(.commonCancel)
+        )
     }
 }
 
@@ -165,7 +170,7 @@ private struct AIWatchPanel: View {
     let window: WindowModel
     let watch: AIWatchSession
     let summary: HostSummary
-    @State private var confirmStop = false
+    var onStopRequest: () -> Void
     @Environment(\.localizer) private var l
 
     var body: some View {
@@ -226,15 +231,12 @@ private struct AIWatchPanel: View {
             .frame(maxHeight: .infinity)
             .background(panelBackground)
             .padding(.top, 8)
-            Button { confirmStop = true } label: { Text(verbatim: l(.agentStop)) }
+            Button { onStopRequest() } label: { Text(verbatim: l(.agentStop)) }
                 .buttonStyle(.prism(.destructive, fullWidth: true))
                 .padding(.top, 14)
         }
         .padding(16)
         .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous), level: .bright)
-        .agentStopConfirmation(isPresented: $confirmStop, host: summary.name, localizer: l) {
-            window.closeWatch(watch.id, endingSession: true)
-        }
     }
 
     private var panelBackground: some View {
