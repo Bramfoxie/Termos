@@ -129,9 +129,20 @@ func deniedDeleteKeepsTheStoredItem(status: OSStatus) throws {
     let ref = UUID()
     try store.save("original", ref: ref)
     client.answer(.delete, with: status)
+    client.answer(.deleteByReference, with: status)
     #expect(throws: StoreError.secretAccessDenied) { try store.delete(ref) }
     client.answer(.delete, with: nil)
     #expect(try store.load(ref) == "original")
+}
+
+@Test func aRefusedOwnerDeletesTheItemByReference() throws {
+    let client = FakeKeychainClient()
+    let store = makeStore(client)
+    let ref = UUID()
+    try store.save("original", ref: ref)
+    client.answer(.delete, with: errSecInvalidOwnerEdit)
+    try store.delete(ref)
+    #expect(client.itemCount == 0)
 }
 
 @Test(arguments: [errSecMissingEntitlement, errSecNotAvailable, errSecNoSuchKeychain, errSecNoDefaultKeychain])

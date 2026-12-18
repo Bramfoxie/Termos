@@ -47,7 +47,10 @@ struct KeychainItems: Sendable {
     }
 
     func delete(_ ref: UUID) throws {
-        let status = client.delete(baseQuery(account: ref.uuidString))
+        let query = baseQuery(account: ref.uuidString)
+        var status = client.delete(query)
+        // An item of a build whose executable has another name is refused this way.
+        if status == errSecInvalidOwnerEdit, domain == .login { status = client.deleteByReference(query) }
         if status == errSecSuccess || status == errSecItemNotFound { return }
         throw failure(status, otherwise: .secretDeleteFailed, action: "delete")
     }
@@ -116,8 +119,8 @@ struct KeychainItems: Sendable {
 
     /// A denied or cancelled prompt and a keychain that cannot ask are reported as `secretAccessDenied`,
     /// never as a missing item. The caller keeps the stored item untouched.
-    /// errSecInvalidOwnerEdit is what a delete returns when another build with a different
-    /// signature created the item.
+    /// errSecInvalidOwnerEdit is what a delete returns when the program that created the item has
+    /// another executable name and signature.
     static func error(for status: OSStatus, otherwise: StoreError) -> StoreError {
         switch status {
         case errSecMissingEntitlement, errSecNotAvailable, errSecNoSuchKeychain, errSecNoDefaultKeychain:

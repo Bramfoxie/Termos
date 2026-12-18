@@ -6,7 +6,7 @@ import Security
 /// A keychain in memory. Records every query and can answer chosen calls with a chosen status.
 final class FakeKeychainClient: KeychainClient, @unchecked Sendable {
     enum Operation: Hashable {
-        case add, update, copyData, copyAttributes, delete
+        case add, update, copyData, copyAttributes, delete, deleteByReference
     }
 
     struct Item {
@@ -102,10 +102,18 @@ final class FakeKeychainClient: KeychainClient, @unchecked Sendable {
     }
 
     func delete(_ query: [String: Any]) -> OSStatus {
+        remove(query, as: .delete)
+    }
+
+    func deleteByReference(_ query: [String: Any]) -> OSStatus {
+        remove(query, as: .deleteByReference)
+    }
+
+    private func remove(_ query: [String: Any], as operation: Operation) -> OSStatus {
         lock.lock()
         defer { lock.unlock() }
         queries.append(query)
-        if let status = forced[.delete] { return status }
+        if let status = forced[operation] { return status }
         let k = key(service: query[kSecAttrService as String] as! String, account: query[kSecAttrAccount as String] as! String)
         return items.removeValue(forKey: k) == nil ? errSecItemNotFound : errSecSuccess
     }
