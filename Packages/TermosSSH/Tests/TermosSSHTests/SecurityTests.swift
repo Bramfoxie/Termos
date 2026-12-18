@@ -79,6 +79,31 @@ struct SecurityTests {
         }
     }
 
+    @Test func everyConfiguredPasswordIsTriedBeforeTheUserIsAsked() async throws {
+        let ctx = try makeContext(authenticationMethods: "password")
+        defer { ctx.cleanup() }
+        let transport = OpenSSHTransport(
+            configuration: .init(stateDirectory: ctx.stateDirectory, askpassPath: ctx.askpass))
+        let attempts = LockedArray<Int>()
+        do {
+            _ = try await transport.connect(
+                to: ctx.endpoint, credentials: [.password("first-wrong"), .password("second-wrong")], jumpHosts: [],
+                promptHandler: { prompt in
+                    switch prompt {
+                    case .hostKeyUnknown: return .accept
+                    case .passwordAttempt(_, _, let attempt):
+                        attempts.append(attempt)
+                        return .decline
+                    default: return .decline
+                    }
+                })
+            Issue.record("Connect with a declined password must fail")
+        } catch {
+            // Both configured passwords were rejected, so the first question is the third attempt.
+            #expect(attempts.all == [3])
+        }
+    }
+
     @Test func bindConflict() throws {
         let first = try TestServer(authorizedKeys: [])
         defer { first.stop() }

@@ -30,14 +30,21 @@ final class ChallengeCounter: @unchecked Sendable {
 /// withheld answer must end the process instead of sending empty ones.
 final class AnswerState: @unchecked Sendable {
     private let lock = NSLock()
-    private var count: Int
+    private var count = 0
+    private let earlier: Int
     private var withheld = false
 
     /// `startingAt` counts password answers an earlier credential of the
     /// same hop already spent, so a rejection is not reported as attempt 1.
-    init(startingAt: Int = 0) { count = startingAt }
+    init(startingAt: Int = 0) { earlier = startingAt }
 
-    func next() -> Int { lock.withLock { count += 1; return count } }
+    /// `prompt` numbers the questions of this process, `attempt` those of the hop.
+    func next() -> (prompt: Int, attempt: Int) {
+        lock.withLock {
+            count += 1
+            return (count, earlier + count)
+        }
+    }
     func withhold() { lock.withLock { withheld = true } }
     var gaveUp: Bool { lock.withLock { withheld } }
 }
@@ -92,9 +99,9 @@ enum PromptPhase: Sendable {
                 state.withhold()
                 return nil
             }
-            let attempt = state.next()
+            let (number, attempt) = state.next()
             if let secret {
-                if attempt == 1 { return secret }
+                if number == 1 { return secret }
                 guard askAfterSecret else {
                     state.withhold()
                     return nil
