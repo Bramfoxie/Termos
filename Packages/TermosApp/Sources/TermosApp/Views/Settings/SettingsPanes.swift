@@ -39,6 +39,7 @@ struct GeneralSettingsPane: View {
 struct TerminalSettingsPane: View {
     @Bindable var settings: AppSettings
     @State private var scrollbackText = ""
+    @State private var fontGroupHeight: CGFloat?
     @Environment(\.localizer) private var l
     @Environment(\.prismAppearance) private var appearance
 
@@ -46,46 +47,47 @@ struct TerminalSettingsPane: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsTitle(title: l(.settingsTerminal))
             GroupLabel(l(.settingsPalette)).padding(.bottom, 8)
-            HStack(alignment: .top, spacing: 14) {
-                paletteOption(.automatic, palette: TerminalPalette.resolved(for: appearance), note: l(.paletteAutomaticDescription))
-                paletteOption(.night, palette: .night, note: l(.paletteNightDescription))
-                paletteOption(.day, palette: .day, note: l(.paletteDayDescription))
-            }
-            .padding(.bottom, 22)
+            TerminalPalettePicker(selection: $settings.defaultPalette)
+                .padding(.bottom, PrismSpacing.s24)
 
-            HStack(alignment: .top, spacing: 20) {
-                SettingsSection(title: l(.settingsFont)) {
-                    FormRow(l(.settingsFontFamily), labelWidth: 72) {
-                        PrismMenuField(accessibilityLabel: l(.settingsFontFamily)) {
-                            ForEach(FontCatalog.monospacedFamilies, id: \.self) { family in
-                                Button { settings.fontFamily = family } label: { Text(verbatim: family) }
+            HStack(alignment: .top, spacing: PrismSpacing.s16) {
+                VStack(alignment: .leading, spacing: PrismSpacing.s8) {
+                    GroupLabel(l(.settingsFont))
+                    PrismGroup {
+                        FormRow(l(.settingsFontFamily), labelWidth: 72) {
+                            PrismMenuField(accessibilityLabel: l(.settingsFontFamily)) {
+                                ForEach(FontCatalog.monospacedFamilies, id: \.self) { family in
+                                    Button { settings.fontFamily = family } label: { Text(verbatim: family) }
+                                }
+                            } label: { Text(verbatim: settings.fontFamily) }
+                        }
+                        FormRow(l(.settingsFontSize), labelWidth: 72) {
+                            Text(verbatim: l(.settingsPoints, HostEditorModel.format(size: settings.fontSize)))
+                                .font(PrismTextStyle.body.font.monospacedDigit())
+                                .foregroundStyle(PrismColorToken.inkPrimary)
+                                .frame(minWidth: 52, alignment: .leading)
+                            PrismIconButton(systemImage: "minus", accessibilityLabel: l(.settingsFontSmaller), diameter: 26) {
+                                settings.fontSize -= 1
                             }
-                        } label: { Text(verbatim: settings.fontFamily) }
-                    }
-                    FormRow(l(.settingsFontSize), labelWidth: 72) {
-                        Text(verbatim: l(.settingsPoints, HostEditorModel.format(size: settings.fontSize)))
-                            .font(PrismTextStyle.body.font.monospacedDigit())
-                            .foregroundStyle(PrismColorToken.inkPrimary)
-                            .frame(minWidth: 52, alignment: .leading)
-                        PrismIconButton(systemImage: "minus", accessibilityLabel: l(.settingsFontSmaller), diameter: 26) {
-                            settings.fontSize -= 1
+                            .disabled(settings.fontSize <= AppSettings.fontSizeRange.lowerBound)
+                            PrismIconButton(systemImage: "plus", accessibilityLabel: l(.settingsFontLarger), diameter: 26) {
+                                settings.fontSize += 1
+                            }
+                            .disabled(settings.fontSize >= AppSettings.fontSizeRange.upperBound)
+                            Spacer()
                         }
-                        .disabled(settings.fontSize <= AppSettings.fontSizeRange.lowerBound)
-                        PrismIconButton(systemImage: "plus", accessibilityLabel: l(.settingsFontLarger), diameter: 26) {
-                            settings.fontSize += 1
-                        }
-                        .disabled(settings.fontSize >= AppSettings.fontSizeRange.upperBound)
-                        Spacer()
+                        ToggleRow(l(.settingsCursorBlink), isOn: $settings.cursorBlink)
                     }
-                    ToggleRow(l(.settingsCursorBlink), isOn: $settings.cursorBlink)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fontGroupHeight = $0 }
                 }
                 .frame(maxWidth: .infinity)
-                VStack(alignment: .leading, spacing: 0) {
-                    GroupLabel(l(.hostEditorPreview)).padding(.bottom, 8)
+                VStack(alignment: .leading, spacing: PrismSpacing.s8) {
+                    GroupLabel(l(.hostEditorPreview))
                     preview
                 }
                 .frame(maxWidth: .infinity)
             }
+            .padding(.bottom, PrismSpacing.s24)
 
             SettingsSection(title: l(.settingsClipboard), note: l(.settingsClipboardNote)) {
                 SettingsRow(title: l(.settingsClipboardWrite), subtitle: l(.settingsClipboardWriteNote), systemImage: "doc.on.clipboard") {
@@ -105,11 +107,14 @@ struct TerminalSettingsPane: View {
                         .frame(width: 96)
                         .accessibilityLabel(Text(verbatim: l(.settingsScrollbackLines)))
                         .onSubmit(commitScrollback)
-                    Stepper(value: Binding(
-                        get: { settings.scrollbackLines },
-                        set: { settings.scrollbackLines = $0; scrollbackText = String($0) }
-                    ), in: AppSettings.scrollbackRange, step: 1000) { Text(verbatim: l(.settingsScrollbackLines)) }
-                    .labelsHidden()
+                    PrismIconButton(systemImage: "minus", accessibilityLabel: l(.settingsScrollbackDecrease), diameter: PrismControlSize.small.height) {
+                        stepScrollback(by: -1000)
+                    }
+                    .disabled(settings.scrollbackLines <= AppSettings.scrollbackRange.lowerBound)
+                    PrismIconButton(systemImage: "plus", accessibilityLabel: l(.settingsScrollbackIncrease), diameter: PrismControlSize.small.height) {
+                        stepScrollback(by: 1000)
+                    }
+                    .disabled(settings.scrollbackLines >= AppSettings.scrollbackRange.upperBound)
                 }
             }
         }
@@ -123,23 +128,10 @@ struct TerminalSettingsPane: View {
         scrollbackText = String(settings.scrollbackLines)
     }
 
-    private func paletteOption(_ choice: TerminalPaletteChoice, palette: TerminalPalette, note: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            TerminalPaletteSwatch(palette: palette, isSelected: settings.defaultPalette == choice, accessibilityLabel: l.paletteName(choice)) {
-                settings.defaultPalette = choice
-            }
-            HStack {
-                Text(verbatim: l.paletteName(choice))
-                    .font(PrismTextStyle.bodyEmphasis.font)
-                    .foregroundStyle(settings.defaultPalette == choice ? PrismColorToken.accent : PrismColorToken.inkPrimary)
-                Spacer()
-                Text(verbatim: note)
-                    .font(PrismTextStyle.caption.font)
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-            }
-            .accessibilityHidden(true)
-        }
-        .frame(maxWidth: .infinity)
+    private func stepScrollback(by amount: Int) {
+        commitScrollback()
+        settings.scrollbackLines += amount
+        scrollbackText = String(settings.scrollbackLines)
     }
 
     private var preview: some View {
@@ -149,24 +141,33 @@ struct TerminalSettingsPane: View {
         case .day: .day
         }
         let font = FontCatalog.font(family: settings.fontFamily, size: settings.fontSize)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(AttributedString.colored([("deploy@api-eu-1", palette.green), (":~$ ", palette.foreground), ("ssh db-primary", palette.foreground)]))
+        return ViewThatFits(in: .vertical) {
+            previewLines(palette, showsCommand: true)
+            previewLines(palette, showsCommand: false)
+        }
+        .font(font)
+        .lineLimit(1)
+        .padding(PrismSpacing.s12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: fontGroupHeight, alignment: .topLeading)
+        .clipped()
+        .background(RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous).fill(palette.background.color))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: l(.settingsPreviewAccessibility, settings.fontFamily, HostEditorModel.format(size: settings.fontSize))))
+    }
+
+    private func previewLines(_ palette: TerminalPalette, showsCommand: Bool) -> some View {
+        VStack(alignment: .leading, spacing: PrismSpacing.s4) {
+            if showsCommand {
+                Text(AttributedString.colored([("deploy@api-eu-1", palette.green), (":~$ ssh db-primary", palette.foreground)]))
+            }
             Text(verbatim: "Quick fox 0O 1lI {} [] => !=")
                 .foregroundStyle(palette.foreground.color)
-            Text(verbatim: "Last login: Sat Dec 12 18:20")
-                .foregroundStyle(palette.dim.color)
             HStack(spacing: 0) {
                 Text(AttributedString.colored([("postgres@db-primary", palette.green), (":~$ ", palette.foreground)]))
                 TerminalCursor(color: .coral, width: settings.fontSize * 0.6, height: settings.fontSize * 1.3)
             }
         }
-        .font(font)
-        .lineLimit(1)
-        .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous).fill(palette.background.color))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: l(.settingsPreviewAccessibility, settings.fontFamily, HostEditorModel.format(size: settings.fontSize))))
     }
 }
 
