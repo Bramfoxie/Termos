@@ -352,6 +352,7 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
                                 .id(tab.id)
                         }
                         PrismIconButton(systemImage: "plus", accessibilityLabel: labels.newTab, style: .toolbar, diameter: 30, action: onNewTab)
+                            .id(Self.newTabID)
                     }
                     .padding(.vertical, 12)
                     .padding(.horizontal, 2)
@@ -368,20 +369,21 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
                 }
                 .onScrollGeometryChange(for: Overflow.self) { geometry in
                     Overflow(
-                        leading: geometry.visibleRect.minX > 1,
-                        trailing: geometry.visibleRect.maxX < geometry.contentSize.width - 1
+                        // The 2 pt content padding holds no tab.
+                        leading: geometry.visibleRect.minX > 3,
+                        trailing: geometry.visibleRect.maxX < geometry.contentSize.width - 3
                     )
                 } action: { _, value in
                     overflow = value
                 }
                 .onChange(of: selection) { _, id in
                     guard let id else { return }
-                    withAnimation(PrismMotion.standard) { proxy.scrollTo(id) }
+                    withAnimation(PrismMotion.standard) { reveal(id, proxy) }
                 }
                 // A strip shown with a selection, or one that starts to overflow, must reveal
                 // the active tab as well: onChange(of: selection) does not fire for either.
                 .onChange(of: overflow.hasHiddenTabs, initial: true) { _, _ in
-                    if let selection { proxy.scrollTo(selection) }
+                    if let selection { reveal(selection, proxy) }
                 }
             }
             .padding(.vertical, -12)
@@ -412,6 +414,17 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
             }
         }
         .frame(height: 36)
+    }
+
+    private static var newTabID: String { "new-tab" }
+
+    /// The new tab button follows the last tab, so revealing that tab reveals the button too.
+    private func reveal(_ id: ID, _ proxy: ScrollViewProxy) {
+        if id == tabs.last?.id {
+            proxy.scrollTo(Self.newTabID, anchor: .trailing)
+        } else {
+            proxy.scrollTo(id)
+        }
     }
 
     @ViewBuilder private func capsule(_ tab: TabItem<ID>) -> some View {
