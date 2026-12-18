@@ -238,9 +238,12 @@ private struct RuleEditor: View {
             FormRow(listenLabel, labelWidth: 84) {
                 PrismTextField(nil, text: $rule.bindAddress, prompt: "127.0.0.1", error: message(.bindAddress), monospaced: true, labelWidth: nil)
                     .accessibilityLabel(Text(verbatim: l(.forwardEditorBindAddress)))
-                PrismTextField(nil, text: $rule.listenPort, prompt: "15432", error: message(.listenPort), monospaced: true, labelWidth: nil)
+                PrismTextField(nil, text: $rule.listenPort, prompt: "15432", error: message(.listenPort), monospaced: true, labelWidth: nil, showsErrorText: false)
                     .frame(width: 76)
                     .accessibilityLabel(Text(verbatim: l(.forwardEditorListenPort)))
+            }
+            if let error = message(.listenPort) {
+                errorLine(error).padding(.horizontal, 12).padding(.bottom, 8)
             }
             if editor.kind == .remote, rule.listenPort.trimmingCharacters(in: .whitespaces) == "0" {
                 ruleNote(l(.forwardEditorServerPicksPort), systemImage: "info.circle", warning: false)
@@ -252,9 +255,12 @@ private struct RuleEditor: View {
                 FormRow(l(.forwardEditorDestination), labelWidth: 84) {
                     PrismTextField(nil, text: $rule.destinationHost, prompt: "localhost", error: message(.destinationHost), monospaced: true, labelWidth: nil)
                         .accessibilityLabel(Text(verbatim: l(.forwardEditorDestinationHost)))
-                    PrismTextField(nil, text: $rule.destinationPort, prompt: "5432", error: message(.destinationPort), monospaced: true, labelWidth: nil)
+                    PrismTextField(nil, text: $rule.destinationPort, prompt: "5432", error: message(.destinationPort), monospaced: true, labelWidth: nil, showsErrorText: false)
                         .frame(width: 76)
                         .accessibilityLabel(Text(verbatim: l(.forwardEditorDestinationPort)))
+                }
+                if let error = message(.destinationPort) {
+                    errorLine(error).padding(.horizontal, 12).padding(.bottom, 8)
                 }
             }
         }

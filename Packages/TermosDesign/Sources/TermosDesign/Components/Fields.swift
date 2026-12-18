@@ -36,7 +36,8 @@ private struct FieldValue<Editor: View>: View {
 ///
 /// With `labelWidth` the label sits on the leading side, as in form groups; with `nil` it sits
 /// above the field. The error replaces nothing: it appears under the field and is announced as
-/// part of the field's accessibility value. A secure field draws its text as dots and keeps it
+/// part of the field's accessibility value. A field too narrow for its message passes
+/// `showsErrorText: false` and the caller shows the text. A secure field draws its text as dots and keeps it
 /// out of the accessibility value.
 public struct PrismTextField: View {
     var label: String?
@@ -46,6 +47,7 @@ public struct PrismTextField: View {
     var monospaced: Bool
     var labelWidth: CGFloat?
     var isSecure: Bool
+    var showsErrorText: Bool
     var focus: FocusState<Bool>.Binding?
 
     @FocusState private var ownFocus: Bool
@@ -61,6 +63,7 @@ public struct PrismTextField: View {
         monospaced: Bool = false,
         labelWidth: CGFloat? = 96,
         isSecure: Bool = false,
+        showsErrorText: Bool = true,
         focus: FocusState<Bool>.Binding? = nil
     ) {
         self.label = label
@@ -70,6 +73,7 @@ public struct PrismTextField: View {
         self.monospaced = monospaced
         self.labelWidth = labelWidth
         self.isSecure = isSecure
+        self.showsErrorText = showsErrorText
         self.focus = focus
     }
 
@@ -124,7 +128,7 @@ public struct PrismTextField: View {
             .onHover { isHovering = $0 }
             .focusEffectDisabled()
             .accessibilityValue(Text(verbatim: value))
-            if let error {
+            if let error, showsErrorText {
                 HStack(spacing: 6) {
                     StatusGlyph(status: .failed, diameter: 8)
                     Text(verbatim: error)
