@@ -16,6 +16,8 @@ struct ResumeKey: Codable, Equatable, Sendable {
     /// continued.
     static let verifiedTail: UInt64 = 1 << 20
     static let maximumRecordSize = 64 * 1024
+    private static let suffix = "sftp-resume"
+    private static let recordSuffix = Data(".meta".utf8)
 
     var digest: String {
         var input = Data()
@@ -32,11 +34,36 @@ struct ResumeKey: Codable, Equatable, Sendable {
     }
 
     func stagingName(for name: Data) -> Data {
-        PartialName.make(for: name, identifier: digest, suffix: "sftp-resume")
+        PartialName.make(for: name, identifier: digest, suffix: Self.suffix)
     }
 
     static func recordName(for staging: Data) -> Data {
-        staging + Data(".meta".utf8)
+        staging + recordSuffix
+    }
+
+    static func stagingName(ofRecord record: Data) -> Data {
+        Data(record.dropLast(recordSuffix.count))
+    }
+
+    /// Whether `candidate` has the form of a record beside a partial of the target `name`.
+    static func isRecordName(_ candidate: Data, of name: Data) -> Bool {
+        let digestLength = 32
+        let form = recordName(
+            for: PartialName.make(for: name, identifier: String(repeating: "0", count: digestLength), suffix: suffix)
+        )
+        let tail = suffix.utf8.count + 1 + recordSuffix.count
+        let head = form.count - tail - digestLength
+        return candidate.count == form.count && candidate.prefix(head) == form.prefix(head)
+            && candidate.suffix(tail) == form.suffix(tail)
+    }
+
+    /// Whether the record found under `recordName` was written for this target and identity.
+    static func names(_ record: Data, recordName: Data, of target: SFTPPartialTarget, identity: String) -> Bool {
+        guard record.count <= maximumRecordSize,
+            let key = try? JSONDecoder().decode(ResumeKey.self, from: record)
+        else { return false }
+        return key.identity == identity && key.path == target.remotePath.bytes
+            && self.recordName(for: key.stagingName(for: target.name)) == recordName
     }
 
     func record() throws -> Data {

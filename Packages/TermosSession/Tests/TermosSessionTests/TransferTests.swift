@@ -698,10 +698,4 @@ struct TransferTests {
         #expect(TransferNames.numbered("trailing.", 2) == "trailing. 2")
     }
 
-    @Test func partialNamesMatchTermosSFTP() {
-        let prefix = PartialCleanup.prefix(for: Data("big.bin".utf8))
-        let candidate = Data(".big.bin.0123456789abcdef0123456789abcdef.sftp-resume.meta".utf8)
-        #expect(PartialCleanup.matches(candidate, prefix: prefix))
-        #expect(!PartialCleanup.matches(Data(".big.bin.0123.sftp-resume.meta".utf8), prefix: prefix))
-    }
 }

@@ -126,72 +126,16 @@ enum TransferNames {
     }
 }
 
-/// Removes the resumable partial files TermosSFTP keeps next to an interrupted target.
-///
-/// A partial is named ".<name>.<digest>.sftp-resume" and has a record ending in ".meta"
-/// that repeats the identity and source path; only partials whose record names this
-/// transfer are removed.
+/// Removes the resumable partial files of interrupted items.
 enum PartialCleanup {
-    private struct Record: Decodable {
-        var identity: String
-        var path: Data
-    }
-
-    static let suffix = Data(".sftp-resume".utf8)
-    static let recordSuffix = Data(".sftp-resume.meta".utf8)
-
-    /// The part of a staging name before the digest, as TermosSFTP builds it.
-    static func prefix(for name: Data) -> Data {
-        var head = Data(name.prefix(100))
-        if head.count < name.count, String(data: name, encoding: .utf8) != nil {
-            while !head.isEmpty, String(data: head, encoding: .utf8) == nil { head.removeLast() }
-        }
-        var result = Data([0x2E])
-        result.append(head)
-        result.append(0x2E)
-        return result
-    }
-
-    static func matches(_ candidate: Data, prefix: Data) -> Bool {
-        candidate.count == prefix.count + 32 + recordSuffix.count && candidate.starts(with: prefix)
-            && candidate.suffix(recordSuffix.count) == recordSuffix
-    }
-
-    static func recordMatches(_ data: Data, identity: String, path: Data) -> Bool {
-        guard let record = try? JSONDecoder().decode(Record.self, from: data) else { return false }
-        return record.identity == identity && record.path == path
-    }
-
     /// False when the directory could not be read or a matching file stayed.
     @discardableResult
     static func removeLocal(_ reference: PartialReference, identity: String) -> Bool {
         guard case .local(let directory) = reference.side else { return true }
-        let prefix = prefix(for: reference.name)
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
-            return !FileManager.default.fileExists(atPath: directory)
-        }
-        var removed = true
-        for name in names {
-            let bytes = Data(name.utf8)
-            guard matches(bytes, prefix: prefix) else { continue }
-            let recordPath = directory + "/" + name
-            guard LocalInfo.of(recordPath)?.kind == .regular,
-                let handle = FileHandle(forReadingAtPath: recordPath)
-            else { continue }
-            let data = (try? handle.read(upToCount: 65_536)) ?? nil
-            try? handle.close()
-            guard let data, recordMatches(data, identity: identity, path: reference.recordedPath) else { continue }
-            let partial = String(name.dropLast(".meta".count))
-            if LocalInfo.of(directory + "/" + partial).map({ $0.kind == .regular }) ?? true {
-                if unlink(directory + "/" + partial) != 0, errno != ENOENT { removed = false }
-            }
-            if unlink(recordPath) != 0, errno != ENOENT { removed = false }
-        }
-        return removed
+        return SFTPClient.removePartialDownloads(of: reference.target, in: directory, resumeIdentity: identity)
     }
 
-    /// Returns the references whose files may still be there: the directory could not be
-    /// listed or a removal failed. A missing directory counts as removed.
+    /// Returns the references whose files may still be there.
     static func removeRemote(_ references: [PartialReference], identity: String, client: SFTPClient) async -> [PartialReference] {
         var byDirectory: [SFTPPath: [PartialReference]] = [:]
         for reference in references {
@@ -199,49 +143,10 @@ enum PartialCleanup {
         }
         var left: [PartialReference] = []
         for (directory, group) in byDirectory {
-            let entries: [SFTPEntry]
-            do {
-                entries = try await client.contentsOfDirectory(at: directory, limit: 2_000_000)
-            } catch SFTPError.serverStatus(let code, _) where code == .noSuchFile {
-                continue
-            } catch {
-                left += group
-                continue
-            }
-            for reference in group {
-                let prefix = prefix(for: reference.name)
-                var removed = true
-                for entry in entries where matches(entry.name.bytes, prefix: prefix) && entry.attributes.isRegularFile {
-                    let recordPath = directory.appending(entry.name)
-                    guard let data = try? await readSmall(recordPath, client: client) else {
-                        removed = false
-                        continue
-                    }
-                    guard recordMatches(data, identity: identity, path: reference.recordedPath) else { continue }
-                    let partial = SFTPPath(bytes: entry.name.bytes.dropLast(".meta".utf8.count))
-                    if !(await removeIfPresent(directory.appending(partial), client: client)) { removed = false }
-                    if !(await removeIfPresent(recordPath, client: client)) { removed = false }
-                }
-                if !removed { left.append(reference) }
-            }
+            let remaining = Set(await client.removePartialUploads(
+                of: group.map(\.target), in: directory, resumeIdentity: identity))
+            left += group.filter { remaining.contains($0.target) }
         }
         return left
-    }
-
-    private static func removeIfPresent(_ path: SFTPPath, client: SFTPClient) async -> Bool {
-        do {
-            try await client.remove(path)
-            return true
-        } catch SFTPError.serverStatus(let code, _) where code == .noSuchFile {
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    private static func readSmall(_ path: SFTPPath, client: SFTPClient) async throws -> Data {
-        let handle = try await client.open(path, flags: [.read])
-        defer { Task { try? await client.closeHandle(handle) } }
-        return try await client.read(handle, offset: 0, length: 65_536)
     }
 }

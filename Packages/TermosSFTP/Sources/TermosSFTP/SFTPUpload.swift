@@ -412,6 +412,11 @@ extension SFTPClient {
     }
 
     private func remoteBytesMatch(_ path: SFTPPath, key: ResumeKey, chunk: Int) async throws -> Bool {
+        key.matches(try await readRecord(path, chunk: chunk))
+    }
+
+    /// The file's content, cut one byte after the largest size a record may have.
+    func readRecord(_ path: SFTPPath, chunk: Int) async throws -> Data {
         let handle = try await open(path, flags: [.read])
         do {
             var data = Data()
@@ -424,7 +429,7 @@ extension SFTPClient {
                 data.append(next)
             }
             await closeQuietly(handle)
-            return key.matches(data)
+            return data
         } catch {
             await closeQuietly(handle)
             throw error

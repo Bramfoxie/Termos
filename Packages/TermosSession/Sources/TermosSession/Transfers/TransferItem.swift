@@ -161,6 +161,8 @@ struct PartialReference: Hashable, Sendable {
     /// The source path recorded in the partial's record: the remote path of a download,
     /// the remote target of an upload.
     var recordedPath: Data
+
+    var target: SFTPPartialTarget { SFTPPartialTarget(name: name, remotePath: SFTPPath(bytes: recordedPath)) }
 }
 
 /// Counters a running item updates from any task. The engine copies them to the item a
