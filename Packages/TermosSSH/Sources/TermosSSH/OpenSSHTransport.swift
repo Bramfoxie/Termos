@@ -50,6 +50,17 @@ public struct OpenSSHConfiguration: Sendable {
 }
 
 extension SSHCredential {
+    /// True when the credential carries a configured password the server can reject.
+    var spendsPassword: Bool {
+        switch self {
+        case .password: true
+        case .agentWithAdditionalAuthentication(.password(let secret)),
+            .privateKeyWithAdditionalAuthentication(_, _, .password(let secret)):
+            secret != nil
+        default: false
+        }
+    }
+
     var usesPrivateKey: Bool {
         switch self {
         case .privateKey, .privateKeyWithAdditionalAuthentication: true
@@ -308,34 +319,44 @@ private struct Hop: Sendable {
     func authenticate(_ credentials: [SSHCredential]) async throws -> SupervisedChild {
         let choices = credentials.isEmpty ? [SSHCredential.none] : credentials
         var refusals: [SSHError] = []
+        // Passwords an earlier credential already spent on this hop. A prompt
+        // after their rejection must not read as a first request.
+        var spentPasswords = 0
         for (index, credential) in choices.enumerated() {
             try Task.checkCancellation()
             let last = index == choices.count - 1
             do {
                 switch credential {
                 case .agent:
-                    return try await publicKey(agent: try systemAgent(), last: last)
+                    return try await publicKey(agent: try systemAgent(), last: last, spentPasswords: spentPasswords)
                 case .agentWithAdditionalAuthentication(let authentication):
-                    return try await publicKey(agent: try systemAgent(), additional: authentication, last: last)
+                    return try await publicKey(
+                        agent: try systemAgent(), additional: authentication, last: last,
+                        spentPasswords: spentPasswords)
                 case .none:
                     do {
                         return try await master(method: "keyboard-interactive")
                     } catch let error as SSHError where error.isCredentialRefusal {
-                        return try await master(method: "password")
+                        return try await master(method: "password", spentPasswords: spentPasswords)
                     }
                 case .password(let secret):
-                    return try await master(method: "password", password: secret, last: last)
+                    return try await master(
+                        method: "password", password: secret, last: last, spentPasswords: spentPasswords)
                 case .keyboardInteractive:
                     return try await master(method: "keyboard-interactive")
                 case .privateKey(let pem, let passphrase):
-                    return try await privateKey(pem, passphrase: passphrase, credential: index, last: last)
+                    return try await privateKey(
+                        pem, passphrase: passphrase, credential: index, last: last,
+                        spentPasswords: spentPasswords)
                 case .privateKeyWithAdditionalAuthentication(let pem, let passphrase, let authentication):
                     return try await privateKey(
-                        pem, passphrase: passphrase, additional: authentication, credential: index, last: last)
+                        pem, passphrase: passphrase, additional: authentication, credential: index, last: last,
+                        spentPasswords: spentPasswords)
                 }
             } catch let error as SSHError where error.isCredentialRefusal {
                 try Task.checkCancellation()
                 refusals.append(error)
+                if credential.spendsPassword { spentPasswords += 1 }
             }
         }
         // A specific reason stands only when it explains every refusal.
@@ -357,14 +378,16 @@ private struct Hop: Sendable {
         return agent
     }
 
-    private func publicKey(agent: String, additional: SSHAdditionalAuthentication? = nil, last: Bool)
-        async throws -> SupervisedChild
-    {
+    private func publicKey(
+        agent: String, additional: SSHAdditionalAuthentication? = nil, last: Bool, spentPasswords: Int = 0
+    ) async throws -> SupervisedChild {
         switch additional {
         case .none:
             try await master(method: "publickey", agent: agent)
         case .password(let password):
-            try await master(method: "publickey,password", agent: agent, password: password, last: last)
+            try await master(
+                method: "publickey,password", agent: agent, password: password, last: last,
+                spentPasswords: spentPasswords)
         case .keyboardInteractive:
             try await master(method: "publickey,keyboard-interactive", agent: agent)
         }
@@ -372,7 +395,7 @@ private struct Hop: Sendable {
 
     private func privateKey(
         _ pem: String, passphrase: String?, additional: SSHAdditionalAuthentication? = nil, credential: Int,
-        last: Bool
+        last: Bool, spentPasswords: Int = 0
     ) async throws -> SupervisedChild {
         let agent = SSHConnectionPaths.agentSocketName(tag: UUID().uuidString.prefix(8).description)
         let service = try await SupervisedChild.launch(
@@ -391,7 +414,8 @@ private struct Hop: Sendable {
             let key = KeyPrompt(
                 endpoint: endpoint, hop: index, credential: credential, fingerprint: KeyFingerprint.of(pem: pem))
             try await load(pem, passphrase: passphrase, agent: agent, key: key)
-            let child = try await publicKey(agent: agent, additional: additional, last: last)
+            let child = try await publicKey(
+                agent: agent, additional: additional, last: last, spentPasswords: spentPasswords)
             await service.stop()
             return child
         } catch {
@@ -464,15 +488,19 @@ private struct Hop: Sendable {
     }
 
     /// `last` marks the hop's last credential: after a configured password
-    /// is rejected, the prompt handler may answer instead.
-    func master(method: String, agent: String? = nil, password: String? = nil, last: Bool = true) async throws
-        -> SupervisedChild
-    {
+    /// is rejected, the prompt handler may answer instead. `spentPasswords`
+    /// counts configured passwords earlier credentials of this hop spent.
+    func master(
+        method: String, agent: String? = nil, password: String? = nil, last: Bool = true,
+        spentPasswords: Int = 0
+    ) async throws -> SupervisedChild {
         try Task.checkCancellation()
         try render(method: method, agent: agent)
         let phase: PromptPhase? =
             switch method.split(separator: ",").last {
-            case "password": .password(endpoint, hop: index, password, askAfterSecret: last, AnswerState())
+            case "password": .password(
+                endpoint, hop: index, password, askAfterSecret: last,
+                AnswerState(startingAt: spentPasswords))
             case "keyboard-interactive": .interactive(endpoint, hop: index, ChallengeCounter(), AnswerState())
             default: nil
             }

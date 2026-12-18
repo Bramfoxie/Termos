@@ -80,6 +80,19 @@ struct PromptClassifierTests {
         #expect(state.gaveUp)
     }
 
+    @Test func spentPasswordCountsIntoTheNextCredentialPrompt() async {
+        let state = AnswerState(startingAt: 1)
+        let phase = PromptPhase.password(endpoint, hop: 0, nil, askAfterSecret: true, state)
+        let attempts = LockedArray<Int>()
+        let handler: SSHPromptHandler = { prompt in
+            guard case .passwordAttempt(_, _, let attempt) = prompt else { return .decline }
+            attempts.append(attempt)
+            return .value("typed")
+        }
+        #expect(await phase.answer(passwordText, handler: handler) == "typed")
+        #expect(attempts.all == [2])
+    }
+
     @Test func promptedPasswordCountsAttemptsUntilDeclined() async {
         let state = AnswerState()
         let phase = PromptPhase.password(endpoint, hop: 0, nil, askAfterSecret: true, state)

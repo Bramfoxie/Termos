@@ -30,8 +30,12 @@ final class ChallengeCounter: @unchecked Sendable {
 /// withheld answer must end the process instead of sending empty ones.
 final class AnswerState: @unchecked Sendable {
     private let lock = NSLock()
-    private var count = 0
+    private var count: Int
     private var withheld = false
+
+    /// `startingAt` counts password answers an earlier credential of the
+    /// same hop already spent, so a rejection is not reported as attempt 1.
+    init(startingAt: Int = 0) { count = startingAt }
 
     func next() -> Int { lock.withLock { count += 1; return count } }
     func withhold() { lock.withLock { withheld = true } }

@@ -55,6 +55,30 @@ struct SecurityTests {
         #expect(config.contains("ProxyCommand /usr/bin/false"))
     }
 
+    @Test func rejectedSavedPasswordPromptReportsAttemptTwo() async throws {
+        let ctx = try makeContext(authenticationMethods: "password")
+        defer { ctx.cleanup() }
+        let transport = OpenSSHTransport(
+            configuration: .init(stateDirectory: ctx.stateDirectory, askpassPath: ctx.askpass))
+        let attempts = LockedArray<Int>()
+        do {
+            _ = try await transport.connect(
+                to: ctx.endpoint, credentials: [.password("saved-wrong"), .none], jumpHosts: [],
+                promptHandler: { prompt in
+                    switch prompt {
+                    case .hostKeyUnknown: return .accept
+                    case .passwordAttempt(_, _, let attempt):
+                        attempts.append(attempt)
+                        return .decline
+                    default: return .decline
+                    }
+                })
+            Issue.record("Connect with a declined password must fail")
+        } catch {
+            #expect(attempts.all == [2])
+        }
+    }
+
     @Test func bindConflict() throws {
         let first = try TestServer(authorizedKeys: [])
         defer { first.stop() }
