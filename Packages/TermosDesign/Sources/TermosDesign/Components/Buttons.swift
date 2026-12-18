@@ -1,20 +1,14 @@
 import SwiftUI
 
-/// Capsule buttons of the Prism direction.
-///
-/// Focus follows the system Keyboard Navigation setting, like every macOS button; when a
-/// button has focus it draws the Prism focus ring.
 public struct PrismButtonStyle: ButtonStyle {
     public enum Kind: String, CaseIterable, Sendable {
         /// Accent fill. One per surface.
         case primary
-        /// Glass capsule.
         case secondary
-        /// Glass capsule with red text, for actions that delete or reject.
         case destructive
         /// Red fill, for a destructive action that is the default of its surface.
         case destructiveProminent
-        /// Accent text without a background, for "Show all" and similar.
+        /// Accent text for secondary navigation.
         case link
     }
 
@@ -54,7 +48,6 @@ struct PrismButtonBody: View {
     @Environment(\.isFocused) private var isFocused
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.prismForcedInteraction) private var forced
-    @Environment(\.prismAppearance) private var appearance
 
     var body: some View {
         let flags = InteractionFlags(
@@ -64,91 +57,52 @@ struct PrismButtonBody: View {
             enabled: isEnabled,
             forced: forced
         )
-        Group {
-            if kind == .link {
-                configuration.label
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(PrismColorToken.accent)
-                    .underline(flags.isHovered)
-                    .opacity(flags.isPressed ? 0.65 : 1)
-                    .padding(.horizontal, 2)
-                    .contentShape(Rectangle())
-                    .prismFocusRing(flags.isFocused, in: RoundedRectangle(cornerRadius: 4))
-            } else {
-                configuration.label
-                    .font(.system(size: size.fontSize, weight: .semibold))
-                    .labelStyle(PrismButtonLabelStyle())
-                    .lineLimit(1)
-                    .foregroundStyle(foreground)
-                    .padding(.horizontal, size.horizontalPadding)
-                    .frame(height: size.height)
-                    .frame(maxWidth: fullWidth ? .infinity : nil)
-                    .background { background(flags) }
-                    .contentShape(Capsule())
-                    .scaleEffect(flags.isPressed ? 0.97 : 1)
-                    .prismFocusRing(flags.isFocused, in: Capsule())
-            }
-        }
-        .onHover { isHovering = $0 }
-        .focusEffectDisabled()
-        .prismDisabledAppearance()
-        .prismAnimation(PrismMotion.quick, value: flags)
+        configuration.label
+            .font(.system(size: size.fontSize, weight: .semibold))
+            .labelStyle(PrismButtonLabelStyle())
+            .lineLimit(1)
+            .foregroundStyle(isEnabled ? foreground : .disabledInk)
+            .padding(.horizontal, size.horizontalPadding)
+            .frame(height: size.height)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .controlChrome(size: size, flags: flags, solid: solid)
+            .onHover { isHovering = $0 }
+            .focusEffectDisabled()
+            .prismAnimation(PrismMotion.quick, value: flags)
     }
 
-    private var foreground: Color {
+    private var foreground: PrismColorToken {
         switch kind {
-        case .primary: PrismColorToken.onAccent.color(in: appearance)
-        case .destructiveProminent: appearance.isDark ? PrismRGBA(hex: 0x0D0C13).color : .white
-        case .destructive: PrismColorToken.statusBadText.color(in: appearance)
-        case .secondary, .link: PrismColorToken.inkPrimary.color(in: appearance)
+        case .primary, .destructiveProminent: .onAccent
+        case .destructive: .statusBadText
+        case .secondary: .inkPrimary
+        case .link: .accent
         }
     }
 
-    @ViewBuilder private func background(_ flags: InteractionFlags) -> some View {
+    private var solid: PrismColorToken? {
         switch kind {
-        case .primary, .destructiveProminent:
-            let base = (kind == .primary ? PrismColorToken.accent : PrismColorToken.statusBadText).rgba(in: appearance)
-            let fill = flags.isPressed
-                ? base.mixed(with: PrismRGBA(hex: 0x000000), amount: 0.12)
-                : flags.isHovered ? base.mixed(with: PrismRGBA(hex: 0xFFFFFF), amount: 0.1) : base
-            Capsule()
-                .fill(
-                    fill.color
-                        .shadow(.inner(color: .white.opacity(0.35), radius: 0, x: 0, y: 1))
-                )
-                .overlay(Capsule().inset(by: -0.25).stroke(.black.opacity(0.15), lineWidth: 0.5))
-                .shadow(color: base.withAlpha(flags.isPressed ? 0.3 : 0.5).color, radius: 6, y: 5)
-        case .secondary, .destructive:
-            Capsule()
-                .fill(.clear)
-                .prismGlass(in: Capsule(), level: flags.isHovered ? .bright : .strong, interactive: true)
-                .overlay {
-                    if flags.isPressed {
-                        Capsule().fill(PrismColorToken.hairline)
-                    }
-                }
-        case .link:
-            EmptyView()
+        case .primary: .accent
+        case .destructiveProminent: .statusBadText
+        default: nil
         }
     }
 }
 
 struct PrismButtonLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: PrismSpacing.s8) {
             configuration.icon
-                .font(.system(size: 13, weight: .semibold))
             configuration.title
         }
     }
 }
 
-/// A round icon-only button. `isActive` shows it as switched on, as in a toolbar group.
+/// `isActive` marks a toggled toolbar action.
 public struct PrismIconButton: View {
     public enum Style: Sendable {
-        /// A glass circle of its own.
         case glass
-        /// No background until hovered, for use inside a `ToolbarGroup`.
+        /// Adds horizontal space inside a toolbar group.
         case toolbar
     }
 
@@ -164,7 +118,7 @@ public struct PrismIconButton: View {
         accessibilityLabel: String,
         isActive: Bool = false,
         style: Style = .glass,
-        diameter: CGFloat = 30,
+        diameter: CGFloat = PrismControlSize.regular.height,
         action: @escaping () -> Void
     ) {
         self.systemImage = systemImage
@@ -209,47 +163,16 @@ struct PrismIconButtonBody: View {
 
     var body: some View {
         let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
-        let width = style == .toolbar ? diameter + 6 : diameter
+        let size = PrismControlSize.allCases.min { abs($0.height - diameter) < abs($1.height - diameter) } ?? .regular
+        let width = size.height + (style == .toolbar ? PrismSpacing.s4 : 0)
         configuration.label
-            .font(.system(size: diameter * 0.5, weight: .medium))
-            .foregroundStyle(isActive ? PrismColorToken.accent : flags.isHovered ? PrismColorToken.inkPrimary : PrismColorToken.inkSecondary)
-            .frame(width: width, height: diameter)
-            .background { background(flags) }
-            .contentShape(Capsule())
-            .scaleEffect(flags.isPressed ? 0.94 : 1)
-            .prismFocusRing(flags.isFocused, in: Capsule())
+            .font(.system(size: size.fontSize, weight: .semibold))
+            .foregroundStyle(!isEnabled ? PrismColorToken.disabledInk : isActive ? .onAccent : .inkSecondary)
+            .frame(width: width, height: size.height)
+            .controlChrome(size: size, flags: flags, solid: isActive ? .accent : nil)
             .onHover { isHovering = $0 }
             .focusEffectDisabled()
-            .prismDisabledAppearance()
             .prismAnimation(PrismMotion.quick, value: flags)
-    }
-
-    @ViewBuilder private func background(_ flags: InteractionFlags) -> some View {
-        switch style {
-        case .glass:
-            Capsule()
-                .fill(.clear)
-                .prismGlass(in: Capsule(), level: flags.isHovered ? .bright : .strong, interactive: true)
-                .overlay {
-                    if isActive {
-                        Capsule().fill(PrismColorToken.accentSoft)
-                    }
-                    if flags.isPressed {
-                        Capsule().fill(PrismColorToken.hairline)
-                    }
-                }
-        case .toolbar:
-            if isActive {
-                Capsule()
-                    .fill(PrismColorToken.glassBright)
-                    .shadow(color: .black.opacity(0.1), radius: 1.5, y: 1)
-                    .overlay(Capsule().strokeBorder(PrismColorToken.rimHighlight, lineWidth: 0.5))
-            } else if flags.isPressed {
-                Capsule().fill(PrismColorToken.hairlineStrong)
-            } else if flags.isHovered {
-                Capsule().fill(PrismColorToken.hairline)
-            }
-        }
     }
 }
 
@@ -262,12 +185,11 @@ public struct ToolbarGroup<Content: View>: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: PrismSpacing.s8) {
             content
         }
-        .padding(.horizontal, 3)
-        .frame(height: 36)
-        .prismGlass(in: Capsule())
+        .padding(PrismSpacing.s4)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.group))
     }
 }
 
@@ -285,50 +207,14 @@ public struct ToolbarTextButton: View {
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: PrismSpacing.s8) {
                 if let systemImage {
                     Image(systemName: systemImage).font(.system(size: 14, weight: .medium))
                 }
                 Text(verbatim: title)
             }
         }
-        .buttonStyle(ToolbarTextButtonStyle())
-    }
-}
-
-struct ToolbarTextButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        ToolbarTextButtonBody(configuration: configuration)
-    }
-}
-
-struct ToolbarTextButtonBody: View {
-    var configuration: ButtonStyleConfiguration
-    @State private var isHovering = false
-    @Environment(\.isFocused) private var isFocused
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.prismForcedInteraction) private var forced
-
-    var body: some View {
-        let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(PrismColorToken.inkPrimary)
-            .padding(.leading, 9)
-            .padding(.trailing, 12)
-            .frame(height: 30)
-            .background {
-                if flags.isPressed {
-                    Capsule().fill(PrismColorToken.hairlineStrong)
-                } else if flags.isHovered {
-                    Capsule().fill(PrismColorToken.hairline)
-                }
-            }
-            .contentShape(Capsule())
-            .prismFocusRing(flags.isFocused, in: Capsule())
-            .onHover { isHovering = $0 }
-            .focusEffectDisabled()
-            .prismDisabledAppearance()
+        .buttonStyle(.prismSecondary)
     }
 }
 
@@ -336,7 +222,6 @@ struct ToolbarTextButtonBody: View {
 public struct KeyHint: View {
     var key: String
     var onAccent: Bool
-    @Environment(\.prismAppearance) private var appearance
 
     public init(_ key: String, onAccent: Bool = false) {
         self.key = key
@@ -345,19 +230,15 @@ public struct KeyHint: View {
 
     public var body: some View {
         Text(verbatim: key)
-            .font(.system(size: 11, weight: .semibold))
+            .font(PrismTextStyle.caption.font)
             .foregroundStyle(onAccent ? AnyShapeStyle(.foreground) : AnyShapeStyle(PrismColorToken.inkSecondary))
-            .padding(.horizontal, 5)
+            .padding(.horizontal, PrismSpacing.s4)
             .frame(minWidth: 20, minHeight: 20)
             .background {
-                let shape = RoundedRectangle(cornerRadius: PrismRadius.keyHint, style: .continuous)
-                if onAccent {
-                    shape.fill(.white.opacity(0.2))
-                } else {
-                    shape
-                        .fill(PrismColorToken.field)
-                        .overlay(shape.strokeBorder(PrismColorToken.hairlineStrong, lineWidth: 0.5))
-                        .shadow(color: PrismColorToken.hairlineStrong.color(in: appearance), radius: 0, y: 1)
+                if !onAccent {
+                    let shape = RoundedRectangle(cornerRadius: PrismRadius.keyHint)
+                    shape.fill(PrismColorToken.surface)
+                        .overlay(shape.strokeBorder(PrismColorToken.surfaceOutline, lineWidth: PrismStroke.outline))
                 }
             }
             .accessibilityHidden(true)

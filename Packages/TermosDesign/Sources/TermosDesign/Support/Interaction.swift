@@ -26,14 +26,13 @@ struct InteractionFlags: Equatable {
     var isEnabled: Bool
 
     init(hovered: Bool, pressed: Bool, focused: Bool, enabled: Bool, forced: PrismForcedInteraction?) {
-        isHovered = hovered || forced == .hover
-        isPressed = pressed || forced == .pressed
-        isFocused = focused || forced == .focused
+        isHovered = enabled && (hovered || forced == .hover)
+        isPressed = enabled && (pressed || forced == .pressed)
+        isFocused = enabled && (focused || forced == .focused)
         isEnabled = enabled
     }
 }
 
-/// The visible focus ring: a 3 point accent outline 2 points outside the shape.
 struct PrismFocusRing<S: InsettableShape>: ViewModifier {
     var isVisible: Bool
     var shape: S
@@ -42,8 +41,8 @@ struct PrismFocusRing<S: InsettableShape>: ViewModifier {
         content.overlay {
             if isVisible {
                 shape
-                    .inset(by: -3.5)
-                    .stroke(PrismFocusRingStyle(), lineWidth: 3)
+                    .inset(by: -PrismStroke.focus)
+                    .stroke(PrismFocusRingStyle(), lineWidth: PrismStroke.focus)
                     .allowsHitTesting(false)
             }
         }
@@ -52,8 +51,7 @@ struct PrismFocusRing<S: InsettableShape>: ViewModifier {
 
 struct PrismFocusRingStyle: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
-        let accent = PrismColorToken.accent.rgba(in: environment.prismAppearance)
-        return accent.withAlpha(environment.prismAppearance.increasedContrast ? 0.9 : 0.55).resolved
+        PrismColorToken.accent.resolve(in: environment)
     }
 }
 
@@ -70,7 +68,7 @@ struct PrismDisabledModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(isEnabled ? 1 : 0.42)
+            .opacity(isEnabled ? 1 : 0.78)
             .saturation(isEnabled ? 1 : 0.6)
     }
 }
