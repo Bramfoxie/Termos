@@ -16,6 +16,7 @@ public struct OSLabel: View {
             Text(verbatim: text)
                 .font(.system(size: 12))
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
         .foregroundStyle(PrismColorToken.inkSecondary)
         .accessibilityElement(children: .combine)
@@ -220,6 +221,7 @@ public struct PinnedHostCard: View {
                 Text(verbatim: host.address)
                     .font(PrismTextStyle.monoSmall.font)
                     .foregroundStyle(PrismColorToken.inkSecondary)
+                    .truncationMode(.middle)
                     .padding(.top, 2)
                 HStack(spacing: 0) {
                     if let statusText {
@@ -278,6 +280,7 @@ public struct HostListRow: View {
                 Text(verbatim: host.address)
                     .font(PrismTextStyle.monoSmall.font)
                     .foregroundStyle(PrismColorToken.inkSecondary)
+                    .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Group {
                     if let os = host.os, let osName = host.osName {
