@@ -91,7 +91,7 @@ struct HostRow: View {
             host: summary,
             status: status.status,
             statusText: status.text,
-            lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l) ?? l(.hostNeverConnected),
+            lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l) ?? "",
             action: { window.actions.connect(.host(host.id)) }
         )
         .truncationMode(.middle)
