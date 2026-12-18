@@ -161,7 +161,9 @@ struct SidebarView: View {
                 }
                 .help(Text(verbatim: l(.sidebarSettings)))
             }
-            .padding(.horizontal, 18)
+            .padding(.leading, 18)
+            // The gear glyph ends on the same line as the row counts above it.
+            .padding(.trailing, 14)
             .padding(.vertical, 10)
         }
     }
