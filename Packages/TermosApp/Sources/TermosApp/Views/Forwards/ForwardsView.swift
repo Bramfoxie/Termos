@@ -21,14 +21,7 @@ struct ForwardsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 StorageWarningBanner().padding(.bottom, 16)
-                ScreenHeader(overline: l(.forwardsEnabledOverline, model.enabledCount), title: l(.sidebarForwards)) {
-                    if !environment.library.forwards.isEmpty {
-                        PrismSegmentedControl(selection: $model.filter, segments: ForwardsViewModel.Filter.allCases.map { filter in
-                            PrismSegment(filter, title: filterTitle(filter))
-                        })
-                        .fixedSize()
-                    }
-                }
+                header
                 .padding(.bottom, 20)
                 if environment.library.hosts.isEmpty {
                     emptyState(title: l(.forwardsNoHostsTitle), message: l(.forwardsNoHostsMessage), action: l(.toolbarNewHost)) { window.newHost() }
@@ -57,6 +50,27 @@ struct ForwardsView: View {
                 .disabled(environment.library.hosts.isEmpty)
                 .help(Text(verbatim: l(.forwardsNewHelp)))
             }
+        }
+    }
+
+    /// The filter drops under the title when both do not fit on one line.
+    private var header: some View {
+        let overline = l(.forwardsEnabledOverline, model.enabledCount)
+        return ViewThatFits(in: .horizontal) {
+            ScreenHeader(overline: overline, title: l(.sidebarForwards)) { filterControl }
+            VStack(alignment: .leading, spacing: 14) {
+                ScreenHeader(overline: overline, title: l(.sidebarForwards))
+                filterControl
+            }
+        }
+    }
+
+    @ViewBuilder private var filterControl: some View {
+        if !environment.library.forwards.isEmpty {
+            PrismSegmentedControl(selection: $model.filter, segments: ForwardsViewModel.Filter.allCases.map { filter in
+                PrismSegment(filter, title: filterTitle(filter))
+            })
+            .fixedSize()
         }
     }
 

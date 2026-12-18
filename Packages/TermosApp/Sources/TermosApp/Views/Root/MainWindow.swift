@@ -8,6 +8,7 @@ struct MainWindow: View {
     @State private var model: WindowModel
     @SceneStorage("termos.window.selection") private var storedSelection: Data?
     @State private var didApplyLaunchScreen = false
+    @State private var libraryWidth: CGFloat = 0
     @State private var hostWindow = HostWindow()
     @Environment(\.localizer) private var l
     @Environment(\.openSettings) private var openSettings
@@ -99,14 +100,34 @@ struct MainWindow: View {
     }
 
     private var library: some View {
-        ZStack(alignment: .topLeading) {
+        let sidebarWidth = model.showsSidebar ? SidebarPanel.width + 2 * SidebarPanel.inset : 0
+        let showsEditor = model.forwardEditor != nil || model.routeEditor != nil
+        let placement = EditorPlacement.of(windowWidth: libraryWidth, sidebarWidth: sidebarWidth)
+        let isCovered = showsEditor && placement == .over
+        return ZStack(alignment: .topLeading) {
             DetailView(model: model)
-                .safeAreaPadding(.leading, model.showsSidebar ? SidebarPanel.width + 2 * SidebarPanel.inset : 0)
+                .safeAreaPadding(.leading, sidebarWidth)
+                .safeAreaPadding(.trailing, showsEditor && placement == .beside ? EditorPlacement.panelWidth + EditorPlacement.inset : 0)
+                .accessibilityHidden(isCovered)
+            if isCovered {
+                Rectangle()
+                    .fill(PrismColorToken.scrim)
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+            if showsEditor {
+                editorPanel
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
             if model.showsSidebar {
                 SidebarPanel(model: model)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { libraryWidth = $0 }
+        .animation(.smooth(duration: 0.2), value: showsEditor)
         .animation(.smooth(duration: 0.25), value: model.showsSidebar)
         // The toggle is a toolbar item in both states. A button drawn by the sidebar under the
         // title bar gets no clicks: the toolbar view lies above the content there.
@@ -130,18 +151,6 @@ struct MainWindow: View {
         .navigationTitle(Text(verbatim: title))
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .inspector(isPresented: Binding(
-            get: { model.forwardEditor != nil || model.routeEditor != nil },
-            set: { if !$0 { model.forwardEditor = nil; model.routeEditor = nil } }
-        )) {
-            if let editor = model.forwardEditor {
-                ForwardEditorView(editor: editor, window: model)
-                    .inspectorColumnWidth(min: 360, ideal: 400, max: 480)
-            } else if let editor = model.routeEditor {
-                RouteEditorView(editor: editor, window: model)
-                    .inspectorColumnWidth(min: 360, ideal: 400, max: 480)
-            }
-        }
         .onAppear(perform: restoreSelection)
         .onChange(of: model.selection) { _, selection in
             storedSelection = try? JSONEncoder().encode(selection)
@@ -149,6 +158,16 @@ struct MainWindow: View {
             if selection != .routes { model.routeEditor = nil }
         }
         .onChange(of: environment.library.hostFolders) { _, _ in model.validateSelection() }
+    }
+
+    private var editorPanel: some View {
+        EditorPanel {
+            if let editor = model.forwardEditor {
+                ForwardEditorView(editor: editor, window: model)
+            } else if let editor = model.routeEditor {
+                RouteEditorView(editor: editor, window: model)
+            }
+        }
     }
 
     private var title: String {

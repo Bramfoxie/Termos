@@ -68,7 +68,6 @@ struct RouteEditorView: View {
             PrismHairline()
             footer
         }
-        .background(PrismColorToken.sheetFill)
         .id(editor.id)
     }
 
