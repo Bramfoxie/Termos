@@ -101,6 +101,13 @@ struct AIDrivingCapsule: View {
     @Environment(\.localizer) private var l
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            content(namesWatching: true)
+            content(namesWatching: false)
+        }
+    }
+
+    private func content(namesWatching: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "sparkles")
                 .font(.system(size: 13, weight: .semibold))
@@ -119,9 +126,11 @@ struct AIDrivingCapsule: View {
                 Text(verbatim: l(.agentDriving))
                     .font(PrismTextStyle.bodyEmphasis.font)
                     .foregroundStyle(PrismColorToken.inkPrimary)
-                Text(verbatim: l(.agentYouWatch))
-                    .font(PrismTextStyle.body.font)
-                    .foregroundStyle(PrismColorToken.inkSecondary)
+                if namesWatching {
+                    Text(verbatim: l(.agentYouWatch))
+                        .font(PrismTextStyle.body.font)
+                        .foregroundStyle(PrismColorToken.inkSecondary)
+                }
                 Button { window.takeOver(watch.id) } label: {
                     Label { Text(verbatim: l(.agentTakeOver)) } icon: { Image(systemName: "hand.raised") }
                 }
