@@ -36,6 +36,25 @@ struct SecurityTests {
         #expect(actual.keyType == type)
     }
 
+    @Test func slaveConfigNamesTheRealEndpoint() async throws {
+        let ctx = try makeContext()
+        defer { ctx.cleanup() }
+        let transport = OpenSSHTransport(
+            configuration: .init(stateDirectory: ctx.stateDirectory, askpassPath: ctx.askpass))
+        let raw = try await transport.connect(
+            to: ctx.endpoint,
+            credentials: [.privateKey(pem: ctx.keys.ed25519PEM, passphrase: nil)],
+            jumpHosts: [], promptHandler: acceptHostKeys())
+        let connection = try #require(raw as? OpenSSHConnection)
+        let config = try String(contentsOfFile: connection.paths.slaveConfigFile, encoding: .utf8)
+        await connection.close()
+        #expect(config.contains("HostName \"\(ctx.endpoint.host)\""))
+        #expect(config.contains("Port \(ctx.endpoint.port)"))
+        #expect(config.contains("User \"\(ctx.endpoint.username)\""))
+        #expect(!config.contains("invalid.invalid"))
+        #expect(config.contains("ProxyCommand /usr/bin/false"))
+    }
+
     @Test func bindConflict() throws {
         let first = try TestServer(authorizedKeys: [])
         defer { first.stop() }

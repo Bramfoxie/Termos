@@ -133,8 +133,13 @@ public struct OpenSSHTransport: SSHTransport {
             let base = SSHCommandBuilder.baseEnvironment(
                 home: configuration.stateDirectory, sshDirectory: configuration.sshDirectory)
             connection.baseEnvironment = base
+            // Slaves reach the server through the control socket, never through
+            // this block: ProxyCommand fails when the socket is gone. The block
+            // names the real endpoint so a slave diagnostic that reaches the
+            // user says which host it meant.
             let slave = SSHHostBlock(
-                alias: "target", hostName: "invalid.invalid", port: 22, user: "unused",
+                alias: "target", hostName: KnownHostsStore.normalized(endpoint.host),
+                port: endpoint.port, user: endpoint.username,
                 identityAgent: nil, identitiesOnly: true, preferredAuthentications: nil, proxyJump: nil,
                 strictHostKeys: true, slave: true)
             try SSHConfigBuilder.config(hosts: [slave], knownHosts: "/dev/null")
