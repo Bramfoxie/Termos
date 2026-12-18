@@ -795,6 +795,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case securityPasteConfirm = "security.paste.confirm"
     case securityPasteMessage = "security.paste.message"
     case securityPasteTitle = "security.paste.title"
+    case securityPreviewNotShown = "security.previewNotShown"
     case securityRefusedPending = "security.refused.pending"
     case securityRefusedTooLarge = "security.refused.tooLarge"
     case securityRevealGate = "security.revealGate"
