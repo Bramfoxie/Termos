@@ -432,6 +432,7 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
             }
             host.addChildWindow(window, ordered: .above)
             window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(hosting)
             NSAccessibility.post(
                 element: NSApp as Any,
                 notification: .announcementRequested,
