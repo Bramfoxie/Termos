@@ -175,6 +175,21 @@ struct ColorTokenTests {
         }
     }
 
+    @Test("Segmented tracks keep both states readable", arguments: allVariants)
+    func segmentContrast(_ appearance: PrismAppearance) {
+        let thumb = PrismColorToken.accent.rgba(in: appearance)
+        let backdrop = surface(.glassSurface, in: appearance)
+        for token in [PrismColorToken.field, .glassFill, .controlHover] {
+            let track = token.rgba(in: appearance).composited(over: backdrop)
+            #expect(PrismColorToken.inkSecondary.rgba(in: appearance).contrastRatio(with: track) >= 4.5)
+            #expect(thumb.contrastRatio(with: track) >= 3)
+        }
+        #expect(PrismColorToken.onAccent.rgba(in: appearance).contrastRatio(with: thumb) >= 4.5)
+        let disabledInk = PrismColorToken.disabledInk.rgba(in: appearance)
+        #expect(disabledInk.contrastRatio(with: surface(.disabledFill, in: appearance)) >= 3)
+        #expect(disabledInk.contrastRatio(with: surface(.surface, in: appearance)) >= 3)
+    }
+
     @Test("Text on accent and terminal text reach 4.5:1", arguments: allVariants)
     func accentAndTerminalContrast(_ appearance: PrismAppearance) {
         let onAccent = PrismColorToken.onAccent.rgba(in: appearance)

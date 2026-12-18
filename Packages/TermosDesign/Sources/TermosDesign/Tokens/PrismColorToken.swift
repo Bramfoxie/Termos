@@ -57,7 +57,7 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
     /// they resolve to the same color composited over `background`, so text contrast is unchanged.
     public var isTranslucentSurface: Bool {
         switch self {
-        case .glassSurface, .glassFill, .glassStrong, .glassBright, .sheetFill, .accentSoft: true
+        case .glassSurface, .glassFill, .glassStrong, .glassBright, .sheetFill, .accentSoft, .field, .controlHover, .controlPressed: true
         default: false
         }
     }
@@ -81,6 +81,12 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
         case (true, false): value = entry.dark
         case (false, true): value = entry.lightContrast ?? entry.light
         case (true, true): value = entry.darkContrast ?? entry.dark
+        }
+        if appearance.reduceTransparency || appearance.increasedContrast {
+            switch self {
+            case .field, .controlHover, .controlPressed: return value.withAlpha(1)
+            default: break
+            }
         }
         if appearance.reduceTransparency {
             if isTranslucentSurface {
@@ -124,11 +130,11 @@ enum PrismColorTable {
         case .surfaceOutline:
             PrismColorEntry(light: c(0x524268, 0.16), dark: c(0xCCB6F5, 0.25), lightContrast: c(0x523C69, 0.52), darkContrast: c(0xD8C5F5, 0.55))
         case .field:
-            PrismColorEntry(light: c(0xFDFCFF), dark: c(0x322D45))
+            PrismColorEntry(light: c(0xFDFCFF, 0.78), dark: c(0x322D45, 0.84))
         case .controlHover:
-            PrismColorEntry(light: c(0xF4EFFF), dark: c(0x37304A))
+            PrismColorEntry(light: c(0xF4EFFF, 0.85), dark: c(0x37304A, 0.88))
         case .controlPressed:
-            PrismColorEntry(light: c(0xEBE1FD), dark: c(0x3E3455))
+            PrismColorEntry(light: c(0xEBE1FD, 0.90), dark: c(0x3E3455, 0.92))
         case .controlOutline:
             PrismColorEntry(light: c(0x6F5D80), dark: c(0xAA9AC1), lightContrast: c(0x5C4C71), darkContrast: c(0xC4B4D9))
         case .disabledFill:

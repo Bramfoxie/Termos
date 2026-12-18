@@ -5,6 +5,7 @@ struct ControlChrome: ViewModifier {
     var flags: InteractionFlags
     var solid: PrismColorToken?
     var hasError: Bool
+    var neutralFill: PrismColorToken = .field
 
     @Environment(\.prismAppearance) private var appearance
 
@@ -12,8 +13,14 @@ struct ControlChrome: ViewModifier {
         content
             .background(shape.fill(fill(in: appearance).color))
             .overlay {
-                shape.strokeBorder(outline, lineWidth: PrismStroke.outline)
-                    .allowsHitTesting(false)
+                ZStack {
+                    shape.strokeBorder(outline, lineWidth: PrismStroke.outline)
+                    if solid == nil && flags.isEnabled {
+                        shape.inset(by: PrismStroke.outline)
+                            .strokeBorder(PrismGlassRim(), lineWidth: 0.75)
+                    }
+                }
+                .allowsHitTesting(false)
             }
             .contentShape(shape)
             .prismFocusRing(flags.isFocused, in: shape)
@@ -27,7 +34,7 @@ struct ControlChrome: ViewModifier {
             let amount = flags.isPressed ? 0.10 : flags.isHovered ? 0.06 : 0
             return base.mixed(with: ink, amount: amount)
         }
-        let token: PrismColorToken = flags.isPressed ? .controlPressed : flags.isHovered ? .controlHover : .field
+        let token: PrismColorToken = flags.isPressed ? .controlPressed : flags.isHovered ? .controlHover : neutralFill
         return token.rgba(in: appearance)
     }
 
@@ -40,8 +47,9 @@ struct ControlChrome: ViewModifier {
 
 extension View {
     func controlChrome(
-        size: PrismControlSize, flags: InteractionFlags, solid: PrismColorToken? = nil, error: Bool = false
+        size: PrismControlSize, flags: InteractionFlags, solid: PrismColorToken? = nil, error: Bool = false,
+        neutralFill: PrismColorToken = .field
     ) -> some View {
-        modifier(ControlChrome(shape: size.shape, flags: flags, solid: solid, hasError: error))
+        modifier(ControlChrome(shape: size.shape, flags: flags, solid: solid, hasError: error, neutralFill: neutralFill))
     }
 }

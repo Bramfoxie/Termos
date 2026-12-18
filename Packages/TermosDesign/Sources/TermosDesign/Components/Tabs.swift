@@ -312,6 +312,10 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
 
     @State private var overflows = false
     @State private var dragging: ID?
+    @State private var isOverflowHovered = false
+    @FocusState private var isOverflowFocused: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.prismForcedInteraction) private var forced
 
     public init(
         tabs: [TabItem<ID>],
@@ -372,20 +376,28 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
             }
             .padding(.vertical, -12)
             if overflows {
+                let size = PrismControlSize.regular
+                let flags = InteractionFlags(
+                    hovered: isOverflowHovered, pressed: false, focused: isOverflowFocused,
+                    enabled: isEnabled, forced: forced
+                )
                 Menu {
                     ForEach(tabs) { tab in
                         Button { selection = tab.id } label: { Text(verbatim: tab.title) }
                     }
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(PrismColorToken.inkSecondary)
-                        .frame(width: 30, height: 30)
-                        .prismGlass(in: Circle())
+                        .font(.system(size: size.fontSize, weight: .semibold))
+                        .foregroundStyle(isEnabled ? PrismColorToken.inkSecondary : .disabledInk)
+                        .frame(width: size.height, height: size.height)
+                        .controlChrome(size: size, flags: flags)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
+                .focused($isOverflowFocused)
+                .focusEffectDisabled()
+                .onHover { isOverflowHovered = $0 }
                 .accessibilityLabel(Text(verbatim: labels.overflow))
             }
         }

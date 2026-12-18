@@ -48,9 +48,9 @@ public struct PrismSegment<Value: Hashable>: Identifiable {
 
 public struct PrismSegmentedControl<Value: Hashable>: View {
     public enum Style: Sendable {
-        /// On the field fill, for forms.
+        /// Uses the field fill for the track.
         case field
-        /// On glass, for toolbars.
+        /// Uses the toolbar glass fill for the track.
         case glass
     }
 
@@ -61,6 +61,7 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
 
     @FocusState private var isFocused: Bool
     @State private var hovered: Value?
+    @Namespace private var thumb
     @Environment(\.prismForcedInteraction) private var forced
     @Environment(\.isEnabled) private var isEnabled
 
@@ -73,18 +74,18 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
 
     public var body: some View {
         let selectedIndex = segments.firstIndex { $0.value == selection }
-        let shape = PrismControlSize.regular.shape
+        let size = PrismControlSize.regular
+        let flags = InteractionFlags(
+            hovered: false, pressed: false, focused: isFocused, enabled: isEnabled,
+            forced: forced == .focused ? .focused : nil
+        )
         HStack(spacing: PrismSpacing.s4) {
             ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
-                segmentView(segment, isSelected: index == selectedIndex)
+                segmentView(segment, isSelected: index == selectedIndex, size: size)
             }
         }
-        .background {
-            if style == .glass {
-                shape.fill(.clear).prismGlass(in: shape, level: .regular)
-            }
-        }
-        .prismFocusRing(isEnabled && (isFocused || forced == .focused), in: shape)
+        .padding(PrismStroke.focus)
+        .controlChrome(size: size, flags: flags, neutralFill: style == .glass ? .glassFill : .field)
         .modifier(ArrowSelection(count: segments.count, columns: 1, index: selectedIndex) { selection = segments[$0].value })
         .focused($isFocused)
         .focusEffectDisabled()
@@ -92,10 +93,10 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
         .prismAnimation(PrismMotion.emphasized, value: selection)
     }
 
-    private func segmentView(_ segment: PrismSegment<Value>, isSelected: Bool) -> some View {
-        let size = PrismControlSize.regular
+    private func segmentView(_ segment: PrismSegment<Value>, isSelected: Bool, size: PrismControlSize) -> some View {
+        let height = size.height - 2 * PrismStroke.focus
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.concentric(PrismRadius.field, inset: PrismStroke.focus))
         let isHovered = hovered == segment.value || (forced == .hover && !isSelected && segment.value == segments.last?.value)
-        let flags = InteractionFlags(hovered: isHovered, pressed: false, focused: false, enabled: isEnabled, forced: nil)
         return HStack(spacing: PrismSpacing.s4) {
             if let systemImage = segment.systemImage {
                 Image(systemName: systemImage)
@@ -107,9 +108,17 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
         .font(.system(size: size.fontSize, weight: .semibold))
         .foregroundStyle(!isEnabled ? PrismColorToken.disabledInk : isSelected ? .onAccent : .inkSecondary)
         .padding(.horizontal, segment.title == nil ? 0 : size.horizontalPadding)
-        .frame(width: segment.title == nil ? size.height : nil, height: size.height)
+        .frame(width: segment.title == nil ? height : nil, height: height)
         .frame(maxWidth: fillsWidth ? .infinity : nil)
-        .controlChrome(size: size, flags: flags, solid: isEnabled && isSelected ? .accent : nil)
+        .background {
+            if isSelected {
+                shape.fill(isEnabled ? PrismColorToken.accent : .surface)
+                    .matchedGeometryEffect(id: "thumb", in: thumb)
+            } else if isEnabled && isHovered {
+                shape.fill(PrismColorToken.controlHover)
+            }
+        }
+        .contentShape(Rectangle())
         .onTapGesture { if isEnabled { selection = segment.value } }
         .onHover { hovered = $0 ? segment.value : (hovered == segment.value ? nil : hovered) }
         .accessibilityElement(children: .ignore)
@@ -262,11 +271,14 @@ public struct PrismSwitchToggleStyle: ToggleStyle {
 
 struct PrismSwitchBody: View {
     var configuration: ToggleStyleConfiguration
+    @Environment(\.labelsVisibility) private var labelsVisibility
 
     var body: some View {
         HStack(spacing: PrismSpacing.s12) {
-            configuration.label
-            Spacer(minLength: PrismSpacing.s8)
+            if labelsVisibility != .hidden {
+                configuration.label
+                Spacer(minLength: PrismSpacing.s8)
+            }
             Button {
                 configuration.isOn.toggle()
             } label: {
