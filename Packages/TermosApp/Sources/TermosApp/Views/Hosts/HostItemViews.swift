@@ -59,9 +59,11 @@ struct HostCard: View {
     var body: some View {
         let environment = window.environment
         let summary = Presentation.summary(for: host, library: environment.library)
+        let status = HostStatus(host: host.id, environment: environment, localizer: l)
         PinnedHostCard(
             host: summary,
-            status: .idle,
+            status: status.status,
+            statusText: status.status == .idle ? nil : status.text,
             lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l),
             pinLabel: host.isPinned ? l(.hostPinned) : nil,
             action: { window.actions.connect(.host(host.id)) }
@@ -82,10 +84,11 @@ struct HostRow: View {
     var body: some View {
         let environment = window.environment
         let summary = Presentation.summary(for: host, library: environment.library)
+        let status = HostStatus(host: host.id, environment: environment, localizer: l)
         HostListRow(
             host: summary,
-            status: .idle,
-            statusText: l(.statusIdle),
+            status: status.status,
+            statusText: status.text,
             lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l) ?? l(.hostNeverConnected),
             action: { window.actions.connect(.host(host.id)) }
         )

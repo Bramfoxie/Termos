@@ -57,6 +57,28 @@ public final class HomeViewModel {
     }
 }
 
+/// What a host card or row says about the sessions open to it, the user's and the agents'.
+@MainActor
+struct HostStatus: Equatable {
+    let status: ConnectionStatus
+    let text: String
+
+    init(host: UUID, environment: AppEnvironment, localizer l: Localizer) {
+        let own = environment.sessions.handles.filter { $0.hostID == host }
+            .map { SessionStatusText($0.session.state, localizer: l, now: .now).status }
+        let agents = environment.aiAccess.sessions.sessions.filter { $0.hostID == host }
+            .map { AIPresentation.status($0.state) }
+        let open = own + agents
+        status = [ConnectionStatus.connected, .connecting, .failed].first { open.contains($0) } ?? .idle
+        text = switch status {
+        case .connected: l(.sessionStatusLive)
+        case .connecting: l(.sessionStatusConnecting)
+        case .failed: l(.sessionStatusFailed)
+        case .idle: l(.statusIdle)
+        }
+    }
+}
+
 /// The host list of one folder, or of all hosts: search, sort and layout.
 @MainActor
 @Observable
