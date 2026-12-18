@@ -107,6 +107,13 @@ struct SettingsTests {
         #expect(ai.aiPort == 51900 && ai.aiToken == "abc")
     }
 
+    @Test(arguments: ["--termos-sample-data", "--termos-temporary-store", "--termos-seed-file=/tmp/seed.json"])
+    func isolatedRunsPostNoNotifications(argument: String) {
+        let launch = LaunchOptions(arguments: [argument], configuration: .debug)
+        #expect(AppEnvironment.transferNotifier(for: launch) is SilentTransferNotifier)
+        #expect(AppEnvironment.transferNotifier(for: LaunchOptions()) is SystemTransferNotifier)
+    }
+
     @Test func releaseBuildReadsOnlyPresentationOptions() {
         let arguments = [
             "Termos", "--termos-sample-data", "--termos-temporary-store", "--termos-store-directory=/tmp/x",

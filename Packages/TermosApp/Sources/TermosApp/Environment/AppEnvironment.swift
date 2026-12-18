@@ -249,12 +249,17 @@ public final class AppEnvironment {
             defaults: defaults,
             transport: ssh.transport,
             sshStateDirectory: ssh.stateDirectory,
-            notifier: SystemTransferNotifier(),
+            notifier: transferNotifier(for: launch),
             launch: launch,
             routing: RouteSetup.controller(launch: launch)
         )
         environment.sessions.engine.observe(MacSystemEvents())
         return environment
+    }
+
+    /// A sample or temporary run posts no system notifications.
+    static func transferNotifier(for launch: LaunchOptions) -> any TransferNotifier {
+        launch.isIsolated ? SilentTransferNotifier() : SystemTransferNotifier()
     }
 
     /// The store of `mode`. The default store refuses a migration while another instance of the app
