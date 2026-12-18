@@ -92,7 +92,7 @@ struct HostsView: View {
     private var controls: some View {
         HStack(spacing: 12) {
             PrismSearchField(text: $model.searchText, prompt: l(.hostsSearchPrompt), clearLabel: l(.commonClear), focus: $searchFocused)
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 380)
             Spacer()
             Menu {
                 Picker(selection: $model.sortOrder) {
