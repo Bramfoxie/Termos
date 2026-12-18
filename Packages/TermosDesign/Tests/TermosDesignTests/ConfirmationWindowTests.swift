@@ -20,6 +20,17 @@ struct ConfirmationWindowTests {
         #expect(mainOverride != nil && mainOverride != mainBase)
     }
 
+    @Test("Command-W and Command-M are swallowed, Command-Q asks for quit, keys pass")
+    func keyActions() {
+        #expect(PrismConfirmationWindow.keyAction(keyCode: 13, command: true) == .swallow)
+        #expect(PrismConfirmationWindow.keyAction(keyCode: 46, command: true) == .swallow)
+        #expect(PrismConfirmationWindow.keyAction(keyCode: 12, command: true) == .quit)
+        #expect(PrismConfirmationWindow.keyAction(keyCode: 12, command: false) == .pass)
+        #expect(PrismConfirmationWindow.keyAction(keyCode: 13, command: false) == .pass)
+        #expect(PrismConfirmationWindow.keyAction(keyCode: 36, command: true) == .pass)
+        #expect(PrismConfirmationWindow.keyAction(keyCode: 53, command: true) == .pass)
+    }
+
     @Test("The confirmation root paints nothing outside the window corners")
     @MainActor func cornersAreClipped() {
         let root = PrismConfirmationWindowRoot(

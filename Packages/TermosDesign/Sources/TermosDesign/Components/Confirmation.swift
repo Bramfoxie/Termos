@@ -200,7 +200,8 @@ private struct PrismConfirmationModifier: ViewModifier {
         content.background {
             PrismConfirmationPresenterView(
                 isPresented: isPresented.wrappedValue,
-                windowTitle: title
+                windowTitle: title,
+                cancelAction: { onCancel?(); dismiss() }
             ) {
                 PrismConfirmationWindowRoot(
                     card: PrismConfirmationCard(
@@ -225,8 +226,42 @@ private struct PrismConfirmationModifier: ViewModifier {
 /// A borderless window answers false to `canBecomeKey`, which keeps Return, Escape and
 /// VoiceOver out. This one takes key focus but never main-window status.
 final class PrismConfirmationWindow: NSWindow {
+    enum KeyAction: Sendable {
+        /// Let the event continue to the host window and the main menu.
+        case pass
+        /// Consume the event without acting: Cmd-W and Cmd-M stay inert while a
+        /// confirmation is open, so the host cannot close or miniaturize under it.
+        case swallow
+        /// Cmd-Q: cancel the confirmation, then let the event reach the quit flow.
+        case quit
+    }
+
+    /// Decides what a command-key event does while the card is key. Key codes, not
+    /// characters, so the result does not depend on the keyboard layout.
+    static func keyAction(keyCode: UInt16, command: Bool) -> KeyAction {
+        guard command else { return .pass }
+        switch keyCode {
+        case 13, 46: return .swallow
+        case 12: return .quit
+        default: return .pass
+        }
+    }
+
+    var quitKeyHandler: ((NSEvent) -> Bool)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        switch Self.keyAction(keyCode: event.keyCode, command: event.modifierFlags.contains(.command)) {
+        case .pass:
+            return super.performKeyEquivalent(with: event)
+        case .swallow:
+            return true
+        case .quit:
+            return quitKeyHandler?(event) ?? false
+        }
+    }
 }
 
 struct PrismConfirmationWindowRoot: View {
@@ -256,6 +291,7 @@ struct PrismConfirmationWindowRoot: View {
 struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
     var isPresented: Bool
     var windowTitle: String
+    var cancelAction: (() -> Void)?
     @ViewBuilder var root: () -> Root
 
     func makeNSView(context: Context) -> PresenterView {
@@ -265,7 +301,7 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: PresenterView, context: Context) {
-        context.coordinator.update(view: nsView, isPresented: isPresented, windowTitle: windowTitle, root: root())
+        context.coordinator.update(view: nsView, isPresented: isPresented, windowTitle: windowTitle, cancelAction: cancelAction, root: root())
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -290,7 +326,10 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
         private var previousKey: NSWindow?
         private var observers: [NSObjectProtocol] = []
 
-        func update<ContentView: View>(view: NSView, isPresented: Bool, windowTitle: String, root: ContentView) {
+        var cancelAction: (() -> Void)?
+
+        func update<ContentView: View>(view: NSView, isPresented: Bool, windowTitle: String, cancelAction: (() -> Void)?, root: ContentView) {
+            self.cancelAction = cancelAction
             guard let host = view.window else { return }
             track(host)
             if isPresented {
@@ -312,6 +351,18 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
             child.setFrame(hostWindow.frame, display: true)
         }
 
+        /// Cmd-Q with the card open cancels the card, then re-dispatches the event so the
+        /// host window and the main menu run the normal quit flow, quit card included.
+        func cancelForQuit(_ event: NSEvent) -> Bool {
+            guard child != nil else { return false }
+            cancelAction?()
+            remove(restoreKey: true)
+            if hostWindow != nil {
+                NSApp.sendEvent(event)
+            }
+            return true
+        }
+
         func teardown() {
             remove(restoreKey: false)
             stopObserving()
@@ -329,6 +380,25 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
                     MainActor.assumeIsolated { self?.sync() }
                 },
                 center.addObserver(forName: NSWindow.didMoveNotification, object: host, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.sync() }
+                },
+                center.addObserver(forName: NSWindow.willCloseNotification, object: host, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.remove(restoreKey: false) }
+                },
+                center.addObserver(forName: NSWindow.didMiniaturizeNotification, object: host, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.child?.orderOut(nil) }
+                },
+                center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: host, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let child = self.child else { return }
+                        self.sync()
+                        child.orderFront(nil)
+                    }
+                },
+                center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: host, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.sync() }
+                },
+                center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: host, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.sync() }
                 },
             ]
@@ -352,6 +422,9 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
             window.contentView = hosting
             window.isReleasedWhenClosed = false
             previousKey = NSApp.keyWindow
+            window.quitKeyHandler = { [weak self] event in
+                MainActor.assumeIsolated { self?.cancelForQuit(event) ?? false }
+            }
             host.addChildWindow(window, ordered: .above)
             window.makeKeyAndOrderFront(nil)
             child = window
@@ -360,6 +433,7 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
 
         private func remove(restoreKey: Bool) {
             guard let child else { return }
+            (child as? PrismConfirmationWindow)?.quitKeyHandler = nil
             if let hostWindow { hostWindow.removeChildWindow(child) }
             child.close()
             self.child = nil
