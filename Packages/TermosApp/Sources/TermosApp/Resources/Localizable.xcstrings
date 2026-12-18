@@ -13574,13 +13574,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add route"
+            "value" : "New Route"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Добавить маршрут"
+            "value" : "Новый маршрут"
           }
         }
       }
