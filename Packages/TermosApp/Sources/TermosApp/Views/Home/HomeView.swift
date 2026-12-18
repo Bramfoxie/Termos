@@ -177,7 +177,7 @@ struct HomeView: View {
         let enabled = forwards.filter(\.enabled).count
         return GlassCard {
             VStack(alignment: .leading, spacing: 0) {
-                PanelHeader(l(.sidebarForwards), systemImage: "arrow.left.arrow.right", note: forwards.isEmpty ? nil : forwardsNote(enabled: enabled))
+                PanelHeader(l(.sidebarForwards), systemImage: "arrow.left.arrow.right", note: forwards.isEmpty ? nil : l(.forwardsEnabledCount, enabled))
                     .padding(.bottom, 8)
                 if forwards.isEmpty {
                     PanelEmptyState(systemImage: "arrow.left.arrow.right", title: l(.homeForwardsEmptyTitle), message: l(.homeForwardsEmptyMessage))
@@ -212,11 +212,6 @@ struct HomeView: View {
                 }
             }
         }
-    }
-
-    private func forwardsNote(enabled: Int) -> String {
-        let active = environment.sessions.forwards.states.values.filter { if case .active = $0 { true } else { false } }.count
-        return active > 0 ? l(.forwardsActiveCount, active) : l(.forwardsEnabledCount, enabled)
     }
 
     private var transfersPanel: some View {

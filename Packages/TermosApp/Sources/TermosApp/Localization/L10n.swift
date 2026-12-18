@@ -425,7 +425,6 @@ public enum L10n: String, CaseIterable, Sendable {
     case forwardEditorServerPicksPort = "forwardEditor.serverPicksPort"
     case forwardEditorThrough = "forwardEditor.through"
     case forwardEditorUntitled = "forwardEditor.untitled"
-    case forwardsActiveCount = "forwards.activeCount"
     case forwardsEmptyMessage = "forwards.emptyMessage"
     case forwardsEmptyTitle = "forwards.emptyTitle"
     case forwardsEnabledCount = "forwards.enabledCount"

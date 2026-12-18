@@ -179,19 +179,17 @@ struct SidebarView: View {
 
     private var forwardsTrailing: SidebarRow.Trailing {
         let running = environment.sessions.forwards.states.values.filter { if case .active = $0 { true } else { false } }.count
-        if running > 0 { return .count(l(.forwardsActiveCount, running)) }
-        let enabled = library.forwards.filter(\.enabled).count
-        return enabled == 0 ? count(library.forwards.count) : .count(l(.forwardsEnabledCount, enabled))
+        if running > 0 { return .live(running.formatted(.number.locale(l.locale))) }
+        return count(library.forwards.count)
     }
 
-    /// Applied routes while routes are on, else the enabled ones.
     private var routesTrailing: SidebarRow.Trailing {
         let routing = environment.routing
         if routing.access == .on {
             let applied = routing.statuses.values.filter { if case .applied = $0 { true } else { false } }.count
-            return applied > 0 ? .live(applied.formatted(.number.locale(l.locale))) : .none
+            if applied > 0 { return .live(applied.formatted(.number.locale(l.locale))) }
         }
-        return count(library.routes.filter(\.enabled).count)
+        return count(library.routes.count)
     }
 
     private var transfersTrailing: SidebarRow.Trailing {
