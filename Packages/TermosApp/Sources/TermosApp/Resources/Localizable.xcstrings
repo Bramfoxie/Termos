@@ -16368,6 +16368,40 @@
         }
       }
     },
+    "settings.scrollbackDecrease" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep fewer lines"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хранить меньше строк"
+          }
+        }
+      }
+    },
+    "settings.scrollbackIncrease" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep more lines"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хранить больше строк"
+          }
+        }
+      }
+    },
     "settings.scrollbackLines" : {
       "extractionState" : "manual",
       "localizations" : {
