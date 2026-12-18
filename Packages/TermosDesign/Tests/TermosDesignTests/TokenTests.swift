@@ -135,6 +135,29 @@ struct ColorTokenTests {
         }
     }
 
+    @Test("Toolbar labels and outlines retain contrast over the ambient wash", arguments: allVariants)
+    func toolbarContrast(_ appearance: PrismAppearance) {
+        let page = PrismColorToken.background.rgba(in: appearance)
+        let glass = PrismColorToken.glassFill.rgba(in: appearance)
+        let size = PrismControlSize.regular
+        for state in [nil, PrismForcedInteraction.hover, .pressed] {
+            let flags = InteractionFlags(hovered: false, pressed: false, focused: false, enabled: true, forced: state)
+            let standard = ControlChrome(shape: size.shape, flags: flags, solid: nil, hasError: false)
+            let selected = ControlChrome(shape: size.shape, flags: flags, solid: .accent, hasError: false)
+            for color in HostColor.allCases {
+                let wash = color.rgba.withAlpha(0.34).composited(over: page)
+                let backdrop = glass.composited(over: wash)
+                let standardFill = standard.fill(in: appearance).composited(over: backdrop)
+                let selectedFill = selected.fill(in: appearance).composited(over: backdrop)
+                #expect(PrismColorToken.inkPrimary.rgba(in: appearance).contrastRatio(with: standardFill) >= 4.5)
+                #expect(PrismColorToken.inkSecondary.rgba(in: appearance).contrastRatio(with: standardFill) >= 4.5)
+                #expect(PrismColorToken.onAccent.rgba(in: appearance).contrastRatio(with: selectedFill) >= 4.5)
+                #expect(standard.outline.rgba(in: appearance).contrastRatio(with: backdrop) >= 3, "\(color)")
+                #expect(selected.outline.rgba(in: appearance).contrastRatio(with: backdrop) >= 3, "\(color)")
+            }
+        }
+    }
+
     @Test("Text on accent and terminal text reach 4.5:1", arguments: allVariants)
     func accentAndTerminalContrast(_ appearance: PrismAppearance) {
         let onAccent = PrismColorToken.onAccent.rgba(in: appearance)

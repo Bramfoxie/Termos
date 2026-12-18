@@ -33,17 +33,17 @@ struct HomeView: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarSpacer(.flexible)
         ToolbarItem(placement: .automatic) {
-            if !model.isFirstLaunch {
-                LayoutPicker(layout: Bindable(environment.settings).homeLayout)
+            ToolbarGroup {
+                if !model.isFirstLaunch {
+                    LayoutPicker(layout: Bindable(environment.settings).homeLayout)
+                }
+                ToolbarTextButton(l(.toolbarNewHost), systemImage: "plus") {
+                    window.newHost()
+                }
+                .help(Text(verbatim: l(.toolbarNewHostHelp)))
             }
         }
-        ToolbarItem(placement: .automatic) {
-            Button { window.newHost() } label: {
-                Label { Text(verbatim: l(.toolbarNewHost)) } icon: { Image(systemName: "plus") }
-                    .labelStyle(.titleAndIcon)
-            }
-            .help(Text(verbatim: l(.toolbarNewHostHelp)))
-        }
+        .sharedBackgroundVisibility(.hidden)
     }
 
     private var content: some View {
@@ -341,16 +341,11 @@ struct LayoutPicker: View {
     @Environment(\.localizer) private var l
 
     var body: some View {
-        Picker(selection: $layout) {
-            Label { Text(verbatim: l(.layoutGrid)) } icon: { Image(systemName: "square.grid.2x2") }
-                .tag(CollectionLayout.grid)
-            Label { Text(verbatim: l(.layoutList)) } icon: { Image(systemName: "list.bullet") }
-                .tag(CollectionLayout.list)
-        } label: {
-            Text(verbatim: l(.layoutLabel))
-        }
-        .pickerStyle(.segmented)
-        .labelStyle(.iconOnly)
+        PrismSegmentedControl(selection: $layout, segments: [
+            PrismSegment(.grid, systemImage: "square.grid.2x2", accessibilityLabel: l(.layoutGrid)),
+            PrismSegment(.list, systemImage: "list.bullet", accessibilityLabel: l(.layoutList)),
+        ])
+        .accessibilityLabel(Text(verbatim: l(.layoutLabel)))
         .help(Text(verbatim: l(.layoutLabel)))
     }
 }

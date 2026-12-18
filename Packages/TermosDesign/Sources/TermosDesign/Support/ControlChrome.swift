@@ -10,7 +10,7 @@ struct ControlChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(shape.fill(fill.color))
+            .background(shape.fill(fill(in: appearance).color))
             .overlay {
                 shape.strokeBorder(outline, lineWidth: PrismStroke.outline)
                     .allowsHitTesting(false)
@@ -19,7 +19,7 @@ struct ControlChrome: ViewModifier {
             .prismFocusRing(flags.isFocused, in: shape)
     }
 
-    private var fill: PrismRGBA {
+    func fill(in appearance: PrismAppearance) -> PrismRGBA {
         guard flags.isEnabled else { return PrismColorToken.disabledFill.rgba(in: appearance) }
         if let solid {
             let base = solid.rgba(in: appearance)
@@ -31,7 +31,7 @@ struct ControlChrome: ViewModifier {
         return token.rgba(in: appearance)
     }
 
-    private var outline: PrismColorToken {
+    var outline: PrismColorToken {
         guard flags.isEnabled else { return .disabledOutline }
         if hasError { return .statusBadText }
         return solid ?? .controlOutline
