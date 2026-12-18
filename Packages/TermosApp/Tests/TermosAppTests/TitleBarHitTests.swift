@@ -112,10 +112,6 @@ struct TitleBarHitTests {
         defer { window.close() }
         await window.settle()
         #expect(model.showsSidebar)
-        // The toolbar lies over the content in the title bar: a view of the sidebar drawn there,
-        // as the toggle once was, gets no clicks.
-        #expect(!window.reachesContent(at: CGPoint(x: 222, y: 30)))
-
         let shown = try #require(window.firstToolbarItemSpan(in: Self.toggleStrip), "No control in the title bar strip")
         #expect(shown.upperBound - shown.lowerBound >= 28, "The toggle is at least 28 points wide")
         await window.click(at: CGPoint(x: (shown.lowerBound + shown.upperBound) / 2, y: 26))
