@@ -212,6 +212,14 @@ struct RemoteFilesPanel: View {
         default:
             if model.path == nil, model.isLoading {
                 ProgressView().controlSize(.small)
+            } else if model.path != nil, !model.isLoading, model.failure == nil, model.visible.isEmpty {
+                // Clicks and drops stay with the table underneath.
+                PrismEmptyState(
+                    systemImage: "folder",
+                    title: l(model.entries.isEmpty ? .filesEmptyTitle : .filesHiddenOnlyTitle),
+                    message: l(model.entries.isEmpty ? .filesEmptyMessage : .filesHiddenOnlyMessage))
+                    .padding(16)
+                    .allowsHitTesting(false)
             }
         }
         if let failure = model.failure {
