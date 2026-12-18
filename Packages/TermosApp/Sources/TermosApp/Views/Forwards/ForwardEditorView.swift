@@ -70,7 +70,11 @@ struct ForwardEditorView: View {
                     GroupLabel(l(.forwardEditorOptions)).padding(.top, 20).padding(.bottom, 8)
                     PrismGroup {
                         ToggleRow(l(.forwardEditorEnabled), subtitle: l(.forwardEditorEnabledNote), isOn: $editor.enabled)
-                        FormRow(l(.forwardEditorAutoStart), labelWidth: 120) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: l(.forwardEditorAutoStart))
+                                .font(PrismTextStyle.body.font)
+                                .foregroundStyle(PrismColorToken.inkSecondary)
+                                .accessibilityHidden(true)
                             PrismMenuField(accessibilityLabel: l(.forwardEditorAutoStart)) {
                                 ForEach(AutoStartPolicy.allCases, id: \.self) { policy in
                                     Button { editor.autoStart = policy } label: { Text(verbatim: autoStartName(policy)) }
@@ -79,6 +83,9 @@ struct ForwardEditorView: View {
                                 Text(verbatim: autoStartName(editor.autoStart)).lineLimit(1)
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                     }
                     GroupLabel(l(.forwardEditorColor)).padding(.top, 20).padding(.bottom, 8)
                     ColorSwatchPicker(selection: $editor.color, colors: Presentation.selectableColors, spacing: 4, colorName: l.colorName)
