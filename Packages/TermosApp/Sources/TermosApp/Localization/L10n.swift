@@ -896,6 +896,8 @@ public enum L10n: String, CaseIterable, Sendable {
     case settingsRestoreForwards = "settings.restoreForwards"
     case settingsRestoreForwardsNote = "settings.restoreForwardsNote"
     case settingsScrollback = "settings.scrollback"
+    case settingsScrollbackDecrease = "settings.scrollbackDecrease"
+    case settingsScrollbackIncrease = "settings.scrollbackIncrease"
     case settingsScrollbackLines = "settings.scrollbackLines"
     case settingsScrollbackNote = "settings.scrollbackNote"
     case settingsSearchEmpty = "settings.searchEmpty"
