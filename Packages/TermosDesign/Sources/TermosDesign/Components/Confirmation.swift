@@ -197,9 +197,9 @@ private struct PrismConfirmationModifier: ViewModifier {
                     Rectangle().fill(PrismColorToken.scrim)
                     PrismConfirmationCard(
                         title: title, message: message, details: details,
-                        actions: actions.map { action in PrismConfirmationCard.Action(action.title, role: action.role) { dismiss(); action.handler() } },
+                        actions: actions.map { action in PrismConfirmationCard.Action(action.title, role: action.role) { action.handler(); dismiss() } },
                         cancelTitle: cancelTitle
-                    ) { dismiss(); onCancel?() }
+                    ) { onCancel?(); dismiss() }
                 }
                 .transition(.opacity)
             }
