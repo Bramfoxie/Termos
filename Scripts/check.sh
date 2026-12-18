@@ -12,7 +12,7 @@ for package in "$root"/Packages/*/; do
 done
 
 xcodebuild build -scheme Termos -project "$root/Termos.xcodeproj" \
-    -derivedDataPath "$root/.agents/cache/DerivedData" \
+    -derivedDataPath "${TERMOS_CHECK_DERIVED_DATA:-$root/.agents/cache/DerivedData}" \
     -clonedSourcePackagesDirPath "$root/.agents/cache/SourcePackages" \
     -skipPackagePluginValidation \
     CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO

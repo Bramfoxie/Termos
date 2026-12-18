@@ -6,6 +6,7 @@ import Testing
 /// True when the real login keychain accepts an item of a unique service and gives it back.
 /// Anything else, such as a locked keychain or a session without a user interface, skips the tests.
 let loginKeychainUsable: Bool = {
+    guard ProcessInfo.processInfo.environment["TERMOS_STORE_SKIP_LOGIN_KEYCHAIN"] != "1" else { return false }
     let store = LoginKeychainSecretStore(service: uniqueLoginService())
     let ref = UUID()
     defer { try? store.delete(ref) }
