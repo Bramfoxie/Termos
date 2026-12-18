@@ -19,6 +19,9 @@ public final class QuitCoordinator {
 
     @ObservationIgnored private weak var environment: AppEnvironment?
     @ObservationIgnored var hasWindow: () -> Bool = { NSApp.windows.contains { $0.isVisible && $0.canBecomeMain } }
+    @ObservationIgnored var hasSheet: () -> Bool = { NSApp?.windows.contains { $0.attachedSheet != nil } ?? false }
+    /// The question as an alert, for when no window can show the card.
+    @ObservationIgnored var askInAlert: (() -> Bool)?
 
     init() {}
 
@@ -33,9 +36,10 @@ public final class QuitCoordinator {
             finish()
             return .terminateLater
         }
-        if hasWindow(), let window = presentingWindow(environment) {
+        // A sheet covers the card, and closing it would drop what the user typed there.
+        if hasWindow(), !hasSheet(), let window = presentingWindow(environment) {
             askingWindow = window
-        } else if runAlert() {
+        } else if askInAlert?() ?? runAlert() {
             finish()
         } else {
             NSApp.reply(toApplicationShouldTerminate: false)
@@ -89,11 +93,35 @@ public final class QuitCoordinator {
     }
 }
 
+/// AppKit refuses to quit while a sheet is open, without asking the application delegate.
+/// This lets every sheet of the app through to `applicationShouldTerminate`.
+@MainActor
+final class SheetQuitAllowance {
+    private let center: NotificationCenter
+    private var observer: (any NSObjectProtocol)?
+
+    init(center: NotificationCenter = .default) {
+        self.center = center
+        observer = center.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { note in
+            guard let window = note.object as? NSWindow else { return }
+            // The sheet is attached only after the notification returns.
+            Task { @MainActor in
+                for sheet in window.sheets { sheet.preventsApplicationTerminationWhenModal = false }
+            }
+        }
+    }
+
+    isolated deinit {
+        if let observer { center.removeObserver(observer) }
+    }
+}
+
 /// The application delegate. It creates the environment of the running app, so quitting
 /// can ask about live sessions before any window closes.
 @MainActor
 public final class TermosAppDelegate: NSObject, NSApplicationDelegate {
     public let environment: AppEnvironment
+    private let sheets = SheetQuitAllowance()
 
     public override init() {
         environment = AppEnvironment.live(launch: LaunchOptions(arguments: CommandLine.arguments))
