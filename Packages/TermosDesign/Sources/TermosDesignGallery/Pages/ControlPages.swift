@@ -45,6 +45,10 @@ struct ButtonsPage: View {
                     ToolbarGroup {
                         ToolbarTextButton("New host", systemImage: "plus") {}
                     }
+                    ToolbarGroup {
+                        ToolbarTextButton("New forward", systemImage: "plus") {}
+                        ToolbarMenuButton(accessibilityLabel: "More") { Button("New folder") {} }
+                    }
                     KeyHint("\u{2318}")
                     KeyHint("K")
                     Button {} label: { HStack(spacing: 6) { Text(verbatim: "Save"); KeyHint("\u{21A9}", onAccent: true) } }

@@ -57,15 +57,15 @@ struct HostsView: View {
         .toolbar {
             ToolbarSpacer(.flexible)
             ToolbarItem(placement: .automatic) {
-                LayoutPicker(layout: Bindable(environment.settings).homeLayout)
-            }
-            ToolbarItem(placement: .automatic) {
-                Button { window.newHost() } label: {
-                    Label { Text(verbatim: l(.toolbarNewHost)) } icon: { Image(systemName: "plus") }
-                        .labelStyle(.titleAndIcon)
+                ToolbarGroup {
+                    LayoutPicker(layout: Bindable(environment.settings).homeLayout)
+                    ToolbarTextButton(l(.toolbarNewHost), systemImage: "plus") {
+                        window.newHost()
+                    }
+                    .help(Text(verbatim: l(.toolbarNewHostHelp)))
                 }
-                .help(Text(verbatim: l(.toolbarNewHostHelp)))
             }
+            .sharedBackgroundVisibility(.hidden)
         }
         .onChange(of: window.searchFocusRequest) { _, _ in searchFocused = true }
     }

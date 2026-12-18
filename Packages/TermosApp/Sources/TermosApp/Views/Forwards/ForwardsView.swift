@@ -40,17 +40,18 @@ struct ForwardsView: View {
         .toolbar {
             ToolbarSpacer(.flexible)
             ToolbarItem(placement: .automatic) {
-                Menu {
-                    Button { window.newFolder(.forwards) } label: { Text(verbatim: l(.forwardsNewFolder)) }
-                } label: {
-                    Label { Text(verbatim: l(.forwardsNew)) } icon: { Image(systemName: "plus") }
-                        .labelStyle(.titleAndIcon)
-                } primaryAction: {
-                    window.newForward()
+                ToolbarGroup {
+                    ToolbarTextButton(l(.forwardsNew), systemImage: "plus") {
+                        window.newForward()
+                    }
+                    .help(Text(verbatim: l(.forwardsNewHelp)))
+                    ToolbarMenuButton(accessibilityLabel: l(.forwardsNewFolder)) {
+                        Button { window.newFolder(.forwards) } label: { Text(verbatim: l(.forwardsNewFolder)) }
+                    }
                 }
                 .disabled(environment.library.hosts.isEmpty)
-                .help(Text(verbatim: l(.forwardsNewHelp)))
             }
+            .sharedBackgroundVisibility(.hidden)
         }
     }
 

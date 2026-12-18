@@ -36,11 +36,14 @@ struct SessionsView: View {
         .toolbar {
             ToolbarSpacer(.flexible)
             ToolbarItem(placement: .automatic) {
-                Button { window.newHost() } label: {
-                    Label { Text(verbatim: l(.toolbarNewHost)) } icon: { Image(systemName: "plus") }
-                        .labelStyle(.titleAndIcon)
+                ToolbarGroup {
+                    ToolbarTextButton(l(.toolbarNewHost), systemImage: "plus") {
+                        window.newHost()
+                    }
+                    .help(Text(verbatim: l(.toolbarNewHostHelp)))
                 }
             }
+            .sharedBackgroundVisibility(.hidden)
         }
     }
 }

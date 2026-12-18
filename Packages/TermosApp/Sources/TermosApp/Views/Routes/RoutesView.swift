@@ -47,12 +47,14 @@ struct RoutesView: View {
         .toolbar {
             ToolbarSpacer(.flexible)
             ToolbarItem(placement: .automatic) {
-                Button { window.newRoute() } label: {
-                    Label { Text(verbatim: l(.routesNew)) } icon: { Image(systemName: "plus") }
-                        .labelStyle(.titleAndIcon)
+                ToolbarGroup {
+                    ToolbarTextButton(l(.routesNew), systemImage: "plus") {
+                        window.newRoute()
+                    }
+                    .help(Text(verbatim: l(.routesNewHelp)))
                 }
-                .help(Text(verbatim: l(.routesNewHelp)))
             }
+            .sharedBackgroundVisibility(.hidden)
         }
     }
 

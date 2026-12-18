@@ -225,6 +225,44 @@ public struct ToolbarTextButton: View {
     }
 }
 
+/// A chevron button that opens a menu, for use inside a `ToolbarGroup` next to the primary action.
+public struct ToolbarMenuButton<MenuContent: View>: View {
+    var accessibilityLabel: String
+    var menu: MenuContent
+
+    @FocusState private var isFocused: Bool
+    @State private var isHovering = false
+    @Environment(\.prismForcedInteraction) private var forced
+    @Environment(\.isEnabled) private var isEnabled
+
+    public init(accessibilityLabel: String, @ViewBuilder menu: () -> MenuContent) {
+        self.accessibilityLabel = accessibilityLabel
+        self.menu = menu()
+    }
+
+    public var body: some View {
+        let size = PrismControlSize.regular
+        let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: false, focused: isFocused, enabled: isEnabled, forced: forced)
+        Menu {
+            menu
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: size.fontSize, weight: .semibold))
+                .foregroundStyle(isEnabled ? PrismColorToken.inkSecondary : .disabledInk)
+                .frame(width: size.height, height: size.height)
+                .controlChrome(size: size, flags: flags)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .focused($isFocused)
+        .focusEffectDisabled()
+        .onHover { isHovering = $0 }
+        .accessibilityLabel(Text(verbatim: accessibilityLabel))
+        .help(Text(verbatim: accessibilityLabel))
+    }
+}
+
 /// A keyboard key, as in the shortcut hint of the quick connect field.
 public struct KeyHint: View {
     var key: String
