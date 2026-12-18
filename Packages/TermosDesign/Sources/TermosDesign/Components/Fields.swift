@@ -1,5 +1,37 @@
 import SwiftUI
 
+private struct FieldValue<Editor: View>: View {
+    var text: String
+    var prompt: Text?
+    var masksValue = false
+    @ViewBuilder var editor: () -> Editor
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if isEnabled {
+                editor()
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(PrismColorToken.inkPrimary)
+            } else {
+                Text(verbatim: masksValue ? String(repeating: "\u{2022}", count: min(text.count, 32)) : text)
+                    .foregroundStyle(PrismColorToken.disabledInk)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityHidden(masksValue)
+            }
+            if text.isEmpty, let prompt {
+                prompt
+                    .foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 /// A single line text field with an optional label and an inline error.
 ///
 /// With `labelWidth` the label sits on the leading side, as in form groups; with `nil` it sits
@@ -72,20 +104,20 @@ public struct PrismTextField: View {
     private var fieldView: some View {
         let size = PrismControlSize.regular
         let flags = InteractionFlags(hovered: isHovering, pressed: false, focused: focusBinding.wrappedValue, enabled: isEnabled, forced: forced)
-        let placeholder = Text(verbatim: prompt ?? "").foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
         let value = isSecure ? (error ?? "") : (error.map { "\(text), \($0)" } ?? text)
         return VStack(alignment: .leading, spacing: PrismSpacing.s4) {
-            Group {
-                if isSecure {
-                    SecureField(text: $text, prompt: placeholder) { Text(verbatim: label ?? prompt ?? "") }
-                } else {
-                    TextField(text: $text, prompt: placeholder) { Text(verbatim: label ?? prompt ?? "") }
+            FieldValue(text: text, prompt: prompt.map { Text(verbatim: $0) }, masksValue: isSecure) {
+                Group {
+                    if isSecure {
+                        SecureField(text: $text, prompt: Text(verbatim: "")) { Text(verbatim: label ?? prompt ?? "") }
+                    } else {
+                        TextField(text: $text, prompt: Text(verbatim: "")) { Text(verbatim: label ?? prompt ?? "") }
+                    }
                 }
+                .focused(focusBinding)
             }
-            .textFieldStyle(.plain)
-            .font(monospaced ? .system(size: 12.5, design: .monospaced) : PrismTextStyle.body.font)
-            .foregroundStyle(isEnabled ? PrismColorToken.inkPrimary : .disabledInk)
-            .focused(focusBinding)
+            .font(monospaced ? PrismTextStyle.monoSmall.font : PrismTextStyle.body.font)
+            .accessibilityLabel(Text(verbatim: label ?? prompt ?? ""))
             .padding(.horizontal, size.horizontalPadding)
             .frame(height: size.height)
             .controlChrome(size: size, flags: flags, error: error != nil)
@@ -182,23 +214,24 @@ public struct PrismSearchField: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
                 .accessibilityHidden(true)
-            TextField(text: $text, prompt: Text(verbatim: prompt).foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)) {
-                Text(verbatim: prompt)
+            FieldValue(text: text, prompt: Text(verbatim: prompt)) {
+                TextField(text: $text, prompt: Text(verbatim: "")) { Text(verbatim: prompt) }
+                    .focused(focusBinding)
             }
-            .textFieldStyle(.plain)
             .font(PrismTextStyle.body.font)
-            .foregroundStyle(isEnabled ? PrismColorToken.inkPrimary : .disabledInk)
-            .focused(focusBinding)
+            .accessibilityLabel(Text(verbatim: prompt))
             if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
+                if isEnabled {
+                    Button {
+                        text = ""
+                    } label: {
+                        clearGlyph
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: clearLabel))
+                } else {
+                    clearGlyph.accessibilityHidden(true)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: clearLabel))
             }
         }
         .padding(.horizontal, size.horizontalPadding)
@@ -206,6 +239,12 @@ public struct PrismSearchField: View {
         .controlChrome(size: size, flags: flags)
         .onHover { isHovering = $0 }
         .focusEffectDisabled()
+    }
+
+    private var clearGlyph: some View {
+        Image(systemName: "xmark.circle.fill")
+            .font(PrismTextStyle.caption.font)
+            .foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
     }
 }
 
@@ -253,21 +292,13 @@ public struct QuickConnectField: View {
                 .stroke(isEnabled ? PrismColorToken.accent : .disabledInk, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                 .frame(width: 20, height: 20)
                 .accessibilityHidden(true)
-            ZStack(alignment: .leading) {
-                if text.isEmpty {
-                    prompt
-                        .font(.system(size: size.fontSize))
-                        .foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
-                        .lineLimit(1)
-                        .accessibilityHidden(true)
-                }
+            FieldValue(text: text, prompt: prompt) {
                 TextField(text: $text, prompt: Text(verbatim: "")) { Text(verbatim: accessibilityLabel) }
-                    .textFieldStyle(.plain)
-                    .font(.system(size: size.fontSize))
-                    .foregroundStyle(isEnabled ? PrismColorToken.inkPrimary : .disabledInk)
                     .focused(focusBinding)
                     .onSubmit(onSubmit)
             }
+            .font(.system(size: size.fontSize))
+            .accessibilityLabel(Text(verbatim: accessibilityLabel))
             HStack(spacing: 4) {
                 ForEach(shortcutKeys, id: \.self) { KeyHint($0) }
             }
@@ -380,15 +411,20 @@ public struct SecretField: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
-            } else if isRevealed {
-                TextField(text: $value) { Text(verbatim: title) }
-                    .focused($isFocused)
             } else {
-                SecureField(text: $value) { Text(verbatim: title) }
+                FieldValue(text: value, prompt: nil, masksValue: !isRevealed) {
+                    Group {
+                        if isRevealed {
+                            TextField(text: $value) { Text(verbatim: title) }
+                        } else {
+                            SecureField(text: $value) { Text(verbatim: title) }
+                        }
+                    }
                     .focused($isFocused)
+                }
+                .accessibilityLabel(Text(verbatim: title))
             }
         }
-        .textFieldStyle(.plain)
         .font(PrismTextStyle.monoSmall.font)
         .foregroundStyle(isEnabled ? PrismColorToken.inkPrimary : .disabledInk)
         .padding(.horizontal, size.horizontalPadding)
