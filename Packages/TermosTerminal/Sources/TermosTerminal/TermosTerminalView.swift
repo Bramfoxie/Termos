@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftTerm
 
-/// Handles file drags over the terminal. A delegate takes precedence over `onDropURLs`.
+/// Handles file drags over the terminal.
 @MainActor
 public protocol TerminalDropDelegate: AnyObject {
     func terminalDragEntered(_ urls: [URL]) -> NSDragOperation
@@ -29,8 +29,6 @@ struct SystemClipboard: TerminalClipboard {
 final class TermosTerminalView: SwiftTerm.TerminalView {
     var pasteGate: ((String) -> Void)?
     var clipboard: any TerminalClipboard = SystemClipboard()
-    /// Receives file URLs dropped on the terminal, in drop order.
-    var dropHandler: (([URL]) -> Void)?
     weak var dropDelegate: (any TerminalDropDelegate)?
     /// Receives +1, -1, or 0 (reset) from the font size shortcuts.
     var fontSizeHandler: ((CGFloat) -> Void)?
@@ -127,9 +125,8 @@ final class TermosTerminalView: SwiftTerm.TerminalView {
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         guard let urls = dropURLs(from: sender) else { return false }
-        if let dropDelegate { return dropDelegate.terminalPerformDrop(urls) }
-        dropHandler?(urls)
-        return true
+        guard let dropDelegate else { return false }
+        return dropDelegate.terminalPerformDrop(urls)
     }
 
     private func dropURLs(from sender: any NSDraggingInfo) -> [URL]? {

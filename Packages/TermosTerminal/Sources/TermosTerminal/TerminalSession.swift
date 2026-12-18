@@ -2,13 +2,6 @@ import AppKit
 import SwiftTerm
 import TermosCore
 
-/// Receives coalesced output batches before they reach the terminal.
-///
-/// Runs off the main thread on the feed queue. A display frame can deliver
-/// multiple slices of up to 256 KiB. Reserved for a future opt-in prompt
-/// detector; the session itself never decodes bytes.
-public typealias TerminalByteTap = @Sendable (Data) -> Void
-
 public enum TerminalZoomAction: Sendable {
     case zoomIn
     case zoomOut
@@ -24,7 +17,7 @@ public enum TerminalZoomAction: Sendable {
 ///
 /// Per session the feed queue holds at most 1 MiB plus one 64 KiB
 /// read. Each slice copies up to 256 KiB into the parser. The local PTY
-/// adds a 64 KiB stage and a single 64 KiB input chunk. A tap owns any copies it keeps.
+/// adds a 64 KiB stage and a single 64 KiB input chunk.
 @MainActor
 @Observable
 public final class TerminalSession {
@@ -58,7 +51,7 @@ public final class TerminalSession {
     var settleDelay = Duration.milliseconds(80)
 
     /// Font points relative to the last font size set through `appearance`.
-    public var currentZoom: CGFloat {
+    var currentZoom: CGFloat {
         get { appearance.fontSize - configuredFontSize }
         set {
             guard !disposed, !newValue.isNaN else { return }
@@ -77,12 +70,6 @@ public final class TerminalSession {
     public var securityDelegate: (any TerminalSecurityDelegate)? {
         didSet { approval?.cancel() }
     }
-    public var byteTap: TerminalByteTap? {
-        didSet { pushTap() }
-    }
-    /// Receives file URLs dropped on the terminal. The app decides the drop
-    /// meaning; the session never touches the files itself.
-    public var onDropURLs: (([URL]) -> Void)?
     public var dropDelegate: (any TerminalDropDelegate)? {
         get { terminalView.dropDelegate }
         set { terminalView.dropDelegate = newValue }
@@ -103,21 +90,21 @@ public final class TerminalSession {
 
     public private(set) var title = ""
     public private(set) var currentDirectory: String?
-    public private(set) var bellCount = 0
+    private(set) var bellCount = 0
     public private(set) var cols: Int
     public private(set) var rows: Int
     /// Set when output arrives while the view is hidden, cleared on show.
     public private(set) var hasUnseenOutput = false
     public private(set) var isRunning = true
     /// Whether text is selected. Observable, for enabling Copy.
-    public private(set) var hasSelection = false
-    public private(set) var usesMetalRenderer = false
+    private(set) var hasSelection = false
+    package private(set) var usesMetalRenderer = false
 
     /// The error from the most recent failed input write, cleared by the next
     /// write that succeeds. Input after a failure is still sent.
     public private(set) var inputError: (any Error)?
     /// Set when the output side ends with a failure.
-    public private(set) var transportError: (any Error)?
+    package private(set) var transportError: (any Error)?
     private let pump: FeedPump
     private let feedClock: FeedClock
     private let input: AsyncStream<PendingInput>.Continuation
@@ -138,8 +125,7 @@ public final class TerminalSession {
         appearance: TerminalAppearance = TerminalAppearance(),
         policy: TerminalSecurityPolicy = TerminalSecurityPolicy(),
         securityDelegate: (any TerminalSecurityDelegate)? = nil,
-        scrollbackLimit: Int = 10_000,
-        byteTap: TerminalByteTap? = nil
+        scrollbackLimit: Int = 10_000
     ) {
         self.io = io
         self.appearance = appearance
@@ -165,7 +151,7 @@ public final class TerminalSession {
             // Badges must not depend on frame effects: every completed feed
             // while hidden marks unseen output, even for a detached view.
             unseen.noteFeed()
-        }, tap: byteTap)
+        })
         self.pump = pump
         self.feedClock = FeedClock(pump: pump)
         unseen.onFirstFeed = { [weak self] generation in
@@ -180,9 +166,6 @@ public final class TerminalSession {
         view.isHidden = true
         view.suspendsRenderingWhenNotVisible = true
         view.pasteGate = { [weak self] in self?.paste($0) }
-        view.dropHandler = { [weak self] urls in
-            self?.onDropURLs?(urls)
-        }
         view.fontSizeHandler = { [weak self] delta in
             if delta == 0 { self?.resetZoom() }
             else if delta > 0 { self?.zoomIn() }
@@ -248,7 +231,7 @@ public final class TerminalSession {
     }
 
     /// Restyles the running terminal without recreating its view.
-    public func applyAppearance() {
+    func applyAppearance() {
         guard !disposed else { return }
         let colors = appearance.palette.nsColors
         terminalView.font = Self.resolveFont(name: appearance.fontName, size: appearance.fontPointSize)
@@ -418,13 +401,10 @@ public final class TerminalSession {
         onUserInput = nil
         onTab = nil
         onZoomRequest = nil
-        onDropURLs = nil
         dropDelegate = nil
-        byteTap = nil
         stop()
         terminalView.terminalDelegate = nil
         terminalView.pasteGate = nil
-        terminalView.dropHandler = nil
         terminalView.fontSizeHandler = nil
         terminalView.didMoveToWindowHandler = nil
         terminalView.visibilityChangedHandler = nil
@@ -476,14 +456,6 @@ public final class TerminalSession {
     private func noteOutputEnded() {
         feedClock.stop()
         isRunning = false
-    }
-
-    private func pushTap() {
-        guard !disposed else { return }
-        let tap = byteTap
-        Task { [pump] in
-            await pump.setTap(tap)
-        }
     }
 
     public func zoomIn() { requestZoom(.zoomIn) }

@@ -143,9 +143,11 @@ struct FeedPumpTests {
         let release = DispatchSemaphore(value: 0)
         let entered = LockedBox(false)
         let sink = FedSink()
-        let pump = FeedPump(sink: { sink.feed($0) }, tap: { _ in
+        let aborted = LockedBox(false)
+        let pump = FeedPump(sink: { batch in
             entered.set(true)
             release.wait()
+            if !aborted.get() { sink.feed(batch) }
         })
         await pump.append(Data([1]))
         #expect(pump.scheduleTick())
@@ -153,6 +155,7 @@ struct FeedPumpTests {
         try await until { entered.get() }
         for _ in 0..<100 { #expect(!pump.scheduleTick()) }
         pump.cancel()
+        aborted.set(true)
         release.signal()
         try await until { await pump.isFinished }
         #expect(sink.total == 0)

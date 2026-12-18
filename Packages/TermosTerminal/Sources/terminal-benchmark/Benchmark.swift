@@ -89,7 +89,7 @@ final class Benchmark {
             lock.withLock { (bytes, first, last) }
         }
 
-        /// Feed cadence from tap timestamps: batches per second and the
+        /// Feed cadence from read timestamps: batches per second and the
         /// worst gap between consecutive batches.
         func feedStats() -> (batches: Int, perSec: Double, worstGapMs: Double) {
             lock.withLock {
@@ -105,8 +105,28 @@ final class Benchmark {
         }
     }
 
+    final class CountingIO: TerminalIO {
+        private let inner: LocalProcessIO
+        private let meter: ByteMeter
+
+        init(inner: LocalProcessIO, meter: ByteMeter) {
+            self.inner = inner
+            self.meter = meter
+        }
+
+        func read() async throws -> Data? {
+            let chunk = try await inner.read()
+            if let chunk { meter.add(chunk.count) }
+            return chunk
+        }
+
+        func write(_ data: Data) async throws { try await inner.write(data) }
+        func resize(cols: Int, rows: Int) { inner.resize(cols: cols, rows: rows) }
+        func close() { inner.close() }
+    }
+
     func makeSession(io: LocalProcessIO, meter: ByteMeter = ByteMeter()) -> TerminalSession {
-        let session = TerminalSession(io: io, byteTap: { batch in meter.add(batch.count) })
+        let session = TerminalSession(io: CountingIO(inner: io, meter: meter))
         let updates = updates
         session.onUpdate = {
             updates.record()

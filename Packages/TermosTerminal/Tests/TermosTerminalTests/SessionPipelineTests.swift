@@ -35,17 +35,6 @@ final class ScriptIO: TerminalIO, @unchecked Sendable {
 
 @Suite("Session pipeline")
 struct SessionPipelineTests {
-    @MainActor @Test func tapSeesOutput() async throws {
-        let io = try LocalProcessIO(executable: "/bin/echo", args: ["pipeline-marker-1"])
-        try await until { !io.isRunning }
-        let tapped = ScriptIO()
-        let session = TerminalSession(io: io, byteTap: { tapped.record($0) })
-        defer { session.dispose() }
-        try await until { await !session.isRunning }
-        #expect(tapped.sent == Data("pipeline-marker-1\r\n".utf8))
-        #expect(session.terminalView.visibleRowsText(0..<1).joined().contains("pipeline-marker-1"))
-    }
-
     @MainActor @Test func transportFailure() async throws {
         let cause = TerminalIOError.transport("connection reset")
         let io = ScriptIO([Data("tail".utf8)], error: cause)
@@ -75,11 +64,8 @@ struct SessionPipelineTests {
     @Test("Title, directory and bell arrive through the delegate")
     func delegateState() async throws {
         let io = try LocalProcessIO(executable: "/bin/cat", args: [])
-        let counter = ByteCounter()
         let session = await MainActor.run {
-            TerminalSession(io: io, byteTap: { batch in
-                Task { await counter.add(batch.count) }
-            })
+            TerminalSession(io: io)
         }
         try await io.write(Data("\u{1B}]0;some-title\u{07}\n".utf8))
         try await io.write(Data("\u{1B}]7;file:///tmp\u{07}\n".utf8))
@@ -119,7 +105,7 @@ struct SessionPipelineTests {
         #expect(before != after)
     }
 
-    @Test("Font shortcuts and drops reach the app")
+    @Test("Font shortcuts reach the app")
     func viewCallbacks() async throws {
         let io = try LocalProcessIO(executable: "/bin/cat", args: [])
         let session = await MainActor.run { TerminalSession(io: io) }
@@ -128,17 +114,9 @@ struct SessionPipelineTests {
         let grown = await MainActor.run { session.appearance.fontSize }
         await MainActor.run { session.terminalView.fontSizeHandler?(0) }
         let reset = await MainActor.run { session.appearance.fontSize }
-        let dropped = LockedBox<[URL]>([])
-        await MainActor.run {
-            session.onDropURLs = { urls in
-                dropped.set(urls)
-            }
-            session.terminalView.dropHandler?([URL(fileURLWithPath: "/tmp/x.txt")])
-        }
         await MainActor.run { session.stop() }
         #expect(grown == min(max(baseSize + 1, 9), 22))
         #expect(reset == 13)
-        #expect(dropped.get().count == 1)
     }
 
     @MainActor @Test func scrollbackLimit() async throws {
@@ -154,27 +132,3 @@ struct SessionPipelineTests {
     }
 }
 
-private actor ByteCounter {
-    private(set) var total = 0
-
-    func add(_ n: Int) {
-        total += n
-    }
-}
-
-private final class LockedBox<Value: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Value
-
-    init(_ value: Value) {
-        self.value = value
-    }
-
-    func set(_ value: Value) {
-        lock.withLock { self.value = value }
-    }
-
-    func get() -> Value {
-        lock.withLock { value }
-    }
-}

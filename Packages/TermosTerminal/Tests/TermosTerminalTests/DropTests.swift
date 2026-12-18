@@ -12,8 +12,6 @@ struct DropTests {
         let drag = FileDrag()
         defer { drag.draggingPasteboard.releaseGlobally() }
         #expect(drag.draggingPasteboard.writeObjects(urls.map { $0 as NSURL }))
-        var delivered: [URL] = []
-        session.onDropURLs = { delivered = $0 }
         let delegate = DropDelegate()
         session.dropDelegate = delegate
 
@@ -26,13 +24,11 @@ struct DropTests {
         #expect(view.performDragOperation(drag))
         #expect(delegate.events == ["enter", "update", "exit", "enter", "drop", "drop"])
         #expect(delegate.received == Array(repeating: urls, count: 5))
-        #expect(delivered.isEmpty)
 
         session.dropDelegate = nil
         #expect(view.draggingEntered(drag) == .copy)
         #expect(view.draggingUpdated(drag) == .copy)
-        #expect(view.performDragOperation(drag))
-        #expect(delivered == urls)
+        #expect(!view.performDragOperation(drag))
     }
 }
 

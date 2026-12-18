@@ -109,7 +109,7 @@ if let option = CommandLine.arguments.firstIndex(of: "--memory-probe"),
             let command = "stty -echo; printf R; read start; /usr/bin/yes \(line) | /usr/bin/head -n \(count)"
             let io = try LocalProcessIO(executable: "/bin/sh", args: ["-c", command])
             guard try await io.read() == Data([82]) else { exit(1) }
-            let session = TerminalSession(io: io, scrollbackLimit: history, byteTap: { meter.add($0.count) })
+            let session = TerminalSession(io: Benchmark.CountingIO(inner: io, meter: meter), scrollbackLimit: history)
             if mode == "metal" { bench.show(session: session, width: 1600, height: 400) }
             session.resizeProbe(cols: 200, rows: 25)
             try await io.write(Data([10]))

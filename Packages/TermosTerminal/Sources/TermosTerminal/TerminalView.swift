@@ -7,7 +7,7 @@ import SwiftUI
 /// it, keeps it focused, and applies its padding. Input, selection, copy,
 /// paste, and the find bar keep their standard behaviors; the font size
 /// shortcuts adjust the session appearance. File drops reach the app through
-/// `TerminalSession.onDropURLs`.
+/// `TerminalSession.dropDelegate`.
 public struct TerminalView: NSViewRepresentable {
     public var session: TerminalSession
     /// Takes keyboard focus when the view appears or updates, without

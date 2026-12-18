@@ -259,7 +259,6 @@ import Testing
         #expect(session!.securityDelegate == nil)
         #expect(view.terminalDelegate == nil)
         #expect(view.pasteGate == nil)
-        #expect(view.dropHandler == nil)
         bridge.send(source: view, data: [1])
         session!.paste("late")
         #expect(io.sent.isEmpty)

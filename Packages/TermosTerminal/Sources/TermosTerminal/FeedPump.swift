@@ -14,7 +14,6 @@ actor FeedPump {
     private var coalescer: FeedCoalescer
     private let consumer: Consumer
     private let now: @Sendable () -> UInt64
-    private var tap: TerminalByteTap?
     private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
     private var finished = false
     private var flushing = false
@@ -47,13 +46,11 @@ actor FeedPump {
     init(
         coalescer: FeedCoalescer = FeedCoalescer(),
         now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
-        sink: @escaping Sink,
-        tap: TerminalByteTap? = nil
+        sink: @escaping Sink
     ) {
         self.coalescer = coalescer
         self.consumer = Consumer(sink: sink)
         self.now = now
-        self.tap = tap
     }
 
     var pauseRequested: Bool {
@@ -68,10 +65,6 @@ actor FeedPump {
     /// Whether the pump already ran to completion.
     var isFinished: Bool {
         finished
-    }
-
-    func setTap(_ tap: TerminalByteTap?) {
-        self.tap = tap
     }
 
     func append(_ chunk: Data) {
@@ -119,7 +112,6 @@ actor FeedPump {
         stopped.withLock { $0 = true }
         finished = true
         coalescer = FeedCoalescer()
-        tap = nil
         resumeWaiters(with: CancellationError())
         await waitForFlush()
     }
@@ -164,7 +156,7 @@ actor FeedPump {
             if !coalescer.pauseRequested, !waiters.isEmpty {
                 resumeWaiters(with: nil)
             }
-            let cost = await consumer.feed(batch, tap: tap, now: now, cancelled: { self.cancelled })
+            let cost = await consumer.feed(batch, now: now, cancelled: { self.cancelled })
             frameRemaining -= min(frameRemaining, cost)
         }
     }
@@ -189,11 +181,10 @@ actor FeedPump {
         init(sink: @escaping Sink) { self.sink = sink }
 
         func feed(
-            _ batch: Data, tap: TerminalByteTap?, now: @Sendable () -> UInt64,
+            _ batch: Data, now: @Sendable () -> UInt64,
             cancelled: @Sendable () -> Bool
         ) -> UInt64 {
             guard !cancelled() else { return 0 }
-            tap?(batch)
             let started = now()
             if !cancelled() { sink(batch) }
             return now() &- started
