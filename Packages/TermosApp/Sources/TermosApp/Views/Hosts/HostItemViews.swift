@@ -90,7 +90,7 @@ struct HostRow: View {
         HostListRow(
             host: summary,
             status: status.status,
-            statusText: status.text,
+            statusText: status.status == .idle ? "" : status.text,
             lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l) ?? "",
             action: { window.actions.connect(.host(host.id)) }
         )
