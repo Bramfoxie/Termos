@@ -65,6 +65,13 @@ final class FakeSFTPServer: @unchecked Sendable {
     }
     private var _stallDataFrom: Int?
 
+    /// Request types that are never answered, as of a server that hangs.
+    var unanswered: Set<UInt8> {
+        get { lock.withLock { _unanswered } }
+        set { lock.withLock { _unanswered = newValue } }
+    }
+    private var _unanswered: Set<UInt8> = []
+
     /// Requests whose first path starts with this prefix fail with the status.
     var failing: (prefix: String, status: UInt32)? {
         get { lock.withLock { _failing } }
@@ -555,6 +562,7 @@ final class FakeSFTPSession: SSHSubsystemChannel, @unchecked Sendable {
                 var peek = FakeSFTPServer.Reader(body)
                 if (try? peek.string()) != nil, let offset = try? peek.u64(), offset >= limit { continue }
             }
+            if server.unanswered.contains(type) { continue }
             var reader = FakeSFTPServer.Reader(body)
             switch server.respond(type: type, id: id ?? 0, body: &reader) {
             case .packets(let replies):

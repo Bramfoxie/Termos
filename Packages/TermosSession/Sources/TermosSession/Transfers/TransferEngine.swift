@@ -31,6 +31,10 @@ public final class TransferEngine {
     @ObservationIgnored private var conflicts: [UUID: PendingConflict] = [:]
     @ObservationIgnored private var conflictTurns: [UUID: [CheckedContinuation<Void, Never>]] = [:]
     @ObservationIgnored private var shuttingDown = false
+    /// Removals of partial files that are under way, so that shutdown can wait for them.
+    @ObservationIgnored private var cleanups: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var cleanupsClosed = false
+    var pendingCleanups: Int { cleanups.count }
 
     private struct PendingConflict {
         let conflict: TransferConflict
@@ -133,6 +137,8 @@ public final class TransferEngine {
     public func cancel(_ id: UUID) {
         guard let item = item(id), !item.state.isSettled else { return }
         if let runner = runners[id] {
+            // Recorded now, so a shutdown that comes before the stop still removes the partials.
+            runner.cleansUpOnStop = true
             Task { await stop(runner, as: .cancelled) }
         } else {
             let partials = item.memory.openPartials
@@ -345,11 +351,14 @@ public final class TransferEngine {
     /// host it opens one, but gives up instead of asking the user anything. What could not
     /// be removed stays in the item's memory, so removing or clearing the item tries again.
     func cleanUpLater(_ partials: [PartialReference], item: TransferItem) {
+        guard !cleanupsClosed else { return }
         let memory = item.memory
         let target = item.target
-        Task { [context] in
+        let id = UUID()
+        cleanups[id] = Task { [weak self, context] in
             let left = await Self.cleanUp(partials, target: target, context: context)
             for partial in left { memory.begin(partial) }
+            self?.cleanups[id] = nil
         }
     }
 
@@ -379,23 +388,34 @@ public final class TransferEngine {
             }
             defer { context.pool.release(user: user, key: route.key) }
             guard !Task.isCancelled, let client = try? await connection.openSFTP() else { return remote }
-            defer { Task { await client.close() } }
-            return await PartialCleanup.removeRemote(remote, identity: identity, client: client)
+            // Closing ends the requests that do not watch for cancellation.
+            let left = await withTaskCancellationHandler {
+                await PartialCleanup.removeRemote(remote, identity: identity, client: client)
+            } onCancel: {
+                Task { await client.close() }
+            }
+            await client.close()
+            return left
         }
         abort.task = work
         let timer = Task {
             try? await Task.sleep(for: cleanupLimit)
             work.cancel()
         }
-        let removedLeft = await work.value
+        let removedLeft = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
         timer.cancel()
         left += removedLeft
         return left
     }
 
-    /// Stops every item, waiting at most `deadline`. Items that are not finished are marked
-    /// cancelled. Their partial files stay, so uploading or downloading the same file again
-    /// continues them.
+    /// Stops every item and waits at most `deadline` for them and for the removal of partial
+    /// files already asked for; removals still running then are cancelled. Items that are not
+    /// finished are marked cancelled. Unless the user cancelled them, their partial files stay,
+    /// so uploading or downloading the same file again continues them.
     public func shutdown(deadline: Duration) async {
         shuttingDown = true
         let running = Array(runners.values)
@@ -405,16 +425,39 @@ public final class TransferEngine {
             runner.item.state = .cancelled
         }
         for item in items where item.state.isActive || item.state == .paused { item.state = .cancelled }
+        let work = Task {
+            await withTaskGroup(of: Void.self) { group in
+                for runner in running { group.addTask { await self.finishStopping(runner) } }
+            }
+            while let cleanup = cleanups.values.first { await cleanup.value }
+        }
+        await Self.wait(for: work, atMost: deadline)
+        cleanupsClosed = true
+        let unfinished = Array(cleanups.values)
+        guard !unfinished.isEmpty else { return }
+        for cleanup in unfinished { cleanup.cancel() }
+        await Self.wait(for: Task { for cleanup in unfinished { await cleanup.value } }, atMost: .seconds(1))
+    }
+
+    private func finishStopping(_ runner: TransferRunner) async {
+        await runner.stop(cleaningUp: false)
+        // `stop(_:as:)` leaves a runner that shutdown took over, so what it would remove later is removed here.
+        guard runner.cleansUpOnStop else { return }
+        let partials = runner.item.memory.openPartials
+        runner.item.memory.forgetPartials()
+        if !partials.isEmpty { cleanUpLater(partials, item: runner.item) }
+    }
+
+    private static func wait(for task: Task<Void, Never>, atMost limit: Duration) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let race = FirstOf(continuation)
-            Task { @MainActor in
-                await withTaskGroup(of: Void.self) { group in
-                    for runner in running { group.addTask { await runner.stop(cleaningUp: false) } }
-                }
+            let timer = Task {
+                try? await Task.sleep(for: limit)
                 race.finish()
             }
             Task {
-                try? await Task.sleep(for: deadline)
+                await task.value
+                timer.cancel()
                 race.finish()
             }
         }
@@ -436,7 +479,7 @@ final class TransferRunner {
     private var ticker: Task<Void, Never>?
     private var backoff: BackoffCounter
     private var stopping = false
-    private var cleansUpOnStop = false
+    var cleansUpOnStop = false
     let retrySignal = RetrySignal()
 
     init(item: TransferItem, engine: TransferEngine) {
@@ -475,7 +518,7 @@ final class TransferRunner {
 
     func stop(cleaningUp: Bool) async {
         stopping = true
-        cleansUpOnStop = cleaningUp
+        cleansUpOnStop = cleansUpOnStop || cleaningUp
         engine?.abortConflicts(item.id)
         task?.cancel()
         await task?.value
@@ -658,16 +701,14 @@ final class TransferRunner {
             guard let client else { return left + remote }
             return left + (await PartialCleanup.removeRemote(remote, identity: identity, client: client))
         }
-        return await withTaskGroup(of: [PartialReference]?.self) { group in
-            group.addTask { await work.value }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(3))
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first ?? partials
+        let timer = Task {
+            try await Task.sleep(for: .seconds(3))
+            work.cancel()
+            await client?.close()
         }
+        let left = await work.value
+        timer.cancel()
+        return left
     }
 
     private func finish() {

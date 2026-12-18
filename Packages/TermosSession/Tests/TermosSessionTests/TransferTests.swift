@@ -541,6 +541,79 @@ struct TransferTests {
         }
     }
 
+    /// A paused upload of `rig`, with its partial on the server.
+    private func pausedUpload(_ rig: Rig) async throws -> TransferItem {
+        rig.server.stallDataFrom = 1_000_000
+        let source = try rig.scratch.file("big.bin", pattern(3_000_000))
+        let item = try #require(rig.transfers.upload([source], to: "/home/tester", on: Self.target).first)
+        try #require(await wait { item.progress.completedBytes > 300_000 })
+        rig.transfers.pause(item.id)
+        try #require(await wait { item.state == .paused })
+        return item
+    }
+
+    @Test func shutdownWaitsForTheCleanupOfACancelledItem() async throws {
+        try await withRig { rig in
+            let item = try await pausedUpload(rig)
+            rig.transfers.cancel(item.id)
+            await rig.engine.shutdown(deadline: .seconds(5))
+            #expect(rig.server.children(of: "/home/tester").isEmpty)
+            #expect(rig.transfers.pendingCleanups == 0)
+        }
+    }
+
+    @Test func shutdownRightAfterCancellingARunningItemRemovesItsPartial() async throws {
+        try await withRig { rig in
+            rig.server.stallDataFrom = 1_000_000
+            let source = try rig.scratch.file("big.bin", pattern(3_000_000))
+            let item = try #require(rig.transfers.upload([source], to: "/home/tester", on: Self.target).first)
+            try #require(await wait { item.progress.completedBytes > 300_000 })
+            rig.transfers.cancel(item.id)
+            await rig.engine.shutdown(deadline: .seconds(5))
+            #expect(rig.server.children(of: "/home/tester").isEmpty)
+            #expect(item.state == .cancelled)
+        }
+    }
+
+    @Test func shutdownCancelsACleanupThatHangs() async throws {
+        try await withRig { rig in
+            let item = try await pausedUpload(rig)
+            rig.server.unanswered = [13]
+            rig.transfers.cancel(item.id)
+            let started = ContinuousClock.now
+            await rig.engine.shutdown(deadline: .milliseconds(500))
+            #expect(ContinuousClock.now - started < .seconds(3))
+            #expect(rig.transfers.pendingCleanups == 0)
+            #expect(rig.server.sessions.allSatisfy { $0.closed.get() })
+            #expect(!rig.server.children(of: "/home/tester").isEmpty)
+        }
+    }
+
+    @Test func nothingIsCleanedUpAfterShutdown() async throws {
+        try await withRig { rig in
+            let item = try await pausedUpload(rig)
+            await rig.engine.shutdown(deadline: .seconds(2))
+            let connects = rig.transport.connectCount.get()
+            rig.transfers.remove(item.id)
+            #expect(rig.transfers.pendingCleanups == 0)
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(rig.transport.connectCount.get() == connects)
+        }
+    }
+
+    @Test func cancelGivesUpOnAServerThatDoesNotAnswerTheCleanup() async throws {
+        try await withRig { rig in
+            rig.server.stallDataFrom = 1_000_000
+            let source = try rig.scratch.file("big.bin", pattern(3_000_000))
+            let item = try #require(rig.transfers.upload([source], to: "/home/tester", on: Self.target).first)
+            try #require(await wait { item.progress.completedBytes > 300_000 })
+            rig.server.unanswered = [13]
+            rig.transfers.cancel(item.id)
+            #expect(await wait(.seconds(8)) { item.state == .cancelled }, "\(item.state)")
+            rig.server.unanswered = []
+        }
+    }
+
     /// Partials stay so that the same transfer after the next launch continues them.
     @Test func shutdownCancelsAndKeepsThePartials() async throws {
         let rig = try rig()
