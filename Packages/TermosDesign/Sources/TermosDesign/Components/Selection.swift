@@ -327,12 +327,12 @@ private struct SwitchTrack: View {
         let size = PrismControlSize.small
         let flags = InteractionFlags(hovered: isHovering, pressed: isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
         Circle()
-            .fill(!isEnabled ? PrismColorToken.disabledInk : isOn ? .onAccent : .controlOutline)
+            .fill(isEnabled ? PrismColorToken.switchThumb : .disabledInk)
             .frame(width: size.height - 2 * PrismSpacing.s4, height: size.height - 2 * PrismSpacing.s4)
             .padding(PrismSpacing.s4)
             .frame(width: size.height + PrismSpacing.s16, alignment: isOn ? .trailing : .leading)
             .modifier(ControlChrome(
-                shape: Capsule(), flags: flags, solid: isOn ? .statusOkText : nil,
+                shape: Capsule(), flags: flags, solid: isOn ? .switchTrackOn : .switchTrackOff,
                 hasError: false, disabledOutline: .controlOutline
             ))
             .onHover { isHovering = $0 }

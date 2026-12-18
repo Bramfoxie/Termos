@@ -52,6 +52,9 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
     case terminalMagenta
     case terminalCyan
     case terminalSelection
+    case switchTrackOff
+    case switchTrackOn
+    case switchThumb
 
     /// Tokens that are translucent fills over the window background. With Reduce Transparency
     /// they resolve to the same color composited over `background`, so text contrast is unchanged.
@@ -175,6 +178,12 @@ enum PrismColorTable {
             PrismColorEntry(light: c(0xFFFFFF, 0.25), dark: c(0xFFFFFF, 0.04), lightContrast: c(0xFFFFFF, 0.5), darkContrast: c(0xFFFFFF, 0.12))
         case .scrim:
             PrismColorEntry(light: c(0xF0ECF8, 0.55), dark: c(0x06050C, 0.6))
+        case .switchTrackOff:
+            PrismColorEntry(light: c(0x7A7884), dark: c(0x77757F), lightContrast: c(0x62606B), darkContrast: c(0x85838D))
+        case .switchTrackOn:
+            PrismColorEntry(light: c(0x09612C), dark: c(0x23894A), lightContrast: c(0x0D5529), darkContrast: c(0x2A8F51))
+        case .switchThumb:
+            PrismColorEntry(light: c(0xFFFFFF), dark: c(0xFFFFFF))
         case .statusOkText:
             PrismColorEntry(light: c(0x09612C), dark: c(0x4ADE80), lightContrast: c(0x0D5529), darkContrast: c(0x6EE7A0))
         case .statusOkRing:

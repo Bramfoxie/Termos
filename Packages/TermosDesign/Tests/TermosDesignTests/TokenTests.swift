@@ -148,10 +148,10 @@ struct ColorTokenTests {
     func switchContrast(_ appearance: PrismAppearance) {
         for enabled in [false, true] {
             let flags = InteractionFlags(hovered: false, pressed: false, focused: false, enabled: enabled, forced: nil)
-            let off = ControlChrome(shape: Capsule(), flags: flags, solid: nil, hasError: false, disabledOutline: .controlOutline)
-            let on = ControlChrome(shape: Capsule(), flags: flags, solid: .statusOkText, hasError: false, disabledOutline: .controlOutline)
-            let offThumb = enabled ? PrismColorToken.controlOutline : .disabledInk
-            let onThumb = enabled ? PrismColorToken.onAccent : .disabledInk
+            let off = ControlChrome(shape: Capsule(), flags: flags, solid: .switchTrackOff, hasError: false, disabledOutline: .controlOutline)
+            let on = ControlChrome(shape: Capsule(), flags: flags, solid: .switchTrackOn, hasError: false, disabledOutline: .controlOutline)
+            let offThumb = enabled ? PrismColorToken.switchThumb : .disabledInk
+            let onThumb = offThumb
             for token in [PrismColorToken.surface, .glassSurface, .sheetFill] {
                 let backdrop = surface(token, in: appearance)
                 #expect(off.outline.rgba(in: appearance).contrastRatio(with: backdrop) >= 3)
