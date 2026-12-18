@@ -14,7 +14,7 @@ struct WelcomeView: View {
                     .frame(maxWidth: 720)
                     .padding(.bottom, 24)
                 EmptyState(title: l(.welcomeTitle), message: l(.welcomeMessage), mark: .prompt, markSize: 104)
-                QuickConnectView(window: window, compactPrompt: true)
+                QuickConnectView(window: window)
                     .frame(maxWidth: 560)
                     .padding(.top, 32)
                 HStack(alignment: .top, spacing: 16) {

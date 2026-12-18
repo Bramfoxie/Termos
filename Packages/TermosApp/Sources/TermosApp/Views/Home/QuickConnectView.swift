@@ -7,7 +7,6 @@ import TermosStore
 /// highlighted entry, Escape clears the field.
 struct QuickConnectView: View {
     @Bindable var window: WindowModel
-    var compactPrompt = false
     @Environment(\.localizer) private var l
     @Environment(\.prismAppearance) private var appearance
     @FocusState private var focused: Bool
@@ -55,8 +54,7 @@ struct QuickConnectView: View {
         var mono = AttributedString("user@address")
         mono.font = .system(size: 14, weight: .medium, design: .monospaced)
         mono.foregroundColor = PrismColorToken.inkSecondary.color(in: appearance)
-        let lead = compactPrompt ? l(.quickConnectPromptShort) : l(.quickConnectPrompt)
-        return Text(AttributedString(lead + " ") + mono)
+        return Text(AttributedString(l(.quickConnectPrompt) + " ") + mono)
     }
 
     private func submit() {
@@ -94,7 +92,7 @@ struct QuickConnectView: View {
             }
         }
         .padding(6)
-        .frame(maxWidth: 560, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .prismGlass(in: shape, level: .sheet, shadow: .float)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: l(.quickConnectSuggestions)))

@@ -11503,23 +11503,6 @@
         }
       }
     },
-    "quickConnect.promptShort" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Search or type"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Поиск или"
-          }
-        }
-      }
-    },
     "quickConnect.saveAs" : {
       "extractionState" : "manual",
       "localizations" : {

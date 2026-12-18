@@ -631,7 +631,6 @@ public enum L10n: String, CaseIterable, Sendable {
     case quickConnectConnectTo = "quickConnect.connectTo"
     case quickConnectNoMatch = "quickConnect.noMatch"
     case quickConnectPrompt = "quickConnect.prompt"
-    case quickConnectPromptShort = "quickConnect.promptShort"
     case quickConnectSaveAs = "quickConnect.saveAs"
     case quickConnectSuggestions = "quickConnect.suggestions"
     case quitConfirm = "quit.confirm"
