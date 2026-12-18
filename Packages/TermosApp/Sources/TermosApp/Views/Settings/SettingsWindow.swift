@@ -160,7 +160,7 @@ struct SettingsHero<Trailing: View>: View {
                     .foregroundStyle(.white)
                     .frame(width: 64, height: 64)
                     .background {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous)
                             .fill(LinearGradient(colors: colors.map(\.color), startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
                     .shadow(color: (colors.first ?? .violet).wash(0.35), radius: 10, y: 4)
