@@ -36,7 +36,7 @@ struct SecuritySettingsPane: View {
                         SettingsRow(title: l(.securityClipboardClear), systemImage: "doc.on.clipboard") { valueText(l(.securitySeconds, 90)) }
                     }
                     SettingsSection(title: l(.securityHostKeys), note: l(.securityHostKeysNote)) {
-                        SummaryRow(l(.securityHostKeysTitle), detail: l(.securityHostKeysDetail), systemImage: "checkmark.shield", color: .green) { EmptyView() }
+                        SummaryRow(l(.securityHostKeysTitle), detail: l(.securityHostKeysDetail), systemImage: "checkmark.shield", color: .green, horizontalPadding: PrismSpacing.s12) { EmptyView() }
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -116,7 +116,8 @@ struct SecuritySettingsPane: View {
                     storedWhere,
                     detail: l(.securitySecretCounts, model.passwordCount, model.keyCount, model.passphraseCount),
                     systemImage: "lock.fill",
-                    color: .slate
+                    color: .slate,
+                    horizontalPadding: PrismSpacing.s12
                 ) { EmptyView() }
                 if model.identities.isEmpty {
                     PanelEmptyState(systemImage: "person.badge.key", title: l(.securityNoIdentitiesTitle), message: l(.securityNoIdentitiesMessage))
