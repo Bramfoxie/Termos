@@ -183,14 +183,12 @@ public final class AIForwardService: AIForwardDirectory {
     }
 
     /// Stops and disables the forwards an agent started whose host or route no longer match
-    /// their start, or whose policy became stricter. Forgets those that stopped by other means.
+    /// their start, or whose policy became stricter. Forgets those that were turned off or
+    /// deleted by other means; one that only waits to run again stays tracked.
     func refresh(hosts snapshot: [HostSnapshot]) {
         let byID = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (id, expected) in started {
-            guard engine.state(of: id).isRunning else {
-                started[id] = nil
-                continue
-            }
+            if !engine.state(of: id).isRunning { forgetIfTurnedOff(id, expected) }
             let host = byID[expected.hostID]
             let current = host.map { (pin: AIRoutePin.make($0.id, in: snapshot), host: $0) }
             if let current, current.pin == expected.pin, current.host.aiVisible {
@@ -205,6 +203,13 @@ public final class AIForwardService: AIForwardDirectory {
     /// Stops and disables every forward an agent started, for AI access turning off.
     func revokeAll() {
         for (id, expected) in started { revoke(id, expected) }
+    }
+
+    private func forgetIfTurnedOff(_ id: UUID, _ expected: Started) {
+        Task { @MainActor in
+            guard await !Self.isEnabled(id, forwards: forwards) else { return }
+            if started[id] == expected, !engine.state(of: id).isRunning { started[id] = nil }
+        }
     }
 
     private func revoke(_ id: UUID, _ expected: Started) {

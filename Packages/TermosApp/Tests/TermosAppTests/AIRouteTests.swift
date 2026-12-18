@@ -147,6 +147,34 @@ struct AIRouteTests {
         await rig.stop()
     }
 
+    @Test func aSuspendedAgentForwardStaysTracked() async throws {
+        let rig = try await AIRig.make()
+        rig.environment.settings.disconnectOnLock = true
+        let id = try await startForward(rig, confirmation: .neverConfirm, port: 15445)
+        let forwards = rig.environment.sessions.forwards
+        let host = try #require(rig.environment.library.hosts.first)
+
+        rig.environment.sessions.engine.handle(.screenLocked)
+        #expect(await eventually { !forwards.state(of: id).isRunning })
+        // A library change while the screen is locked.
+        var renamed = HostEdit(host)
+        renamed.label = "web-2"
+        _ = try await rig.environment.hosts.update(host.id, renamed)
+        await rig.environment.library.reload()
+        try await Task.sleep(for: .milliseconds(100))
+        rig.environment.sessions.engine.handle(.screenUnlocked)
+        #expect(await eventually { forwards.state(of: id).isRunning })
+
+        var hidden = renamed
+        hidden.aiVisible = false
+        _ = try await rig.environment.hosts.update(host.id, hidden)
+        await rig.environment.library.reload()
+
+        #expect(await isTurnedOff(rig, id))
+        #expect(!forwards.state(of: id).isRunning)
+        await rig.stop()
+    }
+
     @Test func forwardApprovalDoesNotEnableAnEditedRule() async throws {
         let rig = try await AIRig.make()
         let host = try await rig.host("web", confirmation: .alwaysConfirm)
