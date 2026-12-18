@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TermosDesign
 import TermosSession
 import TermosSFTP
 import UniformTypeIdentifiers
@@ -41,6 +42,7 @@ struct RemoteFileTable: NSViewRepresentable {
     let model: RemoteBrowserModel
     let text: RemoteFileTableText
     let locale: Locale
+    let appearance: PrismAppearance
     let actions: RemoteFileTableActions
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -61,6 +63,7 @@ struct RemoteFileTable: NSViewRepresentable {
         table.headerView = NSTableHeaderView()
         for column in Column.allCases {
             let tableColumn = NSTableColumn(identifier: column.identifier)
+            tableColumn.title = column.title(text)
             tableColumn.width = column.width
             tableColumn.minWidth = column.minWidth
             tableColumn.sortDescriptorPrototype = NSSortDescriptor(key: column.rawValue, ascending: true)
@@ -96,6 +99,8 @@ struct RemoteFileTable: NSViewRepresentable {
             for column in Column.allCases {
                 table.tableColumn(withIdentifier: column.identifier)?.title = column.title(text)
             }
+            // A title change alone does not redraw a header AppKit already drew.
+            table.headerView?.needsDisplay = true
         }
         let descriptor = NSSortDescriptor(key: model.sort.column.rawValue, ascending: model.sort.ascending)
         if table.sortDescriptors.first != descriptor {
@@ -209,7 +214,9 @@ struct RemoteFileTable: NSViewRepresentable {
             let cell = (tableView.makeView(withIdentifier: identifier, owner: nil) as? RemoteCellView) ?? RemoteCellView(identifier: identifier, showsIcon: column == .name)
             switch column {
             case .name:
-                cell.set(text: entry.name, symbol: Self.symbol(for: entry), secondary: false, monospaced: false)
+                cell.set(
+                    text: entry.name, symbol: Self.symbol(for: entry), secondary: false, monospaced: false,
+                    appearance: parent?.appearance ?? .light)
                 cell.toolTip = entry.kind == .symlink ? (parent.map { $0.text.linkTo } ?? "") : nil
             case .size:
                 let size = entry.kind == .file ? entry.size.map { Int64(clamping: $0).formatted(.byteCount(style: .file).locale(parent?.locale ?? .current)) } : nil
@@ -422,14 +429,23 @@ final class RemoteCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func set(text: String, symbol: String?, secondary: Bool, monospaced: Bool, alignment: NSTextAlignment = .left) {
+    func set(
+        text: String, symbol: String?, secondary: Bool, monospaced: Bool, alignment: NSTextAlignment = .left,
+        appearance: PrismAppearance = .light
+    ) {
         label.stringValue = text
         label.alignment = alignment
         label.textColor = secondary ? .secondaryLabelColor : .labelColor
         label.font = monospaced ? Self.monospacedFont : Self.textFont
         if let symbol {
             icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            icon.contentTintColor = symbol.hasPrefix("folder") ? .controlAccentColor : .secondaryLabelColor
+            if symbol.hasPrefix("folder") {
+                let accent = PrismColorToken.accent.rgba(in: appearance)
+                icon.contentTintColor = NSColor(
+                    srgbRed: accent.red, green: accent.green, blue: accent.blue, alpha: accent.alpha)
+            } else {
+                icon.contentTintColor = .secondaryLabelColor
+            }
         }
     }
 }

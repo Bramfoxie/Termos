@@ -12,6 +12,7 @@ struct RemoteFilesPanel: View {
     let summary: HostSummary
     let center: TransferCenter
     @Environment(\.localizer) private var l
+    @Environment(\.prismAppearance) private var prismAppearance
     @State private var pathText = ""
     @State private var editingPath = false
     @State private var naming: Naming?
@@ -40,7 +41,7 @@ struct RemoteFilesPanel: View {
                 .padding(.bottom, 8)
             PrismHairline()
             ZStack {
-                RemoteFileTable(model: model, text: tableText, locale: l.locale, actions: tableActions)
+                RemoteFileTable(model: model, text: tableText, locale: l.locale, appearance: prismAppearance, actions: tableActions)
                     .opacity(model.path == nil ? 0 : 1)
                 stateOverlay
             }
