@@ -58,24 +58,9 @@ struct RoutesView: View {
     private var enabledCount: Int { library.routes.filter(\.enabled).count }
 
     private var emptyState: some View {
-        GlassCard(padding: 28) {
-            VStack(spacing: 14) {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .accessibilityHidden(true)
-                Text(verbatim: l(.routesEmptyTitle))
-                    .prismText(.sectionHead)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                Text(verbatim: l(.routesEmptyMessage))
-                    .font(PrismTextStyle.body.font)
-                    .foregroundStyle(PrismColorToken.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 440)
-                Button { window.newRoute() } label: { Text(verbatim: l(.routesNew)) }
-                    .buttonStyle(.prismPrimary)
-            }
-            .frame(maxWidth: .infinity)
+        ServiceEmptyCard(systemImage: "arrow.triangle.branch", title: l(.routesEmptyTitle), message: l(.routesEmptyMessage)) {
+            Button { window.newRoute() } label: { Text(verbatim: l(.routesNew)) }
+                .buttonStyle(.prismPrimary)
         }
     }
 }
@@ -91,33 +76,33 @@ private struct RouteAccessCard: View {
 
     var body: some View {
         let content = self.content
-        HStack(alignment: .center, spacing: 14) {
-            Image(systemName: content.symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(content.tint)
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(PrismColorToken.hairline))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: content.title)
-                    .prismText(.cardTitle)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                Text(verbatim: content.message)
-                    .font(PrismTextStyle.caption.font)
-                    .foregroundStyle(content.isError ? PrismColorToken.statusBadText : PrismColorToken.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        GlassCard {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: content.symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(content.tint)
+                    .frame(width: 34, height: 34)
+                    .background(RoundedRectangle(cornerRadius: PrismRadius.field, style: .continuous).fill(PrismColorToken.hairline))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: content.title)
+                        .prismText(.cardTitle)
+                        .foregroundStyle(PrismColorToken.inkPrimary)
+                    Text(verbatim: content.message)
+                        .font(PrismTextStyle.caption.font)
+                        .foregroundStyle(content.isError ? PrismColorToken.statusBadText : PrismColorToken.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                action
             }
-            Spacer(minLength: 12)
-            action
-        }
-        .padding(16)
-        .background {
-            RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous).fill(PrismColorToken.glassFill)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous)
-                .strokeBorder(content.emphasized ? AnyShapeStyle(PrismColorToken.accent) : AnyShapeStyle(PrismColorToken.rimSoft),
-                              lineWidth: content.emphasized ? 1.5 : 0.5)
+            if content.emphasized {
+                RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous)
+                    .strokeBorder(PrismColorToken.accent, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
         }
         .accessibilityElement(children: .contain)
     }
@@ -191,32 +176,46 @@ private struct RouteCard: View {
             get: { route.enabled },
             set: { value in Task { await window.actions.setRouteEnabled(value, route: route.id) } }
         )
-        HStack(spacing: 14) {
-            Image(systemName: RoutePresentation.symbol(route))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(PrismColorToken.accent)
-                .frame(width: 30, height: 30)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(PrismColorToken.accentSoft))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: RoutePresentation.title(route))
-                    .prismText(.cardTitle)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                    .lineLimit(1)
-                Text(verbatim: subtitle)
-                    .font(PrismTextStyle.caption.font)
-                    .foregroundStyle(PrismColorToken.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if route.enabled, let detail = state.detail {
-                    Text(verbatim: detail)
-                        .font(PrismTextStyle.caption.font)
-                        .foregroundStyle(state.isProblem ? PrismColorToken.statusBadText : PrismColorToken.inkTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        ServiceRowCard(
+            symbol: .system(RoutePresentation.symbol(route)),
+            tint: .violet,
+            title: RoutePresentation.title(route),
+            subtitle: subtitle,
+            isSelected: isSelected
+        ) {
+            if route.enabled, let detail = state.detail {
+                Text(verbatim: detail)
+                    .prismText(.caption)
+                    .foregroundStyle(state.isProblem ? PrismColorToken.statusBadText : PrismColorToken.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 12)
+            // Under the text: beside the switch these buttons would leave the name no room.
+            if state.canReplace || (route.enabled && !state.offers.isEmpty) {
+                offers(state)
+            }
+        } actions: {
             StatusLabel(state.text, status: state.status, size: .small)
+            Toggle(isOn: enabled) { EmptyView() }
+                .toggleStyle(PrismSwitchToggleStyle())
+                .fixedSize()
+                .accessibilityLabel(Text(verbatim: l(.routeEnableNamed, RoutePresentation.title(route))))
+        }
+        .onTapGesture { window.editRoute(route.id) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(Text(verbatim: l(.routeEditHint)))
+        .contextMenu {
+            Button { window.editRoute(route.id) } label: { Text(verbatim: l(.routeEdit)) }
+            Button { enabled.wrappedValue.toggle() } label: { Text(verbatim: route.enabled ? l(.routeDisable) : l(.routeEnable)) }
+            Divider()
+            Button(role: .destructive) { window.pendingDeletion = .route(route) } label: { Text(verbatim: l(.routeDelete)) }
+        }
+        .accessibilityAction(named: Text(verbatim: route.enabled ? l(.routeDisable) : l(.routeEnable))) { enabled.wrappedValue.toggle() }
+        .accessibilityAction(named: Text(verbatim: l(.routeDelete))) { window.pendingDeletion = .route(route) }
+    }
+
+    @ViewBuilder private func offers(_ state: RouteStatusText) -> some View {
+        HStack(spacing: PrismSpacing.s8) {
             if state.canReplace {
                 Button { Task { await window.actions.replaceExistingRoute(route.id) } } label: { Text(verbatim: l(.routeReplace)) }
                     .buttonStyle(.prism(.secondary, size: .small))
@@ -232,34 +231,8 @@ private struct RouteCard: View {
                     .help(Text(verbatim: l(.routeUseInterfaceHelp, name)))
                 }
             }
-            Toggle(isOn: enabled) { EmptyView() }
-                .toggleStyle(PrismSwitchToggleStyle())
-                .fixedSize()
-                .accessibilityLabel(Text(verbatim: l(.routeEnableNamed, RoutePresentation.title(route))))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(minHeight: 64)
-        .background {
-            RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous).fill(PrismColorToken.glassFill)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous)
-                .strokeBorder(isSelected ? AnyShapeStyle(PrismColorToken.accent) : AnyShapeStyle(PrismColorToken.rimSoft), lineWidth: isSelected ? 1.5 : 0.5)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous))
-        .onTapGesture { window.editRoute(route.id) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint(Text(verbatim: l(.routeEditHint)))
-        .contextMenu {
-            Button { window.editRoute(route.id) } label: { Text(verbatim: l(.routeEdit)) }
-            Button { enabled.wrappedValue.toggle() } label: { Text(verbatim: route.enabled ? l(.routeDisable) : l(.routeEnable)) }
-            Divider()
-            Button(role: .destructive) { window.pendingDeletion = .route(route) } label: { Text(verbatim: l(.routeDelete)) }
-        }
-        .accessibilityAction(named: Text(verbatim: route.enabled ? l(.routeDisable) : l(.routeEnable))) { enabled.wrappedValue.toggle() }
-        .accessibilityAction(named: Text(verbatim: l(.routeDelete))) { window.pendingDeletion = .route(route) }
+        .padding(.top, PrismSpacing.s4)
     }
 
     private var subtitle: String {

@@ -87,8 +87,8 @@ struct ForwardsView: View {
     private var sections: some View {
         let sections = model.sections
         if model.filtered.isEmpty {
-            GlassCard(padding: 14) {
-                PanelEmptyState(systemImage: "line.3.horizontal.decrease", title: l(.forwardsNoMatchTitle), message: l(.forwardsNoMatchMessage))
+            ServiceEmptyCard(systemImage: "line.3.horizontal.decrease", title: l(.forwardsNoMatchTitle), message: l(.forwardsNoMatchMessage)) {
+                EmptyView()
             }
             .padding(.bottom, 20)
         }
@@ -100,24 +100,9 @@ struct ForwardsView: View {
     }
 
     private func emptyState(title: String, message: String, action: String, perform: @escaping () -> Void) -> some View {
-        GlassCard(padding: 28) {
-            VStack(spacing: 14) {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .accessibilityHidden(true)
-                Text(verbatim: title)
-                    .prismText(.sectionHead)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                Text(verbatim: message)
-                    .font(PrismTextStyle.body.font)
-                    .foregroundStyle(PrismColorToken.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
-                Button(action: perform) { Text(verbatim: action) }
-                    .buttonStyle(.prismPrimary)
-            }
-            .frame(maxWidth: .infinity)
+        ServiceEmptyCard(systemImage: "arrow.left.arrow.right", title: title, message: message) {
+            Button(action: perform) { Text(verbatim: action) }
+                .buttonStyle(.prismPrimary)
         }
     }
 }
@@ -158,12 +143,12 @@ private struct ForwardSection: View {
                         .accessibilityLabel(Text(verbatim: l(.folderActions, folder.name)))
                     }
                 }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 4)
+                .padding(PrismSpacing.s4)
                 .background {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: PrismRadius.field, style: .continuous)
                         .fill(isTargeted ? AnyShapeStyle(PrismColorToken.accentSoft) : AnyShapeStyle(Color.clear))
                 }
+                .padding(.horizontal, -PrismSpacing.s4)
                 .dropDestination(for: LibraryItemReference.self) { items, _ in
                     var moved = false
                     for case .forward(let id) in items {
@@ -211,37 +196,27 @@ private struct ForwardCard: View {
             get: { forward.enabled },
             set: { value in Task { await window.actions.setForwardEnabled(value, forward: forward.id) } }
         )
-        HStack(spacing: 14) {
-            Image(systemName: forwardSymbol(forward.kind))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(color.color)
-                .frame(width: 30, height: 30)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(color.wash(0.16)))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: forward.name)
-                    .prismText(.cardTitle)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                    .lineLimit(1)
-                Text(verbatim: l.forwardKindName(forward.kind) + " \u{00B7} " + ForwardFormat.route(forward, state: environment.sessions.forwards.state(of: forward.id), library: environment.library, localizer: l, namesDynamicKind: false))
-                    .font(PrismTextStyle.caption.font)
-                    .foregroundStyle(PrismColorToken.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let detail = state.detail {
-                    Text(verbatim: detail)
-                        .font(PrismTextStyle.caption.font)
-                        .foregroundStyle(state.status == .failed ? PrismColorToken.statusBadText : PrismColorToken.inkTertiary)
-                        .lineLimit(2)
-                }
-                if exposed {
-                    Label { Text(verbatim: l(.forwardExposed)) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
-                        .font(PrismTextStyle.caption.font)
-                        .foregroundStyle(PrismColorToken.statusWarnText)
-                        .help(Text(verbatim: l(.forwardExposedHelp, forward.rules.first?.bindAddress ?? "")))
-                }
+        let route = ForwardFormat.route(forward, state: runtime, library: environment.library, localizer: l, namesDynamicKind: false)
+        ServiceRowCard(
+            symbol: .system(forwardSymbol(forward.kind)),
+            tint: color,
+            title: forward.name,
+            subtitle: l.forwardKindName(forward.kind) + " \u{00B7} " + route,
+            isSelected: isSelected
+        ) {
+            if let detail = state.detail {
+                Text(verbatim: detail)
+                    .prismText(.caption)
+                    .foregroundStyle(state.status == .failed ? PrismColorToken.statusBadText : PrismColorToken.inkTertiary)
+                    .lineLimit(2)
             }
-            Spacer(minLength: 12)
+            if exposed {
+                Label { Text(verbatim: l(.forwardExposed)) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
+                    .prismText(.caption)
+                    .foregroundStyle(PrismColorToken.statusWarnText)
+                    .help(Text(verbatim: l(.forwardExposedHelp, forward.rules.first?.bindAddress ?? "")))
+            }
+        } actions: {
             if forward.rulesCorrupt {
                 StatusLabel(l(.forwardRulesDamaged), status: .failed, size: .small)
             } else {
@@ -259,23 +234,11 @@ private struct ForwardCard: View {
                 .fixedSize()
                 .accessibilityLabel(Text(verbatim: l(.forwardEnableNamed, forward.name)))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(minHeight: 64)
-        .background {
-            RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous)
-                .fill(PrismColorToken.glassFill)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous)
-                .strokeBorder(isSelected ? AnyShapeStyle(PrismColorToken.accent) : AnyShapeStyle(PrismColorToken.rimSoft), lineWidth: isSelected ? 1.5 : 0.5)
-        }
         .overlay(alignment: .top) {
             if isTargeted {
                 Capsule().fill(PrismColorToken.accent).frame(height: 3).offset(y: -7).allowsHitTesting(false)
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: PrismRadius.card, style: .continuous))
         .onTapGesture { window.editForward(forward.id) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

@@ -27,8 +27,8 @@ struct HostsView: View {
                 if model.members.isEmpty {
                     emptyFolder
                 } else if hosts.isEmpty {
-                    GlassCard(padding: 14) {
-                        PanelEmptyState(systemImage: "magnifyingglass", title: l(.hostsNoMatchTitle), message: l(.hostsNoMatchMessage, model.searchText))
+                    ServiceEmptyCard(systemImage: "magnifyingglass", title: l(.hostsNoMatchTitle), message: l(.hostsNoMatchMessage, model.searchText)) {
+                        EmptyView()
                     }
                 } else {
                     TimelineView(.everyMinute) { context in
@@ -121,23 +121,13 @@ struct HostsView: View {
     }
 
     private var emptyFolder: some View {
-        GlassCard(padding: 24) {
-            VStack(spacing: 14) {
-                Image(systemName: model.folder == nil ? "server.rack" : "tray")
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .accessibilityHidden(true)
-                Text(verbatim: model.folder == nil ? l(.hostsEmptyTitle) : l(.folderEmptyTitle))
-                    .prismText(.sectionHead)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                Text(verbatim: model.folder == nil ? l(.hostsEmptyMessage) : l(.folderEmptyMessage))
-                    .font(PrismTextStyle.body.font)
-                    .foregroundStyle(PrismColorToken.inkSecondary)
-                    .multilineTextAlignment(.center)
-                Button { window.newHost() } label: { Text(verbatim: l(.toolbarNewHost)) }
-                    .buttonStyle(.prismPrimary)
-            }
-            .frame(maxWidth: .infinity)
+        ServiceEmptyCard(
+            systemImage: model.folder == nil ? "server.rack" : "tray",
+            title: model.folder == nil ? l(.hostsEmptyTitle) : l(.folderEmptyTitle),
+            message: model.folder == nil ? l(.hostsEmptyMessage) : l(.folderEmptyMessage)
+        ) {
+            Button { window.newHost() } label: { Text(verbatim: l(.toolbarNewHost)) }
+                .buttonStyle(.prismPrimary)
         }
     }
 }

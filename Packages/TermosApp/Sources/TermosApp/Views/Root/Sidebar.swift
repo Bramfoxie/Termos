@@ -130,7 +130,7 @@ struct SidebarView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(PrismColorToken.inkTertiary)
                     .frame(width: 22, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(PrismColorToken.hairline))
+                    .background(RoundedRectangle(cornerRadius: PrismRadius.tile(22), style: .continuous).fill(PrismColorToken.hairline))
                 Text(verbatim: l(.sidebarNewFolder))
                     .prismText(.sidebarItem)
                     .foregroundStyle(PrismColorToken.inkSecondary)
