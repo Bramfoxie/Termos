@@ -163,7 +163,6 @@ struct SettingsHero<Trailing: View>: View {
                         RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous)
                             .fill(LinearGradient(colors: colors.map(\.color), startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
-                    .shadow(color: (colors.first ?? .violet).wash(0.35), radius: 10, y: 4)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: title)
