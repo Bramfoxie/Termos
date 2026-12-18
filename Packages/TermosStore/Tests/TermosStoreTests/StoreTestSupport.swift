@@ -20,10 +20,10 @@ struct StoreFixture {
     init(container: ModelContainer, secrets: any SecretStore = InMemorySecretStore()) throws {
         self.container = container
         self.secrets = secrets
-        self.folders = LiveFolderRepository(container: container, secretStore: secrets)
+        self.folders = LiveFolderRepository(container: container)
         self.identities = LiveIdentityRepository(container: container, secretStore: secrets)
         self.hosts = LiveHostRepository(container: container, secretStore: secrets)
-        self.forwards = LiveForwardRepository(container: container, secretStore: secrets)
+        self.forwards = LiveForwardRepository(container: container)
         self.routes = LiveNetworkRouteRepository(container: container)
     }
 }

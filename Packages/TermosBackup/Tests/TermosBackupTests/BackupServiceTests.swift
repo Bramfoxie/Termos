@@ -248,10 +248,10 @@ private final class LibraryFixture {
             name: "Remote forwarding", kind: .remote, host: main, folder: forwards, enabled: true,
             autoStart: .always, tint: .violet, sortIndex: 2, createdAt: earlier, lastConnectedAt: later
         )
-        forward.decodedRules = [
+        forward.rulesData = Forward.encodeRules([
             ForwardRule(bindAddress: "::1", listenPort: 0, destinationHost: "jump.test", destinationPort: 4242),
             ForwardRule(bindAddress: "127.0.0.1", listenPort: 4500, destinationHost: "server.test", destinationPort: 2227),
-        ]
+        ]) ?? Data()
         let route = NetworkRoute(
             name: "Via VPN", enabled: true, destinationKind: .host, host: main, via: .interface,
             replacesExisting: true, sortIndex: 22, createdAt: earlier

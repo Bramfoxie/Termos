@@ -114,13 +114,6 @@ public final class Forward {
         return payload.rules
     }
 
-    public var decodedRules: [ForwardRule]? {
-        get { Self.decodeRules(rulesData) }
-        set {
-            guard let rules = newValue, let data = Self.encodeRules(rules) else { return }
-            rulesData = data
-        }
-    }
 }
 
 public struct ForwardSnapshot: Codable, Sendable, Equatable, Identifiable {

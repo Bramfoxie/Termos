@@ -20,42 +20,23 @@ public enum KeyImport {
     public static let sshKeygenPath = "/usr/bin/ssh-keygen"
     public static let importTimeout: TimeInterval = 30
 
-    static var sshKeygenOverride: String? {
-        get { overrideBox.value }
-        set { overrideBox.value = newValue }
-    }
-
-    private final class OverrideBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: String?
-        var value: String? {
-            get {
-                lock.lock()
-                defer { lock.unlock() }
-                return stored
-            }
-            set {
-                lock.lock()
-                defer { lock.unlock() }
-                stored = newValue
-            }
-        }
-    }
-
-    private static let overrideBox = OverrideBox()
-
-    private static var sshKeygen: String { sshKeygenOverride ?? sshKeygenPath }
     private static var log: Logger { AppLog(category: .store).logger }
 
-    public static func importKey(at url: URL, timeout: TimeInterval = importTimeout) async throws -> ImportedKey {
-        try await importKey(readKeyFile(at: url), timeout: timeout)
+    public static func importKey(
+        at url: URL, timeout: TimeInterval = importTimeout,
+        sshKeygenPath: String = KeyImport.sshKeygenPath
+    ) async throws -> ImportedKey {
+        try await importKey(readKeyFile(at: url), timeout: timeout, sshKeygenPath: sshKeygenPath)
     }
 
-    public static func importKey(_ data: Data, timeout: TimeInterval = importTimeout) async throws -> ImportedKey {
+    public static func importKey(
+        _ data: Data, timeout: TimeInterval = importTimeout,
+        sshKeygenPath: String = KeyImport.sshKeygenPath
+    ) async throws -> ImportedKey {
         try Task.checkCancellation()
         let holder = Invocation()
         let task = Task.detached(priority: .utility) {
-            try workerImport(data, timeout: timeout, holder: holder)
+            try workerImport(data, timeout: timeout, sshKeygenPath: sshKeygenPath, holder: holder)
         }
         return try await withTaskCancellationHandler {
             try await task.value
@@ -64,14 +45,17 @@ public enum KeyImport {
         }
     }
 
-    private static func workerImport(_ data: Data, timeout: TimeInterval, holder: Invocation) throws -> ImportedKey {
+    private static func workerImport(
+        _ data: Data, timeout: TimeInterval, sshKeygenPath: String, holder: Invocation
+    ) throws -> ImportedKey {
         guard data.count <= StoreValidation.maxKeyBytes else { throw StoreError.keyTooLarge }
         guard let text = String(data: data, encoding: .utf8) else { throw StoreError.notPrivateKey }
         try StoreValidation.privateKeyText(text)
         if holder.cancelRequested { throw CancellationError() }
         let staging = try makeStaging()
         do {
-            let key = try runImport(text: text, staging: staging, timeout: timeout, holder: holder)
+            let key = try runImport(
+                text: text, staging: staging, timeout: timeout, sshKeygenPath: sshKeygenPath, holder: holder)
             do {
                 try FileManager.default.removeItem(at: staging.directory)
             } catch {
@@ -89,6 +73,7 @@ public enum KeyImport {
         text: String,
         staging: Staging,
         timeout: TimeInterval,
+        sshKeygenPath: String,
         holder: Invocation
     ) throws -> ImportedKey {
         sweepAbandonedStaging()
@@ -100,18 +85,21 @@ public enum KeyImport {
         try writeExclusive(Data(text.utf8), to: staging.key)
         try writeExclusive(Data(), to: staging.out)
         try writeExclusive(Data(), to: staging.err)
-        let fingerprintLine = try fingerprintLine(staging: staging, holder: holder)
+        let fingerprintLine = try fingerprintLine(staging: staging, sshKeygenPath: sshKeygenPath, holder: holder)
         let keyType = try keyType(from: fingerprintLine)
         let fingerprint = try fingerprint(from: fingerprintLine)
-        let isEncrypted = try detectEncryption(staging: staging, holder: holder)
+        let isEncrypted = try detectEncryption(staging: staging, sshKeygenPath: sshKeygenPath, holder: holder)
         return ImportedKey(isEncrypted: isEncrypted, keyType: keyType, fingerprint: fingerprint)
     }
 
-    private static func fingerprintLine(staging: Staging, holder: Invocation) throws -> String {
+    private static func fingerprintLine(
+        staging: Staging, sshKeygenPath: String, holder: Invocation
+    ) throws -> String {
         if holder.cancelRequested { throw CancellationError() }
         let output = try runSSHKeygen(
             arguments: ["-l", "-E", "sha256", "-f", staging.key.path],
             staging: staging,
+            sshKeygenPath: sshKeygenPath,
             holder: holder
         )
         if holder.timedOut { throw StoreError.keyImportTimeout }
@@ -147,11 +135,14 @@ public enum KeyImport {
         return tokens[1]
     }
 
-    private static func detectEncryption(staging: Staging, holder: Invocation) throws -> Bool {
+    private static func detectEncryption(
+        staging: Staging, sshKeygenPath: String, holder: Invocation
+    ) throws -> Bool {
         if holder.cancelRequested { throw CancellationError() }
         let output = try runSSHKeygen(
             arguments: ["-y", "-f", staging.key.path, "-P", ""],
             staging: staging,
+            sshKeygenPath: sshKeygenPath,
             holder: holder
         )
         if holder.timedOut { throw StoreError.keyImportTimeout }
@@ -164,10 +155,11 @@ public enum KeyImport {
     private static func runSSHKeygen(
         arguments: [String],
         staging: Staging,
+        sshKeygenPath: String,
         holder: Invocation
     ) throws -> (status: Int32, stdout: String, stderr: String) {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: sshKeygen, isDirectory: false)
+        process.executableURL = URL(fileURLWithPath: sshKeygenPath, isDirectory: false)
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
         let outHandle: FileHandle

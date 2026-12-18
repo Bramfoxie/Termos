@@ -117,10 +117,10 @@ public final class AppEnvironment {
         launch: LaunchOptions = LaunchOptions(),
         routing: RouteController? = nil
     ) {
-        folders = LiveFolderRepository(container: container, secretStore: secretStore)
+        folders = LiveFolderRepository(container: container)
         hosts = LiveHostRepository(container: container, secretStore: secretStore)
         identities = LiveIdentityRepository(container: container, secretStore: secretStore)
-        forwards = LiveForwardRepository(container: container, secretStore: secretStore)
+        forwards = LiveForwardRepository(container: container)
         routes = LiveNetworkRouteRepository(container: container)
         let routeController = routing ?? RouteSetup.inert()
         self.routing = routeController

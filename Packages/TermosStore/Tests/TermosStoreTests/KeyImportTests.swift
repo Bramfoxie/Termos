@@ -138,12 +138,10 @@ struct KeyImportTests {
         let directory = try generateKeys()
         defer { try? FileManager.default.removeItem(at: directory) }
         let hang = try writeHelperScript("#!/bin/sh\nsleep 30\n", directory: directory, name: "hang.sh")
-        KeyImport.sshKeygenOverride = hang.path
-        defer { KeyImport.sshKeygenOverride = nil }
         let key = try Data(contentsOf: directory.appendingPathComponent("k_ed"))
         let before = stagingEntryCount()
         await #expect(throws: StoreError.keyImportTimeout) {
-            try await KeyImport.importKey(key, timeout: 2)
+            try await KeyImport.importKey(key, timeout: 2, sshKeygenPath: hang.path)
         }
         #expect(stagingEntryCount() == before)
     }
@@ -152,11 +150,9 @@ struct KeyImportTests {
         let directory = try generateKeys()
         defer { try? FileManager.default.removeItem(at: directory) }
         let hang = try writeHelperScript("#!/bin/sh\nsleep 30\n", directory: directory, name: "hang.sh")
-        KeyImport.sshKeygenOverride = hang.path
-        defer { KeyImport.sshKeygenOverride = nil }
         let key = try Data(contentsOf: directory.appendingPathComponent("k_ed"))
         let before = stagingEntryCount()
-        let task = Task { try await KeyImport.importKey(key, timeout: 30) }
+        let task = Task { try await KeyImport.importKey(key, timeout: 30, sshKeygenPath: hang.path) }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(stagingEntryCount() == before)
@@ -182,10 +178,8 @@ struct KeyImportTests {
         let script = try writeHelperScript(inspector, directory: directory, name: "inspect.sh")
         setenv("TERMOS_KEYIMPORT_PERM_OUT", probe.path, 1)
         defer { unsetenv("TERMOS_KEYIMPORT_PERM_OUT") }
-        KeyImport.sshKeygenOverride = script.path
-        defer { KeyImport.sshKeygenOverride = nil }
         let key = try Data(contentsOf: directory.appendingPathComponent("k_ed"))
-        let imported = try await KeyImport.importKey(key, timeout: 10)
+        let imported = try await KeyImport.importKey(key, timeout: 10, sshKeygenPath: script.path)
         #expect(imported.keyType == "ED25519")
         let modes = try String(contentsOf: probe, encoding: .utf8).split(separator: "\n").map(String.init)
         #expect(modes == ["600", "700"])

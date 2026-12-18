@@ -46,11 +46,9 @@ public protocol FolderRepository: Sendable {
 
 public struct LiveFolderRepository: FolderRepository {
     private let container: ModelContainer
-    private let secrets: any SecretStore
 
-    public init(container: ModelContainer, secretStore: any SecretStore) {
+    public init(container: ModelContainer) {
         self.container = container
-        self.secrets = secretStore
     }
 
     public func list(kind: FolderKind?) throws -> [FolderSnapshot] {

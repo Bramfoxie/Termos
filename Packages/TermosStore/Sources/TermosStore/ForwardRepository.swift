@@ -79,11 +79,9 @@ public protocol ForwardRepository: Sendable {
 
 public struct LiveForwardRepository: ForwardRepository {
     private let container: ModelContainer
-    private let secrets: any SecretStore
 
-    public init(container: ModelContainer, secretStore: any SecretStore) {
+    public init(container: ModelContainer) {
         self.container = container
-        self.secrets = secretStore
     }
 
     public func list(folderID: UUID?) throws -> [ForwardSnapshot] {
