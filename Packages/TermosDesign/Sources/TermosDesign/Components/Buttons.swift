@@ -61,18 +61,24 @@ struct PrismButtonBody: View {
             .font(.system(size: size.fontSize, weight: .semibold))
             .labelStyle(PrismButtonLabelStyle())
             .lineLimit(1)
-            .foregroundStyle(isEnabled ? foreground : .disabledInk)
+            .foregroundStyle(kind.ink(isEnabled: isEnabled))
             .padding(.horizontal, size.horizontalPadding)
             .frame(height: size.height)
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .controlChrome(size: size, flags: flags, solid: solid)
+            .controlChrome(size: size, flags: flags, solid: kind.solid)
             .onHover { isHovering = $0 }
             .focusEffectDisabled()
             .prismAnimation(PrismMotion.quick, value: flags)
     }
+}
 
-    private var foreground: PrismColorToken {
-        switch kind {
+extension PrismButtonStyle.Kind {
+    func ink(isEnabled: Bool) -> PrismColorToken {
+        isEnabled ? foreground : .disabledInk
+    }
+
+    var foreground: PrismColorToken {
+        switch self {
         case .primary, .destructiveProminent: .onAccent
         case .destructive: .statusBadText
         case .secondary: .inkPrimary
@@ -80,8 +86,8 @@ struct PrismButtonBody: View {
         }
     }
 
-    private var solid: PrismColorToken? {
-        switch kind {
+    var solid: PrismColorToken? {
+        switch self {
         case .primary: .accent
         case .destructiveProminent: .statusBadText
         default: nil

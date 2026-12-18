@@ -178,6 +178,25 @@ struct ColorTokenTests {
         }
     }
 
+    @Test("Each disabled text button retains label and outline contrast", arguments: allVariants)
+    func disabledButtons(_ appearance: PrismAppearance) {
+        let size = PrismControlSize.regular
+        for kind in PrismButtonStyle.Kind.allCases {
+            let flags = InteractionFlags(hovered: true, pressed: true, focused: true, enabled: false, forced: .focused)
+            let chrome = ControlChrome(shape: size.shape, flags: flags, solid: kind.solid, hasError: false)
+            let ink = kind.ink(isEnabled: false).rgba(in: appearance)
+            let outline = chrome.outline.rgba(in: appearance)
+            #expect(!flags.isFocused)
+            for token in textSurfaces {
+                let backdrop = surface(token, in: appearance)
+                let fill = chrome.fill(in: appearance).composited(over: backdrop)
+                #expect(ink.contrastRatio(with: fill) >= 4.5, "\(kind) on \(token)")
+                #expect(outline.contrastRatio(with: fill) >= 2)
+                #expect(outline.contrastRatio(with: backdrop) >= 2)
+            }
+        }
+    }
+
     @Test("Toolbar labels and outlines retain contrast over the ambient wash", arguments: allVariants)
     func toolbarContrast(_ appearance: PrismAppearance) {
         let page = PrismColorToken.background.rgba(in: appearance)

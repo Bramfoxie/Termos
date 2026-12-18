@@ -140,7 +140,7 @@ enum PrismColorTable {
         case .disabledFill:
             PrismColorEntry(light: c(0xE9E2F2), dark: c(0x2D273C))
         case .disabledInk:
-            PrismColorEntry(light: c(0x71667F), dark: c(0xA398B3), lightContrast: c(0x61556E), darkContrast: c(0xB7AAC7))
+            PrismColorEntry(light: c(0x6B6079), dark: c(0xB1A7C0), lightContrast: c(0x61556E), darkContrast: c(0xB7AAC7))
         case .disabledOutline:
             PrismColorEntry(light: c(0x998AA8), dark: c(0x827395), lightContrast: c(0x857493), darkContrast: c(0x9989AD))
         case .inkPrimary:
