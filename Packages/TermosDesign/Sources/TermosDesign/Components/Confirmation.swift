@@ -228,6 +228,13 @@ private struct PrismConfirmationModifier: ViewModifier {
     }
 }
 
+/// A borderless window answers false to `canBecomeKey`, which keeps Return, Escape and
+/// VoiceOver out. This one takes key focus but never main-window status.
+final class PrismConfirmationWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 private struct PrismConfirmationWindowRoot: View {
     var card: PrismConfirmationCard
     var colorScheme: ColorScheme
@@ -338,7 +345,7 @@ private struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
             remove(restoreKey: false)
             let hosting = NSHostingView(rootView: root)
             hosting.frame = CGRect(origin: .zero, size: host.frame.size)
-            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            let window = PrismConfirmationWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
             window.backgroundColor = .clear
             window.isOpaque = false
             window.hasShadow = false
