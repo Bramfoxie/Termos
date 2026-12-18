@@ -1,4 +1,5 @@
 import Foundation
+import TermosSSH
 import TermosStore
 
 public struct BackupEndpoint: Codable, Sendable, Hashable {
@@ -27,12 +28,7 @@ public struct BackupHostKey: Codable, Sendable, Equatable {
     }
 
     var isValid: Bool {
-        let name = algorithm.utf8
-        return (1...128).contains(name.count) && name.allSatisfy { (33...126).contains($0) && $0 != 44 }
-            && (5...65_536).contains(blob.count)
-            && blob.count > 4 + name.count
-            && blob.prefix(4).reduce(0, { ($0 << 8) | Int($1) }) == name.count
-            && blob.dropFirst(4).starts(with: name)
+        KnownHostsFile.isKey(algorithm: algorithm, key: blob)
     }
 }
 

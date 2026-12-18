@@ -370,6 +370,17 @@ struct SecurityTests {
         #expect(throws: SSHError.invalidTrustStore) { try KnownHostsStore.readStore(file) }
     }
 
+    @Test(arguments: [("ssh,ed25519", 32), ("ssh-ed25519", 65_536)])
+    func pinsWithAnUnusableKeyFailAtRead(algorithm: String, keyBytes: Int) throws {
+        let root = try TestSupport.makeDirectory(named: "unusable-pin")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let name = Data(algorithm.utf8)
+        let blob = Data([0, 0, 0, UInt8(name.count)]) + name + Data(count: keyBytes)
+        let file = root + "/kh"
+        try "host.test \(algorithm) \(blob.base64EncodedString())\n".write(toFile: file, atomically: true, encoding: .utf8)
+        #expect(throws: SSHError.invalidTrustStore) { try KnownHostsStore.readStore(file) }
+    }
+
     @Test func trustLockMustBePrivateRegularFile() async throws {
         let root = try TestSupport.makeDirectory(named: "trust-lock")
         defer { try? FileManager.default.removeItem(atPath: root) }

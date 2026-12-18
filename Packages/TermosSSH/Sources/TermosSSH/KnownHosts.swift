@@ -1,15 +1,9 @@
-import CryptoKit
 import Foundation
 
-/// The app-owned trust store: one exact pin per endpoint and key algorithm,
-/// written only by this package. Each line is `host algorithm base64-key`,
-/// where host is the canonical `name` or `[name]:port`, or the OpenSSH hashed
-/// form `|1|salt|digest` of it. The file is not a general OpenSSH known_hosts
-/// file: comments, markers, patterns, host lists, duplicate pins and trailing
-/// fields make readStore throw SSHError.invalidTrustStore.
+/// The pins of `KnownHostsFile` as the transport uses them: one exact pin per
+/// endpoint and key algorithm.
 enum KnownHostsStore {
     static let failure = SSHError.invalidTrustStore
-    static let byteLimit = 8 * 1024 * 1024
 
     static func normalized(_ host: String) -> String {
         let bare =
@@ -25,102 +19,36 @@ enum KnownHostsStore {
     }
 
     static func canonicalHost(host: String, port: Int) -> String {
-        let bare = normalized(host)
-        return port == 22 ? bare : "[\(bare)]:\(port)"
+        KnownHostsFile.hostField(name: normalized(host), port: port)
     }
 
     static func withLock<T>(file: String, _ body: () async throws -> T) async throws -> T {
-        let path = file + ".lock"
-        let fd = open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw failure }
-        defer { close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-            info.st_uid == geteuid(), info.st_mode & 0o7777 == 0o600, info.st_nlink == 1
-        else { throw failure }
+        let lock: KnownHostsFile.Lock
+        do { lock = try KnownHostsFile.Lock(for: file) } catch { throw failure }
+        defer { lock.close() }
         let end = ContinuousClock.now + .seconds(30)
-        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK, ContinuousClock.now < end else { throw failure }
+        while true {
+            let held: Bool
+            do { held = try lock.tryAcquire() } catch { throw failure }
+            if held { break }
+            guard ContinuousClock.now < end else { throw failure }
             try await Task.sleep(for: .milliseconds(10))
         }
-        var current = stat()
-        guard lstat(path, &current) == 0, current.st_dev == info.st_dev, current.st_ino == info.st_ino
-        else { throw failure }
         try Task.checkCancellation()
         return try await body()
     }
 
     static func readStore(_ file: String) throws -> [String] {
-        let fd = open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else {
-            if errno == ENOENT { return [] }
-            throw failure
-        }
-        defer { close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-            info.st_uid == geteuid(), info.st_nlink == 1, info.st_size <= byteLimit
-        else { throw failure }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 65536)
-        while true {
-            let count = read(fd, &buffer, min(buffer.count, byteLimit - data.count + 1))
-            if count == 0 { break }
-            if count < 0 && errno == EINTR { continue }
-            guard count > 0, count <= byteLimit - data.count else { throw failure }
-            data.append(contentsOf: buffer.prefix(count))
-        }
-        guard let text = String(data: data, encoding: .utf8), !text.utf8.contains(0) else { throw failure }
-        let lines = text.split(separator: "\n").map(String.init)
-        var pins = Set<String>()
-        for line in lines {
-            let fields = fields(line)
-            guard fields.count == 3, validHostField(String(fields[0])),
-                let blob = Data(base64Encoded: String(fields[2])), blob.count >= 4,
-                blob.prefix(4).reduce(0, { ($0 << 8) | Int($1) }) == fields[1].utf8.count,
-                blob.dropFirst(4).starts(with: fields[1].utf8),
-                blob.count > 4 + fields[1].utf8.count,
-                pins.insert(fields[0] + " " + fields[1]).inserted
-            else { throw failure }
-        }
-        return lines
+        do { return try KnownHostsFile.read(file).entries.map(\.line) } catch { throw failure }
     }
 
     static func fields(_ line: String) -> [Substring] {
         line.split(whereSeparator: { $0 == " " || $0 == "\t" })
     }
 
-    private static func validHostField(_ field: String) -> Bool {
-        if field.hasPrefix("|") { return hash(field) != nil }
-        var host = field
-        var port = 22
-        if field.hasPrefix("["), let bracket = field.lastIndex(of: "]"),
-            let addressPort = Int(field[field.index(after: bracket)...].dropFirst()),
-            field[field.index(after: bracket)...].hasPrefix(":"),
-            (1...65535).contains(addressPort)
-        {
-            port = addressPort
-            host = String(field[field.index(after: field.startIndex)..<bracket])
-        }
-        return (try? SSHInputValidation.validateHost(host)) != nil
-            && canonicalHost(host: host, port: port) == field
-    }
-
-    private static func hash(_ field: String) -> (Data, Data)? {
-        let parts = field.split(separator: "|", omittingEmptySubsequences: false)
-        guard parts.count == 4, parts[0].isEmpty, parts[1] == "1",
-            let salt = Data(base64Encoded: String(parts[2])),
-            let digest = Data(base64Encoded: String(parts[3])), salt.count == 20, digest.count == 20
-        else { return nil }
-        return (salt, digest)
-    }
-
     static func matches(_ line: String, host: String) throws -> Bool {
-        guard let name = fields(line).first else { return false }
-        if !name.hasPrefix("|") { return name.lowercased() == host }
-        guard let (salt, digest) = hash(String(name)) else { throw failure }
-        return HMAC<Insecure.SHA1>.isValidAuthenticationCode(
-            digest, authenticating: Data(host.utf8), using: SymmetricKey(data: salt))
+        guard let field = fields(line).first else { return false }
+        do { return try !KnownHostsFile.names(matching: String(field), in: [host: ()]).isEmpty } catch { throw failure }
     }
 
     struct Update: Sendable {
@@ -170,20 +98,16 @@ enum KnownHostsStore {
     }
 
     static func install(_ lines: [String], file: String) throws {
-        var remaining = byteLimit
+        var remaining = KnownHostsFile.byteLimit
         for line in lines {
             guard line.utf8.count < remaining else { throw failure }
             remaining -= line.utf8.count + 1
         }
-        let tmp = file + "." + UUID().uuidString
-        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw failure }
-        defer {
-            close(fd)
-            unlink(tmp)
+        let tmp: String
+        do { tmp = try KnownHostsFile.stage(Data((lines.joined(separator: "\n") + "\n").utf8), for: file) } catch {
+            throw failure
         }
-        let bytes = Data((lines.joined(separator: "\n") + "\n").utf8)
-        try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: bytes)
+        defer { unlink(tmp) }
         try Task.checkCancellation()
         guard rename(tmp, file) == 0 else { throw failure }
     }

@@ -534,7 +534,7 @@ struct HostKeyTests {
         let fd = open(file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         try #require(fd >= 0)
         defer { close(fd) }
-        let oversized = KnownHostsStore.byteLimit + 1
+        let oversized = KnownHostsFile.byteLimit + 1
         try #require(ftruncate(fd, off_t(oversized)) == 0)
         #expect(throws: SSHError.invalidTrustStore) { try KnownHostsStore.readStore(file) }
         #expect(throws: SSHError.invalidTrustStore) {
