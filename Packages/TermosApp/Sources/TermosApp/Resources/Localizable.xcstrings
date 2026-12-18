@@ -3732,6 +3732,23 @@
         }
       }
     },
+    "backup.exportedTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup saved"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Резервная копия сохранена"
+          }
+        }
+      }
+    },
     "backup.heroMessage" : {
       "extractionState" : "manual",
       "localizations" : {
