@@ -18,24 +18,47 @@ extension AIToolExecutor {
             hostLabel: authority.session.hostLabel, approvalID: approvalID, generation: generation,
             autoRunPrimesSudo: authority.autoRunPrimesSudo,
             autoRunTransfersLocalFiles: authority.autoRunTransfersLocalFiles)
+        let refusal: String
+        var failure: AIServiceFailure?
         switch outcome {
         case .approved:
-            guard !Task.isCancelled else { return .failure("The request was cancelled.") }
-            guard broker.publicationGate.allows(generation: generation, scope: operation.publicationScope) else {
-                return .failure("The approval is no longer valid. Call again to ask again.")
+            if Task.isCancelled {
+                (refusal, failure) = ("The request was cancelled.", .cancelled)
+            } else if broker.publicationGate.allows(generation: generation, scope: operation.publicationScope) {
+                return nil
+            } else {
+                refusal = "The approval is no longer valid. Call again to ask again."
             }
-            return nil
         case .awaiting(let request):
             return Self.ok([
                 "status": "awaiting_user_approval", "approval_id": .string(request.id.uuidString),
             ])
+        // The app records a rejected card itself.
         case .rejected: return .failure("The user rejected the request.")
-        case .expired: return .failure("The approval expired with no answer from the user. Call again to ask again.")
-        case .revoked: return .failure("The approval is no longer valid. Call again to ask again.")
-        case .mismatch: return .failure("The approval_id belongs to a different request.")
-        case .busy: return .failure("The approval is already in use by another call.")
-        case .tooManyPending: return .failure("Too many approvals are waiting for the user.")
-        case .cancelled: return .failure("The request was cancelled.")
+        case .expired: refusal = "The approval expired with no answer from the user. Call again to ask again."
+        case .revoked: refusal = "The approval is no longer valid. Call again to ask again."
+        case .mismatch: refusal = "The approval_id belongs to a different request."
+        case .busy: refusal = "The approval is already in use by another call."
+        case .tooManyPending: refusal = "Too many approvals are waiting for the user."
+        case .cancelled: (refusal, failure) = ("The request was cancelled.", .cancelled)
+        }
+        await abandonUnstarted(operation, failure: failure)
+        return .failure(refusal)
+    }
+
+    /// Records a transfer that its approval did not let start.
+    private func abandonUnstarted(_ operation: AIOperation, failure: AIServiceFailure?) async {
+        switch operation.kind {
+        case .command:
+            return
+        case .upload(let remotePath, let source):
+            var localPath: String?
+            if case .localFile(let file) = source { localPath = file.path }
+            await abandon(operation.sessionID, .upload, remotePath, localPath: localPath, failure: failure)
+        case .download(let remotePath, let destination):
+            var localPath: String?
+            if case .localFile(let file) = destination { localPath = file.path }
+            await abandon(operation.sessionID, .download, remotePath, localPath: localPath, failure: failure)
         }
     }
 

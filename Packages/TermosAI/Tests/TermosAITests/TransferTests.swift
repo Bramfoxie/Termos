@@ -403,3 +403,15 @@ private func approve(
     _ = try await call(harness, "ssh_download", ["session_id": session.uuidString, "remote_path": "D:/logs/app.log"])
     #expect(await harness.app.downloads.first?.remotePath == "/D:/logs/app.log")
 }
+
+@Test func aTransferWhoseApprovalEndsUnusedIsReported() async throws {
+    let harness = Harness.make()
+    let (_, session) = await harness.session()
+    let card = try approvalID(try await call(harness, "ssh_download", download(session)))
+    let waiting = Task { try await call(harness, "ssh_download", download(session, approval: card)) }
+    await eventually { await harness.executor.broker.claimedCount == 1 }
+    await harness.executor.revoke(sessionID: session)
+
+    #expect(try await waiting.value.text.contains("no longer valid"))
+    #expect(await harness.app.abandoned.map(\.direction) == [.download])
+}
