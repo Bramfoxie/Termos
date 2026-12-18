@@ -149,7 +149,9 @@ struct GlassPage: View {
                 GlassSheet(cornerRadius: PrismRadius.panel) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(verbatim: "Sheet").prismText(.cardTitle)
-                        Text(verbatim: "Float shadow, sheet blur").prismText(.callout).foregroundStyle(PrismColorToken.inkSecondary)
+                        PrismGroup {
+                            KeyValueRow("State", value: "Ready", keyWidth: 42)
+                        }
                     }
                     .padding(18)
                     .frame(width: 200, alignment: .leading)

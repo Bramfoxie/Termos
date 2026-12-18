@@ -118,7 +118,7 @@ struct FeedbackPage: View {
                         TransferRow(fileName: "nginx.conf", direction: .upload, color: .amber, progress: 1, state: .finished, detail: "4 KB")
                     }
                     .frame(width: 560)
-                    VStack(spacing: 6) {
+                    PrismGroup {
                         TransferRow(fileName: "release.dmg", direction: .upload, color: .violet, progress: 0.44, state: .running, detail: "44%", style: .compact)
                         TransferRow(fileName: "logs.tgz", direction: .download, color: .green, progress: nil, state: .running, detail: "Preparing", style: .compact)
                         TransferRow(fileName: "photo.heic", direction: .download, color: .pink, progress: 1, state: .finished, detail: "Done", style: .compact)

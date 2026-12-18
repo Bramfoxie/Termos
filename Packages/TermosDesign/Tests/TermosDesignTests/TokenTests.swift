@@ -18,7 +18,7 @@ private let referenceTable: [PaletteRow] = [
     PaletteRow(token: .accent, light: PrismRGBA(hex: 0x5033CF), dark: PrismRGBA(hex: 0xB5A4FF)),
     PaletteRow(token: .glassFill, light: PrismRGBA(hex: 0xFFFDFE, alpha: 0.85), dark: PrismRGBA(hex: 0x241E36, alpha: 0.90)),
     PaletteRow(token: .glassStrong, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.88), dark: PrismRGBA(hex: 0x2B2341, alpha: 0.92)),
-    PaletteRow(token: .sheetFill, light: PrismRGBA(hex: 0xFAF9FD, alpha: 0.93), dark: PrismRGBA(hex: 0x1C1A28, alpha: 0.93)),
+    PaletteRow(token: .sheetFill, light: PrismRGBA(hex: 0xE6DEF2, alpha: 0.93), dark: PrismRGBA(hex: 0x140E21, alpha: 0.98)),
     PaletteRow(token: .statusOkRing, light: PrismRGBA(hex: 0x28C35A), dark: PrismRGBA(hex: 0x34D46A)),
     PaletteRow(token: .statusWarnText, light: PrismRGBA(hex: 0x804800), dark: PrismRGBA(hex: 0xFBBF24)),
     PaletteRow(token: .statusWarnRing, light: PrismRGBA(hex: 0xF5A524), dark: PrismRGBA(hex: 0xF5A524)),
@@ -132,6 +132,15 @@ struct ColorTokenTests {
             let fill = surface(backdrop, in: appearance)
             #expect(surface(.controlOutline, in: appearance).contrastRatio(with: fill) >= 3, "\(backdrop)")
             #expect(surface(.accent, in: appearance).contrastRatio(with: fill) >= 3, "\(backdrop)")
+        }
+    }
+
+    @Test("A sheet or popover remains distinct from the glass groups it contains", arguments: allVariants)
+    func sheetGroupSeparation(_ appearance: PrismAppearance) {
+        for underneath in [PrismRGBA(hex: 0x000000), PrismRGBA(hex: 0xFFFFFF)] {
+            let sheet = PrismColorToken.sheetFill.rgba(in: appearance).composited(over: underneath)
+            let group = PrismColorToken.glassSurface.rgba(in: appearance).composited(over: sheet)
+            #expect(group.contrastRatio(with: sheet) >= 1.15)
         }
     }
 
