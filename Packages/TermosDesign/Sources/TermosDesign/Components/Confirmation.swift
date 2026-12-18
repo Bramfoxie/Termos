@@ -115,6 +115,8 @@ public struct PrismConfirmationCard: View {
         .frame(width: 420)
         .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.alert, style: .continuous), level: .sheet, shadow: .float)
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityAddTraits(.isModal)
         .onAppear { focused = safeIndex == -1 ? .cancel : .action(safeIndex) }
     }
 
@@ -324,6 +326,7 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
         private var hostingView: NSHostingView<AnyView>?
         private var hostWindow: NSWindow?
         private var previousKey: NSWindow?
+        private weak var previousFirstResponder: NSView?
         private var observers: [NSObjectProtocol] = []
 
         var cancelAction: (() -> Void)?
@@ -422,11 +425,18 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
             window.contentView = hosting
             window.isReleasedWhenClosed = false
             previousKey = NSApp.keyWindow
+            previousFirstResponder = host.firstResponder as? NSView
+            window.setAccessibilityLabel(windowTitle)
             window.quitKeyHandler = { [weak self] event in
                 MainActor.assumeIsolated { self?.cancelForQuit(event) ?? false }
             }
             host.addChildWindow(window, ordered: .above)
             window.makeKeyAndOrderFront(nil)
+            NSAccessibility.post(
+                element: NSApp as Any,
+                notification: .announcementRequested,
+                userInfo: [.announcement: windowTitle, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+            )
             child = window
             hostingView = hosting
         }
@@ -440,8 +450,12 @@ struct PrismConfirmationPresenterView<Root: View>: NSViewRepresentable {
             hostingView = nil
             if restoreKey {
                 (previousKey ?? hostWindow)?.makeKey()
+                if let previousFirstResponder, previousFirstResponder.window === hostWindow {
+                    hostWindow?.makeFirstResponder(previousFirstResponder)
+                }
             }
             previousKey = nil
+            previousFirstResponder = nil
         }
     }
 }
