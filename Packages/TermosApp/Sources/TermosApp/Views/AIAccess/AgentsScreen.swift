@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import TermosAI
 import TermosDesign
@@ -116,6 +117,7 @@ struct AgentsScreen: View {
 
 private struct AISessionsSection: View {
     let window: WindowModel
+    @State private var stopping: (id: UUID, host: String)?
     @Environment(\.localizer) private var l
 
     var body: some View {
@@ -130,6 +132,12 @@ private struct AISessionsSection: View {
             }
         }
         .padding(.bottom, 24)
+        .agentStopConfirmation(
+            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
+            host: stopping?.host ?? "", localizer: l
+        ) {
+            if let stopping { window.closeWatch(stopping.id, endingSession: true) }
+        }
     }
 
     private func row(_ watch: AIWatchSession, center: AIAccessCenter) -> some View {
@@ -163,7 +171,7 @@ private struct AISessionsSection: View {
             Button { window.show(watch.id) } label: { Text(verbatim: needsUser ? l(.agentAnswer) : l(.agentShowTab)) }
                 .buttonStyle(.prism(needsUser ? .primary : .secondary, size: .small))
                 .fixedSize()
-            Button { center.sessions.stop(watch.id) } label: { Text(verbatim: l(.agentStopShort)) }
+            Button { stopping = (watch.id, summary.name) } label: { Text(verbatim: l(.agentStopShort)) }
                 .buttonStyle(.prism(.destructive, size: .small))
                 .fixedSize()
                 .accessibilityLabel(Text(verbatim: l(.agentStopHost, summary.name)))

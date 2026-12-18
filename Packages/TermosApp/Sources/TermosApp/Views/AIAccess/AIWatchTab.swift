@@ -139,6 +139,18 @@ struct AIDrivingCapsule: View {
     }
 }
 
+extension View {
+    /// Asks before an agent session is stopped, which ends the command it runs.
+    func agentStopConfirmation(isPresented: Binding<Bool>, host: String, localizer l: Localizer, stop: @escaping () -> Void) -> some View {
+        alert(Text(verbatim: l(.agentStopTitle, host)), isPresented: isPresented) {
+            Button(role: .destructive, action: stop) { Text(verbatim: l(.agentStop)) }
+            Button(role: .cancel) {} label: { Text(verbatim: l(.commonCancel)) }
+        } message: {
+            Text(verbatim: l(.agentStopMessage))
+        }
+    }
+}
+
 /// The side panel of an agent tab.
 private struct AIWatchPanel: View {
     let window: WindowModel
@@ -213,11 +225,8 @@ private struct AIWatchPanel: View {
         }
         .padding(16)
         .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous), level: .bright)
-        .alert(Text(verbatim: l(.agentStopTitle, summary.name)), isPresented: $confirmStop) {
-            Button(role: .destructive) { window.closeWatch(watch.id, endingSession: true) } label: { Text(verbatim: l(.agentStop)) }
-            Button(role: .cancel) {} label: { Text(verbatim: l(.commonCancel)) }
-        } message: {
-            Text(verbatim: l(.agentStopMessage))
+        .agentStopConfirmation(isPresented: $confirmStop, host: summary.name, localizer: l) {
+            window.closeWatch(watch.id, endingSession: true)
         }
     }
 
