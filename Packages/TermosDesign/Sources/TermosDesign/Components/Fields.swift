@@ -435,3 +435,56 @@ public struct SecretField: View {
         .focusEffectDisabled()
     }
 }
+
+public struct PrismTextArea: View {
+    @Binding private var text: String
+    private let prompt: String
+    private let accessibilityLabel: String
+    private let error: String?
+    private let monospaced: Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.prismForcedInteraction) private var forced
+    @FocusState private var isFocused: Bool
+    @State private var isHovered = false
+
+    public init(text: Binding<String>, prompt: String, accessibilityLabel: String, error: String? = nil, monospaced: Bool = false) {
+        self._text = text
+        self.prompt = prompt
+        self.accessibilityLabel = accessibilityLabel
+        self.error = error
+        self.monospaced = monospaced
+    }
+
+    public var body: some View {
+        let size = PrismControlSize.regular
+        let flags = InteractionFlags(hovered: isHovered, pressed: false, focused: isFocused, enabled: isEnabled, forced: forced)
+        VStack(alignment: .leading, spacing: PrismSpacing.s4) {
+            TextEditor(text: $text)
+                .scrollContentBackground(.hidden)
+                .foregroundStyle(isEnabled ? PrismColorToken.inkPrimary : .disabledInk)
+                .focused($isFocused)
+                .focusEffectDisabled()
+                .padding(PrismSpacing.s8)
+                .frame(minHeight: 120)
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text(verbatim: prompt)
+                            .foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
+                            .padding(PrismSpacing.s12)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .font(monospaced ? PrismTextStyle.monoCaption.font : PrismTextStyle.body.font)
+                .controlChrome(size: size, flags: flags, error: error != nil)
+                .onHover { isHovered = $0 }
+                .accessibilityLabel(Text(verbatim: accessibilityLabel))
+            if let error {
+                Text(verbatim: error)
+                    .prismText(.caption)
+                    .foregroundStyle(PrismColorToken.statusBadText)
+            }
+        }
+    }
+}

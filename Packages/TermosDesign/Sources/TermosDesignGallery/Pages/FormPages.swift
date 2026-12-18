@@ -28,6 +28,10 @@ struct InputsPage: View {
                     .frame(width: 230)
                 }
             }
+            CatalogSection(title: "Multiline input") {
+                PrismTextArea(text: .constant(""), prompt: "Paste a private key", accessibilityLabel: "Private key", monospaced: true)
+                    .frame(width: 440)
+            }
             CatalogSection(title: "Search and quick connect") {
                 StatesRow(title: "search", states: [.normal, .hover, .focused, .disabled], spacing: 18) { state in
                     PrismSearchField(text: .constant(state == .normal ? "" : "prod"), prompt: "Search hosts", clearLabel: "Clear").frame(width: 250)
