@@ -265,24 +265,24 @@ struct TransferConflictCard: View {
     @Environment(\.localizer) private var l
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                HostTile(symbol: .system(conflict.existing.isDirectory ? "folder.fill" : "doc.fill"), color: host.color, size: 40)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: l(.transferConflictTitle, conflict.name))
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(PrismColorToken.inkPrimary)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(verbatim: conflict.direction == .upload ? l(.transferConflictRemote, conflict.location, host.name) : l(.transferConflictLocal, conflict.location))
-                        .font(PrismTextStyle.callout.font)
-                        .foregroundStyle(PrismColorToken.inkSecondary)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                }
-            }
+        VStack(spacing: 0) {
+            HostTile(symbol: .system(conflict.existing.isDirectory ? "folder.fill" : "doc.fill"), color: host.color, size: 56)
+                .accessibilityHidden(true)
+            Text(verbatim: l(.transferConflictTitle, conflict.name))
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(PrismColorToken.inkPrimary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .padding(.top, 18)
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: conflict.direction == .upload ? l(.transferConflictRemote, conflict.location, host.name) : l(.transferConflictLocal, conflict.location))
+                .font(PrismTextStyle.callout.font)
+                .foregroundStyle(PrismColorToken.inkSecondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .padding(.top, 6)
             VStack(spacing: 0) {
                 infoRow(l(.transferConflictExisting), conflict.existing)
                 PrismHairline()
@@ -298,37 +298,39 @@ struct TransferConflictCard: View {
                 Text(verbatim: l(.transferConflictKindsDiffer))
                     .font(PrismTextStyle.caption.font)
                     .foregroundStyle(PrismColorToken.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
             }
             if conflict.othersInBatch > 0 {
                 Toggle(isOn: $applyToAll) { Text(verbatim: l(.transferConflictApplyAll, conflict.othersInBatch)) }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(PrismSwitchToggleStyle())
                     .font(PrismTextStyle.callout.font)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 12)
             }
-            HStack(spacing: 8) {
-                Button(action: onCancel) { Text(verbatim: l(.transferCancel)) }
-                    .buttonStyle(.prism(.secondary))
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button { onResolve(.skip, applyToAll) } label: { Text(verbatim: l(.transferConflictSkip)) }
-                    .buttonStyle(.prism(.secondary))
-                if canResume {
-                    Button { onResolve(.resume, applyToAll) } label: { Text(verbatim: l(.transferConflictResume)) }
-                        .buttonStyle(.prism(.secondary))
-                }
-                Button { onResolve(.keepBoth, applyToAll) } label: { Text(verbatim: l(.transferConflictKeepBoth)) }
-                    .buttonStyle(.prism(conflict.canReplace ? .secondary : .primary))
-                    .keyboardShortcut(conflict.canReplace ? nil : .defaultAction)
+            VStack(spacing: 8) {
                 if conflict.canReplace {
                     Button { onResolve(.overwrite, applyToAll) } label: { Text(verbatim: l(.transferConflictReplace)) }
-                        .buttonStyle(.prism(.primary))
+                        .buttonStyle(.prism(.primary, fullWidth: true))
                         .keyboardShortcut(.defaultAction)
                 }
+                Button { onResolve(.keepBoth, applyToAll) } label: { Text(verbatim: l(.transferConflictKeepBoth)) }
+                    .buttonStyle(.prism(conflict.canReplace ? .secondary : .primary, fullWidth: true))
+                    .keyboardShortcut(conflict.canReplace ? nil : .defaultAction)
+                if canResume {
+                    Button { onResolve(.resume, applyToAll) } label: { Text(verbatim: l(.transferConflictResume)) }
+                        .buttonStyle(.prism(.secondary, fullWidth: true))
+                }
+                Button { onResolve(.skip, applyToAll) } label: { Text(verbatim: l(.transferConflictSkip)) }
+                    .buttonStyle(.prism(.secondary, fullWidth: true))
+                Button(action: onCancel) { Text(verbatim: l(.commonCancel)) }
+                    .buttonStyle(.prism(.secondary, fullWidth: true))
+                    .keyboardShortcut(.cancelAction)
             }
             .padding(.top, 18)
         }
-        .padding(22)
+        .padding(24)
         .frame(width: 500)
         .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.alert, style: .continuous), level: .sheet, shadow: .float)
         .accessibilityElement(children: .contain)
