@@ -222,7 +222,8 @@ struct AIDefaultsSection: View {
                     .foregroundStyle(PrismColorToken.inkTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(PrismSpacing.s12)
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: l(.agentShowTabs))
                     .font(PrismTextStyle.body.font)
@@ -239,7 +240,8 @@ struct AIDefaultsSection: View {
                     .foregroundStyle(PrismColorToken.inkTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(PrismSpacing.s12)
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: l(.aiCloseBehavior))
                     .font(PrismTextStyle.body.font)
@@ -251,7 +253,8 @@ struct AIDefaultsSection: View {
                 ])
                 .fixedSize()
             }
-            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(PrismSpacing.s12)
         }
     }
 }
