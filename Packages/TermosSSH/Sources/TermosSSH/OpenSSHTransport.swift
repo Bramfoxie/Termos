@@ -440,7 +440,7 @@ private struct Hop: Sendable {
             try Task.checkCancellation()
             if let failure = server.authorizationFailure { throw failure }
             if server.promptTimedOut { throw SSHError.keyLoadFailed(.timedOut) }
-            if case SSHError.unknown(let text) = error, text.contains("timed out") {
+            if (error as? ProcessRunnerError) == .timedOut {
                 throw SSHError.keyLoadFailed(.timedOut)
             }
             throw SSHError.keyLoadFailed(.agentFailed)

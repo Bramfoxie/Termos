@@ -7,6 +7,10 @@ struct CompletedProcess: Sendable {
     var stderr: Data
 }
 
+enum ProcessRunnerError: Error, Equatable, Sendable {
+    case timedOut
+}
+
 /// Owns the reaping of one child. Ending a child is bounded: SIGTERM, then
 /// after gracePeriod SIGKILL to the child and its process groups, then at
 /// most reapPeriod of waiting before a background reaper takes over.
@@ -333,7 +337,7 @@ final class SpawnedProcess: @unchecked Sendable {
         while true {
             if cancelled() { throw SSHError.cancelled }
             if ContinuousClock.now >= deadline {
-                throw SSHError.unknown(text: "Process timed out")
+                throw ProcessRunnerError.timedOut
             }
             if let handle = writing, offset == data.count || overflow {
                 try handle.close()

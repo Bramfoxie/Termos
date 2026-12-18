@@ -516,10 +516,9 @@ extension OpenSSHConnection {
                 path: configuration.sshPath, arguments: argv, environment: baseEnvironment,
                 timeout: seconds, outputLimit: 65536,
                 supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease))
+        } catch ProcessRunnerError.timedOut {
+            throw SSHError.timedOut(endpoint: endpoint)
         } catch let error as SSHError {
-            if case .unknown(let text) = error, text.contains("timed out") {
-                throw SSHError.timedOut(endpoint: endpoint)
-            }
             throw error
         }
     }

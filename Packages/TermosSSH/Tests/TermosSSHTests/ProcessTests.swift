@@ -32,7 +32,7 @@ struct ProcessTests {
 
   @Test func blockedInput() async throws {
     let start = ContinuousClock.now
-    await #expect(throws: SSHError.unknown(text: "Process timed out")) {
+    await #expect(throws: ProcessRunnerError.timedOut) {
       try await ProcessRunner.run(
         path: "/bin/sleep", arguments: ["2"],
         stdin: Data(repeating: 42, count: 1_048_576), timeout: 0.1)
@@ -45,7 +45,7 @@ struct ProcessTests {
     defer { try? FileManager.default.removeItem(atPath: root) }
     let marker = root + "/pid"
     let start = ContinuousClock.now
-    await #expect(throws: SSHError.unknown(text: "Process timed out")) {
+    await #expect(throws: ProcessRunnerError.timedOut) {
       try await ProcessRunner.run(
         path: "/bin/sh",
         arguments: ["-c", "trap '' TERM; /bin/sleep 30 & echo $! > \"$0\"; wait", marker],

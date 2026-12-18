@@ -182,10 +182,9 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
                 supervision: ChildSupervision(helper: configuration.askpassPath, lease: lease))
         } catch is CancellationError {
             throw SSHError.cancelled
+        } catch ProcessRunnerError.timedOut {
+            throw SSHError.timedOut(endpoint: endpoint)
         } catch let error as SSHError {
-            if case .unknown(let text) = error, text.contains("timed out") {
-                throw SSHError.timedOut(endpoint: endpoint)
-            }
             throw error
         }
         if result.exitCode == 255 {
