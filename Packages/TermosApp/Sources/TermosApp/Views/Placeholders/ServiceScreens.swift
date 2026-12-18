@@ -30,23 +30,8 @@ struct ServiceEmptyCard<Actions: View>: View {
     @ViewBuilder var actions: Actions
 
     var body: some View {
-        GlassCard(padding: 32) {
-            VStack(spacing: 14) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .accessibilityHidden(true)
-                Text(verbatim: title)
-                    .prismText(.sectionHead)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                Text(verbatim: message)
-                    .font(PrismTextStyle.body.font)
-                    .foregroundStyle(PrismColorToken.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 440)
-                HStack(spacing: 10) { actions }
-            }
-            .frame(maxWidth: .infinity)
+        GlassCard(padding: PrismSpacing.s32) {
+            PrismEmptyState(systemImage: systemImage, title: title, message: message) { actions }
         }
     }
 }

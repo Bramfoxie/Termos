@@ -77,35 +77,7 @@ struct PanelRows<Content: View>: View {
     }
 }
 
-struct PanelEmptyState: View {
-    var systemImage: String
-    var title: String
-    var message: String?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(PrismColorToken.inkTertiary)
-                .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(PrismColorToken.hairline))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                if let message {
-                    Text(verbatim: message)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(PrismColorToken.inkTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
+typealias PanelEmptyState = PrismEmptyState<EmptyView>
 
 struct ScreenHeader<Trailing: View>: View {
     var overline: String?
