@@ -32,8 +32,8 @@ struct SecuritySettingsPane: View {
                 VStack(alignment: .leading, spacing: 0) {
                     SettingsSection(title: l(.securitySecretsHandling)) {
                         SettingsRow(title: l(.securityRevealGate), systemImage: "touchid") { valueText(l(.securityRevealGateValue)) }
-                        SettingsRow(title: l(.securityRevealHide), systemImage: "eye.slash") { valueText(l(.securitySeconds, 30)) }
-                        SettingsRow(title: l(.securityClipboardClear), systemImage: "doc.on.clipboard") { valueText(l(.securitySeconds, 90)) }
+                        SettingsRow(title: l(.securityRevealHide), systemImage: "eye.slash") { valueText(l(.securitySeconds, SecretRevealModel.revealDuration.components.seconds)) }
+                        SettingsRow(title: l(.securityClipboardClear), systemImage: "doc.on.clipboard") { valueText(l(.securitySeconds, ClipboardGuard.clearDelay.components.seconds)) }
                     }
                     SettingsSection(title: l(.securityHostKeys), note: l(.securityHostKeysNote)) {
                         SummaryRow(l(.securityHostKeysTitle), detail: l(.securityHostKeysDetail), systemImage: "checkmark.shield", color: .green, horizontalPadding: PrismSpacing.s12) { EmptyView() }
