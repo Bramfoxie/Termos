@@ -7863,6 +7863,23 @@
         }
       }
     },
+    "hostEditor.endpointChanged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The address or login of this host changed while you were editing. Check them, then save again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока вы редактировали, адрес или вход этого хоста изменились. Проверьте их и сохраните ещё раз."
+          }
+        }
+      }
+    },
     "hostEditor.folder" : {
       "extractionState" : "manual",
       "localizations" : {

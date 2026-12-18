@@ -64,6 +64,41 @@ struct HostLibraryTests {
         #expect(environment.library.hosts.count == 1)
     }
 
+    @Test func anIdentityPickedForTheOldAddressIsNotSavedWithANewOne() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "app", hostname: "10.0.0.2")
+        let identity = try await addPasswordIdentity(environment, name: "deploy", username: "deploy")
+        let editor = HostEditorModel(editing: host, environment: environment)
+        editor.identityID = identity.id
+        var moved = HostEdit(host)
+        moved.hostname = "203.0.113.9"
+        _ = try await environment.hosts.update(host.id, moved)
+
+        #expect(await editor.save() == nil)
+        #expect(try await environment.hosts.get(host.id).identityID == nil)
+        #expect(editor.hostname == "203.0.113.9")
+        #expect(editor.identityID == identity.id)
+        #expect(editor.endpointChangedElsewhere)
+
+        let saved = try #require(await editor.save())
+        #expect(saved.hostname == "203.0.113.9")
+        #expect(saved.identityID == identity.id)
+    }
+
+    @Test func anEditThatLeavesTheLoginAloneKeepsAnAddressChangedElsewhere() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "app", hostname: "10.0.0.2")
+        let editor = HostEditorModel(editing: host, environment: environment)
+        editor.label = "app-2"
+        var moved = HostEdit(host)
+        moved.hostname = "203.0.113.9"
+        _ = try await environment.hosts.update(host.id, moved)
+
+        let saved = try #require(await editor.save())
+        #expect(saved.label == "app-2")
+        #expect(saved.hostname == "203.0.113.9")
+    }
+
     @Test func aFailedSaveShowsTheFirstTabWithAnError() async throws {
         let environment = try await makeEnvironment()
         let editor = HostEditorModel(newIn: nil, environment: environment)

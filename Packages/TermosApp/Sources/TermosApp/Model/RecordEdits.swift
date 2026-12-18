@@ -3,10 +3,10 @@ import TermosStore
 
 extension HostEdit {
     @StoreActor static func modify(
-        _ id: UUID, in hosts: any HostRepository, _ change: @Sendable (inout HostEdit) -> Void
+        _ id: UUID, in hosts: any HostRepository, _ change: @Sendable (inout HostEdit) throws -> Void
     ) throws -> HostSnapshot {
         var edit = HostEdit(try hosts.get(id))
-        change(&edit)
+        try change(&edit)
         return try hosts.update(id, edit)
     }
 

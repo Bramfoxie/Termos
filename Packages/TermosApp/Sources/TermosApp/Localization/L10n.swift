@@ -419,6 +419,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case hostEditorDetectedOS = "hostEditor.detectedOS"
     case hostEditorDetectedOnConnect = "hostEditor.detectedOnConnect"
     case hostEditorEditTitle = "hostEditor.editTitle"
+    case hostEditorEndpointChanged = "hostEditor.endpointChanged"
     case hostEditorFolder = "hostEditor.folder"
     case hostEditorFont = "hostEditor.font"
     case hostEditorFontSize = "hostEditor.fontSize"

@@ -154,6 +154,11 @@ struct HostEditorSheet: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 8)
             }
+            if editor.endpointChangedElsewhere {
+                Banner(.warning, title: l(.hostEditorEndpointChanged))
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 8)
+            }
             PrismHairline()
             footer
         }

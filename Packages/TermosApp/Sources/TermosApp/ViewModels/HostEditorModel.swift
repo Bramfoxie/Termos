@@ -44,6 +44,9 @@ public final class HostEditorModel: Identifiable {
     public var tab = Tab.general
     public private(set) var errors: [Field: StoreError] = [:]
     public private(set) var isSaving = false
+    /// Set when a save was refused because the address or login changed in the store while the
+    /// user was changing them too. The draft then shows what the next save writes.
+    public private(set) var endpointChangedElsewhere = false
 
     @ObservationIgnored private let environment: AppEnvironment
     @ObservationIgnored private var original: HostEdit?
@@ -163,6 +166,7 @@ public final class HostEditorModel: Identifiable {
         }
         isSaving = true
         defer { isSaving = false }
+        endpointChangedElsewhere = false
         let tint = Presentation.tint(for: color)
         let storedSymbol = symbol == Presentation.defaultHostSymbol ? nil : HostSymbolCoding.encode(symbol)
         do {
@@ -185,6 +189,9 @@ public final class HostEditorModel: Identifiable {
                 )
                 let original = self.original ?? draft
                 saved = try await HostEdit.modify(hostID, in: environment.hosts) { current in
+                    // Merged field by field, a login picked for one address could be sent to another.
+                    let stored = Endpoint(current), loaded = Endpoint(original), drafted = Endpoint(draft)
+                    if stored != loaded, drafted != loaded, drafted != stored { throw EndpointConflict(stored: stored) }
                     current.label = draft.label != original.label ? draft.label : current.label
                     current.hostname = draft.hostname != original.hostname ? draft.hostname : current.hostname
                     current.port = draft.port != original.port ? draft.port : current.port
@@ -206,6 +213,10 @@ public final class HostEditorModel: Identifiable {
             }
             await library.reload()
             return saved
+        } catch let conflict as EndpointConflict {
+            await library.reload()
+            adopt(conflict.stored)
+            return nil
         } catch let error as StoreError {
             errors = [Self.field(for: error): error]
             return nil
@@ -213,6 +224,22 @@ public final class HostEditorModel: Identifiable {
             errors = [.general: StoreError.saveFailed]
             return nil
         }
+    }
+
+    /// Takes the stored value of every endpoint field the user has not changed.
+    private func adopt(_ stored: Endpoint) {
+        guard var loaded = original else { return }
+        if hostname == loaded.hostname { hostname = stored.hostname }
+        if Int(portText.trimmingCharacters(in: .whitespaces)) == loaded.port { portText = String(stored.port) }
+        if usernameOverride == loaded.usernameOverride { usernameOverride = stored.usernameOverride }
+        if identityID == loaded.identityID { identityID = stored.identityID }
+        loaded.hostname = stored.hostname
+        loaded.port = stored.port
+        loaded.usernameOverride = stored.usernameOverride
+        loaded.identityID = stored.identityID
+        original = loaded
+        endpointChangedElsewhere = true
+        tab = .general
     }
 
     /// The font size, `.some(nil)` to follow settings, or nil when the text is not a size.
@@ -243,4 +270,23 @@ public final class HostEditorModel: Identifiable {
         default: .general
         }
     }
+}
+
+/// The fields that decide where a host connects and which login it sends there.
+private struct Endpoint: Equatable, Sendable {
+    let hostname: String
+    let port: Int
+    let usernameOverride: String
+    let identityID: UUID?
+
+    init(_ edit: HostEdit) {
+        hostname = edit.hostname
+        port = edit.port
+        usernameOverride = edit.usernameOverride
+        identityID = edit.identityID
+    }
+}
+
+private struct EndpointConflict: Error {
+    let stored: Endpoint
 }
