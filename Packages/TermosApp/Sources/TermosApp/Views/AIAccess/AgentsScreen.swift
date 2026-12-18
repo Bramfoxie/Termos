@@ -191,7 +191,7 @@ private struct AIActivitySection: View {
 
     /// Below this width a row takes two lines, so the command keeps a readable part.
     private static let columnsWidth: CGFloat = 760
-    private static let headerHeight: CGFloat = 28
+    private static let headerHeight: CGFloat = PrismControlSize.regular.height + 8
     private static let noteHeight: CGFloat = 26
 
     var body: some View {
@@ -206,6 +206,7 @@ private struct AIActivitySection: View {
                         .fixedSize()
                 }
             }
+            .frame(height: PrismControlSize.regular.height)
             .frame(height: Self.headerHeight, alignment: .top)
             VStack(spacing: 0) {
                 if log.entries.isEmpty {
