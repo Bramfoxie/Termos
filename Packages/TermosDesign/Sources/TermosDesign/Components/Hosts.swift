@@ -349,13 +349,15 @@ public struct SummaryRow<Trailing: View>: View {
     var detail: String
     var systemImage: String
     var color: HostColor
+    var horizontalPadding: CGFloat
     var trailing: Trailing
 
-    public init(_ title: String, detail: String, systemImage: String, color: HostColor, @ViewBuilder trailing: () -> Trailing) {
+    public init(_ title: String, detail: String, systemImage: String, color: HostColor, horizontalPadding: CGFloat = 0, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.detail = detail
         self.systemImage = systemImage
         self.color = color
+        self.horizontalPadding = horizontalPadding
         self.trailing = trailing()
     }
 
@@ -379,7 +381,8 @@ public struct SummaryRow<Trailing: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
-        .padding(.vertical, 8)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, PrismSpacing.s8)
         .accessibilityElement(children: .combine)
     }
 }
@@ -476,7 +479,7 @@ public struct TerminalPaletteSwatch: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.field, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(AttributedString.colored([("$ ", palette.green), ("ls ", palette.foreground), ("src", palette.blue)]))
@@ -488,7 +491,7 @@ public struct TerminalPaletteSwatch: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(shape.fill(palette.background.color))
-            .overlay(shape.strokeBorder(PrismColorToken.hairlineStrong, lineWidth: 0.5))
+            .overlay(shape.strokeBorder(PrismColorToken.controlOutline, lineWidth: 1))
             .overlay {
                 if isSelected {
                     shape.inset(by: -2).stroke(PrismColorToken.accent, lineWidth: 2)
