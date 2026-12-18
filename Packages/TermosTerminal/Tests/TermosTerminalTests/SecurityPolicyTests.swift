@@ -93,11 +93,38 @@ struct PastePolicyTests {
         #expect(policy.pasteNeedsConfirmation("a\u{7F}b"))
     }
 
+    @Test("Hidden characters need confirmation")
+    func hidden() {
+        let policy = TerminalSecurityPolicy()
+        #expect(policy.pasteNeedsConfirmation("a\u{202E}b"))
+        #expect(policy.pasteNeedsConfirmation("a\u{200B}b"))
+        #expect(policy.pasteNeedsConfirmation("a\u{85}b"))
+        #expect(policy.pasteNeedsConfirmation("a\u{2066}b"))
+    }
+
     @Test("Opting out disables confirmation")
     func optOut() {
         var policy = TerminalSecurityPolicy()
         policy.confirmMultilinePaste = false
         #expect(!policy.pasteNeedsConfirmation("a\nb"))
+    }
+}
+
+@Suite("Hidden characters")
+struct HiddenCharacterTests {
+    @Test("Plain text has none")
+    func plain() {
+        #expect(!TerminalTextVisibility.hasHiddenCharacters("ls -la\tpath"))
+        #expect(TerminalTextVisibility.visible("a\nb\tc") == "a\nb\tc")
+    }
+
+    @Test("Controls, bidi, zero-width and C1 are written as code points")
+    func visible() {
+        #expect(TerminalTextVisibility.visible("a\u{1B}b") == "a\u{27E8}U+001B\u{27E9}b")
+        #expect(TerminalTextVisibility.visible("a\u{202E}b") == "a\u{27E8}U+202E\u{27E9}b")
+        #expect(TerminalTextVisibility.visible("a\u{200B}b") == "a\u{27E8}U+200B\u{27E9}b")
+        #expect(TerminalTextVisibility.visible("a\u{85}b") == "a\u{27E8}U+0085\u{27E9}b")
+        #expect(TerminalTextVisibility.visible("a\u{7F}b") == "a\u{27E8}U+007F\u{27E9}b")
     }
 }
 
