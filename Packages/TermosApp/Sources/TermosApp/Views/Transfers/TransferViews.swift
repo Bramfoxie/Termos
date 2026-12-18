@@ -146,7 +146,7 @@ struct TransferItemRow: View {
         if item.state.isSettled {
             return (l(.transferRemove), "xmark", { engine.remove(item.id) })
         }
-        return (l(.transferCancel), "xmark.circle", { engine.cancel(item.id) })
+        return (l(.transferCancel), "xmark", { engine.cancel(item.id) })
     }
 
     @ViewBuilder private var menu: some View {
@@ -204,7 +204,7 @@ struct TransfersPopover: View {
                 VStack(spacing: 0) {
                     ForEach(items) { item in
                         let summary = center.summary(for: item.target)
-                        TransferItemRow(item: item, center: center, color: summary.color, hostName: summary.name)
+                        TransferItemRow(item: item, center: center, color: summary.color, hostName: summary.name, showsSecondary: true)
                     }
                 }
                 if center.items.count > items.count {
