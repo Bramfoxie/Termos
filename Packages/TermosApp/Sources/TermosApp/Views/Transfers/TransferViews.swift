@@ -204,7 +204,7 @@ struct TransfersPopover: View {
                 VStack(spacing: 0) {
                     ForEach(items) { item in
                         let summary = center.summary(for: item.target)
-                        TransferItemRow(item: item, center: center, color: summary.color, hostName: summary.name, showsSecondary: true)
+                        TransferItemRow(item: item, center: center, color: summary.color, hostName: summary.name.replacingOccurrences(of: "-", with: "\u{2011}"), showsSecondary: true)
                     }
                 }
                 if center.items.count > items.count {
