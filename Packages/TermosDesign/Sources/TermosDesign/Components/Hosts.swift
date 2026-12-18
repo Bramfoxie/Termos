@@ -349,14 +349,19 @@ public struct SummaryRow<Trailing: View>: View {
     var detail: String
     var systemImage: String
     var color: HostColor
+    var detailLineLimit: Int
     var horizontalPadding: CGFloat
     var trailing: Trailing
 
-    public init(_ title: String, detail: String, systemImage: String, color: HostColor, horizontalPadding: CGFloat = 0, @ViewBuilder trailing: () -> Trailing) {
+    public init(
+        _ title: String, detail: String, systemImage: String, color: HostColor,
+        detailLineLimit: Int = 1, horizontalPadding: CGFloat = 0, @ViewBuilder trailing: () -> Trailing
+    ) {
         self.title = title
         self.detail = detail
         self.systemImage = systemImage
         self.color = color
+        self.detailLineLimit = detailLineLimit
         self.horizontalPadding = horizontalPadding
         self.trailing = trailing()
     }
@@ -373,11 +378,13 @@ public struct SummaryRow<Trailing: View>: View {
                 Text(verbatim: title)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(PrismColorToken.inkPrimary)
+                    .lineLimit(1)
                 Text(verbatim: detail)
                     .font(PrismTextStyle.monoCaption.font)
                     .foregroundStyle(PrismColorToken.inkSecondary)
+                    .lineLimit(detailLineLimit)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }

@@ -36,7 +36,11 @@ struct SecuritySettingsPane: View {
                         SettingsRow(title: l(.securityClipboardClear), systemImage: "doc.on.clipboard") { valueText(l(.securitySeconds, ClipboardGuard.clearDelay.components.seconds)) }
                     }
                     SettingsSection(title: l(.securityHostKeys), note: l(.securityHostKeysNote)) {
-                        SummaryRow(l(.securityHostKeysTitle), detail: l(.securityHostKeysDetail), systemImage: "checkmark.shield", color: .green, horizontalPadding: PrismSpacing.s12) { EmptyView() }
+                        SummaryRow(
+                            l(.securityHostKeysTitle), detail: l(.securityHostKeysDetail),
+                            systemImage: "checkmark.shield", color: .green,
+                            detailLineLimit: 2, horizontalPadding: PrismSpacing.s12
+                        ) { EmptyView() }
                     }
                 }
                 .frame(maxWidth: .infinity)
