@@ -68,6 +68,8 @@ struct HostCard: View {
             pinLabel: host.isPinned ? l(.hostPinned) : nil,
             action: { window.actions.connect(.host(host.id)) }
         )
+        // Keeps the end of an address, where the port and the domain are.
+        .truncationMode(.middle)
         .hostInteractions(host: host, window: window, reorderScope: reorderScope)
         .accessibilityHint(Text(verbatim: l(.hostConnectHint)))
     }
@@ -92,6 +94,7 @@ struct HostRow: View {
             lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l) ?? l(.hostNeverConnected),
             action: { window.actions.connect(.host(host.id)) }
         )
+        .truncationMode(.middle)
         .hostInteractions(host: host, window: window, reorderScope: reorderScope)
         .accessibilityHint(Text(verbatim: l(.hostConnectHint)))
     }
