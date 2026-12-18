@@ -35,6 +35,7 @@ struct ForwardsView: View {
             .padding(.top, 8)
             .padding(.bottom, 32)
         }
+        .fadingUnderToolbar()
         .background(WindowBackdrop(colors: [.teal, .blue, .violet], intensity: 0.8))
         .toolbar {
             ToolbarSpacer(.flexible)

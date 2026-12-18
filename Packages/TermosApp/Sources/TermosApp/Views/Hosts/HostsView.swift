@@ -52,6 +52,7 @@ struct HostsView: View {
             .padding(.top, 8)
             .padding(.bottom, 32)
         }
+        .fadingUnderToolbar()
         .background(WindowBackdrop(colors: folderColor.map { [$0] } ?? [.violet, .teal], intensity: 0.8))
         .toolbar {
             ToolbarSpacer(.flexible)

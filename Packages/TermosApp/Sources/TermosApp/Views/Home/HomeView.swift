@@ -65,7 +65,7 @@ struct HomeView: View {
             .padding(.top, 8)
             .padding(.bottom, 32)
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
+        .fadingUnderToolbar()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 

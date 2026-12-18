@@ -42,6 +42,7 @@ struct RoutesView: View {
             .padding(.top, 8)
             .padding(.bottom, 32)
         }
+        .fadingUnderToolbar()
         .background(WindowBackdrop(colors: [.blue, .violet, .teal], intensity: 0.8))
         .toolbar {
             ToolbarSpacer(.flexible)

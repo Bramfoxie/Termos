@@ -37,6 +37,7 @@ struct AgentsScreen: View {
         .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
             viewportHeight = height
         }
+        .fadingUnderToolbar()
         .background(WindowBackdrop(colors: [.pink, .violet], intensity: 0.8))
     }
 
