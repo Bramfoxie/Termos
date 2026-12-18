@@ -250,15 +250,16 @@ public struct PinnedHostCard: View {
     }
 }
 
-/// A host in a list: tile, name, address, OS, status and last use.
+/// A host in a list: tile, name, address, OS, then the status, or the last use of a host
+/// without one.
 public struct HostListRow: View {
     var host: HostSummary
     var status: ConnectionStatus
-    var statusText: String
+    var statusText: String?
     var lastSeen: String
     var action: () -> Void
 
-    public init(host: HostSummary, status: ConnectionStatus, statusText: String, lastSeen: String, action: @escaping () -> Void) {
+    public init(host: HostSummary, status: ConnectionStatus, statusText: String? = nil, lastSeen: String, action: @escaping () -> Void) {
         self.host = host
         self.status = status
         self.statusText = statusText
@@ -268,7 +269,7 @@ public struct HostListRow: View {
 
     public var body: some View {
         Button(action: action) {
-            ColumnsLayout([.fixed(28), .flexible(1.3), .flexible(1.4), .flexible(1), .fixed(110), .fixed(90)]) {
+            ColumnsLayout([.fixed(28), .flexible(1.3), .flexible(1.4), .flexible(1), .fixed(110)]) {
                 HostTile(symbol: host.symbol, color: host.color, size: 28)
                 Text(verbatim: host.name)
                     .font(.system(size: 13, weight: .semibold))
@@ -284,12 +285,16 @@ public struct HostListRow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                StatusLabel(statusText, status: status)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(verbatim: lastSeen)
-                    .font(.system(size: 12))
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                Group {
+                    if let statusText {
+                        StatusLabel(statusText, status: status)
+                    } else {
+                        Text(verbatim: lastSeen)
+                            .font(.system(size: 12))
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .lineLimit(1)
             .padding(.horizontal, 16)

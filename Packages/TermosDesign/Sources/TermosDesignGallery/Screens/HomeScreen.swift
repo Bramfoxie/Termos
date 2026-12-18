@@ -85,10 +85,10 @@ struct HomeWindowContent: View {
                 .padding(.top, 28)
                 .padding(.bottom, 12)
             GlassList {
-                HostListRow(host: Sample.ciRunner, status: .idle, statusText: "Idle", lastSeen: "3 h ago", action: {})
-                HostListRow(host: Sample.grafana, status: .idle, statusText: "Idle", lastSeen: "Yesterday", action: {})
-                HostListRow(host: Sample.acmeShop, status: .idle, statusText: "Idle", lastSeen: "Tuesday", action: {})
-                HostListRow(host: Sample.k8sNode, status: .idle, statusText: "Idle", lastSeen: "8 Dec", action: {})
+                HostListRow(host: Sample.ciRunner, status: .idle, lastSeen: "3 h ago", action: {})
+                HostListRow(host: Sample.grafana, status: .idle, lastSeen: "Yesterday", action: {})
+                HostListRow(host: Sample.acmeShop, status: .idle, lastSeen: "Tuesday", action: {})
+                HostListRow(host: Sample.k8sNode, status: .idle, lastSeen: "8 Dec", action: {})
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

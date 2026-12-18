@@ -116,14 +116,14 @@ struct NavigationPage: View {
                             listRowDemo("\(listRowPositionName(state)) row, \(state.title.lowercased())") {
                                 GlassList {
                                     ForEach(Array([Sample.ciRunner, Sample.grafana, Sample.acmeShop].enumerated()), id: \.offset) { index, host in
-                                        HostListRow(host: host, status: .idle, statusText: "Idle", lastSeen: "3 h ago", action: {})
+                                        HostListRow(host: host, status: .idle, lastSeen: "3 h ago", action: {})
                                             .prismForcedInteraction(index == listRowPosition(state) ? state.forced : nil)
                                     }
                                 }
                             }
                             listRowDemo("Only row, \(state.title.lowercased())") {
                                 GlassList {
-                                    HostListRow(host: Sample.k8sNode, status: .idle, statusText: "Idle", lastSeen: "8 Dec", action: {})
+                                    HostListRow(host: Sample.k8sNode, status: .idle, lastSeen: "8 Dec", action: {})
                                         .prismForcedInteraction(state.forced)
                                 }
                             }
