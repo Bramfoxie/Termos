@@ -288,7 +288,21 @@ struct SessionTabTests {
             #expect(palette.isLight == !dark)
             #expect(Set(palette.ansi).count == 16)
             #expect(!palette.ansi.contains(palette.background))
+            // ANSI bright black carries dim text and session markers.
+            #expect(contrastRatio(palette.ansi[8], palette.background) >= 4.5)
         }
+    }
+
+    private func contrastRatio(_ a: UInt32, _ b: UInt32) -> Double {
+        func luminance(_ color: UInt32) -> Double {
+            func channel(_ shift: UInt32) -> Double {
+                let value = Double((color >> shift) & 0xFF) / 255
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
     @Test func securityBrokerWaitsForTheAnswer() async {

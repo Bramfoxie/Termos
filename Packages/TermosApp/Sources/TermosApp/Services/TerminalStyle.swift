@@ -10,7 +10,10 @@ enum TerminalStyle {
     static func palette(_ prism: TermosDesign.TerminalPalette, isDark: Bool) -> TermosTerminal.TerminalPalette {
         let background = hex(prism.background)
         let foreground = hex(prism.foreground)
-        let dim = hex(prism.dim)
+        // The dim tone (ANSI bright black) also carries session marker lines,
+        // so it moves toward the foreground until it stays readable on the
+        // palette background with the host wash behind the terminal.
+        let dim = hex(mix(prism.dim, toward: prism.foreground, amount: 0.2))
         let tones = [prism.red, prism.green, prism.yellow, prism.blue, prism.magenta, prism.cyan]
         let normal = tones.map(hex)
         let bright = tones.map { hex(mix($0, toward: isDark ? .white : .black, amount: 0.18)) }
