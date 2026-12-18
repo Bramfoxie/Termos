@@ -505,7 +505,7 @@ extension OpenSSHConnection {
     private func launchControl(_ arguments: [String], deadline: ContinuousClock.Instant) async throws
         -> CompletedProcess
     {
-        guard let lease else { throw SSHError.connectionLost }
+        guard let lease = currentLease else { throw SSHError.connectionLost }
         let seconds = remainingSeconds(until: deadline)
         guard seconds > 0 else { throw SSHError.timedOut(endpoint: endpoint) }
         let argv = SSHCommandBuilder.controlArguments(

@@ -15,6 +15,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
 
     var masters: [SupervisedChild] = []
     var master: SupervisedChild? { lock.withLock { masters.last } }
+    var currentLease: RuntimeLease? { lock.withLock { lease } }
     var baseEnvironment: [String: String] = [:]
     var closing = false
     private struct Operation: Sendable {
@@ -82,10 +83,11 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         monitor?.cancel()
         stateContinuation.finish()
         let active = shells.compactMap { $0.value }
-        Task.detached { [masters, lease] in
+        let activeLease = currentLease
+        Task.detached { [masters, activeLease] in
             for shell in active { await shell.close() }
             for proc in masters.reversed() { await proc.stop() }
-            withExtendedLifetime(lease) {}
+            withExtendedLifetime(activeLease) {}
         }
     }
 
@@ -153,7 +155,7 @@ public final class OpenSSHConnection: SSHConnection, @unchecked Sendable {
         -> ExecResult
     {
         try Task.checkCancellation()
-        guard let lease else { throw SSHError.connectionLost }
+        guard let lease = currentLease else { throw SSHError.connectionLost }
         guard !transportLost() else {
             noteDeadMaster()
             throw SSHError.connectionLost
