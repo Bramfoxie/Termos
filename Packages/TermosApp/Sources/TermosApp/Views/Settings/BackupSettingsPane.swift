@@ -10,7 +10,8 @@ struct BackupSettingsPane: View {
     @State private var host = HostWindow()
     @State private var confirmsReplacement = false
     @Environment(\.localizer) private var l
-    @FocusState private var focus: PasswordField?
+    @FocusState private var passwordFocused: Bool
+    @FocusState private var confirmationFocused: Bool
 
     private enum PasswordField: Hashable { case password, confirmation }
 
@@ -53,7 +54,9 @@ struct BackupSettingsPane: View {
             switch stage {
             case .openPanel: chooseFile()
             case .savePanel: saveFile()
-            default: focus = nil
+            default:
+                passwordFocused = false
+                confirmationFocused = false
             }
         }
         .onDisappear { flow.close() }
@@ -115,7 +118,6 @@ struct BackupSettingsPane: View {
             )
             PrismGroup {
                 passwordRow(.backupPassword, text: $flow.password, field: .password)
-                PrismHairline()
                 passwordRow(.backupRepeatPassword, text: $flow.confirmation, field: .confirmation)
             }
             PrismGroup {
@@ -124,7 +126,8 @@ struct BackupSettingsPane: View {
                 ) {
                     Toggle(l(.backupIncludeSecrets), isOn: $flow.includeSecrets)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(PrismSwitchToggleStyle())
+                        .fixedSize()
                 }
             }
         }
@@ -143,14 +146,15 @@ struct BackupSettingsPane: View {
 
     private func passwordRow(_ label: L10n, text: Binding<String>, field: PasswordField) -> some View {
         SettingsRow(title: l(label), systemImage: "lock") {
-            SecureField(l(label), text: text, prompt: Text(verbatim: ""))
-                .labelsHidden()
-                .textFieldStyle(.roundedBorder)
-                .focused($focus, equals: field)
+            PrismTextField(
+                nil, text: text, isSecure: true,
+                focus: field == .password ? $passwordFocused : $confirmationFocused
+            )
+                .accessibilityLabel(Text(verbatim: l(label)))
                 .frame(width: 252)
                 .onSubmit {
                     if flow.stage == .unlock { flow.unlock() }
-                    else if field == .password { focus = .confirmation }
+                    else if field == .password { confirmationFocused = true }
                     else { submitExport() }
                 }
         }
