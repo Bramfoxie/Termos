@@ -93,13 +93,26 @@ struct TransferTests {
         let (environment, _, target, directory) = try await Self.promiseRig()
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("report 3.pdf")
-        try Data("placeholder".utf8).write(to: url)
+        try Data().write(to: url)
 
         let error = await environment.transfers.fulfillPromise(Self.report, from: target, to: url)
 
         #expect(error == nil)
         #expect(try Data(contentsOf: url) == Data("remote".utf8))
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["report 3.pdf"])
+    }
+
+    @Test func promiseLeavesAFileThatHoldsData() async throws {
+        let (environment, _, target, directory) = try await Self.promiseRig()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("report.pdf")
+        try Data("local".utf8).write(to: url)
+
+        let error = await environment.transfers.fulfillPromise(Self.report, from: target, to: url)
+
+        #expect((error as? CocoaError)?.code == .fileWriteFileExists)
+        #expect(try Data(contentsOf: url) == Data("local".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["report.pdf"])
     }
 
     @Test func promiseFailsWhenTheDownloadFailsOrIsCancelled() async throws {

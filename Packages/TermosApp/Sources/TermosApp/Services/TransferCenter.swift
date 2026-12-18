@@ -114,16 +114,23 @@ public final class TransferCenter {
         return engine.download(source, from: target.connectTarget, toFile: url, policy: .ask)
     }
 
-    /// Writes a Finder file promise to exactly `url`. Finder made the name unique, so the
-    /// download replaces whatever is at that one path. Returns nil once the file is there, or
-    /// an error when the download fails, is cancelled, stays paused past `pauseGrace`, or
-    /// ended at another path.
+    /// Writes a file promise to exactly `url`. Returns nil once the file is there, or an error
+    /// when the path already holds data, or the download fails, is cancelled, stays paused past
+    /// `pauseGrace`, or ended at another path.
     func fulfillPromise(
         _ source: RemoteSource, from target: SessionTarget, to url: URL, pauseGrace: Duration = .seconds(10)
     ) async -> (any Error)? {
+        // Finder passes a free name, but no receiver has to.
+        guard !Self.holdsData(url) else { return CocoaError(.fileWriteFileExists) }
         notifier.prepare()
         let item = engine.download(source, from: target.connectTarget, toFile: url, policy: .overwrite)
         return await Self.promiseOutcome(item, promised: url, pauseGrace: pauseGrace)
+    }
+
+    /// An empty file is not data: a receiver may create one to hold the name.
+    private static func holdsData(_ url: URL) -> Bool {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return false }
+        return attributes[.type] as? FileAttributeType != .typeRegular || attributes[.size] as? Int != 0
     }
 
     static func promiseOutcome(
