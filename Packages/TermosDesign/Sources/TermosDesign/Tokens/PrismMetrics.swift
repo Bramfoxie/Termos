@@ -65,9 +65,10 @@ public enum PrismWindowLayout {
     /// A collapsed sidebar item and its selection are a square of the row height.
     public static let railItem: CGFloat = sidebarRow
     /// The side of the logo tile on top of the collapsed sidebar.
-    public static let railLogo: CGFloat = 28
-    /// The inset of the logo tile from the top and the bottom of its row, which has the bar height.
-    public static let railLogoInset: CGFloat = (barHeight - railLogo) / 2
+    public static let railLogo: CGFloat = sidebarIcon
+    /// The inset of the logo tile from the top and both sides of the collapsed sidebar, and
+    /// from the divider under it.
+    public static let railLogoInset: CGFloat = sidebarRowInset + sidebarRowPadding
     /// The collapsed sidebar keeps the icons and the leading edge of the selection where the
     /// expanded sidebar has them and is symmetric around them.
     public static let railWidth: CGFloat = 2 * sidebarIconAxis

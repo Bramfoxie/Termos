@@ -344,7 +344,8 @@ struct SidebarRail: View {
         .onDisappear { buttonsBox.send(.reset) }
     }
 
-    /// The logo row has the height of the expanded header, so collapsing moves no item. The box
+    /// The logo tile has the size of an item icon and one inset from the top, the sides and the
+    /// divider under it. The box
     /// with the window buttons covers it while shown, so it fades out under the box.
     private var logo: some View {
         let shape = RoundedRectangle(cornerRadius: PrismRadius.tile(PrismWindowLayout.railLogo), style: .continuous)
@@ -368,7 +369,7 @@ struct SidebarRail: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: PrismWindowLayout.barHeight)
+            .frame(height: PrismWindowLayout.railWidth)
             .background(BarDragArea())
     }
 

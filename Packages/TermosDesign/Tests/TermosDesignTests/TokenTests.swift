@@ -420,7 +420,7 @@ struct MetricTests {
         #expect(layout.railWidth / 2 == layout.sidebarIconAxis)
         #expect(layout.railItem == layout.sidebarRow)
         #expect((layout.railWidth - layout.railItem) / 2 == layout.sidebarRowInset)
-        #expect(layout.railLogo + 2 * layout.railLogoInset == layout.barHeight)
-        #expect(layout.railLogo <= layout.railItem)
+        #expect(layout.railLogo + 2 * layout.railLogoInset == layout.railWidth)
+        #expect(layout.railLogo == layout.sidebarIcon)
     }
 }
