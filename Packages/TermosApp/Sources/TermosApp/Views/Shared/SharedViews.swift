@@ -1,3 +1,4 @@
+import AppKit
 import CoreTransferable
 import SwiftUI
 import TermosDesign
@@ -102,8 +103,32 @@ struct ScreenHeader<Trailing: View>: View {
                         .accessibilityAddTraits(.isHeader)
                 }
             }
-            Spacer(minLength: 0)
+            HeaderDragArea()
+                .frame(height: PrismControlSize.regular.height)
+                .frame(maxWidth: .infinity)
+                .accessibilityHidden(true)
             trailing
+        }
+    }
+}
+
+private struct HeaderDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragView { DragView() }
+
+    func updateNSView(_ nsView: DragView, context: Context) {}
+
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window, !window.styleMask.contains(.fullScreen) else { return }
+            if event.clickCount == 2 {
+                window.performZoom(nil)
+            } else {
+                window.performDrag(with: event)
+            }
         }
     }
 }

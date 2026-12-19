@@ -31,8 +31,9 @@ struct SettingsWindow: View {
         .background(AuxiliaryWindowReader(placer: placer))
         .background(WindowBackdrop(colors: [.violet, .teal], intensity: 0.7))
         .navigationTitle(Text(verbatim: l(pane.title)))
+        .toolbar { ToolbarSpacer(.flexible) }
         .toolbar(removing: .title)
-        .toolbarVisibility(.hidden, for: .windowToolbar)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }
 
     private var detail: some View {

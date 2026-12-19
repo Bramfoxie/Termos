@@ -8,6 +8,19 @@ import Testing
 @testable import TermosApp
 
 private final class OffscreenTestWindow: NSWindow {
+    private(set) var dragRequests = 0
+    private(set) var zoomRequests = 0
+
+    override func performDrag(with event: NSEvent) {
+        dragRequests += 1
+    }
+
+    override func performZoom(_ sender: Any?) {
+        zoomRequests += 1
+    }
+
+    override func beginSheet(_ sheetWindow: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil) {}
+
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
     }
@@ -16,7 +29,7 @@ private final class OffscreenTestWindow: NSWindow {
 /// A window as the app shows it: full size content under a transparent title bar.
 @MainActor
 private final class TitleBarWindow {
-    let window: NSWindow
+    let window: OffscreenTestWindow
     let host: NSView
 
     /// The main window, with the unified toolbar its scene asks for.
@@ -84,15 +97,17 @@ private final class TitleBarWindow {
 
     /// Delivers a mouse down and up at `point` through the window, as a click would arrive.
     func click(at point: CGPoint) async {
-        let location = CGPoint(x: point.x, y: window.frame.height - point.y)
-        func event(_ type: NSEvent.EventType) -> NSEvent {
-            NSEvent.mouseEvent(
-                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        }
-        window.sendEvent(event(.leftMouseDown))
-        window.sendEvent(event(.leftMouseUp))
+        window.sendEvent(mouseEvent(.leftMouseDown, at: point))
+        window.sendEvent(mouseEvent(.leftMouseUp, at: point))
         await settle()
+    }
+
+    func mouseEvent(_ type: NSEvent.EventType, at point: CGPoint, count: Int = 1) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: type, location: CGPoint(x: point.x, y: window.frame.height - point.y),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1
+        )!
     }
 
     /// The frame of a window button, in points from the top leading window corner.
@@ -109,7 +124,7 @@ private final class TitleBarWindow {
 }
 
 @MainActor
-@Suite("Title bar hit testing", .removesDefaultsSuites)
+@Suite("Title bar hit testing", .serialized, .removesDefaultsSuites)
 struct TitleBarHitTests {
     private static let navigationStrip = stride(from: 90.0, through: 150.0, by: 1.0).map { CGPoint(x: $0, y: 26) }
 
@@ -120,19 +135,47 @@ struct TitleBarHitTests {
         defer { window.close() }
         await window.settle()
         #expect(model.showsSidebar)
-        let sidebar = CGPoint(x: SidebarPanel.inset + SidebarPanel.width - 25, y: 30)
-        #expect(window.reachesContent(at: sidebar))
+        let close = try #require(window.buttonFrame(.closeButton))
+        let sidebar = CGPoint(x: SidebarPanel.inset + SidebarPanel.width - 25, y: close.midY)
+        try checkWindowButtons(in: window)
         await window.click(at: sidebar)
-        try #require(!model.showsSidebar, "A click inside the sidebar hides it")
+        try #require(!model.showsSidebar, "The toggle inside the sidebar hides it")
 
         let hidden = try #require(window.firstToolbarItemSpan(in: Self.navigationStrip), "No control beside the window buttons")
         let zoom = try #require(window.buttonFrame(.zoomButton))
+        try checkWindowButtons(in: window)
+        #expect(window.buttonFrame(.closeButton) == close)
         #expect(hidden.lowerBound > zoom.maxX)
         #expect(hidden.upperBound < sidebar.x)
-        await window.click(at: CGPoint(x: (hidden.lowerBound + hidden.upperBound) / 2, y: 26))
+        await window.click(at: CGPoint(x: (hidden.lowerBound + hidden.upperBound) / 2, y: close.midY))
         #expect(model.showsSidebar, "The toggle shows the sidebar again")
         await window.click(at: sidebar)
         #expect(!model.showsSidebar)
+    }
+
+    private func checkWindowButtons(in window: TitleBarWindow) throws {
+        let close = try #require(window.buttonFrame(.closeButton))
+        let miniaturize = try #require(window.buttonFrame(.miniaturizeButton))
+        let zoom = try #require(window.buttonFrame(.zoomButton))
+        #expect(close.minX - SidebarPanel.inset >= 8)
+        #expect(close.minX == close.minY)
+        #expect(close.midY == miniaturize.midY && miniaturize.midY == zoom.midY)
+        #expect(zoom.maxX < SidebarPanel.width)
+    }
+
+    @Test func pageHeaderActionTakesClicks() async throws {
+        let environment = try await makeEnvironment()
+        let model = WindowModel(environment: environment)
+        model.selection = .allHosts
+        let window = TitleBarWindow(model: model)
+        defer { window.close() }
+        await window.settle()
+
+        await window.click(at: CGPoint(x: 1000, y: 22))
+        #expect(window.window.firstResponder is NSTextView)
+
+        await window.click(at: CGPoint(x: 1225, y: 22))
+        #expect(model.sheet != nil)
     }
 
     @Test func hostAddressCopiesWithoutOpeningASession() async throws {
@@ -155,15 +198,24 @@ struct TitleBarHitTests {
         #expect(host.listAddress == pasteboard.contents)
     }
 
-    @Test func emptyTitleBarStillMovesTheWindow() async throws {
+    @Test func emptyHeaderDragsTheWindowAndDoubleClickZoomsIt() async throws {
         let environment = try await makeEnvironment()
         let window = TitleBarWindow(model: WindowModel(environment: environment))
         defer { window.close() }
         await window.settle()
-        for point in [CGPoint(x: 400, y: 20), CGPoint(x: 700, y: 26)] {
-            let view = try #require(window.hitView(at: point))
-            #expect(view.mouseDownCanMoveWindow, "\(type(of: view)) at \(point)")
-        }
+
+        let emptyHeader = CGPoint(x: 700, y: 24)
+        let hit = try #require(window.hitView(at: emptyHeader))
+        hit.mouseDown(with: window.mouseEvent(.leftMouseDown, at: emptyHeader))
+        #expect(window.window.dragRequests == 1)
+
+        hit.mouseDown(with: window.mouseEvent(.leftMouseDown, at: emptyHeader, count: 2))
+        #expect(window.window.zoomRequests == 1)
+        #expect(window.window.dragRequests == 1)
+
+        NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: window.window)
+        await window.settle()
+        #expect(hit.convert(hit.bounds, to: nil).maxY <= window.window.contentLayoutRect.maxY)
     }
 
     @Test func terminalTitleBarControlsTakeClicks() async throws {

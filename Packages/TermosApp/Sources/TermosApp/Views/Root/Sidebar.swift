@@ -222,23 +222,21 @@ struct SidebarView: View {
 struct SidebarPanel: View {
     static let width: CGFloat = 240
     static let inset = PrismRadius.windowPanelInset
+    // The first unified navigation item is centered 108 points from the window edge.
+    static let expandedToggleInset = inset + width - 10 - 15 - 108
+
     @Bindable var model: WindowModel
-    @Environment(\.localizer) private var l
+    let preservesTopSafeArea: Bool
 
     var body: some View {
         GlassPanel(padding: 0) {
             VStack(spacing: 0) {
-                PrismIconButton(systemImage: "sidebar.leading", accessibilityLabel: l(.menuHideSidebar), style: .plain, diameter: 30) {
-                    model.showsSidebar = false
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .frame(height: 44)
-                .padding(.trailing, 10)
+                Color.clear.frame(height: 44)
                 SidebarView(model: model)
             }
         }
         .frame(width: Self.width)
         .padding(Self.inset)
-        .ignoresSafeArea(.container, edges: [.top, .bottom])
+        .ignoresSafeArea(.container, edges: preservesTopSafeArea ? .bottom : [.top, .bottom])
     }
 }

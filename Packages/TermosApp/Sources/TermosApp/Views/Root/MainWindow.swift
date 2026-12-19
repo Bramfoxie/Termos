@@ -9,6 +9,7 @@ struct MainWindow: View {
     @SceneStorage("termos.window.selection") private var storedSelection: Data?
     @State private var didApplyLaunchScreen = false
     @State private var libraryWidth: CGFloat = 0
+    @State private var isFullScreen = false
     @State private var hostWindow = HostWindow()
     @Environment(\.localizer) private var l
     @Environment(\.openSettings) private var openSettings
@@ -69,6 +70,12 @@ struct MainWindow: View {
         .frame(minWidth: 900, minHeight: 600)
         .background(LaunchWindowSize(size: environment.launch.windowSize))
         .background(HostWindowReader(host: hostWindow))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { notification in
+            if notification.object as? NSWindow === hostWindow.window { isFullScreen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { notification in
+            if notification.object as? NSWindow === hostWindow.window { isFullScreen = false }
+        }
         .onChange(of: environment.hostEdits.host, initial: true) { _, _ in
             if model.takeHostEditRequest() { hostWindow.window?.makeKeyAndOrderFront(nil) }
         }
@@ -106,7 +113,7 @@ struct MainWindow: View {
         let isCovered = showsEditor && placement == .over
         return ZStack(alignment: .topLeading) {
             DetailView(model: model)
-                .ignoresSafeArea(.container, edges: model.showsSidebar ? .top : [])
+                .ignoresSafeArea(.container, edges: model.showsSidebar && !isFullScreen ? .top : [])
                 .safeAreaPadding(.leading, sidebarWidth)
                 .safeAreaPadding(.trailing, showsEditor && placement == .beside ? EditorPlacement.panelWidth + EditorPlacement.inset : 0)
                 .accessibilityHidden(isCovered)
@@ -123,7 +130,7 @@ struct MainWindow: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
             if model.showsSidebar {
-                SidebarPanel(model: model)
+                SidebarPanel(model: model, preservesTopSafeArea: isFullScreen)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
@@ -132,18 +139,21 @@ struct MainWindow: View {
         .animation(.smooth(duration: 0.25), value: model.showsSidebar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if !model.showsSidebar {
-                    PrismIconButton(systemImage: "sidebar.leading", accessibilityLabel: l(.menuShowSidebar), style: .plain, diameter: 30) {
-                        model.showsSidebar = true
-                    }
+                PrismIconButton(
+                    systemImage: "sidebar.leading",
+                    accessibilityLabel: l(model.showsSidebar ? .menuHideSidebar : .menuShowSidebar),
+                    style: .plain, diameter: 30
+                ) {
+                    model.showsSidebar.toggle()
                 }
+                .padding(.leading, model.showsSidebar ? SidebarPanel.expandedToggleInset : 0)
             }
             .sharedBackgroundVisibility(.hidden)
         }
         .navigationTitle(Text(verbatim: title))
         .toolbar(removing: .title)
-        .toolbarVisibility(model.showsSidebar ? .hidden : .visible, for: .windowToolbar)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .windowToolbarFullScreenVisibility(.visible)
         .onAppear(perform: restoreSelection)
         .onChange(of: model.selection) { _, selection in
             storedSelection = try? JSONEncoder().encode(selection)
