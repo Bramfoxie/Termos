@@ -107,6 +107,7 @@ extension HostSnapshot {
     func listSummary(library: Library) -> HostSummary {
         var summary = Presentation.summary(for: self, library: library)
         summary.address = listAddress
+        summary.os = OSGlyph(detectedName: detectedOS)
         return summary
     }
 }

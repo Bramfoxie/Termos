@@ -11214,6 +11214,23 @@
         }
       }
     },
+    "os.unknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown OS"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неизвестная ОС"
+          }
+        }
+      }
+    },
     "palette.automatic" : {
       "extractionState" : "manual",
       "localizations" : {

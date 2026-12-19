@@ -614,6 +614,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case menuTransfers = "menu.transfers"
     case menuZoomIn = "menu.zoomIn"
     case menuZoomOut = "menu.zoomOut"
+    case osUnknown = "os.unknown"
     case paletteAutomatic = "palette.automatic"
     case paletteAutomaticDescription = "palette.automaticDescription"
     case paletteDay = "palette.day"

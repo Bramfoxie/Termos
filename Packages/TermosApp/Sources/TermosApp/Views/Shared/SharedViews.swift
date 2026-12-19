@@ -191,10 +191,17 @@ extension Localizer {
             switch glyph {
             case .ubuntu: "Ubuntu"
             case .debian: "Debian"
+            case .centOS: "CentOS"
+            case .alma: "AlmaLinux"
+            case .rocky: "Rocky Linux"
+            case .fedora: "Fedora"
             case .alpine: "Alpine"
+            case .arch: "Arch Linux"
+            case .freeBSD: "FreeBSD"
             case .macOS: "macOS"
             case .linux: "Linux"
             case .windows: "Windows"
+            case .unknown: self(.osUnknown)
             }
         case .system(let name):
             symbolName(name)

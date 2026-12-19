@@ -12,12 +12,17 @@ struct IdentityPage: View {
                             Text(verbatim: String(format: "%g", size)).font(PrismTextStyle.monoCaption.font).foregroundStyle(PrismColorToken.inkTertiary)
                         }
                     }
-                    Divider().frame(height: 80)
+                }
+            }
+            CatalogSection(title: "Operating system marks") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(OSGlyph.allCases, id: \.self) { glyph in
-                        VStack(spacing: 8) {
-                            HostTile(symbol: .os(glyph), color: .slate, size: 44)
-                            Text(verbatim: glyph.rawValue).font(.system(size: 11)).foregroundStyle(PrismColorToken.inkTertiary)
+                        HStack(spacing: 6) {
+                            OSGlyphView(glyph, size: 12)
+                            OSGlyphView(glyph, size: 16)
+                            Text(verbatim: glyph.rawValue).font(PrismTextStyle.caption.font)
                         }
+                        .foregroundStyle(PrismColorToken.inkSecondary)
                     }
                 }
             }
