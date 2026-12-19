@@ -207,7 +207,7 @@ private struct RecordID: Hashable {
 
 extension LibraryArchive {
     var records: [BackupRecord] {
-        folders.map { BackupRecord(kind: .folder, id: $0.id, name: $0.name) }
+        folders.map { BackupRecord(kind: .folder, id: $0.id, name: $0.name, folderSymbol: $0.symbol) }
             + hosts.map { BackupRecord(kind: .host, id: $0.id, name: $0.label) }
             + keys.map { BackupRecord(kind: .key, id: $0.id, name: $0.name) }
             + savedPasswords.map { BackupRecord(kind: .savedPassword, id: $0.id, name: $0.name) }

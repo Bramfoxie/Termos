@@ -9,7 +9,7 @@ func authenticatesEnvelopeAndDetectsDamage() throws {
     let password = "s\u{00e9}cret\u{0000}text"
     let sealed = try BackupEnvelope.seal(plaintext, password: password)
     let opened = try BackupEnvelope.open(sealed, password: password)
-    #expect(opened.version == 2)
+    #expect(opened.version == 3)
     #expect(opened.plaintext == plaintext)
     #expect(try BackupEnvelope.open(BackupEnvelope.seal(plaintext, password: password, version: 1), password: password).version == 1)
     #expect(try BackupEnvelope.seal(plaintext, password: password) != sealed)
@@ -29,8 +29,8 @@ func authenticatesEnvelopeAndDetectsDamage() throws {
     #expect(throws: BackupError.authenticationFailed) { try BackupEnvelope.open(forged, password: password) }
 
     var future = sealed
-    future[9] = 3
-    #expect(throws: BackupError.unsupportedVersion(3)) { try BackupEnvelope.open(future, password: password) }
+    future[9] = 4
+    #expect(throws: BackupError.unsupportedVersion(4)) { try BackupEnvelope.open(future, password: password) }
 
     var oversized = sealed
     oversized[16] = .max

@@ -9,9 +9,10 @@ enum BackupEnvelope {
     static let overhead = headerSize + 16 + SHA256.byteCount
 
     private static let magic = Data("TERMOSBK".utf8)
-    static let currentVersion: UInt16 = 2
-    /// Version 1 files carry the payload of `LegacyBackupPayload`.
-    static let supportedVersions: ClosedRange<UInt16> = 1...2
+    static let currentVersion: UInt16 = 3
+    /// Version 1 files carry the payload of `LegacyBackupPayload`. Versions 2 and 3 carry a
+    /// `BackupPayload` whose format equals the envelope version.
+    static let supportedVersions: ClosedRange<UInt16> = 1...3
     private static let rounds: UInt32 = 600_000
 
     static func seal(_ plaintext: Data, password: String, version: UInt16 = currentVersion) throws -> Data {

@@ -39,11 +39,14 @@ public struct BackupRecord: Sendable, Equatable {
     public let kind: Kind
     public let id: UUID
     public let name: String
+    /// The SF Symbol of a folder record; nil for other kinds.
+    public let folderSymbol: String?
 
-    public init(kind: Kind, id: UUID, name: String) {
+    public init(kind: Kind, id: UUID, name: String, folderSymbol: String? = nil) {
         self.kind = kind
         self.id = id
         self.name = name
+        self.folderSymbol = folderSymbol
     }
 }
 
@@ -110,7 +113,8 @@ public struct BackupApplyResult: Sendable, Equatable {
 }
 
 struct BackupPayload: Codable, Sendable {
-    static let currentFormat = 2
+    /// Format 3 adds the accent setting. Format 2 files decode with the defaults of what they lack.
+    static let currentFormat = 3
 
     let format: Int
     let archive: LibraryArchive
@@ -133,7 +137,7 @@ struct BackupPayload: Codable, Sendable {
                 return try decoder.decode(LegacyBackupPayload.self, from: plaintext).converted()
             }
             let payload = try decoder.decode(BackupPayload.self, from: plaintext)
-            guard payload.format == currentFormat else { throw BackupError.invalidContents }
+            guard payload.format == Int(envelopeVersion) else { throw BackupError.invalidContents }
             return payload
         } catch let error as BackupError {
             throw error

@@ -200,6 +200,7 @@ var changedSettings: BackupSettings {
     settings.aiShowsTabs = false
     settings.homeLayout = "list"
     settings.hostSort = "address"
+    settings.accent = "teal"
     return settings
 }
 
