@@ -37,6 +37,130 @@ public final class ClipboardGuard {
     }
 }
 
+/// One value that is shown or copied only after the device owner confirms, and
+/// hides again after `revealDuration`. Load failures are mapped by the caller.
+@MainActor
+@Observable
+final class AuthenticatedReveal {
+    enum Failure: Equatable, Sendable {
+        case authenticationUnavailable
+        case authenticationFailed
+        case missing
+        case accessDenied
+        case storeUnavailable
+        case readFailed
+    }
+
+    enum State: Equatable, Sendable {
+        case hidden
+        case authenticating
+        case revealed(String)
+        case failed(Failure)
+    }
+
+    static let revealDuration: Duration = .seconds(30)
+
+    private(set) var state: State = .hidden
+
+    @ObservationIgnored private let authenticator: any OwnerAuthenticator
+    @ObservationIgnored private let sleeper: any Sleeper
+    @ObservationIgnored private let clipboard: ClipboardGuard
+    @ObservationIgnored private let load: @MainActor () async throws -> String?
+    @ObservationIgnored private let failure: (Error) -> Failure
+    @ObservationIgnored private var generation = 0
+
+    init(
+        authenticator: any OwnerAuthenticator,
+        sleeper: any Sleeper,
+        clipboard: ClipboardGuard,
+        load: @escaping @MainActor () async throws -> String?,
+        failure: @escaping (Error) -> Failure
+    ) {
+        self.authenticator = authenticator
+        self.sleeper = sleeper
+        self.clipboard = clipboard
+        self.load = load
+        self.failure = failure
+    }
+
+    var revealedValue: String? {
+        if case .revealed(let value) = state { return value }
+        return nil
+    }
+
+    var isRevealed: Bool { revealedValue != nil }
+
+    /// Hides a shown value, or asks for authentication and shows it.
+    func toggle(reason: String) async {
+        if isRevealed {
+            hide()
+        } else {
+            await reveal(reason: reason)
+        }
+    }
+
+    func reveal(reason: String) async {
+        guard let value = await authenticatedValue(reason: reason) else { return }
+        state = .revealed(value)
+        generation += 1
+        let current = generation
+        try? await sleeper.sleep(for: Self.revealDuration)
+        if generation == current, isRevealed {
+            state = .hidden
+        }
+    }
+
+    func hide() {
+        generation += 1
+        state = .hidden
+    }
+
+    func fail(_ failure: Failure) {
+        state = .failed(failure)
+    }
+
+    /// Copies the value, authenticating first unless it is shown.
+    func copy(reason: String, transform: (String) -> String = { $0 }) async -> Bool {
+        let value: String
+        if let shown = revealedValue {
+            value = shown
+        } else {
+            guard let loaded = await authenticatedValue(reason: reason) else { return false }
+            state = .hidden
+            value = loaded
+        }
+        clipboard.copy(transform(value))
+        return true
+    }
+
+    private func authenticatedValue(reason: String) async -> String? {
+        let previous = state
+        state = .authenticating
+        do {
+            try await authenticator.authenticate(reason: reason)
+        } catch .cancelled {
+            state = previous == .authenticating ? .hidden : previous
+            return nil
+        } catch .unavailable {
+            state = .failed(.authenticationUnavailable)
+            return nil
+        } catch {
+            state = .failed(.authenticationFailed)
+            return nil
+        }
+        do {
+            guard let loaded = try await load() else {
+                state = .failed(.missing)
+                return nil
+            }
+            return loaded
+        } catch {
+            state = .failed(failure(error))
+            return nil
+        }
+    }
+}
+
 /// Shows saved passwords, passphrases and private keys after the device owner confirms,
 /// and hides them again after `revealDuration`.
 @MainActor
@@ -65,57 +189,65 @@ public final class SecretRevealModel {
         case failed(Failure)
     }
 
-    public static let revealDuration: Duration = .seconds(30)
+    public static let revealDuration: Duration = AuthenticatedReveal.revealDuration
 
-    public private(set) var states: [Secret: State] = [:]
+    public var states: [Secret: State] {
+        Secret.allCases.reduce(into: [:]) { result, secret in
+            result[secret] = state(secret)
+        }
+    }
     /// The secret copied last, while its clipboard entry is still pending.
     public private(set) var lastCopied: Secret?
 
-    @ObservationIgnored private let environment: AppEnvironment
-    @ObservationIgnored private let clipboard: ClipboardGuard
-    @ObservationIgnored private var generations: [Secret: Int] = [:]
+    @ObservationIgnored private let reveals: [Secret: AuthenticatedReveal]
     public let identityID: UUID
 
     public init(identity: UUID, environment: AppEnvironment) {
         identityID = identity
-        self.environment = environment
-        clipboard = environment.clipboard
+        func reveal(_ load: @escaping @MainActor () async throws -> String?) -> AuthenticatedReveal {
+            AuthenticatedReveal(
+                authenticator: environment.authenticator,
+                sleeper: environment.sleeper,
+                clipboard: environment.clipboard,
+                load: load,
+                failure: Self.secretFailure)
+        }
+        reveals = [
+            .password: reveal { try await environment.identities.password(for: identity) },
+            .privateKey: reveal { try await environment.identities.privateKey(for: identity) },
+            .passphrase: reveal { try await environment.identities.passphrase(for: identity) },
+        ]
     }
 
-    public func state(_ secret: Secret) -> State { states[secret] ?? .hidden }
+    public func state(_ secret: Secret) -> State {
+        guard let reveal = reveals[secret] else { return .hidden }
+        switch reveal.state {
+        case .hidden: return .hidden
+        case .authenticating: return .authenticating
+        case .revealed(let value): return .revealed(value)
+        case .failed(let failure): return .failed(Failure(failure))
+        }
+    }
 
     public func isRevealed(_ secret: Secret) -> Bool {
-        if case .revealed = state(secret) { return true }
-        return false
+        reveals[secret]?.isRevealed ?? false
     }
 
     public func revealedValue(_ secret: Secret) -> String? {
-        if case .revealed(let value) = state(secret) { return value }
-        return nil
+        reveals[secret]?.revealedValue
     }
 
     /// Hides a shown secret, or asks for authentication and shows it.
     public func toggle(_ secret: Secret, reason: String) async {
-        if isRevealed(secret) {
-            hide(secret)
-        } else {
-            await reveal(secret, reason: reason)
-        }
+        await reveals[secret]?.toggle(reason: reason)
     }
 
     public func reveal(_ secret: Secret, reason: String) async {
-        guard let value = await authenticatedValue(secret, reason: reason) else { return }
-        states[secret] = .revealed(value)
-        let token = bump(secret)
-        try? await environment.sleeper.sleep(for: Self.revealDuration)
-        if generations[secret] == token, isRevealed(secret) {
-            states[secret] = .hidden
-        }
+        await reveals[secret]?.reveal(reason: reason)
     }
 
     public func hide(_ secret: Secret) {
-        bump(secret)
-        states[secret] = .hidden
+        reveals[secret]?.hide()
     }
 
     public func hideAll() {
@@ -124,61 +256,31 @@ public final class SecretRevealModel {
 
     /// Copies the secret, authenticating first unless it is shown.
     public func copy(_ secret: Secret, reason: String) async {
-        let value: String
-        if let shown = revealedValue(secret) {
-            value = shown
-        } else {
-            guard let loaded = await authenticatedValue(secret, reason: reason) else { return }
-            states[secret] = .hidden
-            value = loaded
+        guard let reveal = reveals[secret] else { return }
+        if await reveal.copy(reason: reason) {
+            lastCopied = secret
         }
-        clipboard.copy(value)
-        lastCopied = secret
     }
 
-    private func authenticatedValue(_ secret: Secret, reason: String) async -> String? {
-        let previous = state(secret)
-        states[secret] = .authenticating
-        do {
-            try await environment.authenticator.authenticate(reason: reason)
-        } catch .cancelled {
-            states[secret] = previous == .authenticating ? .hidden : previous
-            return nil
-        } catch .unavailable {
-            states[secret] = .failed(.authenticationUnavailable)
-            return nil
-        } catch {
-            states[secret] = .failed(.authenticationFailed)
-            return nil
+    private static func secretFailure(_ error: Error) -> AuthenticatedReveal.Failure {
+        switch error as? StoreError {
+        case .secretMissing: .missing
+        case .secretAccessDenied: .accessDenied
+        case .secretStoreUnavailable: .storeUnavailable
+        default: .readFailed
         }
-        do {
-            let loaded: String?
-            switch secret {
-            case .password: loaded = try await environment.identities.password(for: identityID)
-            case .privateKey: loaded = try await environment.identities.privateKey(for: identityID)
-            case .passphrase: loaded = try await environment.identities.passphrase(for: identityID)
-            }
-            guard let loaded else {
-                states[secret] = .failed(.missing)
-                return nil
-            }
-            return loaded
-        } catch StoreError.secretMissing {
-            states[secret] = .failed(.missing)
-        } catch StoreError.secretAccessDenied {
-            states[secret] = .failed(.accessDenied)
-        } catch StoreError.secretStoreUnavailable {
-            states[secret] = .failed(.storeUnavailable)
-        } catch {
-            states[secret] = .failed(.readFailed)
-        }
-        return nil
     }
+}
 
-    @discardableResult
-    private func bump(_ secret: Secret) -> Int {
-        let next = (generations[secret] ?? 0) + 1
-        generations[secret] = next
-        return next
+extension SecretRevealModel.Failure {
+    init(_ failure: AuthenticatedReveal.Failure) {
+        switch failure {
+        case .authenticationUnavailable: self = .authenticationUnavailable
+        case .authenticationFailed: self = .authenticationFailed
+        case .missing: self = .missing
+        case .accessDenied: self = .accessDenied
+        case .storeUnavailable: self = .storeUnavailable
+        case .readFailed: self = .readFailed
+        }
     }
 }

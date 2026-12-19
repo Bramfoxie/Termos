@@ -105,11 +105,18 @@ public final class AIAccessModel {
         case storeUnavailable
     }
 
-    public static let revealDuration: Duration = .seconds(30)
+    public static let revealDuration: Duration = AuthenticatedReveal.revealDuration
     /// Shown in place of the token until it is revealed.
     public static let concealed = String(repeating: "\u{2022}", count: 12)
 
-    public private(set) var token: TokenState = .hidden
+    public var token: TokenState {
+        switch tokenReveal.state {
+        case .hidden: return .hidden
+        case .authenticating: return .authenticating
+        case .revealed(let value): return .revealed(value)
+        case .failed(let failure): return .failed(Failure(failure))
+        }
+    }
     public var client: AIClientKind = .claudeCode
     /// What was copied last, while its clipboard entry is pending.
     public private(set) var lastCopied: CopyTarget?
@@ -121,10 +128,20 @@ public final class AIAccessModel {
     }
 
     @ObservationIgnored let environment: AppEnvironment
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private let tokenReveal: AuthenticatedReveal
 
     public init(environment: AppEnvironment) {
         self.environment = environment
+        tokenReveal = AuthenticatedReveal(
+            authenticator: environment.authenticator,
+            sleeper: environment.sleeper,
+            clipboard: environment.clipboard,
+            load: { try await environment.aiAccess.loadToken() },
+            failure: Self.tokenFailure)
+    }
+
+    private static func tokenFailure(_ error: Error) -> AuthenticatedReveal.Failure {
+        (error as? StoreError) == .secretAccessDenied ? .accessDenied : .storeUnavailable
     }
 
     public var settings: AppSettings { environment.settings }
@@ -133,8 +150,7 @@ public final class AIAccessModel {
     public var endpoint: String { center.endpoint }
 
     public var revealedToken: String? {
-        if case .revealed(let value) = token { return value }
-        return nil
+        tokenReveal.revealedValue
     }
 
     /// The snippet for `client`, with the token concealed unless it is shown.
@@ -143,33 +159,24 @@ public final class AIAccessModel {
     }
 
     public func toggleToken(reason: String) async {
-        if revealedToken != nil {
-            hideToken()
-            return
-        }
-        guard let value = await authenticatedToken(reason: reason) else { return }
-        token = .revealed(value)
-        generation += 1
-        let current = generation
-        try? await environment.sleeper.sleep(for: Self.revealDuration)
-        if generation == current, revealedToken != nil { token = .hidden }
+        await tokenReveal.toggle(reason: reason)
     }
 
     public func hideToken() {
-        generation += 1
-        token = .hidden
+        tokenReveal.hide()
     }
 
     public func copyToken(reason: String) async {
-        guard let value = await tokenForCopy(reason: reason) else { return }
-        environment.clipboard.copy(value)
-        lastCopied = .token
+        if await tokenReveal.copy(reason: reason) {
+            lastCopied = .token
+        }
     }
 
     public func copySnippet(_ client: AIClientKind, reason: String) async {
-        guard let value = await tokenForCopy(reason: reason) else { return }
-        environment.clipboard.copy(client.snippet(endpoint: endpoint, token: value))
-        lastCopied = .snippet(client)
+        let endpoint = endpoint
+        if await tokenReveal.copy(reason: reason, transform: { client.snippet(endpoint: endpoint, token: $0) }) {
+            lastCopied = .snippet(client)
+        }
     }
 
     /// Makes a new token; agents need the new one to connect again.
@@ -178,9 +185,9 @@ public final class AIAccessModel {
         do {
             try await center.rotateToken()
         } catch StoreError.secretAccessDenied {
-            token = .failed(.accessDenied)
+            tokenReveal.fail(.accessDenied)
         } catch {
-            token = .failed(.storeUnavailable)
+            tokenReveal.fail(.storeUnavailable)
         }
     }
 
@@ -222,36 +229,16 @@ public final class AIAccessModel {
         await environment.library.reload()
     }
 
-    private func tokenForCopy(reason: String) async -> String? {
-        if let shown = revealedToken { return shown }
-        guard let value = await authenticatedToken(reason: reason) else { return nil }
-        token = .hidden
-        return value
-    }
+}
 
-    private func authenticatedToken(reason: String) async -> String? {
-        let previous = token
-        token = .authenticating
-        do {
-            try await environment.authenticator.authenticate(reason: reason)
-        } catch .cancelled {
-            token = previous == .authenticating ? .hidden : previous
-            return nil
-        } catch .unavailable {
-            token = .failed(.authenticationUnavailable)
-            return nil
-        } catch {
-            token = .failed(.authenticationFailed)
-            return nil
-        }
-        do {
-            return try await center.loadToken()
-        } catch StoreError.secretAccessDenied {
-            token = .failed(.accessDenied)
-            return nil
-        } catch {
-            token = .failed(.storeUnavailable)
-            return nil
+extension AIAccessModel.Failure {
+    init(_ failure: AuthenticatedReveal.Failure) {
+        switch failure {
+        case .authenticationUnavailable: self = .authenticationUnavailable
+        case .authenticationFailed: self = .authenticationFailed
+        case .accessDenied: self = .accessDenied
+        case .storeUnavailable: self = .storeUnavailable
+        case .missing, .readFailed: self = .storeUnavailable
         }
     }
 }
