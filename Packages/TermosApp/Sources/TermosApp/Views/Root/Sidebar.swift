@@ -281,9 +281,9 @@ struct SidebarPanel: View {
             Button { model.showsSidebar = false } label: {
                 Label { Text(verbatim: l(.sidebarCollapse)) } icon: { Image(systemName: "sidebar.leading") }
             }
-            .buttonStyle(.prism(.secondary, size: .large, fullWidth: true))
+            .buttonStyle(.prism(.secondary, fullWidth: true))
             .help(Text(verbatim: l(.sidebarCollapse)))
-            TopBarIconButton(systemImage: "gearshape", title: l(.sidebarSettings)) { openSettings() }
+            PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings)) { openSettings() }
         }
         .padding(10)
     }
