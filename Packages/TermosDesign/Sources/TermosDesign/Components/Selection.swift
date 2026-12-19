@@ -21,9 +21,8 @@ struct ArrowSelection: ViewModifier {
 
     private func move(_ delta: Int) -> KeyPress.Result {
         guard isEnabled, count > 0 else { return .ignored }
-        let current = index ?? 0
-        let next = min(max(current + delta, 0), count - 1)
-        if next != current || index == nil {
+        let next = index.map { min(max($0 + delta, 0), count - 1) } ?? (delta > 0 ? 0 : count - 1)
+        if next != index {
             select(next)
         }
         return .handled
@@ -240,7 +239,7 @@ public struct SymbolPickerGrid: View {
         let selectedIndex = symbols.firstIndex(of: selection)
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(PrismControlSize.large.height), spacing: PrismSpacing.s8), count: columns), alignment: .leading, spacing: PrismSpacing.s8) {
             ForEach(symbols, id: \.self) { symbol in
-                cell(symbol, isSelected: symbol == selection)
+                cell(symbol, isSelected: symbol == selection, showsFocus: symbol == (selectedIndex == nil ? symbols.first : selection))
             }
         }
         .padding(PrismSpacing.s4)
@@ -250,9 +249,9 @@ public struct SymbolPickerGrid: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func cell(_ symbol: HostSymbol, isSelected: Bool) -> some View {
+    private func cell(_ symbol: HostSymbol, isSelected: Bool, showsFocus: Bool) -> some View {
         let size = PrismControlSize.large
-        let focused = (isFocused || forced == .focused) && isSelected
+        let focused = (isFocused || forced == .focused) && showsFocus
         let isHovered = hovered == symbol || (forced == .hover && symbol == symbols.last && !isSelected)
         let flags = InteractionFlags(hovered: isHovered, pressed: false, focused: focused, enabled: isEnabled, forced: nil)
         return Group {
