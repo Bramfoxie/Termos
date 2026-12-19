@@ -1,67 +1,6 @@
 import Foundation
 import Observation
-
-public enum TerminalPaletteChoice: Int, CaseIterable, Sendable, Codable, Identifiable {
-    /// Prism Night in dark appearance, Prism Day in light.
-    case automatic = 0
-    case night = 1
-    case day = 2
-
-    public var id: Int { rawValue }
-
-    /// The identifier a host stores for this choice.
-    public var identifier: String {
-        switch self {
-        case .automatic: "automatic"
-        case .night: "night"
-        case .day: "day"
-        }
-    }
-
-    public init?(identifier: String) {
-        guard let choice = Self.allCases.first(where: { $0.identifier == identifier }) else { return nil }
-        self = choice
-    }
-}
-
-public enum ClipboardWritePolicy: String, CaseIterable, Sendable, Codable, Identifiable {
-    case ask
-    case allow
-    case deny
-
-    public var id: String { rawValue }
-}
-
-public enum AICommandConfirmation: String, CaseIterable, Sendable, Codable, Identifiable {
-    case confirmEach
-    case autoRun
-
-    public var id: String { rawValue }
-}
-
-public enum AICloseBehavior: String, CaseIterable, Sendable, Codable, Identifiable {
-    case ask
-    case keepAlive
-    case disconnect
-
-    public var id: String { rawValue }
-}
-
-public enum CollectionLayout: String, CaseIterable, Sendable, Codable, Identifiable {
-    case grid
-    case list
-
-    public var id: String { rawValue }
-}
-
-public enum HostSortOrder: String, CaseIterable, Sendable, Codable, Identifiable {
-    case manual
-    case name
-    case address
-    case lastConnected
-
-    public var id: String { rawValue }
-}
+import TermosStore
 
 /// User preferences, stored in a UserDefaults suite.
 ///
@@ -72,11 +11,11 @@ public enum HostSortOrder: String, CaseIterable, Sendable, Codable, Identifiable
 @Observable
 public final class AppSettings {
     /// The sizes TerminalAppearance.fontSizeRange allows.
-    public static let fontSizeRange: ClosedRange<Double> = 8...32
-    public static let scrollbackRange: ClosedRange<Int> = 1_000...100_000
-    public static let aiPortRange: ClosedRange<Int> = 1_024...65_535
-    public static let defaultAIPort = 51_837
-    public static let defaultFontFamily = "SF Mono"
+    public static let fontSizeRange: ClosedRange<Double> = AppSettingsLimits.fontSizeRange
+    public static let scrollbackRange: ClosedRange<Int> = AppSettingsLimits.scrollbackRange
+    public static let aiPortRange: ClosedRange<Int> = AppSettingsLimits.aiPortRange
+    public static let defaultAIPort = AppSettingsLimits.defaultAIPort
+    public static let defaultFontFamily = AppSettingsLimits.defaultFontFamily
 
     enum Key {
         static let language = "termos.language"
@@ -147,11 +86,11 @@ public final class AppSettings {
         defaultPalette = (defaults.object(forKey: Key.defaultPalette) as? Int).flatMap(TerminalPaletteChoice.init(rawValue:)) ?? .automatic
         let family = defaults.string(forKey: Key.fontFamily)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         fontFamily = family.isEmpty ? Self.defaultFontFamily : family
-        fontSizeStorage = Self.clamp(defaults.object(forKey: Key.fontSize) as? Double ?? 13, to: Self.fontSizeRange)
+        fontSizeStorage = Self.clamp(defaults.object(forKey: Key.fontSize) as? Double ?? AppSettingsLimits.defaultFontSize, to: Self.fontSizeRange)
         cursorBlink = defaults.object(forKey: Key.cursorBlink) as? Bool ?? true
         clipboardWritePolicy = defaults.string(forKey: Key.clipboardWrite).flatMap(ClipboardWritePolicy.init(rawValue:)) ?? .ask
         confirmPaste = defaults.object(forKey: Key.confirmPaste) as? Bool ?? true
-        scrollbackLinesStorage = Self.clamp(defaults.object(forKey: Key.scrollback) as? Int ?? 10_000, to: Self.scrollbackRange)
+        scrollbackLinesStorage = Self.clamp(defaults.object(forKey: Key.scrollback) as? Int ?? AppSettingsLimits.defaultScrollbackLines, to: Self.scrollbackRange)
         restoreForwardsAtLaunch = defaults.object(forKey: Key.restoreForwards) as? Bool ?? true
         aiEnabled = defaults.object(forKey: Key.aiEnabled) as? Bool ?? false
         aiPortStorage = Self.clamp(defaults.object(forKey: Key.aiPort) as? Int ?? Self.defaultAIPort, to: Self.aiPortRange)

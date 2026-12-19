@@ -1,4 +1,5 @@
 import Foundation
+import TermosStore
 
 /// A screen that `--termos-screen` opens at launch, so screenshots are reproducible.
 public enum LaunchScreen: String, Sendable, CaseIterable {

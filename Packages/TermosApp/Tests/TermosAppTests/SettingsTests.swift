@@ -1,4 +1,5 @@
 import Foundation
+import TermosStore
 import Testing
 
 @testable import TermosApp

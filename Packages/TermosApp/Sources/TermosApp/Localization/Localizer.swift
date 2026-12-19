@@ -2,14 +2,7 @@ import Foundation
 import TermosStore
 import SwiftUI
 
-/// The interface language picked in settings.
-public enum AppLanguage: String, CaseIterable, Sendable, Codable, Identifiable {
-    case system
-    case english = "en"
-    case russian = "ru"
-
-    public var id: String { rawValue }
-
+extension AppLanguage {
     static let supportedCodes = ["en", "ru"]
 
     /// The language code that `system` resolves to for the given preference list.

@@ -1,4 +1,5 @@
 import TermosBackup
+import TermosStore
 
 extension AppSettings {
     var backupSettings: BackupSettings {

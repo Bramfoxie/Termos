@@ -1,37 +1,38 @@
 import Foundation
+import TermosStore
 
 public struct BackupSettings: Codable, Sendable, Equatable {
-    public var language = "system"
+    public var language = AppLanguage.system.rawValue
     public var disconnectOnLock = false
-    public var defaultPalette = 0
-    public var fontFamily = "SF Mono"
-    public var fontSize = 13.0
+    public var defaultPalette = TerminalPaletteChoice.automatic.rawValue
+    public var fontFamily = AppSettingsLimits.defaultFontFamily
+    public var fontSize = AppSettingsLimits.defaultFontSize
     public var cursorBlink = true
-    public var clipboardWritePolicy = "ask"
+    public var clipboardWritePolicy = ClipboardWritePolicy.ask.rawValue
     public var confirmPaste = true
-    public var scrollbackLines = 10_000
+    public var scrollbackLines = AppSettingsLimits.defaultScrollbackLines
     public var restoreForwardsAtLaunch = true
     public var aiEnabled = false
-    public var aiPort = 51_837
-    public var aiConfirmation = "confirmEach"
-    public var aiCloseBehavior = "ask"
+    public var aiPort = AppSettingsLimits.defaultAIPort
+    public var aiConfirmation = AICommandConfirmation.confirmEach.rawValue
+    public var aiCloseBehavior = AICloseBehavior.ask.rawValue
     public var aiShowsTabs = true
-    public var homeLayout = "grid"
-    public var hostSort = "manual"
+    public var homeLayout = CollectionLayout.grid.rawValue
+    public var hostSort = HostSortOrder.manual.rawValue
 
     public init() {}
 
     var isValid: Bool {
-        ["system", "en", "ru"].contains(language)
-            && (0...2).contains(defaultPalette)
+        AppLanguage.allCases.map(\.rawValue).contains(language)
+            && TerminalPaletteChoice.allCases.map(\.rawValue).contains(defaultPalette)
             && !fontFamily.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && (8...32).contains(fontSize)
-            && ["ask", "allow", "deny"].contains(clipboardWritePolicy)
-            && (1_000...100_000).contains(scrollbackLines)
-            && (1_024...65_535).contains(aiPort)
-            && ["confirmEach", "autoRun"].contains(aiConfirmation)
-            && ["ask", "keepAlive", "disconnect"].contains(aiCloseBehavior)
-            && ["grid", "list"].contains(homeLayout)
-            && ["manual", "name", "address", "lastConnected"].contains(hostSort)
+            && AppSettingsLimits.fontSizeRange.contains(fontSize)
+            && ClipboardWritePolicy.allCases.map(\.rawValue).contains(clipboardWritePolicy)
+            && AppSettingsLimits.scrollbackRange.contains(scrollbackLines)
+            && AppSettingsLimits.aiPortRange.contains(aiPort)
+            && AICommandConfirmation.allCases.map(\.rawValue).contains(aiConfirmation)
+            && AICloseBehavior.allCases.map(\.rawValue).contains(aiCloseBehavior)
+            && CollectionLayout.allCases.map(\.rawValue).contains(homeLayout)
+            && HostSortOrder.allCases.map(\.rawValue).contains(hostSort)
     }
 }

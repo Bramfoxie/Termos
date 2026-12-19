@@ -1,5 +1,6 @@
 import SwiftUI
 import TermosDesign
+import TermosStore
 
 struct TerminalPalettePicker: View {
     @Binding var selection: TerminalPaletteChoice

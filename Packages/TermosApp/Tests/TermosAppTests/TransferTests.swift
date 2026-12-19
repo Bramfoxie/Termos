@@ -1,6 +1,7 @@
 import Foundation
 import TermosSession
 import TermosSFTP
+import TermosStore
 import TermosSSH
 import Testing
 

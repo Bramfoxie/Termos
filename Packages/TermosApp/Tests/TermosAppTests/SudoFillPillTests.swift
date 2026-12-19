@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import TermosDesign
 import TermosSession
+import TermosStore
 import TermosTerminal
 import Testing
 
