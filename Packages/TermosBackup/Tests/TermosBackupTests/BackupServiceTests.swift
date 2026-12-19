@@ -245,6 +245,10 @@ final class LibraryFixture {
             label: "Jump", hostname: "jump.test", username: "bridge", authMethod: .password,
             passwordRef: passwordRef, sortIndex: 1, createdAt: later
         )
+        let web = FolderSection(title: "Web", sortIndex: 0, isCollapsed: true, createdAt: earlier, folder: hosts)
+        let data = FolderSection(title: "Data", sortIndex: 1, createdAt: later, folder: hosts)
+        context.insert(web)
+        context.insert(data)
         let main = Host(
             label: "Main", hostname: "server.test", port: 2227, folder: hosts, identity: key,
             username: "custom", authMethod: .key, jumpHost: jump, symbol: "os:ubuntu", tint: .coral,
@@ -271,6 +275,7 @@ final class LibraryFixture {
             name: "Direct", enabled: true, destinationKind: .address, address: "10.42.0.0/16",
             via: .direct, sortIndex: 3, createdAt: later
         )
+        main.section = web
         context.insert(agent)
         context.insert(spare)
         context.insert(forward)

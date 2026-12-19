@@ -113,7 +113,8 @@ public struct BackupApplyResult: Sendable, Equatable {
 }
 
 struct BackupPayload: Codable, Sendable {
-    /// Format 3 adds the accent setting. Format 2 files decode with the defaults of what they lack.
+    /// Format 3 adds the accent setting and folder sections. Format 2 files decode with the
+    /// defaults of what they lack: the accent "violet" and folders without sections.
     static let currentFormat = 3
 
     let format: Int

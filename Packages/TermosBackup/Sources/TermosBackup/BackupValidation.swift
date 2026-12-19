@@ -7,6 +7,7 @@ struct BackupValidation {
 
     static func checkLimits(_ payload: BackupPayload) throws {
         guard payload.archive.records.count <= 20_000,
+              payload.archive.folders.reduce(0, { $0 + $1.sections.count }) <= 20_000,
               payload.secrets.count <= 60_000, payload.hostKeys.count <= 20_000,
               payload.archive.forwards.allSatisfy({ $0.rules.count <= 1_024 }) else {
             throw BackupError.sizeLimit
@@ -34,13 +35,23 @@ struct BackupValidation {
             problems.append(.duplicateRecord(record.kind, record.id))
         }
 
+        var sectionIDs = Set<UUID>()
         for folder in archive.folders {
-            check(.folder, folder.id, order: folder.sortIndex, in: &problems) {
+            let order = folder.sections.map(\.sortIndex).reduce(folder.sortIndex, max)
+            check(.folder, folder.id, order: order, in: &problems) {
                 try exact(folder.name, StoreValidation.label, .emptyLabel)
                 guard !folder.symbol.isEmpty, folder.symbol == folder.symbol.trimmingCharacters(in: .whitespacesAndNewlines)
                 else { throw StoreError.invalidSymbol }
+                guard folder.sections.isEmpty || folder.kind == .hosts else { throw StoreError.folderKindMismatch }
+                for section in folder.sections {
+                    try exact(section.title, StoreValidation.label, .emptyLabel)
+                }
+            }
+            if !folder.sections.allSatisfy({ sectionIDs.insert($0.id).inserted }) {
+                problems.append(.duplicateRecord(.folder, folder.id))
             }
         }
+        let foldersInFile = Dictionary(archive.folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for host in archive.hosts {
             check(.host, host.id, order: max(host.sortIndex, host.pinOrder), in: &problems) {
                 try exact(host.label, StoreValidation.label, .emptyLabel)
@@ -52,6 +63,14 @@ struct BackupValidation {
                     guard host.hasPassword, !password.isEmpty else { throw StoreError.secretNotAllowed }
                 }
                 guard !host.hasPassword || host.authMethod == .password else { throw StoreError.secretNotAllowed }
+                if let section = host.sectionID {
+                    // A folder that is not in the file keeps its own sections; the restore puts the
+                    // host in no section when the section is not one of them.
+                    guard let folder = host.folderID else { throw StoreError.unknownSection }
+                    if let record = foldersInFile[folder], record.section(section) == nil {
+                        throw StoreError.unknownSection
+                    }
+                }
                 _ = try StoreValidation.symbol(host.symbol)
                 _ = try StoreValidation.paletteID(host.paletteID)
                 try exact(host.fontFamily, StoreValidation.fontFamily, .invalidFontSize)
