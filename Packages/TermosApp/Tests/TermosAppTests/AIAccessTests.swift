@@ -617,6 +617,37 @@ struct AIAccessTests {
         await rig.stop()
     }
 
+    @Test func anInterruptedReplacementNamesTheBackupToTheAgentAndTheUser() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .neverConfirm)
+        rig.transport.sftp.offersPosixRename = false
+        rig.transport.sftp.setFile("/home/tester/run.sh", Data("old".utf8))
+        rig.transport.sftp.refusesRenamesTo = "/home/tester/run.sh"
+        let session = try await rig.connect(host)
+        let uploaded = try await rig.client.call("ssh_upload", [
+            "session_id": session.uuidString, "remote_path": "/home/tester/run.sh", "content": "new",
+        ])
+        let left = rig.transport.sftp.children(of: "/home/tester")
+        let backup = try #require(left.first)
+        #expect(left.count == 1 && backup.hasSuffix(".sftp-part"), "\(left)")
+        #expect(rig.transport.sftp.data("/home/tester/" + backup) == Data("old".utf8))
+        #expect(uploaded.isError && uploaded.text.contains("/home/tester/" + backup), "\(uploaded.text)")
+        let watch = try #require(rig.center.sessions.session(session))
+        #expect(watch.transcript.last?.outcome == .recoveryRequired(backupName: backup))
+        #expect(await eventually {
+            rig.center.activity.entries.contains {
+                $0.action == .upload && $0.result == .recoveryRequired(backupName: backup)
+                    && $0.detail == "/home/tester/run.sh (\(backup))"
+            }
+        }, "\(rig.center.activity.entries.map(\.detail))")
+        for language in [AppLanguage.english, .russian] {
+            let shown = AIPresentation.result(
+                .recoveryRequired(backupName: backup), localizer: Localizer(language: language))
+            #expect(shown.isFailure && shown.text.contains(backup), "\(shown.text)")
+        }
+        await rig.stop()
+    }
+
     @Test func downloadsFollowLinksAndRefuseDirectoriesAndOversizedContent() async throws {
         let rig = try await AIRig.make()
         let host = try await rig.host("web", confirmation: .neverConfirm)

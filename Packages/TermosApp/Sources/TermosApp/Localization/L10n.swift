@@ -105,6 +105,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case agentPermissions = "agent.permissions"
     case agentPromptNote = "agent.promptNote"
     case agentReject = "agent.reject"
+    case agentResultBackupKept = "agent.resultBackupKept"
     case agentResultExit = "agent.resultExit"
     case agentResultNotFound = "agent.resultNotFound"
     case agentResultOK = "agent.resultOK"

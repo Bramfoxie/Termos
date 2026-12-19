@@ -33,6 +33,8 @@ public struct AIActivityEntry: Identifiable, Equatable, Sendable {
         case stale
         /// A cancelled command whose stop on the server could not be confirmed, so it may still run.
         case stopUnconfirmed
+        /// An interrupted replacement of a remote file. The old one may be kept under `backupName`.
+        case recoveryRequired(backupName: String)
         case failed(AIServiceFailure)
     }
 

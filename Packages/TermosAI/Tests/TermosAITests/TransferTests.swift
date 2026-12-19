@@ -86,6 +86,17 @@ private func approve(
     #expect(await harness.gate.received.isEmpty)
 }
 
+@Test func anInterruptedReplacementTellsTheAgentTheBackupPath() async throws {
+    let harness = Harness.make()
+    await harness.app.configure { $0.uploadOutcome = .recoveryRequired(backupPath: "/tmp/.up.1f.sftp-part") }
+    let (_, session) = await harness.session(policy: .autoRun)
+    let result = try await call(
+        harness, "ssh_upload", ["session_id": session.uuidString, "remote_path": "/tmp/up", "content": "x"])
+    #expect(result.isError)
+    #expect(result.text.contains("/tmp/up was interrupted"))
+    #expect(result.text.contains("/tmp/.up.1f.sftp-part"))
+}
+
 @Test func theLocalPathSafetyChecksApplyWithoutApproval() async throws {
     let harness = Harness.make()
     await harness.app.configure { $0.autoRunTransfersLocalFiles = true }

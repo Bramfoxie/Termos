@@ -386,5 +386,8 @@ public enum AITransferOutcome: Sendable, Equatable {
     case notFound
     /// The authority revision no longer matches. Nothing was transferred.
     case stale
+    /// Replacing an existing file was interrupted on a server without an atomic rename. Its
+    /// previous version may now be at `backupPath`.
+    case recoveryRequired(backupPath: String)
     case failed(AIServiceFailure)
 }

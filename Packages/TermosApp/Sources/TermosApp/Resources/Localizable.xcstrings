@@ -1877,6 +1877,23 @@
         }
       }
     },
+    "agent.resultBackupKept" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "not replaced cleanly, the old file may be kept as %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "замена прервана, прежний файл мог остаться под именем %@"
+          }
+        }
+      }
+    },
     "agent.resultExit" : {
       "extractionState" : "manual",
       "localizations" : {

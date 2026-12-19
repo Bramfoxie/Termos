@@ -222,6 +222,7 @@ extension AIToolExecutor {
         switch outcome {
         case .notFound: return Self.notFound("session")
         case .stale: return .failure("The host settings changed. Call again.")
+        case .recoveryRequired(let backup): return Self.recoveryRequired(remotePath, backup: backup)
         case .failed(let failure): return Self.failure(failure)
         case .completed(let bytes):
             guard bytes == byteCount else { return Self.failure(.unavailable) }
@@ -229,6 +230,12 @@ extension AIToolExecutor {
             catch { return .failure("The local file changed during the upload.") }
             return Self.ok(["ok": true, "remote_path": .string(remotePath), "bytes": .integer(bytes)])
         }
+    }
+
+    private static func recoveryRequired(_ path: String, backup: String) -> AIToolResult {
+        .failure(
+            "Replacing \(path) was interrupted. Its previous version may now be at \(backup). "
+                + "Check both paths on the server before trying again.")
     }
 
     static func inlineText(_ data: Data) -> String? {
@@ -285,6 +292,7 @@ extension AIToolExecutor {
         switch outcome {
         case .notFound: return Self.notFound("session")
         case .stale: return .failure("The host settings changed. Call again.")
+        case .recoveryRequired(let backup): return Self.recoveryRequired(request.remotePath, backup: backup)
         case .failed(let failure): return Self.failure(failure)
         case .completed(let bytes):
             let data = sink.contents
@@ -322,6 +330,7 @@ extension AIToolExecutor {
         switch outcome {
         case .notFound: return Self.notFound("session")
         case .stale: return .failure("The host settings changed. Call again.")
+        case .recoveryRequired(let backup): return Self.recoveryRequired(request.remotePath, backup: backup)
         case .failed(let failure): return Self.failure(failure)
         case .completed(let bytes):
             guard bytes == writer.bytesWritten else { return Self.failure(.unavailable) }

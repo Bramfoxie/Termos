@@ -21,6 +21,8 @@ public struct AITranscriptEntry: Identifiable, Equatable, Sendable {
         case completed(bytes: Int64)
         /// A cancelled command whose stop on the server could not be confirmed, so it may still run.
         case stopUnconfirmed
+        /// An interrupted replacement of a remote file. The old one may be kept under `backupName`.
+        case recoveryRequired(backupName: String)
         case failed(AIServiceFailure)
     }
 
@@ -421,8 +423,15 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         }
         let entry = watch.begin(.upload, text: shown, at: mark.date)
         let outcome = await performUpload(request, source: source, watch: watch, shown: shown)
-        let logged = await loggedPath(shown, local: request.localPath, watch: watch, localIsSource: true)
-        finishTransfer(watch, entry: entry, action: .upload, path: logged, outcome: outcome, mark: mark)
+        var logged = await loggedPath(shown, local: request.localPath, watch: watch, localIsSource: true)
+        var backupName: String?
+        if case .recoveryRequired(let backup) = outcome {
+            let name = await redactedName(of: backup, watch: watch)
+            backupName = name
+            logged += " (\(name))"
+        }
+        finishTransfer(
+            watch, entry: entry, action: .upload, path: logged, outcome: outcome, backupName: backupName, mark: mark)
         return outcome
     }
 
@@ -494,6 +503,8 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             return .stale
         } catch AITransferStop.failed(let failure) {
             return .failed(failure)
+        } catch SFTPError.replacementRecoveryRequired(let backup) {
+            return .recoveryRequired(backupPath: backup.string)
         } catch {
             return .failed(Task.isCancelled ? .cancelled : Self.category(error))
         }
@@ -541,9 +552,16 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         }
     }
 
+    /// The file name of `backup` with saved secrets replaced, also after the route changed.
+    private func redactedName(of backup: String, watch: AIWatchSession) async -> String {
+        let name = SFTPPath(backup).lastComponent.string
+        if let shown = await shownPath(name, watch: watch) { return shown }
+        return AIRedaction.redact(name, secrets: await AIRoutePin.redactionValues(hostID: watch.hostID, hosts: hosts))
+    }
+
     private func finishTransfer(
         _ watch: AIWatchSession, entry: UUID, action: AIActivityEntry.Action, path: String,
-        outcome: AITransferOutcome, mark: AIActivityRecorder.Mark
+        outcome: AITransferOutcome, backupName: String? = nil, mark: AIActivityRecorder.Mark
     ) {
         let duration = ContinuousClock.now - mark.clock
         let result: AIActivityEntry.Result
@@ -554,6 +572,9 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         case .failed(let failure):
             watch.end(entry, outcome: .failed(failure), duration: duration)
             result = .failed(failure)
+        case .recoveryRequired:
+            watch.end(entry, outcome: .recoveryRequired(backupName: backupName ?? ""), duration: duration)
+            result = .recoveryRequired(backupName: backupName ?? "")
         case .stale:
             watch.end(entry, outcome: .failed(.cancelled), duration: duration)
             result = .stale

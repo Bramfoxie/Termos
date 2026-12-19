@@ -51,6 +51,13 @@ final class FakeSFTPServer: @unchecked Sendable {
     }
     private var _offersPosixRename = true
 
+    /// Renames onto this path fail, as on a server that stops letting it be written.
+    var refusesRenamesTo: String? {
+        get { lock.withLock { _refusesRenamesTo } }
+        set { lock.withLock { _refusesRenamesTo = newValue } }
+    }
+    private var _refusesRenamesTo: String?
+
     /// Delay of every WRITE and READ request, to make a transfer slow enough to stop.
     var dataDelay: Duration? {
         get { lock.withLock { _dataDelay } }
@@ -370,6 +377,7 @@ final class FakeSFTPServer: @unchecked Sendable {
 
     private func rename(_ id: UInt32, _ from: String, _ to: String, replacing: Bool) -> Data {
         guard let node = nodes[from] else { return status(id, 2, "No such file") }
+        if to == _refusesRenamesTo { return status(id, 4, "Injected failure") }
         guard canChange(Self.parent(from)), canChange(Self.parent(to)) else { return status(id, 3, "Permission denied") }
         if let existing = nodes[to] {
             guard replacing else { return status(id, 4, "File exists") }

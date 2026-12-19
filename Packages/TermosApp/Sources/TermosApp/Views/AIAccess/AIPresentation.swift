@@ -183,6 +183,7 @@ enum AIPresentation {
         case .rejected: (l(.agentResultRejected), true)
         case .stale: (l(.agentResultStale), true)
         case .stopUnconfirmed: (l(.agentResultStopUnconfirmed), true)
+        case .recoveryRequired(let name): (l(.agentResultBackupKept, name), true)
         case .failed(let failure): (self.failure(failure, localizer: l), true)
         }
     }

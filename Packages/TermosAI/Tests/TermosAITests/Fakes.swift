@@ -198,6 +198,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     var downloadIgnoresSinkErrors = false
     var downloadReportsBytes: Int64?
     var uploadChunkSize = 64 * 1024
+    var uploadOutcome: AITransferOutcome?
     var autoRunTransfersLocalFiles = false
     /// The platform sessions report, as the probe of their connection found it.
     var sessionPlatform: AIRemotePlatform?
@@ -499,7 +500,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
             return .failed(error)
         }
         uploads.append((request, data, reads))
-        return .completed(bytes: Int64(data.count))
+        return uploadOutcome ?? .completed(bytes: Int64(data.count))
     }
 
     func download(_ request: AIDownloadRequest, sink: any AIByteSink) async -> AITransferOutcome {
