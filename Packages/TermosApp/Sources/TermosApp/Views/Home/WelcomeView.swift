@@ -8,41 +8,45 @@ struct WelcomeView: View {
     @Environment(\.localizer) private var l
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ScreenHeader(title: l(.homeTitle)) { presentation in
-                    NewHostButton(window: window, presentation: presentation)
-                }
-                .padding(.bottom, 32)
-                StorageWarningBanner()
-                    .frame(maxWidth: 720)
-                    .padding(.bottom, 24)
-                EmptyState(title: l(.welcomeTitle), message: l(.welcomeMessage), mark: .prompt, markSize: 104)
-                QuickConnectView(window: window)
-                    .frame(maxWidth: 560)
-                    .padding(.top, 32)
-                HStack(alignment: .top, spacing: 16) {
-                    startCard(
-                        symbol: .rack, color: .coral,
-                        title: l(.welcomeAddHostTitle), message: l(.welcomeAddHostMessage),
-                        action: l(.toolbarNewHost), primary: true
-                    ) { window.newHost() }
-                    startCard(
-                        symbol: .system("key"), color: .teal,
-                        title: l(.welcomeKeysTitle), message: l(.welcomeKeysMessage),
-                        action: l(.welcomeKeysAction), primary: false
-                    ) { window.newKey() }
-                    startCard(
-                        symbol: .system("folder"), color: nil,
-                        title: l(.welcomeFoldersTitle), message: l(.welcomeFoldersMessage),
-                        action: l(.sidebarNewFolder), primary: false
-                    ) { window.newFolder() }
-                }
-                .frame(maxWidth: 740)
-                .padding(.top, 40)
+        ScreenScaffold {
+            TopBar { _ in
+                EmptyView()
+            } trailing: { presentation in
+                NewHostButton(window: window, presentation: presentation)
             }
-            .pageInsets(bottom: 40)
-            .frame(maxWidth: .infinity)
+        } content: {
+            ScrollView {
+                VStack(spacing: 0) {
+                    StorageWarningBanner()
+                        .frame(maxWidth: 720)
+                        .padding(.bottom, 24)
+                    EmptyState(title: l(.welcomeTitle), message: l(.welcomeMessage), mark: .prompt, markSize: 104)
+                    QuickConnectView(window: window)
+                        .frame(maxWidth: 560)
+                        .padding(.top, 32)
+                    HStack(alignment: .top, spacing: 16) {
+                        startCard(
+                            symbol: .rack, color: .coral,
+                            title: l(.welcomeAddHostTitle), message: l(.welcomeAddHostMessage),
+                            action: l(.toolbarNewHost), primary: true
+                        ) { window.newHost() }
+                        startCard(
+                            symbol: .system("key"), color: .teal,
+                            title: l(.welcomeKeysTitle), message: l(.welcomeKeysMessage),
+                            action: l(.welcomeKeysAction), primary: false
+                        ) { window.newKey() }
+                        startCard(
+                            symbol: .system("folder"), color: nil,
+                            title: l(.welcomeFoldersTitle), message: l(.welcomeFoldersMessage),
+                            action: l(.sidebarNewFolder), primary: false
+                        ) { window.newFolder() }
+                    }
+                    .frame(maxWidth: 740)
+                    .padding(.top, 40)
+                }
+                .screenContentInsets(bottom: 40)
+                .frame(maxWidth: .infinity)
+            }
         }
     }
 

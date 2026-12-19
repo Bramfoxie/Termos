@@ -39,7 +39,7 @@ struct QuickConnectView: View {
         .overlay(alignment: .topLeading) {
             if model.isActive && focused {
                 suggestionList
-                    .offset(y: 60)
+                    .offset(y: PrismControlSize.large.height + PrismSpacing.s8)
                     .transition(.opacity)
             }
         }

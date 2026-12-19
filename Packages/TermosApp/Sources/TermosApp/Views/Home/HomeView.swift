@@ -30,39 +30,45 @@ struct HomeView: View {
     }
 
     private var content: some View {
-        ScrollView {
-            let wide = width >= 1060
-            VStack(alignment: .leading, spacing: 0) {
-                TimelineView(.everyMinute) { context in
-                    ScreenHeader(overline: Presentation.homeDate(context.date, localizer: l), title: l(.homeTitle)) { presentation in
-                        HStack(spacing: 8) {
-                            LayoutPicker(layout: Bindable(environment.settings).homeLayout)
-                            NewHostButton(window: window, presentation: presentation)
+        ScreenScaffold {
+            topBar
+        } content: {
+            ScrollView {
+                let wide = width >= 1060
+                VStack(alignment: .leading, spacing: 0) {
+                    StorageWarningBanner().padding(.bottom, 16)
+                    if wide {
+                        HStack(alignment: .top, spacing: 24) {
+                            mainColumn
+                            sideColumn.frame(width: 316)
                         }
-                        .fixedSize()
-                    }
-                }
-                .padding(.bottom, 20)
-                StorageWarningBanner().padding(.bottom, 16)
-                if wide {
-                    HStack(alignment: .top, spacing: 24) {
+                    } else {
                         mainColumn
-                        sideColumn.frame(width: 316)
+                        sideColumn.padding(.top, 28)
                     }
-                } else {
-                    mainColumn
-                    sideColumn.padding(.top, 28)
                 }
+                .screenContentInsets()
             }
-            .pageInsets()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// Quick connect at the leading end; layout and New host at the trailing end.
+    private var topBar: some View {
+        TopBar { _ in
+            QuickConnectView(window: window)
+                .frame(minWidth: 240, idealWidth: 340, maxWidth: 460)
+        } trailing: { presentation in
+            HStack(spacing: PrismSpacing.s8) {
+                LayoutPicker(layout: Bindable(environment.settings).homeLayout, size: PrismWindowLayout.barControl)
+                NewHostButton(window: window, presentation: presentation)
+            }
+        }
     }
 
     private var mainColumn: some View {
         TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 0) {
-                QuickConnectView(window: window)
                 liveSessions
                 pinned(now: context.date)
                 recent(now: context.date)
@@ -78,7 +84,6 @@ struct HomeView: View {
             actionTitle: sessions.count > 3 ? l(.homeShowAllSessions) : nil,
             action: sessions.count > 3 ? { window.selection = .sessions } : nil
         )
-        .padding(.top, 28)
         .padding(.bottom, 12)
         if sessions.isEmpty {
             GlassCard(padding: 14) {
