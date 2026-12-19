@@ -75,8 +75,10 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         try await edited(.updateHost, id: id, edit: edit)
     }
 
-    public func moveHost(id: UUID, group: AIGroupChange) async throws(AIServiceFailure) -> AIHostEditOutcome {
-        try await edited(.moveHost, id: id, edit: AIHostEdit(group: group))
+    public func moveHost(
+        id: UUID, group: AIGroupChange, section: AISectionChange
+    ) async throws(AIServiceFailure) -> AIHostEditOutcome {
+        try await edited(.moveHost, id: id, edit: AIHostEdit(group: group, section: section))
     }
 
     /// Every deletion waits for the user's approval. The host is deleted only if it, its
@@ -105,7 +107,7 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
             case .updated(let host):
                 recorder.record(action, from: mark, hostID: id, hostLabel: host.label, detail: Self.address(host), result: .succeeded)
                 changed()
-            case .groupNotFound:
+            case .groupNotFound, .sectionNotFound:
                 recorder.record(action, from: mark, hostID: id, hostLabel: "", result: .notFound)
             case .loginLocked:
                 recorder.record(action, from: mark, hostID: id, hostLabel: "", result: .rejected)
@@ -151,6 +153,16 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
             guard try isAssignable(group) else { return .groupNotFound }
             folderID = group
         }
+        let sectionID: UUID?
+        switch edit.section {
+        case .unchanged: sectionID = folderID == host.folderID ? host.sectionID : nil
+        case .clear: sectionID = nil
+        case .section(let id):
+            guard let folderID, let folder = try? folders.get(folderID), folder.section(id) != nil else {
+                return .sectionNotFound
+            }
+            sectionID = id
+        }
         let current = aiHost(host)
         // A credential never follows a host to a new endpoint: the key is dropped, a saved
         // password moves to the saved passwords without a host, and the user picks a login
@@ -168,6 +180,7 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         update.hostname = edit.hostname ?? host.hostname
         update.port = edit.port ?? host.port
         update.folderID = folderID
+        update.sectionID = sectionID
         update.username = edit.username ?? host.username
         if detaches {
             update.authMethod = edit.authMethod.map(Self.method) ?? .ask
@@ -270,7 +283,9 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         return groups.compactMap { folder in
             let count = all.filter { $0.folderID == folder.id && $0.aiVisible }.count
             guard count > 0 || created.contains(folder.id) else { return nil }
-            return AIGroup(id: folder.id, name: folder.name, symbol: folder.symbol, visibleHostCount: count)
+            return AIGroup(
+                id: folder.id, name: folder.name, symbol: folder.symbol, visibleHostCount: count,
+                sections: folder.sections.map { AIGroupSection(id: $0.id, name: $0.title) })
         }
     }
 
@@ -318,7 +333,8 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         AIHost(
             id: host.id, label: host.label, hostname: host.hostname, port: host.port, username: host.username,
             authMethod: Self.method(host.authMethod),
-            groupID: host.folderID, groupName: host.folderName, operatingSystem: host.detectedOS,
+            groupID: host.folderID, groupName: host.folderName,
+            sectionID: host.sectionID, sectionName: host.sectionTitle, operatingSystem: host.detectedOS,
             commandPolicy: AIPolicy.commandPolicy(host, defaults: defaults),
             platform: AIRemotePlatform(platforms?.platform(forHost: host.id)) ?? AIRemotePlatform(os: host.detectedOS))
     }

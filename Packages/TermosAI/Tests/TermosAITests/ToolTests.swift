@@ -23,8 +23,8 @@ import Testing
     #expect(fields["platform"] as? String == "unknown")
     #expect(fields["shell"] as? String == "unknown")
     #expect(Set(fields.keys) == [
-        "id", "label", "hostname", "port", "username", "auth_method", "group_id", "group", "os", "command_policy",
-        "platform", "shell",
+        "id", "label", "hostname", "port", "username", "auth_method", "group_id", "group", "section_id", "section",
+        "os", "command_policy", "platform", "shell",
     ])
     #expect(fields["auth_method"] as? String == "ask")
 }

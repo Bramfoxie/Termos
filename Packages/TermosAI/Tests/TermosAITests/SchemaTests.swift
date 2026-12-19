@@ -182,3 +182,11 @@ private let hostID = "5B7B2E0E-4F54-4E42-9C0E-3B6C3C1B1A11"
     #expect(port["minimum"] == 1)
     #expect(port["maximum"] == 65535)
 }
+
+@Test func sectionIDMustBeAUUIDOrEmpty() {
+    let host = UUID().uuidString
+    #expect(rejection("move_host", ["host_id": .string(host), "section_id": ""]) == nil)
+    #expect(rejection("move_host", ["host_id": .string(host), "section_id": .string(UUID().uuidString)]) == nil)
+    #expect(rejection("move_host", ["host_id": .string(host), "section_id": "x"]) != nil)
+    #expect(rejection("update_host", ["host_id": .string(host), "section_id": 7]) != nil)
+}

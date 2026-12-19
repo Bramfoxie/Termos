@@ -27,6 +27,11 @@ enum AIToolCatalogue {
         AIProperty(name: "limit", description: "Maximum items (default 100)", kind: .integer(1...100)),
     ]
 
+    private static let sectionID = AIProperty(
+        name: "section_id",
+        description: "Section UUID of the target group, or empty string for no section. Without it the section is kept, or cleared when the group changes.",
+        kind: .optionalUUID)
+
     private static let authMethod = AIProperty(
         name: "auth_method", description: "How the host logs in: ask or agent",
         kind: .choice(AIAuthMethod.settable.map(\.rawValue)))
@@ -53,7 +58,7 @@ enum AIToolCatalogue {
             ]),
         AIToolSchema(
             name: "update_host",
-            description: "Update a host's label, hostname, port, username, auth_method, os or group. Changing hostname, port or username detaches stored credentials and sets auth_method to ask unless the call sets it. auth_method can be set to ask or agent, and only on a host without stored credentials (auth_method ask or agent).",
+            description: "Update a host's label, hostname, port, username, auth_method, os, group or section. Changing hostname, port or username detaches stored credentials and sets auth_method to ask unless the call sets it. auth_method can be set to ask or agent, and only on a host without stored credentials (auth_method ask or agent).",
             properties: [
                 uuid("host_id", "Host UUID"),
                 text("label", "Display name"),
@@ -63,6 +68,7 @@ enum AIToolCatalogue {
                 authMethod,
                 text("os", "Operating system label"),
                 AIProperty(name: "group_id", description: "Group UUID, or empty string to ungroup", kind: .optionalUUID),
+                sectionID,
             ]),
         AIToolSchema(
             name: "delete_host",
@@ -70,14 +76,15 @@ enum AIToolCatalogue {
             properties: [uuid("host_id", "Host UUID")]),
         AIToolSchema(
             name: "move_host",
-            description: "Move a host into a group, or ungroup it by omitting group_id or passing an empty string.",
+            description: "Move a host into a group, or ungroup it by omitting group_id or passing an empty string. section_id puts it in a section of that group; list_groups lists the sections.",
             properties: [
                 uuid("host_id", "Host UUID"),
                 AIProperty(name: "group_id", description: "Group UUID, absent or empty to ungroup", kind: .optionalUUID),
+                sectionID,
             ]),
         AIToolSchema(
             name: "list_groups",
-            description: "List host groups that contain at least one AI-visible host or were created through this API. Paginated results use items, truncated and next_offset.",
+            description: "List host groups that contain at least one AI-visible host or were created through this API, each with its sections in order. Paginated results use items, truncated and next_offset.",
             properties: page),
         AIToolSchema(
             name: "create_group",

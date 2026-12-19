@@ -23,14 +23,15 @@ public protocol AIHostDirectory: Sendable {
     /// When `edit.changesEndpoint(of:)` is true the implementation must drop every stored credential
     /// of the host, or refuse the edit, so a credential never follows the host to a new target.
     /// A host that is missing or hidden gives `.hostNotFound`; a group that is missing or not
-    /// AI-assignable gives `.groupNotFound`. Nothing changes in either case.
+    /// AI-assignable gives `.groupNotFound`; a section that is not one of the resulting group's
+    /// gives `.sectionNotFound`. Nothing changes in these cases.
     func updateHost(id: UUID, edit: AIHostEdit) async throws(AIServiceFailure) -> AIHostEditOutcome
 
     /// False for a missing or hidden host. Nothing changes in that case.
     func deleteHost(id: UUID) async throws(AIServiceFailure) -> Bool
 
-    /// Same outcomes as `updateHost` with a group-only edit.
-    func moveHost(id: UUID, group: AIGroupChange) async throws(AIServiceFailure) -> AIHostEditOutcome
+    /// Same outcomes as `updateHost` with an edit of the group and section only.
+    func moveHost(id: UUID, group: AIGroupChange, section: AISectionChange) async throws(AIServiceFailure) -> AIHostEditOutcome
 }
 
 public protocol AIGroupDirectory: Sendable {

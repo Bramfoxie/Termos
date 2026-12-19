@@ -60,6 +60,9 @@ public struct AIHost: Sendable, Equatable, Identifiable {
     public var authMethod: AIAuthMethod
     public var groupID: UUID?
     public var groupName: String?
+    /// A section of the group, or nil.
+    public var sectionID: UUID?
+    public var sectionName: String?
     public var operatingSystem: String
     public var commandPolicy: AICommandPolicy
     /// Nil when neither a connection nor the OS name showed it.
@@ -74,6 +77,8 @@ public struct AIHost: Sendable, Equatable, Identifiable {
         authMethod: AIAuthMethod = .ask,
         groupID: UUID? = nil,
         groupName: String? = nil,
+        sectionID: UUID? = nil,
+        sectionName: String? = nil,
         operatingSystem: String = "",
         commandPolicy: AICommandPolicy = .confirmEach,
         platform: AIRemotePlatform? = nil
@@ -86,6 +91,8 @@ public struct AIHost: Sendable, Equatable, Identifiable {
         self.authMethod = authMethod
         self.groupID = groupID
         self.groupName = groupName
+        self.sectionID = sectionID
+        self.sectionName = sectionName
         self.operatingSystem = operatingSystem
         self.commandPolicy = commandPolicy
         self.platform = platform
@@ -140,6 +147,14 @@ public enum AIGroupChange: Sendable, Equatable {
     case group(UUID)
 }
 
+public enum AISectionChange: Sendable, Equatable {
+    /// Keeps the section, or clears it when the host moves to another group.
+    case unchanged
+    case clear
+    /// A section of the group the host is in after the edit.
+    case section(UUID)
+}
+
 public struct AIHostEdit: Sendable, Equatable {
     public var label: String?
     public var hostname: String?
@@ -148,6 +163,7 @@ public struct AIHostEdit: Sendable, Equatable {
     /// `.ask` or `.agent`; nil keeps the method.
     public var authMethod: AIAuthMethod?
     public var group: AIGroupChange
+    public var section: AISectionChange
     public var operatingSystem: String?
 
     public init(
@@ -157,6 +173,7 @@ public struct AIHostEdit: Sendable, Equatable {
         username: String? = nil,
         authMethod: AIAuthMethod? = nil,
         group: AIGroupChange = .unchanged,
+        section: AISectionChange = .unchanged,
         operatingSystem: String? = nil
     ) {
         self.label = label
@@ -165,6 +182,7 @@ public struct AIHostEdit: Sendable, Equatable {
         self.username = username
         self.authMethod = authMethod
         self.group = group
+        self.section = section
         self.operatingSystem = operatingSystem
     }
 
@@ -181,8 +199,20 @@ public enum AIHostEditOutcome: Sendable, Equatable {
     case updated(AIHost)
     case hostNotFound
     case groupNotFound
+    /// The section is not one of the group the host would be in.
+    case sectionNotFound
     /// The edit would change the method of a host that logs in with a saved password or key.
     case loginLocked
+}
+
+public struct AIGroupSection: Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public var name: String
+
+    public init(id: UUID = UUID(), name: String) {
+        self.id = id
+        self.name = name
+    }
 }
 
 public struct AIGroup: Sendable, Equatable, Identifiable {
@@ -191,12 +221,18 @@ public struct AIGroup: Sendable, Equatable, Identifiable {
     public var symbol: String
     /// Number of AI-visible hosts in the group.
     public var visibleHostCount: Int
+    /// The sections of the group in order.
+    public var sections: [AIGroupSection]
 
-    public init(id: UUID = UUID(), name: String, symbol: String = "folder.fill", visibleHostCount: Int = 0) {
+    public init(
+        id: UUID = UUID(), name: String, symbol: String = "folder.fill", visibleHostCount: Int = 0,
+        sections: [AIGroupSection] = []
+    ) {
         self.id = id
         self.name = name
         self.symbol = symbol
         self.visibleHostCount = visibleHostCount
+        self.sections = sections
     }
 }
 

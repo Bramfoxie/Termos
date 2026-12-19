@@ -310,6 +310,34 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         return .created(AICreatedHost(host: host, exposedToAI: createdHostsExposed))
     }
 
+    @discardableResult
+    func addSection(_ name: String, to group: UUID) -> AIGroupSection {
+        let section = AIGroupSection(name: name)
+        groupEntries[group]?.group.sections.append(section)
+        return section
+    }
+
+    private func apply(section change: AISectionChange, movedFrom group: UUID?, to host: inout AIHost) -> Bool {
+        switch change {
+        case .unchanged:
+            if host.groupID != group {
+                host.sectionID = nil
+                host.sectionName = nil
+            }
+            return true
+        case .clear:
+            host.sectionID = nil
+            host.sectionName = nil
+            return true
+        case .section(let id):
+            guard let group = host.groupID,
+                  let section = groupEntries[group]?.group.sections.first(where: { $0.id == id }) else { return false }
+            host.sectionID = section.id
+            host.sectionName = section.name
+            return true
+        }
+    }
+
     private func apply(group change: AIGroupChange, to host: inout AIHost) -> Bool {
         switch change {
         case .unchanged: return true
@@ -328,7 +356,9 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     func updateHost(id: UUID, edit: AIHostEdit) async throws(AIServiceFailure) -> AIHostEditOutcome {
         log.append("updateHost")
         guard var entry = visible(id) else { return .hostNotFound }
+        let previousGroup = entry.host.groupID
         guard apply(group: edit.group, to: &entry.host) else { return .groupNotFound }
+        guard apply(section: edit.section, movedFrom: previousGroup, to: &entry.host) else { return .sectionNotFound }
         let detaches = edit.changesEndpoint(of: entry.host)
         if let method = edit.authMethod, !detaches, method != entry.host.authMethod,
            [.password, .key].contains(entry.host.authMethod) {
@@ -357,10 +387,12 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         return true
     }
 
-    func moveHost(id: UUID, group: AIGroupChange) async throws(AIServiceFailure) -> AIHostEditOutcome {
+    func moveHost(id: UUID, group: AIGroupChange, section: AISectionChange) async throws(AIServiceFailure) -> AIHostEditOutcome {
         log.append("moveHost")
         guard var entry = visible(id) else { return .hostNotFound }
+        let previousGroup = entry.host.groupID
         guard apply(group: group, to: &entry.host) else { return .groupNotFound }
+        guard apply(section: section, movedFrom: previousGroup, to: &entry.host) else { return .sectionNotFound }
         hostEntries[id] = entry
         return .updated(entry.host)
     }

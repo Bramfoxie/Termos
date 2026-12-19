@@ -196,6 +196,8 @@ public final class AIToolExecutor: Sendable {
             "auth_method": .string(host.authMethod.rawValue),
             "group_id": host.groupID.map { .string($0.uuidString) } ?? .null,
             "group": host.groupName.map { .string($0) } ?? .null,
+            "section_id": host.sectionID.map { .string($0.uuidString) } ?? .null,
+            "section": host.sectionName.map { .string($0) } ?? .null,
             "os": .string(host.operatingSystem.isEmpty ? "unknown" : host.operatingSystem),
             "command_policy": .string(host.commandPolicy == .confirmEach ? "confirm_each" : "auto_run"),
         ]
@@ -227,6 +229,11 @@ public final class AIToolExecutor: Sendable {
         return UUID(uuidString: raw).map(AIGroupChange.group) ?? .ungroup
     }
 
+    private static func sectionChange(_ a: AIArguments) -> AISectionChange {
+        guard let raw = a.string("section_id") else { return .unchanged }
+        return UUID(uuidString: raw).map(AISectionChange.section) ?? .clear
+    }
+
     private func createHost(_ a: AIArguments) async -> AIToolResult {
         guard let hostname = a.string("hostname") else { return .failure("hostname is required") }
         var groupID: UUID?
@@ -253,6 +260,7 @@ public final class AIToolExecutor: Sendable {
         case .updated(let host): return Self.ok(Self.encode(host))
         case .hostNotFound: return Self.notFound("host")
         case .groupNotFound: return Self.notFound("group")
+        case .sectionNotFound: return Self.notFound("section")
         case .loginLocked:
             return .failure("This host logs in with stored credentials. The user changes its login in the app.")
         }
@@ -264,7 +272,7 @@ public final class AIToolExecutor: Sendable {
             label: a.string("label"), hostname: a.string("hostname"), port: a.integer("port"),
             username: a.string("username"),
             authMethod: a.string("auth_method").flatMap(AIAuthMethod.init(rawValue:)), group: Self.groupChange(a),
-            operatingSystem: a.string("os"))
+            section: Self.sectionChange(a), operatingSystem: a.string("os"))
         do throws(AIServiceFailure) {
             return self.edit(try await dependencies.hosts.updateHost(id: id, edit: edit))
         } catch {
@@ -287,7 +295,7 @@ public final class AIToolExecutor: Sendable {
         guard let id = a.uuid("host_id") else { return .failure("host_id is required") }
         do throws(AIServiceFailure) {
             let group = a.has("group_id") ? Self.groupChange(a) : .ungroup
-            return edit(try await dependencies.hosts.moveHost(id: id, group: group))
+            return edit(try await dependencies.hosts.moveHost(id: id, group: group, section: Self.sectionChange(a)))
         } catch {
             return Self.failure(error)
         }
@@ -301,6 +309,9 @@ public final class AIToolExecutor: Sendable {
                 [
                     "id": .string(group.id.uuidString), "name": .string(group.name),
                     "symbol": .string(group.symbol), "host_count": .integer(Int64(group.visibleHostCount)),
+                    "sections": .array(group.sections.map { section in
+                        ["id": .string(section.id.uuidString), "name": .string(section.name)]
+                    }),
                 ]
             }
         } catch {

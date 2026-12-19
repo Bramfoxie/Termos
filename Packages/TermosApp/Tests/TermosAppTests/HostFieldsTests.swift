@@ -30,8 +30,9 @@ struct HostFieldsTests {
         _ = try await environment.hosts.setPinned(true, for: jump.id)
         let folder = try await addFolder(environment, name: "Prod")
         let key = try await addKey(environment, name: "ops")
+        let section = try await environment.folders.createSection(in: folder.id, title: "Web")
         let created = try await environment.hosts.create(NewHost(
-            label: "full", hostname: "10.0.0.3", port: 2222, folderID: folder.id, username: "root",
+            label: "full", hostname: "10.0.0.3", port: 2222, folderID: folder.id, sectionID: section.id, username: "root",
             authMethod: .key, keyID: key.id, jumpHostID: jump.id, symbol: "os:debian", tint: .pink, paletteID: "night",
             fontFamily: "Menlo", fontSize: 17, startupCommand: "tmux attach", aiVisible: true,
             aiConfirmation: .neverConfirm, aiTab: .off))
@@ -88,8 +89,34 @@ struct HostFieldsTests {
         _ = try await directory.updateHost(id: fixture.host.id, edit: AIHostEdit())
         #expect(try await fixture.stored() == fixture.host)
 
-        _ = try await directory.moveHost(id: fixture.host.id, group: .unchanged)
+        _ = try await directory.moveHost(id: fixture.host.id, group: .unchanged, section: .unchanged)
         #expect(try await fixture.stored() == fixture.host)
+    }
+
+    @Test func agentsMoveHostsBetweenSectionsOfTheirGroup() async throws {
+        let fixture = try await Self.makeFixture()
+        let directory = Self.directory(fixture.environment)
+        let folder = try #require(fixture.host.folderID)
+        let data = try await fixture.environment.folders.createSection(in: folder, title: "Data")
+        let other = try await addFolder(fixture.environment, name: "Other")
+        let foreign = try await fixture.environment.folders.createSection(in: other.id, title: "Elsewhere")
+
+        let moved = try await directory.moveHost(id: fixture.host.id, group: .unchanged, section: .section(data.id))
+        guard case .updated(let host) = moved else { Issue.record("\(moved)"); return }
+        #expect(host.sectionID == data.id)
+        #expect(host.sectionName == "Data")
+        #expect(try await fixture.stored().sectionID == data.id)
+
+        let refused = try await directory.moveHost(id: fixture.host.id, group: .unchanged, section: .section(foreign.id))
+        #expect(refused == .sectionNotFound)
+        #expect(try await fixture.stored().sectionID == data.id)
+
+        let groups = try await directory.listGroups()
+        #expect(groups.first { $0.id == folder }?.sections.map(\.name) == ["Web", "Data"])
+
+        _ = try await directory.updateHost(id: fixture.host.id, edit: AIHostEdit(section: .clear))
+        #expect(try await fixture.stored().sectionID == nil)
+        #expect(try await fixture.stored().folderID == folder)
     }
 
     @Test func removingAGroupChangesOnlyTheFolder() async throws {
@@ -100,6 +127,7 @@ struct HostFieldsTests {
 
         var expected = HostEdit(fixture.host)
         expected.folderID = nil
+        expected.sectionID = nil
         #expect(HostEdit(try await fixture.stored()) == expected)
     }
 
