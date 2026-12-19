@@ -28,6 +28,9 @@ public final class TransferEngine {
     @ObservationIgnored let context: SessionContext
     @ObservationIgnored private var runners: [UUID: TransferRunner] = [:]
     @ObservationIgnored private var tracked: [UUID: TrackedTransfer] = [:]
+    /// Held while data moves. Without it App Nap throttles a hidden app and its transfers.
+    @ObservationIgnored private var activity: (any NSObjectProtocol)?
+    var keepsAppNapAway: Bool { activity != nil }
     @ObservationIgnored private var batchPolicies: [UUID: TransferConflictPolicy] = [:]
     @ObservationIgnored private var conflicts: [UUID: PendingConflict] = [:]
     @ObservationIgnored private var conflictTurns: [UUID: [CheckedContinuation<Void, Never>]] = [:]
@@ -102,8 +105,27 @@ public final class TransferEngine {
     private func enqueue(_ new: [TransferItem]) {
         guard !shuttingDown else { return }
         items.append(contentsOf: new)
-        for item in new { pinRoute(item) }
+        for item in new {
+            watchState(of: item)
+            pinRoute(item)
+        }
         schedule()
+    }
+
+    private func watchState(of item: TransferItem) {
+        item.stateChanged = { [weak self] in self?.updateActivity() }
+        updateActivity()
+    }
+
+    private func updateActivity() {
+        let moving = items.contains { $0.state.movesData }
+        if moving, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep, reason: "Transferring files")
+        } else if !moving, let held = activity {
+            ProcessInfo.processInfo.endActivity(held)
+            activity = nil
+        }
     }
 
     /// Records the route the item was queued for, so an edit of the host before or between
@@ -126,6 +148,7 @@ public final class TransferEngine {
         }
         tracked[transfer.item.id] = transfer
         items.append(transfer.item)
+        watchState(of: transfer.item)
     }
 
     func trackedEnded(_ transfer: TrackedTransfer, state: TransferState) {

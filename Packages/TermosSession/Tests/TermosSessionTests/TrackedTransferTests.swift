@@ -63,6 +63,21 @@ struct TrackedTransferTests {
         await session.shutdown(deadline: .seconds(2))
     }
 
+    @Test func appNapIsKeptAwayOnlyWhileDataMoves() async {
+        let session = engine()
+        let transfers = session.transfers
+        #expect(!transfers.keepsAppNapAway)
+        let first = transfers.track(request()) {}
+        let second = transfers.track(request()) {}
+        #expect(transfers.keepsAppNapAway)
+        first.started()
+        first.finish(.cancelled)
+        #expect(transfers.keepsAppNapAway)
+        second.finish(.cancelled)
+        #expect(!transfers.keepsAppNapAway)
+        await session.shutdown(deadline: .seconds(2))
+    }
+
     @Test func shuttingDownCancelsListedTransfers() async {
         let session = engine()
         var cancels = 0

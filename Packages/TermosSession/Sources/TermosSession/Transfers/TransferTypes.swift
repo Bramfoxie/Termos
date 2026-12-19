@@ -203,6 +203,13 @@ public enum TransferState: Sendable, Equatable {
     }
 
     var holdsSlot: Bool { isActive && self != .queued }
+
+    var movesData: Bool {
+        switch self {
+        case .connecting, .preparing, .running, .reconnecting: true
+        case .queued, .waitingForUser, .conflict, .paused, .finished, .failed, .cancelled: false
+        }
+    }
 }
 
 /// Progress of one item: a file or a directory with everything below it.

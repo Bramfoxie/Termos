@@ -25,7 +25,10 @@ public final class TransferItem: Identifiable {
 
     /// The name the item has at its destination. Keep both changes it to a free name.
     public internal(set) var destinationName: String
-    public internal(set) var state: TransferState = .queued
+    public internal(set) var state: TransferState = .queued {
+        didSet { stateChanged?() }
+    }
+    @ObservationIgnored var stateChanged: (@MainActor () -> Void)?
     public internal(set) var progress = TransferProgress()
     /// Smoothed over the last seconds; nil until there is a measurement.
     public internal(set) var bytesPerSecond: Double?

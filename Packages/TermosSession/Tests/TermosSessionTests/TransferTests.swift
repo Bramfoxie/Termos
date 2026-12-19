@@ -418,6 +418,19 @@ struct TransferTests {
         }
     }
 
+    @Test func aPausedTransferLetsTheAppNap() async throws {
+        try await withRig { rig in
+            rig.server.dataDelay = .milliseconds(4)
+            let source = try rig.scratch.file("big.bin", pattern(3_000_000))
+            let item = try #require(rig.transfers.upload([source], to: "/home/tester", on: Self.target).first)
+            #expect(await wait { item.progress.completedBytes > 500_000 })
+            #expect(rig.transfers.keepsAppNapAway)
+            rig.transfers.pause(item.id)
+            #expect(await wait { item.state == .paused })
+            #expect(!rig.transfers.keepsAppNapAway)
+        }
+    }
+
     @Test func cancelRemovesPartialFiles() async throws {
         try await withRig { rig in
             rig.server.dataDelay = .milliseconds(4)
