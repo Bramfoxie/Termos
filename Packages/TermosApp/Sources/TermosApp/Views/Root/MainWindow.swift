@@ -275,7 +275,11 @@ struct DetailView: View {
         case .transfers: TransfersView(window: model)
         case .aiAccess: AgentsScreen(window: model)
         case .allHosts: HostsView(window: model, folder: nil)
-        case .folder(let id): HostsView(window: model, folder: id).id(id)
+        case .folder(let id):
+            // A folder screen is lit by the folder color, which tells one folder from another.
+            HostsView(window: model, folder: id)
+                .environment(\.backdropKeepsColors, true)
+                .id(id)
         }
     }
 }

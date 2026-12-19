@@ -43,17 +43,26 @@ enum LibraryItemReference: Transferable, Hashable, Sendable {
     }
 }
 
-/// The window background: Prism background with host colored light across the top.
+extension EnvironmentValues {
+    /// The window light shows the colors a screen asks for under every accent.
+    @Entry var backdropKeepsColors = false
+}
+
+/// The window background: Prism background with colored light across the top.
+///
+/// The colors show under the violet accent; other accents light the window themselves unless
+/// `backdropKeepsColors` is set.
 struct WindowBackdrop: View {
     var colors: [HostColor]
     var intensity: Double = 1
     @Environment(\.prismAccent) private var accent
+    @Environment(\.backdropKeepsColors) private var keepsColors
 
     var body: some View {
         ZStack(alignment: .top) {
             Rectangle().fill(PrismColorToken.background)
             Group {
-                if accent == .violet {
+                if accent == .violet || keepsColors {
                     AmbientWash(colors: colors, intensity: intensity)
                 } else {
                     AmbientWash(accentLights: colors.count, intensity: intensity)
