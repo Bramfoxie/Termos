@@ -136,6 +136,22 @@ struct ForwardTests {
         #expect(transport.last?.forwards.get() == [.dynamic(bind: .loopback, port: 1080)])
     }
 
+    @Test("A forward gives up after its attempts, with growing delays")
+    func reconnectGivesUp() async throws {
+        let transport = FakeTransport()
+        let engine = engine(transport)
+        let forward = Fixture.forward()
+        engine.forwards.start(forward)
+        try #require(await eventually { self.active(engine, forward.id) != nil })
+        let refused = SSHError.connectionRefused(endpoint: Fixture.hop.endpoint)
+        for _ in 0..<ReconnectPolicy.forwards.maxAttempts { transport.enqueue(.fail(refused)) }
+        transport.last?.lose()
+        let gaveUp = ForwardState.failed(.connection(.reconnectGaveUp(refused)))
+        #expect(await eventually { engine.forwards.state(of: forward.id) == gaveUp })
+        #expect(clock.sleeps.get() == [1, 2, 4, 8, 16, 30].map(Duration.seconds))
+        #expect(transport.connectCount.get() == 1 + ReconnectPolicy.forwards.maxAttempts)
+    }
+
     @Test("A forward that needs trust waits for the user")
     func waitsForTrust() async throws {
         let transport = FakeTransport()

@@ -359,10 +359,7 @@ struct SessionTests {
         transport.last?.lose()
         #expect(await eventually { session.state == .failed(.reconnectGaveUp(refused)) })
         #expect(transport.connectCount.get() == 1 + ReconnectPolicy.sessions.maxAttempts)
-        let delays = clock.sleeps.get()
-        #expect(delays.count == ReconnectPolicy.sessions.maxAttempts)
-        #expect(delays == delays.sorted())
-        #expect(delays.last == ReconnectPolicy.sessions.cap)
+        #expect(clock.sleeps.get() == [2, 4, 8, 16, 32, 60, 60, 60].map(Duration.seconds))
     }
 
     @Test("A host key prompt during reconnection waits for the user")

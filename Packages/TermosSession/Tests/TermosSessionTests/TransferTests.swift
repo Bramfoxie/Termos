@@ -510,6 +510,25 @@ struct TransferTests {
         }
     }
 
+    @Test func aTransferGivesUpAfterItsAttemptsWithGrowingDelays() async throws {
+        let transport = FakeTransport()
+        let clock = TestClock()
+        let engine = SessionEngine(transport: transport, resolver: Fixture.resolver(), clock: clock)
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        let refused = SSHError.connectionRefused(endpoint: Fixture.hop.endpoint)
+        let attempts = 1 + ReconnectPolicy.transfers.maxAttempts
+        for _ in 0..<attempts { transport.enqueue(.fail(refused)) }
+        let item = try #require(
+            engine.transfers.upload([try scratch.file("a", pattern(10))], to: "/home/tester", on: Self.target).first)
+        #expect(await wait { item.state.isSettled })
+        #expect(item.state == .failed(.reconnectGaveUp(.connectionLost)), "\(item.state)")
+        #expect(clock.sleeps.get() == [1, 2, 4, 8, 16, 20, 20, 20, 20, 20].map(Duration.seconds))
+        #expect(item.reconnectCount == ReconnectPolicy.transfers.maxAttempts)
+        #expect(transport.connectCount.get() == attempts)
+        await engine.shutdown(deadline: .seconds(1))
+    }
+
     @Test func survivesADroppedConnection() async throws {
         try await withRig { rig in
             let data = pattern(6_000_000)
