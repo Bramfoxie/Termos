@@ -55,6 +55,7 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
     case switchTrackOff
     case switchTrackOn
     case switchThumb
+    case switchThumbOn
 
     /// Tokens that are translucent fills over the window background. With Reduce Transparency
     /// they resolve to the same color composited over `background`, so text contrast is unchanged.
@@ -181,13 +182,15 @@ enum PrismColorTable {
         case .switchTrackOff:
             PrismColorEntry(light: c(0x7A7884), dark: c(0x77757F), lightContrast: c(0x62606B), darkContrast: c(0x85838D))
         case .switchTrackOn:
-            PrismColorEntry(light: c(0x09612C), dark: c(0x23894A), lightContrast: c(0x0D5529), darkContrast: c(0x2A8F51))
+            PrismColorEntry(light: c(0x00883E), dark: c(0x32D978), lightContrast: c(0x00783A), darkContrast: c(0x49E587))
         case .switchThumb:
             PrismColorEntry(light: c(0xFFFFFF), dark: c(0xFFFFFF))
+        case .switchThumbOn:
+            PrismColorEntry(light: c(0xFFFFFF), dark: c(0x0D0C13))
         case .statusOkText:
-            PrismColorEntry(light: c(0x09612C), dark: c(0x4ADE80), lightContrast: c(0x0D5529), darkContrast: c(0x6EE7A0))
+            PrismColorEntry(light: c(0x00632F), dark: c(0x55E889), lightContrast: c(0x005828), darkContrast: c(0x77F6A3))
         case .statusOkRing:
-            PrismColorEntry(light: c(0x28C35A), dark: c(0x34D46A), lightContrast: c(0x1E9E47), darkContrast: c(0x4ADE80))
+            PrismColorEntry(light: c(0x008C40), dark: c(0x37F487), lightContrast: c(0x007937), darkContrast: c(0x57FFA1))
         case .statusWarnText:
             PrismColorEntry(light: c(0x804800), dark: c(0xFBBF24), lightContrast: c(0x733D00), darkContrast: c(0xFCD34D))
         case .statusWarnRing:

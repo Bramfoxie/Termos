@@ -19,7 +19,7 @@ private let referenceTable: [PaletteRow] = [
     PaletteRow(token: .glassFill, light: PrismRGBA(hex: 0xFFFDFE, alpha: 0.85), dark: PrismRGBA(hex: 0x241E36, alpha: 0.90)),
     PaletteRow(token: .glassStrong, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.88), dark: PrismRGBA(hex: 0x2B2341, alpha: 0.92)),
     PaletteRow(token: .sheetFill, light: PrismRGBA(hex: 0xE6DEF2, alpha: 0.93), dark: PrismRGBA(hex: 0x140E21, alpha: 0.98)),
-    PaletteRow(token: .statusOkRing, light: PrismRGBA(hex: 0x28C35A), dark: PrismRGBA(hex: 0x34D46A)),
+    PaletteRow(token: .statusOkRing, light: PrismRGBA(hex: 0x008C40), dark: PrismRGBA(hex: 0x37F487)),
     PaletteRow(token: .statusWarnText, light: PrismRGBA(hex: 0x804800), dark: PrismRGBA(hex: 0xFBBF24)),
     PaletteRow(token: .statusWarnRing, light: PrismRGBA(hex: 0xF5A524), dark: PrismRGBA(hex: 0xF5A524)),
     PaletteRow(token: .statusBadText, light: PrismRGBA(hex: 0xAB0F2D), dark: PrismRGBA(hex: 0xFF8B98)),
@@ -65,12 +65,14 @@ struct ColorTokenTests {
         #expect(isClose(row.token.rgba(in: .dark), row.dark), "dark \(row.token)")
     }
 
-    @Test("Light ok text deviates from the notes because the notes value fails 4.5:1")
-    func okTextDeviation() {
-        let background = PrismColorToken.background.rgba(in: .light)
-        #expect(PrismRGBA(hex: 0x17883E).contrastRatio(with: background) < 4.5)
-        #expect(PrismColorToken.statusOkText.rgba(in: .light).contrastRatio(with: background) >= 4.5)
-        #expect(isClose(PrismColorToken.statusOkText.rgba(in: .dark), PrismRGBA(hex: 0x4ADE80)))
+    @Test("Positive state text and the switch use separate greens", arguments: allVariants)
+    func positiveState(_ appearance: PrismAppearance) {
+        let text = PrismColorToken.statusOkText.rgba(in: appearance)
+        let track = PrismColorToken.switchTrackOn.rgba(in: appearance)
+        #expect(text != track)
+        for token in textSurfaces {
+            #expect(text.contrastRatio(with: surface(token, in: appearance)) >= 4.5)
+        }
     }
 
     @Test("Host colors match the notes")
@@ -167,10 +169,11 @@ struct ColorTokenTests {
             let off = ControlChrome(shape: Capsule(), flags: flags, solid: .switchTrackOff, hasError: false, disabledOutline: .controlOutline)
             let on = ControlChrome(shape: Capsule(), flags: flags, solid: .switchTrackOn, hasError: false, disabledOutline: .controlOutline)
             let offThumb = enabled ? PrismColorToken.switchThumb : .disabledInk
-            let onThumb = offThumb
+            let onThumb = enabled ? PrismColorToken.switchThumbOn : .disabledInk
             for token in [PrismColorToken.surface, .glassSurface, .sheetFill] {
                 let backdrop = surface(token, in: appearance)
                 #expect(off.outline.rgba(in: appearance).contrastRatio(with: backdrop) >= 3)
+                #expect(on.outline.rgba(in: appearance).contrastRatio(with: backdrop) >= 3)
                 #expect(offThumb.rgba(in: appearance).contrastRatio(with: off.fill(in: appearance).composited(over: backdrop)) >= 3)
                 #expect(onThumb.rgba(in: appearance).contrastRatio(with: on.fill(in: appearance).composited(over: backdrop)) >= 3)
             }
