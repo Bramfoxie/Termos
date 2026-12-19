@@ -36,6 +36,8 @@ struct ConfirmationWindowTests {
         let root = PrismConfirmationWindowRoot(
             card: PrismConfirmationCard(title: "Delete?", actions: []),
             colorScheme: .light,
+            accent: .violet,
+            systemAccent: nil,
             reduceTransparencyOverride: nil,
             increasedContrastOverride: nil
         )
@@ -57,5 +59,24 @@ struct ConfirmationWindowTests {
         #expect(alpha(x: 0, y: bottom) == 0)
         #expect(alpha(x: right, y: bottom) == 0)
         #expect(alpha(x: image.width / 2, y: image.height / 2) > 0)
+    }
+
+    @Test("The confirmation root draws with the accent it is given")
+    @MainActor func rootFollowsTheAccent() {
+        func pixels(_ accent: PrismAccent) -> Data {
+            let root = PrismConfirmationWindowRoot(
+                card: PrismConfirmationCard(title: "Delete?", actions: []),
+                colorScheme: .light,
+                accent: accent,
+                systemAccent: nil,
+                reduceTransparencyOverride: nil,
+                increasedContrastOverride: nil
+            )
+            let renderer = ImageRenderer(content: root)
+            renderer.scale = 1
+            renderer.proposedSize = ProposedViewSize(width: 240, height: 180)
+            return renderer.cgImage!.dataProvider!.data! as Data
+        }
+        #expect(pixels(.green) != pixels(.violet))
     }
 }

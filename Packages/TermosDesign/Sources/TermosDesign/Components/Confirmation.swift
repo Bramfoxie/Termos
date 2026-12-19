@@ -195,6 +195,8 @@ private struct PrismConfirmationModifier: ViewModifier {
     var onCancel: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.prismAccent) private var accent
+    @Environment(\.prismSystemAccent) private var systemAccent
     @Environment(\.prismReduceTransparencyOverride) private var reduceTransparencyOverride
     @Environment(\.prismIncreasedContrastOverride) private var increasedContrastOverride
 
@@ -212,6 +214,8 @@ private struct PrismConfirmationModifier: ViewModifier {
                         cancelTitle: cancelTitle
                     ) { onCancel?(); dismiss() },
                     colorScheme: colorScheme,
+                    accent: accent,
+                    systemAccent: systemAccent,
                     reduceTransparencyOverride: reduceTransparencyOverride,
                     increasedContrastOverride: increasedContrastOverride
                 )
@@ -269,6 +273,8 @@ final class PrismConfirmationWindow: NSWindow {
 struct PrismConfirmationWindowRoot: View {
     var card: PrismConfirmationCard
     var colorScheme: ColorScheme
+    var accent: PrismAccent
+    var systemAccent: PrismRGBA?
     var reduceTransparencyOverride: Bool?
     var increasedContrastOverride: Bool?
 
@@ -285,6 +291,8 @@ struct PrismConfirmationWindowRoot: View {
         .animation(.smooth(duration: 0.18), value: shown)
         .onAppear { shown = true }
         .environment(\.colorScheme, colorScheme)
+        .environment(\.prismAccent, accent)
+        .environment(\.prismSystemAccent, systemAccent)
         .environment(\.prismReduceTransparencyOverride, reduceTransparencyOverride)
         .environment(\.prismIncreasedContrastOverride, increasedContrastOverride)
     }
