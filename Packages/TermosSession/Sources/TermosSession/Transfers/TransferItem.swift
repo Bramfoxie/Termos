@@ -26,9 +26,15 @@ public final class TransferItem: Identifiable {
     /// The name the item has at its destination. Keep both changes it to a free name.
     public internal(set) var destinationName: String
     public internal(set) var state: TransferState = .queued {
-        didSet { stateChanged?() }
+        didSet {
+            measure(from: oldValue)
+            stateChanged?()
+        }
     }
     @ObservationIgnored var stateChanged: (@MainActor () -> Void)?
+    /// Time spent in the running state before `runningSince`.
+    private var runningTime: Duration = .zero
+    private var runningSince: ContinuousClock.Instant?
     public internal(set) var progress = TransferProgress()
     /// Smoothed over the last seconds; nil until there is a measurement.
     public internal(set) var bytesPerSecond: Double?
@@ -66,6 +72,25 @@ public final class TransferItem: Identifiable {
         if !isDirectory, let size {
             progress.totalBytes = size
             progress.totalFiles = 1
+        }
+    }
+
+    /// Bytes per second over the time the item was running. Bytes that a resume did not move
+    /// again are left out. Nil before anything moved.
+    public var averageBytesPerSecond: Double? {
+        let elapsed = runningTime + (runningSince.map { ContinuousClock.now - $0 } ?? .zero)
+        let moved = progress.completedBytes - min(resumedBytes, progress.completedBytes)
+        guard elapsed > .zero, moved > 0 else { return nil }
+        return Double(moved) / elapsed.seconds
+    }
+
+    private func measure(from previous: TransferState) {
+        if previous.isSettled, state == .queued { runningTime = .zero }
+        if state == .running {
+            runningSince = runningSince ?? .now
+        } else if let since = runningSince {
+            runningTime += ContinuousClock.now - since
+            runningSince = nil
         }
     }
 

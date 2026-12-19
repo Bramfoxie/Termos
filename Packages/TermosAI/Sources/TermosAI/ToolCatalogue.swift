@@ -136,7 +136,7 @@ enum AIToolCatalogue {
             ]),
         AIToolSchema(
             name: "ssh_upload",
-            description: "Upload a file to the host over SFTP. Provide bytes inline via 'content' (UTF-8 text) or 'content_base64', or set 'local_path' to an absolute file path on this Mac. Same approval flow as ssh_run; a local file transfer needs approval unless the host runs commands without asking. Inline content is limited by the 1 MiB request size; use local_path for larger files.",
+            description: "Upload a file to the host over SFTP. Provide bytes inline via 'content' (UTF-8 text) or 'content_base64', or set 'local_path' to an absolute file path on this Mac. Same approval flow as ssh_run; a local file transfer needs approval unless the host runs commands without asking. Inline content is limited by the 1 MiB request size; use local_path for larger files. A local_path upload of any size is one call: do not split files. One that takes longer than about 30 seconds returns status running with a transfer_id and goes on in the app; follow it with ssh_transfer_status.",
             properties: [
                 uuid("session_id", "Session id from ssh_connect"),
                 AIProperty(name: "remote_path", description: "Absolute destination path on the server; on Windows C:\\Users\\name\\file or /C:/Users/name/file",
@@ -152,7 +152,7 @@ enum AIToolCatalogue {
             exactlyOneOf: ["content", "content_base64", "local_path"]),
         AIToolSchema(
             name: "ssh_download",
-            description: "Download a file from the host over SFTP. Omit 'local_path' to get contents back inline (text when valid UTF-8 without control characters, else base64; at most 8 MiB). Set 'local_path' to an absolute path to save there; an existing file is replaced, and a local file transfer needs approval unless the host runs commands without asking. Same approval flow as ssh_run.",
+            description: "Download a file from the host over SFTP. Omit 'local_path' to get contents back inline (text when valid UTF-8 without control characters, else base64; at most 8 MiB). Set 'local_path' to an absolute path to save there; an existing file is replaced, and a local file transfer needs approval unless the host runs commands without asking. Same approval flow as ssh_run. A download to local_path of any size is one call: do not split files. One that takes longer than about 30 seconds returns status running with a transfer_id and goes on in the app; follow it with ssh_transfer_status.",
             properties: [
                 uuid("session_id", "Session id from ssh_connect"),
                 AIProperty(name: "remote_path", description: "Absolute path of the file on the server; on Windows C:\\Users\\name\\file or /C:/Users/name/file",
@@ -161,6 +161,18 @@ enum AIToolCatalogue {
                            kind: .string(.localPath)),
                 approvalID,
             ]),
+        AIToolSchema(
+            name: "ssh_transfer_status",
+            description: "Progress of a transfer that ssh_upload or ssh_download left running. Waits up to wait_seconds for it to end. Returns status running with byte counts and speed, or, once it ended, the same result the upload or download call would have returned, including errors such as a cancel by the user.",
+            properties: [
+                uuid("transfer_id", "Transfer id from ssh_upload or ssh_download"),
+                AIProperty(name: "wait_seconds", description: "Seconds to wait for the end (default 30, 0 returns at once)",
+                           kind: .integer(0...45)),
+            ]),
+        AIToolSchema(
+            name: "ssh_transfer_cancel",
+            description: "Stop a running transfer. A transfer that already ended returns its result.",
+            properties: [uuid("transfer_id", "Transfer id from ssh_upload or ssh_download")]),
         AIToolSchema(
             name: "ssh_disconnect",
             description: "Close an SSH session.",

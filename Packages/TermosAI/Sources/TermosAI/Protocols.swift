@@ -133,6 +133,9 @@ public protocol AITransferService: Sendable {
     /// or `failure` says why it did not.
     func saved(_ id: UUID, failure: AIServiceFailure?) async
 
+    /// How far the transfer of the request with this id has come, nil when the app has none.
+    func progress(of id: UUID) async -> AITransferProgress?
+
     /// Records a transfer the user would otherwise not learn about.
     func abandon(_ transfer: AIAbandonedTransfer) async
 }

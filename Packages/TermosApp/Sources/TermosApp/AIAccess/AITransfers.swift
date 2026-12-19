@@ -100,6 +100,21 @@ struct AITransfers {
         return outcome
     }
 
+    func progress(of id: UUID) -> AITransferProgress? {
+        guard let item = registry.engine.transfers.item(id) else { return nil }
+        let done = item.progress.completedBytes
+        let total = item.progress.totalBytes
+        let speed = item.state == .running ? item.bytesPerSecond : nil
+        var left: Int64?
+        if let total, let speed, speed >= 1, total >= done {
+            left = Int64((Double(total - done) / speed).rounded(.up))
+        }
+        return AITransferProgress(
+            bytesDone: Int64(clamping: done), bytesTotal: total.map { Int64(clamping: $0) },
+            bytesPerSecond: speed.map { Int64($0) },
+            averageBytesPerSecond: item.averageBytesPerSecond.map { Int64($0) }, secondsLeft: left)
+    }
+
     func saved(_ id: UUID, failure: AIServiceFailure?) {
         guard let tracked = registry.unsaved.removeValue(forKey: id) else { return }
         guard let failure else {

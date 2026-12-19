@@ -244,6 +244,10 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         await AITransfers(registry: self).download(request, sink: sink)
     }
 
+    public func progress(of id: UUID) async -> AITransferProgress? {
+        AITransfers(registry: self).progress(of: id)
+    }
+
     public func saved(_ id: UUID, failure: AIServiceFailure?) async {
         AITransfers(registry: self).saved(id, failure: failure)
     }

@@ -227,17 +227,18 @@ private let initialize = """
     #expect(result.isEmpty)
 }
 
-@Test func toolsListAdvertisesTheNineteenTools() async throws {
+@Test func toolsListAdvertisesEveryTool() async throws {
     let harness = Harness.make()
     let result = try await resultReply(harness, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
     let tools = try #require(result["tools"] as? [[String: Any]])
-    #expect(tools.count == 19)
+    #expect(tools.count == 21)
     #expect(Set(tools.compactMap { $0["name"] as? String }) == [
         "list_hosts", "get_host", "create_host", "update_host", "delete_host", "move_host",
         "list_groups", "create_group", "delete_group",
         "list_port_forwards", "create_port_forward", "delete_port_forward",
         "set_port_forward_enabled",
         "ssh_connect", "ssh_run", "ssh_upload", "ssh_download", "ssh_disconnect",
+        "ssh_transfer_status", "ssh_transfer_cancel",
         "list_ssh_sessions",
     ])
     for tool in tools {

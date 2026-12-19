@@ -191,6 +191,10 @@ extension AIToolExecutor {
             operation, authority, approvalID: a.uuid("approval_id"), generation: generation) {
             return response
         }
+        if case .local = source, !(await jobs.hasRoom(session: sessionID)) {
+            await abandonUnstarted(operation, failure: .limitExceeded)
+            return .failure(Self.tooManyTransfers)
+        }
         let reader: any AIByteSource
         var localReader: AIFileReader?
         var localPath: String?
@@ -213,12 +217,29 @@ extension AIToolExecutor {
                     : "Could not read the local file.")
             }
         }
-        defer { localReader?.close() }
-        let outcome = await dependencies.transfers.upload(
-            AIUploadRequest(
-                sessionID: sessionID, remotePath: remotePath,
-                revision: authority.revision, byteCount: byteCount, localPath: localPath),
-            source: reader)
+        let request = AIUploadRequest(
+            sessionID: sessionID, remotePath: remotePath,
+            revision: authority.revision, byteCount: byteCount, localPath: localPath)
+        let opened = localReader
+        let work: @Sendable () async -> AIToolResult = {
+            defer { opened?.close() }
+            return await self.finishUpload(request, source: reader, localReader: opened, byteCount: byteCount)
+        }
+        guard localPath != nil else { return await work() }
+        let info = AITransferJobs.Info(
+            id: request.id, sessionID: sessionID, hostID: authority.session.hostID,
+            direction: .upload, remotePath: remotePath)
+        if let result = await runJob(info, work) { return result }
+        opened?.close()
+        await abandonUnstarted(operation, failure: .limitExceeded)
+        return .failure(Self.tooManyTransfers)
+    }
+
+    private func finishUpload(
+        _ request: AIUploadRequest, source: any AIByteSource, localReader: AIFileReader?, byteCount: Int64
+    ) async -> AIToolResult {
+        let remotePath = request.remotePath
+        let outcome = await dependencies.transfers.upload(request, source: source)
         switch outcome {
         case .notFound: return Self.notFound("session")
         case .stale: return .failure("The host settings changed. Call again.")
@@ -279,7 +300,79 @@ extension AIToolExecutor {
             sessionID: sessionID, remotePath: remotePath, revision: authority.revision, localPath: localPath)
         switch destination {
         case .inline: return await downloadInline(request)
-        case .localFile(let file): return await downloadToFile(request, file: file, generation: generation, scope: operation.publicationScope)
+        case .localFile(let file): return await downloadToFile(request, file: file, generation: generation, operation: operation)
+        }
+    }
+
+    private static let tooManyTransfers =
+        "Too many transfers are running. Wait for one of them to end with ssh_transfer_status."
+
+    /// Runs a transfer of a local file as a job and waits a while for it. Nil when there is no
+    /// room for another job.
+    private func runJob(
+        _ info: AITransferJobs.Info, _ work: @escaping @Sendable () async -> AIToolResult
+    ) async -> AIToolResult? {
+        // A request given up on while it waits must still keep its download from being saved.
+        let lifetime = AIRequestLifetime.current
+        let started = await jobs.start(info) {
+            await AIRequestLifetime.$current.withValue(lifetime) { await work() }
+        }
+        guard started else { return nil }
+        await jobs.wait(for: info.id, atMost: .seconds(configuration.transferWait), clock: clock)
+        if let result = await jobs.result(info.id) { return result }
+        if Task.isCancelled, let result = await jobs.cancel(info.id) { return result }
+        return await runningStatus(info)
+    }
+
+    private func runningStatus(_ info: AITransferJobs.Info) async -> AIToolResult {
+        let progress = await dependencies.transfers.progress(of: info.id)
+        func number(_ value: Int64?) -> AIJSONValue { value.map { .integer($0) } ?? .null }
+        return Self.ok([
+            "status": "running", "transfer_id": .string(info.id.uuidString),
+            "direction": .string(info.direction == .upload ? "upload" : "download"),
+            "remote_path": .string(info.remotePath),
+            "bytes_done": number(progress?.bytesDone ?? 0), "bytes_total": number(progress?.bytesTotal),
+            "bytes_per_second": number(progress?.bytesPerSecond),
+            "average_bytes_per_second": number(progress?.averageBytesPerSecond),
+            "seconds_left": number(progress?.secondsLeft),
+            "message": "The transfer goes on in the app. Call ssh_transfer_status with this transfer_id until it ends. Do not start it again.",
+        ])
+    }
+
+    /// The job, when the agent may still learn about its host.
+    private func visibleJob(_ a: AIArguments) async -> Result<AITransferJobs.Info, AIToolFailure> {
+        guard let id = a.uuid("transfer_id"), let info = await jobs.info(id) else {
+            return .failure(AIToolFailure(result: Self.notFound("transfer")))
+        }
+        do throws(AIServiceFailure) {
+            guard try await dependencies.hosts.host(id: info.hostID) != nil else {
+                return .failure(AIToolFailure(result: Self.notFound("transfer")))
+            }
+            return .success(info)
+        } catch {
+            return .failure(AIToolFailure(result: Self.failure(error)))
+        }
+    }
+
+    func sshTransferStatus(_ a: AIArguments) async -> AIToolResult {
+        switch await visibleJob(a) {
+        case .failure(let failure): return failure.result
+        case .success(let info):
+            let seconds = a.integer("wait_seconds").map(TimeInterval.init) ?? configuration.transferWait
+            await jobs.wait(for: info.id, atMost: .seconds(seconds), clock: clock)
+            if let result = await jobs.result(info.id) { return result }
+            return await runningStatus(info)
+        }
+    }
+
+    func sshTransferCancel(_ a: AIArguments) async -> AIToolResult {
+        switch await visibleJob(a) {
+        case .failure(let failure): return failure.result
+        case .success(let info):
+            if let result = await jobs.result(info.id) { return result }
+            guard let result = await jobs.cancel(info.id) else { return Self.notFound("transfer") }
+            guard result.isError else { return result }
+            return Self.ok(["status": "cancelled", "transfer_id": .string(info.id.uuidString)])
         }
     }
 
@@ -308,8 +401,12 @@ extension AIToolExecutor {
     }
 
     private func downloadToFile(
-        _ request: AIDownloadRequest, file: AILocalFile, generation: UInt64, scope: AIPublicationGate.Scope
+        _ request: AIDownloadRequest, file: AILocalFile, generation: UInt64, operation: AIOperation
     ) async -> AIToolResult {
+        guard await jobs.hasRoom(session: request.sessionID) else {
+            await abandonUnstarted(operation, failure: .limitExceeded)
+            return .failure(Self.tooManyTransfers)
+        }
         let writer: AIFileWriter
         do {
             writer = try await AIFileIO.run { try AILocalPaths.openDestination(file) }
@@ -317,11 +414,21 @@ extension AIToolExecutor {
             await abandon(request.sessionID, .download, request.remotePath, localPath: file.path, failure: .localIO)
             return .failure("Could not write the local file.")
         }
-        let (result, failure) = await finishDownload(
-            request, file: file, writer: writer, generation: generation, scope: scope)
+        let scope = operation.publicationScope
+        let info = AITransferJobs.Info(
+            id: request.id, sessionID: request.sessionID, hostID: operation.hostID,
+            direction: .download, remotePath: request.remotePath)
+        let result = await runJob(info) {
+            let (result, failure) = await self.finishDownload(
+                request, file: file, writer: writer, generation: generation, scope: scope)
+            await writer.discard()
+            await self.dependencies.transfers.saved(request.id, failure: failure)
+            return result
+        }
+        if let result { return result }
         await writer.discard()
-        await dependencies.transfers.saved(request.id, failure: failure)
-        return result
+        await abandonUnstarted(operation, failure: .limitExceeded)
+        return .failure(Self.tooManyTransfers)
     }
 
     /// The result, and why the file was not saved when a completed download did not reach disk.

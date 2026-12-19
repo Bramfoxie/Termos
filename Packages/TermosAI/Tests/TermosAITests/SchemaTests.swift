@@ -16,9 +16,9 @@ private func rejection(_ tool: String, _ arguments: AIJSONValue?) -> String? {
 
 private let hostID = "5B7B2E0E-4F54-4E42-9C0E-3B6C3C1B1A11"
 
-@Test func catalogueHasNineteenToolsWithUniqueNames() {
-    #expect(AIToolCatalogue.schemas.count == 19)
-    #expect(Set(AIToolCatalogue.schemas.map(\.name)).count == 19)
+@Test func catalogueNamesAreUnique() {
+    #expect(AIToolCatalogue.schemas.count == 21)
+    #expect(Set(AIToolCatalogue.schemas.map(\.name)).count == 21)
 }
 
 @Test func everyDescriptorForbidsExtraProperties() throws {

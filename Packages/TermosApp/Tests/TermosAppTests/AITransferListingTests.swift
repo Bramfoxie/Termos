@@ -80,6 +80,27 @@ struct AITransferListingTests {
         await rig.stop()
     }
 
+    @Test func aRunningTransferReportsItsProgressToTheAgent() async throws {
+        let (rig, session, _) = try await connected()
+        let directory = try workspaceTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("up.bin")
+        try Data(repeating: 1, count: 8_000_000).write(to: source)
+        rig.transport.sftp.dataDelay = .milliseconds(100)
+        let call = upload(rig, session, from: source)
+        let transfers = rig.environment.transfers
+        let registry = rig.center.sessions
+        try #require(await eventually { (transfers.items.first?.progress.completedBytes ?? 0) > 0 })
+        let id = try #require(transfers.items.first?.id)
+        let progress = try #require(await registry.progress(of: id))
+        #expect(progress.bytesDone > 0 && progress.bytesTotal == 8_000_000, "\(progress)")
+        #expect((progress.averageBytesPerSecond ?? 0) > 0, "\(progress)")
+        _ = try await call.value
+        #expect(await registry.progress(of: id)?.bytesDone == 8_000_000)
+        #expect(await registry.progress(of: UUID()) == nil)
+        await rig.stop()
+    }
+
     @Test func aTransferStoppedByAChangedHostSaysSo() async throws {
         let (rig, session, host) = try await connected()
         let directory = try workspaceTempDirectory()

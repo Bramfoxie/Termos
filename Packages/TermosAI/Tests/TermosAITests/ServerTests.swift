@@ -23,7 +23,7 @@ import Testing
         #expect(listStatus == 200)
         let listObject = try #require(try JSONSerialization.jsonObject(with: listData) as? [String: Any])
         let listResult = try #require(listObject["result"] as? [String: Any])
-        #expect((listResult["tools"] as? [[String: Any]])?.count == 19)
+        #expect((listResult["tools"] as? [[String: Any]])?.count == 21)
 
         await running.harness.app.addHost(label: "web", policy: .autoRun)
         let (callStatus, callData) = try await post(

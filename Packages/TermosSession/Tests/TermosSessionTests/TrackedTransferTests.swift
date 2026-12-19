@@ -47,6 +47,22 @@ struct TrackedTransferTests {
         await session.shutdown(deadline: .seconds(2))
     }
 
+    @Test func theAverageSpeedCountsOnlyTheTimeSpentRunning() async throws {
+        let session = engine()
+        let tracked = session.transfers.track(request()) {}
+        tracked.counter.advance(50)
+        #expect(tracked.item.averageBytesPerSecond == nil)
+        tracked.started()
+        try await Task.sleep(for: .milliseconds(100))
+        tracked.counter.advance(50)
+        tracked.finish(.finished(TransferOutcome(transferredFiles: 1, transferredBytes: 100, skippedFiles: 0)))
+        let average = try #require(tracked.item.averageBytesPerSecond)
+        #expect(average > 0 && average <= 1000)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(tracked.item.averageBytesPerSecond == average)
+        await session.shutdown(deadline: .seconds(2))
+    }
+
     @Test func cancellingAsksTheOwnerOnceAndLeavesTheEndToIt() async {
         let session = engine()
         let transfers = session.transfers

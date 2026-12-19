@@ -24,7 +24,7 @@ enum AIToolCallOutcome: Sendable, Equatable {
     case invalidParams(String)
 }
 
-/// Runs the 19 tools. Every tool validates its arguments against its schema first, then makes
+/// Runs the 21 tools. Every tool validates its arguments against its schema first, then makes
 /// one call into the app. Whatever needs approval goes through the approval broker before the
 /// call that acts.
 public final class AIToolExecutor: Sendable {
@@ -37,16 +37,23 @@ public final class AIToolExecutor: Sendable {
         public let maxOutputBytes: Int
         /// Seconds an approval stays valid, counted from the moment its card is created.
         public let approvalTimeout: TimeInterval
+        /// Seconds a call waits for a local file transfer before it returns and leaves the
+        /// transfer running. Kept below the request limits of MCP clients, which start at 60 s.
+        public let transferWait: TimeInterval
+
+        public static let maxTransferWait: TimeInterval = 45
 
         /// Out-of-range and non-finite values are replaced by the nearest valid value.
         public init(
             maxInlineBytes: Int = Configuration.hardInlineBytes,
             maxOutputBytes: Int = 1024 * 1024,
-            approvalTimeout: TimeInterval = 180
+            approvalTimeout: TimeInterval = 180,
+            transferWait: TimeInterval = 30
         ) {
             self.maxInlineBytes = min(max(maxInlineBytes, 1), Self.hardInlineBytes)
             self.maxOutputBytes = min(max(maxOutputBytes, AIOutputCollector.minimumLimit), 16 * 1024 * 1024)
             self.approvalTimeout = approvalTimeout.isFinite ? min(max(approvalTimeout, 1), 3600) : 180
+            self.transferWait = transferWait.isFinite ? min(max(transferWait, 0), Self.maxTransferWait) : 30
         }
     }
 
@@ -57,6 +64,8 @@ public final class AIToolExecutor: Sendable {
     let dependencies: AIToolDependencies
     let configuration: Configuration
     let broker: AIApprovalBroker
+    let clock: any AIClock
+    let jobs = AITransferJobs()
     let sessionOwner = UUID()
 
     public init(
@@ -66,6 +75,7 @@ public final class AIToolExecutor: Sendable {
     ) {
         self.dependencies = dependencies
         self.configuration = configuration
+        self.clock = clock
         broker = AIApprovalBroker(
             gate: dependencies.approvals, clock: clock, timeout: .seconds(configuration.approvalTimeout))
     }
@@ -76,8 +86,12 @@ public final class AIToolExecutor: Sendable {
 
     public func revoke(sessionID: UUID) async { await broker.revoke(sessionID: sessionID) }
 
-    /// Settles every waiter, drops every grant and refuses further approvals.
-    public func shutdown() async { await broker.shutdown() }
+    /// Settles every waiter, drops every grant, refuses further approvals and stops the
+    /// transfers that outlived their calls.
+    public func shutdown() async {
+        await broker.shutdown()
+        await jobs.shutdown()
+    }
 
     func call(name: String, arguments: AIJSONValue?) async -> AIToolCallOutcome {
         guard let schema = AIToolCatalogue.schema(named: name) else {
@@ -112,6 +126,8 @@ public final class AIToolExecutor: Sendable {
         case "ssh_run": return await sshRun(a)
         case "ssh_upload": return await sshUpload(a)
         case "ssh_download": return await sshDownload(a)
+        case "ssh_transfer_status": return await sshTransferStatus(a)
+        case "ssh_transfer_cancel": return await sshTransferCancel(a)
         case "ssh_disconnect": return await sshDisconnect(a)
         case "list_ssh_sessions": return await listSSHSessions(a)
         default: return .failure("Unknown tool: \(name.prefix(64))")

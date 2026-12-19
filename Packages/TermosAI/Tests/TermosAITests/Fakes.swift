@@ -205,6 +205,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     var sessionOS: String?
     var offersSudoPriming = false
     var transferLatch: Latch?
+    var transferProgress: AITransferProgress?
     private(set) var uploads: [(request: AIUploadRequest, data: Data, reads: [Int])] = []
     private(set) var downloads: [AIDownloadRequest] = []
     private(set) var abandoned: [AIAbandonedTransfer] = []
@@ -228,6 +229,8 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         hostEntries[host.id] = HostEntry(host: host, exposed: exposed)
         return host
     }
+
+    func expose(_ id: UUID, _ exposed: Bool) { hostEntries[id]?.exposed = exposed }
 
     @discardableResult
     func addGroup(name: String = "g", assignable: Bool = false) -> AIGroup {
@@ -484,6 +487,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     func upload(_ request: AIUploadRequest, source: any AIByteSource) async -> AITransferOutcome {
         log.append("upload")
         if let transferLatch { await transferLatch.pass() }
+        if Task.isCancelled { return .failed(.cancelled) }
         guard let session = sessions[request.sessionID], let entry = visible(session.hostID) else {
             return .notFound
         }
@@ -508,6 +512,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         log.append("download")
         downloads.append(request)
         if let transferLatch { await transferLatch.pass() }
+        if Task.isCancelled { return .failed(.cancelled) }
         guard let session = sessions[request.sessionID], let entry = visible(session.hostID) else {
             return .notFound
         }
@@ -531,6 +536,8 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     func saved(_ id: UUID, failure: AIServiceFailure?) async {
         saves.append((id, failure))
     }
+
+    func progress(of id: UUID) async -> AITransferProgress? { transferProgress }
 
     func abandon(_ transfer: AIAbandonedTransfer) async {
         abandoned.append(transfer)
