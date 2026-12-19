@@ -315,6 +315,19 @@ struct ColorTokenTests {
         #expect(hairline.rgba(in: high).alpha >= hairline.rgba(in: normal).alpha)
     }
 
+    @Test("Shadows take the hue of the accent", arguments: [ColorScheme.light, .dark])
+    func shadowsFollowTheAccent(_ scheme: ColorScheme) {
+        let violet = PrismAppearance(colorScheme: scheme)
+        let green = PrismAppearance(colorScheme: scheme, accent: .green)
+        for kind in PrismShadow.Kind.allCases {
+            let drops = PrismShadow.recipe(kind, in: green).drops
+            for (drop, base) in zip(drops, PrismShadow.recipe(kind, in: violet).drops) {
+                #expect(drop.color.blue <= drop.color.green)
+                #expect(drop.color.alpha == base.color.alpha)
+            }
+        }
+    }
+
     @Test("Every token resolves in every appearance", arguments: allVariants)
     func resolvesEverywhere(_ appearance: PrismAppearance) {
         for token in PrismColorToken.allCases {

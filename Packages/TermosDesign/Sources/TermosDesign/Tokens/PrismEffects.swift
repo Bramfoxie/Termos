@@ -29,6 +29,15 @@ public struct PrismShadow: Hashable, Sendable {
     public var drops: [Drop]
 
     public static func recipe(_ kind: Kind, in appearance: PrismAppearance) -> PrismShadow {
+        let shadow = violetRecipe(kind, in: appearance)
+        guard appearance.accent != .violet else { return shadow }
+        let tint = appearance.accent.base(systemColor: appearance.systemAccent)
+        return PrismShadow(drops: shadow.drops.map {
+            Drop(color: $0.color.harmonized(with: tint), radius: $0.radius, y: $0.y)
+        })
+    }
+
+    private static func violetRecipe(_ kind: Kind, in appearance: PrismAppearance) -> PrismShadow {
         // CSS spreads of -10 to -20 points are folded into smaller radii and alphas.
         switch (kind, appearance.isDark) {
         case (.contact, false):
