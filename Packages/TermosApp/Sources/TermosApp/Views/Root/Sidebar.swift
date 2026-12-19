@@ -283,7 +283,8 @@ struct SidebarPanel: View {
             }
             .buttonStyle(.prism(.secondary, fullWidth: true))
             .help(Text(verbatim: l(.sidebarCollapse)))
-            PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings)) { openSettings() }
+            PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings), style: .plain) { openSettings() }
+                .help(Text(verbatim: l(.sidebarSettings)))
         }
         .padding(10)
     }
@@ -316,7 +317,8 @@ struct SidebarRail: View {
                 SidebarView(model: model, isCollapsed: true)
                 SidebarDivider()
                 VStack(spacing: PrismSpacing.s8) {
-                    TopBarIconButton(systemImage: "gearshape", title: l(.sidebarSettings)) { openSettings() }
+                    PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings), style: .plain, diameter: Self.tile) { openSettings() }
+                        .help(Text(verbatim: l(.sidebarSettings)))
                     TopBarIconButton(systemImage: "sidebar.leading", title: l(.sidebarExpand)) { model.showsSidebar = true }
                 }
                 .padding(.vertical, 10)
