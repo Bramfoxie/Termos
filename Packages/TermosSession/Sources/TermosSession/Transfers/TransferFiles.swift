@@ -41,6 +41,23 @@ struct LocalInfo: Sendable {
         TransferFileInfo(size: kind == .directory ? nil : size, modified: modified, isDirectory: kind == .directory)
     }
 
+    init(kind: Kind, size: UInt64, modified: Date, mode: UInt32) {
+        self.kind = kind
+        self.size = size
+        self.modified = modified
+        self.mode = mode
+    }
+
+    init(_ entry: SFTPLocalEntry) {
+        let kind: Kind = switch entry.kind {
+        case .file: .regular
+        case .directory: .directory
+        case .symbolicLink: .symlink
+        case .other: .other
+        }
+        self.init(kind: kind, size: entry.size, modified: entry.modified, mode: entry.permissions)
+    }
+
     /// Nil when nothing is at the path. `follow` resolves a link at the last component.
     static func of(_ path: String, follow: Bool = false) -> LocalInfo? {
         switch read(path, follow: follow) {

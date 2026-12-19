@@ -751,6 +751,102 @@ struct TransferTests {
         }
     }
 
+    /// Moves `url` aside and puts a link to `destination` in its place, once.
+    private nonisolated static func swapForLink(_ url: URL, to destination: URL) {
+        let files = FileManager.default
+        let aside = url.appendingPathExtension("aside")
+        guard !files.fileExists(atPath: aside.path) else { return }
+        try? files.moveItem(at: url, to: aside)
+        try? files.createSymbolicLink(at: url, withDestinationURL: destination)
+    }
+
+    private func uploadedSecrets(_ rig: Rig) -> [String] {
+        rig.server.allPaths(under: "/home/tester").filter { rig.server.data($0) == Data("secret".utf8) }
+    }
+
+    @Test func aFolderSwappedForALinkDuringAnUploadIsNotFollowed() async throws {
+        try await withRig { rig in
+            _ = try rig.scratch.file("site/adir/inner.txt", Data("own".utf8))
+            _ = try rig.scratch.file("outside/inner.txt", Data("secret".utf8))
+            let folder = rig.scratch.url.appendingPathComponent("site/adir")
+            let outside = rig.scratch.url.appendingPathComponent("outside")
+            rig.server.onMakeDirectory = { path in
+                if path == "/home/tester/site/adir" { Self.swapForLink(folder, to: outside) }
+            }
+            let item = try #require(rig.transfers.upload(
+                [rig.scratch.url.appendingPathComponent("site")], to: "/home/tester", on: Self.target).first)
+            guard case .failed(.entries(let count, _, let path)) = await settled(item) else {
+                Issue.record("\(item.state)")
+                return
+            }
+            #expect(count == 1 && path == "adir")
+            #expect(uploadedSecrets(rig).isEmpty)
+        }
+    }
+
+    @Test func aParentSwappedForALinkDuringAnUploadDoesNotRedirectItsFiles() async throws {
+        try await withRig { rig in
+            _ = try rig.scratch.file("site/sub/a.txt", Data("own".utf8))
+            _ = try rig.scratch.file("outside/a.txt", Data("secret".utf8))
+            let folder = rig.scratch.url.appendingPathComponent("site/sub")
+            let outside = rig.scratch.url.appendingPathComponent("outside")
+            rig.server.onLookup = { path in
+                if path == "/home/tester/site/sub/a.txt" { Self.swapForLink(folder, to: outside) }
+            }
+            let item = try #require(rig.transfers.upload(
+                [rig.scratch.url.appendingPathComponent("site")], to: "/home/tester", on: Self.target).first)
+            let state = await settled(item)
+            #expect(Self.isFinished(state), "\(state)")
+            #expect(rig.server.data("/home/tester/site/sub/a.txt") == Data("own".utf8))
+            #expect(uploadedSecrets(rig).isEmpty)
+        }
+    }
+
+    @Test func aFileSwappedForALinkDuringAnUploadIsNotFollowed() async throws {
+        try await withRig { rig in
+            _ = try rig.scratch.file("site/a.txt", Data("own".utf8))
+            _ = try rig.scratch.file("outside/a.txt", Data("secret".utf8))
+            let file = rig.scratch.url.appendingPathComponent("site/a.txt")
+            let outside = rig.scratch.url.appendingPathComponent("outside/a.txt")
+            rig.server.onLookup = { path in
+                if path == "/home/tester/site/a.txt" { Self.swapForLink(file, to: outside) }
+            }
+            let item = try #require(rig.transfers.upload(
+                [rig.scratch.url.appendingPathComponent("site")], to: "/home/tester", on: Self.target).first)
+            guard case .failed(.entries(let count, let first, let path)) = await settled(item) else {
+                Issue.record("\(item.state)")
+                return
+            }
+            #expect(count == 1 && path == "a.txt")
+            #expect(first == .unsupportedFileType(path: "a.txt"), "\(first)")
+            #expect(uploadedSecrets(rig).isEmpty)
+        }
+    }
+
+    @Test func aFolderSwappedForALinkDuringADownloadKeepsFilesOutsideTheTarget() async throws {
+        try await withRig { rig in
+            rig.server.setDirectory("/home/tester/d")
+            rig.server.setDirectory("/home/tester/d/sub")
+            rig.server.setSymlink("/home/tester/d/sub/name", to: "elsewhere")
+            let kept = try rig.scratch.file("outside/name", Data("keep".utf8))
+            let folder = rig.scratch.url.appendingPathComponent("in/d/sub")
+            let outside = rig.scratch.url.appendingPathComponent("outside")
+            rig.server.onLookup = { path in
+                if path == "/home/tester/d/sub/name" { Self.swapForLink(folder, to: outside) }
+            }
+            let item = try #require(rig.transfers.download(
+                [RemoteSource(path: "/home/tester/d", isDirectory: true)], from: Self.target,
+                to: rig.scratch.url.appendingPathComponent("in"), policy: .overwrite).first)
+            guard case .failed(.entries(let count, _, let path)) = await settled(item) else {
+                Issue.record("\(item.state)")
+                return
+            }
+            #expect(count == 1 && path == "sub/name")
+            #expect((try? Data(contentsOf: kept)) == Data("keep".utf8))
+            #expect(rig.scratch.names("outside") == ["name"])
+        }
+    }
+
     @Test func connectionPromptsReachTheItem() async throws {
         try await withRig { rig in
             rig.transport.enqueue(.prompt(.hostKeyUnknown(endpoint: Fixture.hop.endpoint, keyType: "ED25519", fingerprint: "SHA256:x"), expected: nil))

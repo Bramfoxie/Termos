@@ -58,6 +58,13 @@ final class FakeSFTPServer: @unchecked Sendable {
     }
     private var _onMakeDirectory: ((String) -> Void)?
 
+    /// Called with the path before an lstat, stat or readlink reply. Runs under the server lock.
+    var onLookup: ((String) -> Void)? {
+        get { lock.withLock { _onLookup } }
+        set { lock.withLock { _onLookup = newValue } }
+    }
+    private var _onLookup: ((String) -> Void)?
+
     /// WRITE and READ requests at this offset or past it get no reply, so a transfer stops there.
     var stallDataFrom: Int? {
         get { lock.withLock { _stallDataFrom } }
@@ -280,6 +287,7 @@ final class FakeSFTPServer: @unchecked Sendable {
                 return status(id, 0)
             case 7, 17:  // lstat, stat
                 let path = absolute(try body.text())
+                _onLookup?(path)
                 guard let node = nodes[type == 17 ? resolved(path) : path] else { return status(id, 2, "No such file") }
                 return attrsPacket(id, node)
             case 8:  // fstat
@@ -355,6 +363,7 @@ final class FakeSFTPServer: @unchecked Sendable {
                 return rename(id, from, to, replacing: false)
             case 19:  // readlink
                 let path = absolute(try body.text())
+                _onLookup?(path)
                 guard case .symlink(let target)? = nodes[path]?.kind else { return status(id, 4, "Not a link") }
                 var w = Writer(type: 104, id: id)
                 w.u32(1)
