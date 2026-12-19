@@ -43,7 +43,7 @@ struct SymbolTile: View {
     }
 }
 
-/// The square badge of an app or agent, drawn on the brand gradient.
+/// The square badge of an app or agent.
 public struct BrandMark: View {
     public enum Glyph: Hashable, Sendable {
         /// The `>_` prompt of the Termos mark.
@@ -53,26 +53,33 @@ public struct BrandMark: View {
 
     var size: CGFloat
     var glyph: Glyph
+    var tileColor: PrismRGBA?
 
-    public init(size: CGFloat = 28, glyph: Glyph = .prompt) {
+    public init(size: CGFloat = 28, glyph: Glyph = .prompt, tileColor: PrismRGBA? = nil) {
         self.size = size
         self.glyph = glyph
+        self.tileColor = tileColor
     }
 
     public var body: some View {
         let radius = PrismRadius.tile(size)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let ink = tileColor?.contrastingInk.color ?? .white
         ZStack {
-            shape.fill(markGradient)
+            if let tileColor {
+                shape.fill(tileColor.color)
+            } else {
+                shape.fill(markGradient)
+            }
             switch glyph {
             case .prompt:
                 PromptGlyph()
-                    .stroke(.white, style: StrokeStyle(lineWidth: max(1.6, size * 0.075), lineCap: .round, lineJoin: .round))
+                    .stroke(ink, style: StrokeStyle(lineWidth: max(1.6, size * 0.075), lineCap: .round, lineJoin: .round))
                     .frame(width: size * 0.6, height: size * 0.6)
             case .system(let name):
                 Image(systemName: name)
                     .font(.system(size: size * 0.46, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ink)
             }
         }
         .frame(width: size, height: size)

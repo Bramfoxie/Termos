@@ -149,7 +149,7 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             PrismHairline()
             HStack(spacing: 10) {
-                BrandMark(size: 28)
+                BrandMark(size: 28, tileColor: PrismRGBA(hex: 0xB59BFF))
                     .accessibilityHidden(true)
                 Text(verbatim: "Termos")
                     .font(.system(size: 14, weight: .bold))
