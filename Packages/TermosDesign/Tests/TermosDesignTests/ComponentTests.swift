@@ -78,6 +78,12 @@ private func components(selected: Bool) -> [(String, AnyView)] {
     add("ToggleRow", ToggleRow("Keep alive", isOn: .constant(selected)))
     add("MenuRow", MenuRow("Connect", systemImage: "bolt", shortcut: "\u{21A9}", isChecked: selected) {})
     add("PrismTextField", PrismTextField("Port", text: .constant("70000"), error: "Out of range").frame(width: 300))
+    add("Top bar controls", HStack {
+        PrismSearchField(text: .constant(""), prompt: "Search", clearLabel: "Clear", size: PrismWindowLayout.barControl)
+        PrismSegmentedControl(selection: .constant(0), segments: [PrismSegment(0, title: "All"), PrismSegment(1, title: "Local")], size: PrismWindowLayout.barControl)
+        ToolbarTextButton("New", systemImage: "plus", size: PrismWindowLayout.barControl) {}
+        ToolbarMenuButton(accessibilityLabel: "More", systemImage: "ellipsis", size: PrismWindowLayout.barControl) { Text(verbatim: "Item") }
+    }.frame(width: 700))
     add("PrismTextField secure", PrismTextField("Password", text: .constant("secret"), error: "Rejected", isSecure: true).frame(width: 300))
     add("SecretField", SecretField("Password", value: .constant("secret"), isRevealed: selected, labels: secretLabels, onToggleReveal: {}, onCopy: {}).frame(width: 360))
     add("ColorSwatchPicker", ColorSwatchPicker(selection: .constant(.coral)) { $0.rawValue })

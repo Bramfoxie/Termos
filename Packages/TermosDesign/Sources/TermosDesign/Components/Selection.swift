@@ -57,6 +57,7 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
     var segments: [PrismSegment<Value>]
     var style: Style
     var fillsWidth: Bool
+    var size: PrismControlSize
 
     @FocusState private var isFocused: Bool
     @State private var hovered: Value?
@@ -64,16 +65,19 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
     @Environment(\.prismForcedInteraction) private var forced
     @Environment(\.isEnabled) private var isEnabled
 
-    public init(selection: Binding<Value>, segments: [PrismSegment<Value>], style: Style = .field, fillsWidth: Bool = false) {
+    public init(
+        selection: Binding<Value>, segments: [PrismSegment<Value>], style: Style = .field, fillsWidth: Bool = false,
+        size: PrismControlSize = .regular
+    ) {
         self._selection = selection
         self.segments = segments
         self.style = style
         self.fillsWidth = fillsWidth
+        self.size = size
     }
 
     public var body: some View {
         let selectedIndex = segments.firstIndex { $0.value == selection }
-        let size = PrismControlSize.regular
         let flags = InteractionFlags(
             hovered: false, pressed: false, focused: isFocused, enabled: isEnabled,
             forced: forced == .focused ? .focused : nil

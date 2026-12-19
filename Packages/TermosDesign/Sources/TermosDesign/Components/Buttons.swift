@@ -228,11 +228,13 @@ public struct ToolbarGroup<Content: View>: View {
 public struct ToolbarTextButton: View {
     var title: String
     var systemImage: String?
+    var size: PrismControlSize
     var action: () -> Void
 
-    public init(_ title: String, systemImage: String? = nil, action: @escaping () -> Void) {
+    public init(_ title: String, systemImage: String? = nil, size: PrismControlSize = .regular, action: @escaping () -> Void) {
         self.title = title
         self.systemImage = systemImage
+        self.size = size
         self.action = action
     }
 
@@ -245,7 +247,7 @@ public struct ToolbarTextButton: View {
                 Text(verbatim: title)
             }
         }
-        .buttonStyle(.prismSecondary)
+        .buttonStyle(.prism(.secondary, size: size))
     }
 }
 
@@ -254,6 +256,7 @@ public struct ToolbarMenuButton<MenuContent: View>: View {
     var accessibilityLabel: String
     var systemImage: String
     var title: String?
+    var size: PrismControlSize
     var menu: MenuContent
 
     @FocusState private var isFocused: Bool
@@ -263,16 +266,16 @@ public struct ToolbarMenuButton<MenuContent: View>: View {
 
     public init(
         accessibilityLabel: String, systemImage: String = "chevron.down", title: String? = nil,
-        @ViewBuilder menu: () -> MenuContent
+        size: PrismControlSize = .regular, @ViewBuilder menu: () -> MenuContent
     ) {
         self.accessibilityLabel = accessibilityLabel
         self.systemImage = systemImage
         self.title = title
+        self.size = size
         self.menu = menu()
     }
 
     public var body: some View {
-        let size = PrismControlSize.regular
         let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: false, focused: isFocused, enabled: isEnabled, forced: forced)
         Menu {
             menu

@@ -38,6 +38,17 @@ public enum PrismRadius {
     public static func tile(_ size: CGFloat) -> CGFloat { size * 0.28 }
 }
 
+/// Placement of the main window parts. The sidebar, the top bar and the content keep one
+/// gap from the window edge and from each other.
+public enum PrismWindowLayout {
+    public static let gap: CGFloat = PrismRadius.windowPanelInset
+    /// The sidebar header row and the top bar. At `gap` from the top, a row of this height is
+    /// centered on the window buttons, which a unified toolbar puts 19 points from the top.
+    public static let barHeight: CGFloat = PrismControlSize.large.height
+    /// The control size of the top bar.
+    public static let barControl: PrismControlSize = .large
+}
+
 /// The spacing scale. Layouts use only these values.
 public enum PrismSpacing {
     public static let s4: CGFloat = 4

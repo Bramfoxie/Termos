@@ -193,6 +193,7 @@ public struct PrismSearchField: View {
     var prompt: String
     var clearLabel: String
     var focus: FocusState<Bool>.Binding?
+    var size: PrismControlSize
 
     @FocusState private var ownFocus: Bool
     @State private var isHovering = false
@@ -201,17 +202,20 @@ public struct PrismSearchField: View {
 
     /// - Parameter focus: lets the caller move keyboard focus into the field, as for a Find
     ///   command; without it the field keeps its own focus state.
-    public init(text: Binding<String>, prompt: String, clearLabel: String, focus: FocusState<Bool>.Binding? = nil) {
+    public init(
+        text: Binding<String>, prompt: String, clearLabel: String, focus: FocusState<Bool>.Binding? = nil,
+        size: PrismControlSize = .regular
+    ) {
         self._text = text
         self.prompt = prompt
         self.clearLabel = clearLabel
         self.focus = focus
+        self.size = size
     }
 
     private var focusBinding: FocusState<Bool>.Binding { focus ?? $ownFocus }
 
     public var body: some View {
-        let size = PrismControlSize.regular
         let flags = InteractionFlags(hovered: isHovering, pressed: false, focused: focusBinding.wrappedValue, enabled: isEnabled, forced: forced)
         HStack(spacing: PrismSpacing.s8) {
             Image(systemName: "magnifyingglass")

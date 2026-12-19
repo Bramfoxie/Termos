@@ -406,4 +406,10 @@ struct MetricTests {
         #expect(PrismMotion.animation(PrismMotion.standard, reduceMotion: true) == nil)
         #expect(PrismMotion.animation(PrismMotion.standard, reduceMotion: false) != nil)
     }
+
+    @Test func theTopBarRowIsCenteredOnTheWindowButtons() {
+        // A unified toolbar puts the 14 point window buttons 19 points from the top.
+        #expect(PrismWindowLayout.gap + PrismWindowLayout.barHeight / 2 == 19 + 14 / 2)
+        #expect(PrismWindowLayout.barControl.height == PrismWindowLayout.barHeight)
+    }
 }
