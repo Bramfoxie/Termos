@@ -12,8 +12,12 @@ struct HostsView: View {
     @Environment(\.localizer) private var l
 
     init(window: WindowModel, folder: UUID?) {
+        self.init(window: window, model: HostsViewModel(folder: folder, environment: window.environment))
+    }
+
+    init(window: WindowModel, model: HostsViewModel) {
         self.window = window
-        _model = State(initialValue: HostsViewModel(folder: folder, environment: window.environment))
+        _model = State(initialValue: model)
     }
 
     private var environment: AppEnvironment { window.environment }
