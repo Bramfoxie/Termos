@@ -3,16 +3,16 @@ import TermosDesign
 
 /// Fake hosts and text of the mockup. Gallery only; the gallery is not localized.
 enum Sample {
-    static let apiEU = HostSummary(id: "api-eu-1", name: "api-eu-1", address: "deploy@10.0.4.12", symbol: .bolt, color: .coral, os: .ubuntu, osName: "Ubuntu 24.04")
-    static let dbPrimary = HostSummary(id: "db-primary", name: "db-primary", address: "postgres@10.0.6.20", symbol: .database, color: .teal, os: .debian, osName: "Debian 12")
-    static let stagingWeb = HostSummary(id: "staging-web", name: "staging-web", address: "deploy@staging.example.com", symbol: .flask, color: .violet, os: .ubuntu, osName: "Ubuntu 22.04")
-    static let edgeProxy = HostSummary(id: "edge-proxy", name: "edge-proxy", address: "root@edge.example.com", symbol: .globe, color: .amber, os: .alpine, osName: "Alpine 3.20")
-    static let buildMac = HostSummary(id: "build-mac", name: "build-mac", address: "milana@mac-mini.local", symbol: .mini, color: .slate, os: .macOS, osName: "macOS 26.1")
-    static let nas = HostSummary(id: "nas", name: "nas", address: "admin@192.168.1.40", symbol: .drive, color: .green, os: .linux, osName: "Linux")
-    static let ciRunner = HostSummary(id: "ci-runner-03", name: "ci-runner-03", address: "ci@10.0.9.11", symbol: .hammer, color: .indigo, os: .linux, osName: "Linux 6.8")
-    static let grafana = HostSummary(id: "grafana", name: "grafana", address: "ops@metrics.example.com", symbol: .chart, color: .orange, os: .debian, osName: "Debian 12")
-    static let acmeShop = HostSummary(id: "acme-shop", name: "acme-shop", address: "deploy@shop.example.com", symbol: .briefcase, color: .pink, os: .ubuntu, osName: "Ubuntu 22.04")
-    static let k8sNode = HostSummary(id: "k8s-node-2", name: "k8s-node-2", address: "core@10.0.5.22", symbol: .rack, color: .blue, os: .linux, osName: "Flatcar 4081")
+    static let apiEU = HostSummary(id: "api-eu-1", name: "api-eu-1", address: "10.0.4.12", symbol: .bolt, color: .coral, os: .ubuntu, osName: "Ubuntu 24.04")
+    static let dbPrimary = HostSummary(id: "db-primary", name: "db-primary", address: "10.0.6.20", symbol: .database, color: .teal, os: .debian, osName: "Debian 12")
+    static let stagingWeb = HostSummary(id: "staging-web", name: "staging-web", address: "staging.example.com", symbol: .flask, color: .violet, os: .ubuntu, osName: "Ubuntu 22.04")
+    static let edgeProxy = HostSummary(id: "edge-proxy", name: "edge-proxy", address: "edge.example.com", symbol: .globe, color: .amber, os: .alpine, osName: "Alpine 3.20")
+    static let buildMac = HostSummary(id: "build-mac", name: "build-mac", address: "mac-mini.local", symbol: .mini, color: .slate, os: .macOS, osName: "macOS 26.1")
+    static let nas = HostSummary(id: "nas", name: "nas", address: "192.168.1.40", symbol: .drive, color: .green, os: .linux, osName: "Linux")
+    static let ciRunner = HostSummary(id: "ci-runner-03", name: "ci-runner-03", address: "10.0.9.11", symbol: .hammer, color: .indigo, os: .linux, osName: "Linux 6.8")
+    static let grafana = HostSummary(id: "grafana", name: "grafana", address: "metrics.example.com", symbol: .chart, color: .orange, os: .debian, osName: "Debian 12")
+    static let acmeShop = HostSummary(id: "acme-shop", name: "acme-shop", address: "shop.example.com:2222", symbol: .briefcase, color: .pink, os: .ubuntu, osName: "Ubuntu 22.04")
+    static let k8sNode = HostSummary(id: "k8s-node-2", name: "k8s-node-2", address: "10.0.5.22", symbol: .rack, color: .blue, os: .linux, osName: "Flatcar 4081")
 
     static func colorName(_ color: HostColor) -> String {
         color.rawValue.capitalized
