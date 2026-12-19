@@ -6,8 +6,8 @@ import TermosSFTP
 import TermosStore
 import TermosTerminal
 
-/// The terminal screen of a window: tabs in the title bar, the active terminal, and the
-/// state of its connection drawn inside the tab.
+/// The terminal screen of a window: the session tabs in the top bar and the active terminal
+/// as a panel below it, with the state of its connection drawn over it.
 struct TerminalScreen: View {
     @Bindable var window: WindowModel
     @Environment(\.localizer) private var l
@@ -22,98 +22,121 @@ struct TerminalScreen: View {
         let summary = handle.map { SessionPresentation.summary($0, library: environment.library) }
             ?? watch.map { AIPresentation.summary($0, library: environment.library) }
         let palette = TerminalStyle.prismPalette(settings: environment.settings, host: host, isDark: colorScheme == .dark)
-        VStack(spacing: 0) {
-            TerminalTitleBar(window: window)
+        ScreenScaffold {
+            SessionsTopBar(window: window)
+        } content: {
             ZStack {
                 if let handle, let summary {
-                    TerminalTabContent(window: window, handle: handle, summary: summary)
+                    TerminalTabContent(window: window, handle: handle, summary: summary, palette: palette)
                 } else if let watch, let summary {
                     AIWatchTabContent(window: window, watch: watch, summary: summary)
                         .id(watch.id)
+                        .terminalPanel(palette: palette, color: summary.color)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(PrismWindowLayout.gap)
         }
-        .background {
-            ZStack(alignment: .top) {
-                palette.background.color
-                if let summary {
-                    // The terminal draws its default background clear, so the glow
-                    // continues behind the first rows of the grid.
-                    HostGlow(color: summary.color, intensity: colorScheme == .dark ? 0.55 : 0.8)
-                        .frame(height: 260)
-                        .allowsHitTesting(false)
-                }
-            }
-            .ignoresSafeArea()
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .toolbar(removing: .title)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .background(WindowBackdrop(colors: summary.map { [$0.color] } ?? [.green, .teal], intensity: 0.8))
         .onAppear { environment.sessions.isDark = colorScheme == .dark }
         .onChange(of: colorScheme) { _, scheme in environment.sessions.isDark = scheme == .dark }
     }
 }
 
-/// The title bar row: room for the window buttons, then the tab strip and tools.
-private struct TerminalTitleBar: View {
-    static let height: CGFloat = 52
+extension View {
+    /// Draws a terminal as a panel: the palette background with the host light at the top.
+    func terminalPanel(palette: TerminalPalette, color: HostColor) -> some View {
+        modifier(TerminalPanel(palette: palette, color: color))
+    }
+}
+
+private struct TerminalPanel: ViewModifier {
+    let palette: TerminalPalette
+    let color: HostColor
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous)
+        content
+            .background {
+                ZStack(alignment: .top) {
+                    palette.background.color
+                    // The terminal draws its default background clear, so the glow
+                    // continues behind the first rows of the grid.
+                    HostGlow(color: color, intensity: colorScheme == .dark ? 0.55 : 0.8)
+                        .frame(height: 260)
+                        .allowsHitTesting(false)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(PrismColorToken.surfaceOutline, lineWidth: 0.5).allowsHitTesting(false))
+            .containerShape(shape)
+    }
+}
+
+/// The top bar of the Sessions screen: the tabs of this window and the new tab button at the
+/// leading end, the tools of the active session at the trailing end.
+struct SessionsTopBar: View {
     @Bindable var window: WindowModel
     @Environment(\.localizer) private var l
 
     var body: some View {
-        let environment = window.environment
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: 10) {
-                TabStrip(
-                    tabs: window.tabs.map { SessionPresentation.tab($0, library: environment.library, localizer: l, now: context.date) }
-                        + window.watchTabs.map {
-                            AIPresentation.tab($0, approvals: environment.aiAccess.approvals, library: environment.library, localizer: l)
-                        },
-                    selection: Binding(get: { window.activeSession }, set: { if let id = $0 { window.show(id) } }),
-                    labels: TabStripLabels(home: l(.tabHome), newTab: l(.tabNew), close: l(.tabClose), overflow: l(.tabOverflow), agent: l(.tabAgent)),
-                    onHome: { window.showLibrary() },
-                    onNewTab: { window.newTab() },
-                    onClose: { window.requestClose($0) },
-                    onMove: { moved, target in
-                        guard environment.sessions.handle(moved) != nil, environment.sessions.handle(target) != nil else { return }
-                        environment.sessions.reorder(moved, before: target)
-                    }
-                )
-                Spacer(minLength: 8)
-                if let watch = window.activeWatch {
-                    AIDrivingCapsule(window: window, watch: watch)
+            HStack(spacing: PrismSpacing.s8) {
+                // Tabs that fit leave the rest of the bar empty, where it moves the window.
+                ViewThatFits(in: .horizontal) {
+                    strip(now: context.date).fixedSize(horizontal: true, vertical: false)
+                    strip(now: context.date)
                 }
-                if window.activeHandle != nil {
-                    PrismIconButton(systemImage: "magnifyingglass", accessibilityLabel: l(.menuFind), style: .toolbar, diameter: 30) {
-                        window.activeHandle?.showFind()
-                    }
-                    .help(Text(verbatim: l(.menuFind)))
-                }
-                PrismIconButton(systemImage: "arrow.left.arrow.right", accessibilityLabel: l(.sidebarForwards), style: .toolbar, diameter: 30) {
-                    window.selection = .forwards
-                    window.showLibrary()
-                }
-                .help(Text(verbatim: l(.sidebarForwards)))
-                TransfersButton(window: window)
-                if let handle = window.activeHandle {
-                    PrismIconButton(systemImage: "sidebar.right", accessibilityLabel: l(.filesToggle), style: .toolbar, diameter: 30) {
-                        handle.showsFiles.toggle()
-                    }
-                    .background {
-                        if handle.showsFiles {
-                            Circle().fill(PrismColorToken.accentFill.opacity(0.16)).accessibilityHidden(true)
-                        }
-                    }
-                    .help(Text(verbatim: l(.filesToggleHelp)))
-                    .accessibilityValue(Text(verbatim: handle.showsFiles ? l(.filesShown) : ""))
-                }
+                .reportsTopBarPart(.leading, presentation: .expanded)
+                Spacer(minLength: PrismSpacing.s24)
+                tools
+                    .fixedSize()
+                    .reportsTopBarPart(.trailing, presentation: .expanded)
             }
         }
-        .padding(.leading, 84)
-        .padding(.trailing, 16)
-        .frame(height: Self.height)
-        .background(WindowDragArea())
+        .background(BarDragArea())
+    }
+
+    private func strip(now: Date) -> some View {
+        let environment = window.environment
+        return TabStrip(
+            tabs: window.tabs.map { SessionPresentation.tab($0, library: environment.library, localizer: l, now: now) }
+                + window.watchTabs.map {
+                    AIPresentation.tab($0, approvals: environment.aiAccess.approvals, library: environment.library, localizer: l)
+                },
+            selection: Binding(get: { window.showsTerminal ? window.activeSession : nil }, set: { if let id = $0 { window.show(id) } }),
+            labels: TabStripLabels(home: l(.tabHome), newTab: l(.tabNew), close: l(.tabClose), overflow: l(.tabOverflow), agent: l(.tabAgent)),
+            onNewTab: { window.newTab() },
+            onClose: { window.requestClose($0) },
+            onMove: { moved, target in
+                guard environment.sessions.handle(moved) != nil, environment.sessions.handle(target) != nil else { return }
+                environment.sessions.reorder(moved, before: target)
+            }
+        )
+    }
+
+    private var tools: some View {
+        HStack(spacing: PrismSpacing.s8) {
+            if let watch = window.activeWatch, window.showsTerminal {
+                AIDrivingCapsule(window: window, watch: watch)
+            }
+            if let handle = window.activeHandle, window.showsTerminal {
+                TopBarIconButton(systemImage: "magnifyingglass", title: l(.menuFind)) { handle.showFind() }
+            }
+            TopBarIconButton(systemImage: "arrow.left.arrow.right", title: l(.sidebarForwards)) {
+                window.selection = .forwards
+                window.showLibrary()
+            }
+            TransfersButton(window: window)
+            if let handle = window.activeHandle, window.showsTerminal {
+                TopBarIconButton(systemImage: "sidebar.right", title: l(.filesToggle), isActive: handle.showsFiles) {
+                    handle.showsFiles.toggle()
+                }
+                .help(Text(verbatim: l(.filesToggleHelp)))
+                .accessibilityValue(Text(verbatim: handle.showsFiles ? l(.filesShown) : ""))
+            }
+        }
     }
 }
 
@@ -126,7 +149,7 @@ private struct TransfersButton: View {
     var body: some View {
         let center = window.environment.transfers
         let active = center.activeCount
-        PrismIconButton(systemImage: "arrow.up.arrow.down", accessibilityLabel: l(.sidebarTransfers), style: .toolbar, diameter: 30) {
+        TopBarIconButton(systemImage: "arrow.up.arrow.down", title: l(.sidebarTransfers)) {
             showsPopover.toggle()
         }
         .overlay(alignment: .topTrailing) {
@@ -154,16 +177,6 @@ private struct TransfersButton: View {
     }
 }
 
-/// Lets an empty part of the custom title bar move the window, as a real title bar does.
-private struct WindowDragArea: View {
-    var body: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .gesture(WindowDragGesture())
-            .allowsWindowActivationEvents(true)
-    }
-}
-
 /// The terminal of one tab with whatever its connection needs from the user on top.
 private struct TerminalTabContent: View {
     /// Space between the title bar and the first terminal row.
@@ -171,6 +184,7 @@ private struct TerminalTabContent: View {
     let window: WindowModel
     @Bindable var handle: SessionHandle
     let summary: HostSummary
+    let palette: TerminalPalette
     @Environment(\.localizer) private var l
 
     @State private var dropNotice: DropNotice?
@@ -179,10 +193,11 @@ private struct TerminalTabContent: View {
     var body: some View {
         HStack(spacing: 0) {
             terminal
+                .terminalPanel(palette: palette, color: summary.color)
             if handle.showsFiles, let center = environment?.transfers {
                 RemoteFilesPanel(handle: handle, model: center.browser(for: handle), summary: summary, center: center)
                     .id(handle.id)
-                    .padding([.top, .trailing, .bottom], PrismRadius.windowPanelInset)
+                    .padding(.leading, PrismWindowLayout.gap)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }

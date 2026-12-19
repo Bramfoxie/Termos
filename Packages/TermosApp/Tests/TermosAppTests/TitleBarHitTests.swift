@@ -264,7 +264,7 @@ struct TitleBarHitTests {
 
         let screens: [(SidebarItem, String)] = [
             (.home, localizer(.homeTitle)), (.allHosts, localizer(.sidebarAllHosts)), (.folder(folder.id), folder.name),
-            (.sessions, localizer(.sidebarSessions)), (.forwards, localizer(.sidebarForwards)),
+            (.forwards, localizer(.sidebarForwards)),
             (.routes, localizer(.sidebarRoutes)), (.transfers, localizer(.sidebarTransfers)), (.aiAccess, localizer(.sidebarAgents)),
         ]
         for (selection, title) in screens {
@@ -356,7 +356,7 @@ struct TitleBarHitTests {
         #expect(hit.convert(hit.bounds, to: nil).maxY <= window.window.contentLayoutRect.maxY)
     }
 
-    @Test func terminalTitleBarControlsTakeClicks() async throws {
+    @Test func terminalTopBarControlsTakeClicks() async throws {
         let environment = try await makeEnvironment()
         let host = try await addHost(environment, label: "api-eu-1")
         let model = WindowModel(environment: environment)
@@ -366,13 +366,13 @@ struct TitleBarHitTests {
         await window.settle()
         #expect(model.showsTerminal)
         #expect(!handle.showsFiles)
-        // The files toggle is the last control of the bar: 16 points from the edge, 30 wide.
-        let files = CGPoint(x: 1280 - 16 - 15, y: 26)
+        // The files toggle is the last control of the top bar.
+        let files = CGPoint(x: 1280 - PrismWindowLayout.gap - PrismWindowLayout.barHeight / 2, y: PrismWindowLayout.gap + PrismWindowLayout.barHeight / 2)
         #expect(window.reachesContent(at: files))
         await window.click(at: files)
         #expect(handle.showsFiles)
-        // The home button follows the 84 point room for the window buttons, right of the sidebar.
-        let home = CGPoint(x: PrismWindowLayout.gap + SidebarPanel.width + 84 + 15, y: 26)
+        // Home is the first row of the sidebar beside the terminal.
+        let home = CGPoint(x: PrismWindowLayout.gap + 60, y: PrismWindowLayout.gap + PrismWindowLayout.barHeight + 1 + 10 + 16)
         #expect(window.reachesContent(at: home))
         await window.click(at: home)
         #expect(!model.showsTerminal)

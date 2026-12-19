@@ -8,13 +8,16 @@ struct ServiceScreen<Header: View, Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header.padding(.bottom, 20)
-                StorageWarningBanner().padding(.bottom, 16)
-                content
+        ScreenScaffold {
+            header
+        } content: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    StorageWarningBanner().padding(.bottom, 16)
+                    content
+                }
+                .screenContentInsets()
             }
-            .pageInsets()
         }
         .background(WindowBackdrop(colors: colors, intensity: 0.8))
     }
