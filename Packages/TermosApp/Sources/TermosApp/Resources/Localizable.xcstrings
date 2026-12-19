@@ -10005,6 +10005,23 @@
         }
       }
     },
+    "hosts.searchShortPrompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search hosts"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поиск хостов"
+          }
+        }
+      }
+    },
     "hosts.sortAccessibility" : {
       "extractionState" : "manual",
       "localizations" : {

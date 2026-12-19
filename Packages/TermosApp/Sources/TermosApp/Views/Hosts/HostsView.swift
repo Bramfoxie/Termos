@@ -64,8 +64,9 @@ struct HostsView: View {
             folderBadge: folderBadge
         ) {
             HStack(spacing: 8) {
-                PrismSearchField(text: $model.searchText, prompt: l(.hostsSearchPrompt), clearLabel: l(.commonClear), focus: $searchFocused)
+                PrismSearchField(text: $model.searchText, prompt: l(.hostsSearchShortPrompt), clearLabel: l(.commonClear), focus: $searchFocused)
                     .frame(minWidth: 140, idealWidth: 200, maxWidth: 240)
+                    .help(Text(verbatim: l(.hostsSearchPrompt)))
                 sortMenu
                 LayoutPicker(layout: Bindable(environment.settings).homeLayout)
                     .fixedSize()

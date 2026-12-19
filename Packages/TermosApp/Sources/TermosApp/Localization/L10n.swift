@@ -545,6 +545,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case hostsNoMatchMessage = "hosts.noMatchMessage"
     case hostsNoMatchTitle = "hosts.noMatchTitle"
     case hostsSearchPrompt = "hosts.searchPrompt"
+    case hostsSearchShortPrompt = "hosts.searchShortPrompt"
     case hostsSortAccessibility = "hosts.sortAccessibility"
     case hostsSortLabel = "hosts.sortLabel"
     case identityDelete = "identity.delete"
