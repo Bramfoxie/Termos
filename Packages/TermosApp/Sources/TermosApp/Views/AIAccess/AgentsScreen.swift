@@ -54,14 +54,11 @@ struct AgentsScreen: View {
                 overline: l(.agentSessionsCount, center.sessions.sessions.count),
                 title: l(.sidebarAgents)
             ) {
-                // The cards of the other states have their own button to the settings.
-                if state == .activity || state == .waiting {
-                    Button(action: showSettings) {
-                        Label { Text(verbatim: l(.agentScreenSettings)) } icon: { Image(systemName: "gearshape") }
-                    }
-                    .buttonStyle(.prism(.secondary, size: .small))
-                    .fixedSize()
+                Button(action: showSettings) {
+                    Label { Text(verbatim: l(.agentScreenSettings)) } icon: { Image(systemName: "gearshape") }
                 }
+                .buttonStyle(.prism(.secondary, size: .small))
+                .fixedSize()
             }
             .padding(.bottom, 20)
             StorageWarningBanner().padding(.bottom, 16)
@@ -86,7 +83,7 @@ struct AgentsScreen: View {
         switch state {
         case .off:
             ServiceEmptyCard(systemImage: "sparkles", title: l(.aiDisabledTitle), message: l(.agentOffMessage)) {
-                openSettingsButton
+                EmptyView()
             }
             .padding(.bottom, 24)
         case .serverFailed(let failure):
@@ -95,7 +92,7 @@ struct AgentsScreen: View {
                 message: AIPresentation.serverText(
                     .failed(failure), enabled: true, port: environment.settings.aiPort, localizer: l)
             ) {
-                openSettingsButton
+                EmptyView()
             }
             .padding(.bottom, 24)
         case .waiting:
@@ -105,11 +102,6 @@ struct AgentsScreen: View {
         case .activity:
             EmptyView()
         }
-    }
-
-    private var openSettingsButton: some View {
-        Button(action: showSettings) { Text(verbatim: l(.agentOpenSettings)) }
-            .buttonStyle(.prismPrimary)
     }
 
     private func showSettings() {

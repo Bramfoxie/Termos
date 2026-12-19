@@ -65,7 +65,7 @@ struct HostsView: View {
         ) {
             HStack(spacing: 8) {
                 PrismSearchField(text: $model.searchText, prompt: l(.hostsSearchPrompt), clearLabel: l(.commonClear), focus: $searchFocused)
-                    .frame(minWidth: 100, idealWidth: 170, maxWidth: 240)
+                    .frame(minWidth: 140, idealWidth: 200, maxWidth: 240)
                 sortMenu
                 LayoutPicker(layout: Bindable(environment.settings).homeLayout)
                     .fixedSize()
@@ -85,20 +85,18 @@ struct HostsView: View {
     }
 
     private var sortMenu: some View {
-        Menu {
+        ToolbarMenuButton(
+            accessibilityLabel: l(.hostsSortAccessibility, sortName(model.sortOrder)),
+            systemImage: "arrow.up.arrow.down"
+        ) {
             Picker(selection: $model.sortOrder) {
                 ForEach(HostSortOrder.allCases) { order in
                     Text(verbatim: sortName(order)).tag(order)
                 }
             } label: { EmptyView() }
             .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
         }
-        .menuStyle(.button)
         .fixedSize()
-        .help(Text(verbatim: l(.hostsSortLabel, sortName(model.sortOrder))))
-        .accessibilityLabel(Text(verbatim: l(.hostsSortAccessibility, sortName(model.sortOrder))))
     }
 
     private func sortName(_ order: HostSortOrder) -> String {

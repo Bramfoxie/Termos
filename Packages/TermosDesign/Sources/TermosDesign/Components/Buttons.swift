@@ -248,9 +248,11 @@ public struct ToolbarTextButton: View {
     }
 }
 
-/// A chevron button that opens a menu, for use inside a `ToolbarGroup` next to the primary action.
+/// A menu button for toolbars and page headers.
 public struct ToolbarMenuButton<MenuContent: View>: View {
     var accessibilityLabel: String
+    var systemImage: String
+    var title: String?
     var menu: MenuContent
 
     @FocusState private var isFocused: Bool
@@ -258,8 +260,13 @@ public struct ToolbarMenuButton<MenuContent: View>: View {
     @Environment(\.prismForcedInteraction) private var forced
     @Environment(\.isEnabled) private var isEnabled
 
-    public init(accessibilityLabel: String, @ViewBuilder menu: () -> MenuContent) {
+    public init(
+        accessibilityLabel: String, systemImage: String = "chevron.down", title: String? = nil,
+        @ViewBuilder menu: () -> MenuContent
+    ) {
         self.accessibilityLabel = accessibilityLabel
+        self.systemImage = systemImage
+        self.title = title
         self.menu = menu()
     }
 
@@ -269,11 +276,20 @@ public struct ToolbarMenuButton<MenuContent: View>: View {
         Menu {
             menu
         } label: {
-            Image(systemName: "chevron.down")
-                .font(.system(size: size.fontSize, weight: .semibold))
-                .foregroundStyle(isEnabled ? PrismColorToken.inkSecondary : .disabledInk)
-                .frame(width: size.height, height: size.height)
-                .controlChrome(size: size, flags: flags)
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                if let title {
+                    Text(verbatim: title)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+            }
+            .font(.system(size: size.fontSize, weight: .semibold))
+            .foregroundStyle(isEnabled ? PrismColorToken.inkSecondary : .disabledInk)
+            .padding(.horizontal, title == nil ? 0 : 10)
+            .frame(minWidth: size.height)
+            .frame(height: size.height)
+            .controlChrome(size: size, flags: flags)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)

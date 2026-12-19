@@ -54,22 +54,24 @@ struct ForwardsView: View {
 
     @ViewBuilder private var filterControl: some View {
         if !environment.library.forwards.isEmpty {
-            Menu {
-                Picker(selection: $model.filter) {
-                    ForEach(ForwardsViewModel.Filter.allCases) { filter in
-                        Text(verbatim: filterTitle(filter)).tag(filter)
-                    }
-                } label: { EmptyView() }
-                .pickerStyle(.inline)
-            } label: {
-                Label {
-                    Text(verbatim: filterTitle(model.filter))
-                } icon: {
-                    Image(systemName: "line.3.horizontal.decrease")
+            ViewThatFits(in: .horizontal) {
+                PrismSegmentedControl(selection: $model.filter, segments: ForwardsViewModel.Filter.allCases.map { filter in
+                    PrismSegment(filter, title: filterTitle(filter))
+                })
+                .fixedSize()
+                ToolbarMenuButton(
+                    accessibilityLabel: filterTitle(model.filter),
+                    systemImage: "line.3.horizontal.decrease", title: filterTitle(model.filter)
+                ) {
+                    Picker(selection: $model.filter) {
+                        ForEach(ForwardsViewModel.Filter.allCases) { filter in
+                            Text(verbatim: filterTitle(filter)).tag(filter)
+                        }
+                    } label: { EmptyView() }
+                    .pickerStyle(.inline)
                 }
+                .fixedSize()
             }
-            .menuStyle(.button)
-            .fixedSize()
         }
     }
 
