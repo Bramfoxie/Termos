@@ -129,8 +129,9 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         _ request: AIRunRequest, watch: AIWatchSession,
         makeOutput: @Sendable (AICredentialSnapshot) -> any AIOutputSink
     ) async -> AIRunOutcome {
-        await watch.gate.acquire()
-        defer { watch.gate.release() }
+        // Without the gate the task is cancelled, and `check` refuses every cancelled task.
+        let holdsGate = await watch.gate.acquire()
+        defer { if holdsGate { watch.gate.release() } }
         let mark = recorder.start()
         if let refusal = await check(watch, revision: request.revision) {
             switch refusal {
