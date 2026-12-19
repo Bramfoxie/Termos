@@ -170,8 +170,9 @@ struct SidebarView: View {
                     .foregroundStyle(PrismColorToken.inkSecondary)
                 Spacer()
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
+            .padding(.leading, PrismWindowLayout.sidebarRowPadding)
+            .padding(.trailing, PrismWindowLayout.sidebarRowTrailing)
+            .frame(height: PrismWindowLayout.sidebarRow)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

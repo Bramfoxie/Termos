@@ -419,7 +419,7 @@ struct MetricTests {
         let layout = PrismWindowLayout.self
         #expect(layout.railWidth / 2 == layout.sidebarIconAxis)
         #expect(layout.railItem == layout.sidebarRow)
-        #expect(layout.railItem < layout.railWidth)
+        #expect((layout.railWidth - layout.railItem) / 2 == layout.sidebarRowInset)
         #expect(layout.railLogo + 2 * layout.railLogoInset == layout.barHeight)
         #expect(layout.railLogo <= layout.railItem)
     }

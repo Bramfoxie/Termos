@@ -246,7 +246,8 @@ struct SidebarRowBody: View {
         let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
         let shape = RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous)
         configuration.label
-            .padding(.horizontal, side == nil ? PrismWindowLayout.sidebarRowPadding : 0)
+            .padding(.leading, side == nil ? PrismWindowLayout.sidebarRowPadding : 0)
+            .padding(.trailing, side == nil ? PrismWindowLayout.sidebarRowTrailing : 0)
             .frame(width: side, height: PrismWindowLayout.sidebarRow)
             .background {
                 if isSelected {
