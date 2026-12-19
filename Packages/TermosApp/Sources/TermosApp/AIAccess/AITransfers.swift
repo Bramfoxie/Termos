@@ -119,7 +119,7 @@ struct AITransfers {
         guard let tracked = registry.unsaved.removeValue(forKey: id) else { return }
         guard let failure else {
             tracked.finish(.finished(TransferOutcome(
-                transferredFiles: 1, transferredBytes: tracked.item.progress.completedBytes)))
+                transferredFiles: 1, transferredBytes: tracked.counter.completedBytes)))
             return
         }
         tracked.finish(state(after: .failed(failure), cause: nil, backupName: nil, tracked: tracked))

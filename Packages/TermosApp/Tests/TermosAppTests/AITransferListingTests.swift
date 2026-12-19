@@ -48,11 +48,12 @@ struct AITransferListingTests {
         #expect(items.map(\.progress.completedBytes) == [100_000, 13, 13])
         #expect(items.map(\.progress.totalBytes) == [100_000, 13, 13])
         #expect(items[0].localURL.lastPathComponent == "up.bin")
-        for item in items {
-            guard case .finished = item.state else {
+        for (item, size) in zip(items, [100_000, 13, 13] as [UInt64]) {
+            guard case .finished(let outcome) = item.state else {
                 Issue.record("\(item.name): \(item.state)")
                 continue
             }
+            #expect(outcome.transferredBytes == size, "\(item.name)")
         }
         await rig.stop()
     }

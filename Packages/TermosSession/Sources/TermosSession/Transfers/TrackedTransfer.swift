@@ -51,6 +51,9 @@ public final class TransferCounter: Sendable {
         meter.setTotals(bytes: bytes, files: 1)
     }
 
+    /// Ahead of the item's progress, which is published a few times a second.
+    public var completedBytes: UInt64 { meter.snapshot.completedBytes }
+
     public func advance(_ bytes: Int) {
         meter.advance(UInt64(max(0, bytes)))
     }
