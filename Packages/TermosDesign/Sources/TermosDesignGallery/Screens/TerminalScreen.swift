@@ -23,7 +23,6 @@ struct TerminalScreen: View {
                         tabs: tabs,
                         selection: $selection,
                         labels: Sample.tabLabels,
-                        onHome: {},
                         onNewTab: {},
                         onClose: { id in tabs.removeAll { $0.id == id } },
                         onMove: { from, to in

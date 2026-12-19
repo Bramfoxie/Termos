@@ -39,7 +39,7 @@ struct RenderState: Sendable, CustomTestStringConvertible {
 private func components(selected: Bool) -> [(String, AnyView)] {
     let host = HostSummary(id: "a", name: "api-eu-1", address: "deploy@10.0.4.12", symbol: .bolt, color: .coral, os: .ubuntu, osName: "Ubuntu 24.04")
     let tab = TabItem(id: "a", title: "api-eu-1", symbol: .bolt, color: .coral, status: .connecting, statusText: "Reconnecting", statusAccessibilityText: "Reconnecting", isAgentActive: true)
-    let labels = TabStripLabels(home: "Home", newTab: "New", close: "Close", overflow: "All", agent: "Agent")
+    let labels = TabStripLabels(newTab: "New", close: "Close", overflow: "All", agent: "Agent")
     let secretLabels = SecretField.Labels(reveal: "Show", hide: "Hide", copy: "Copy")
     var items: [(String, AnyView)] = []
     func add(_ name: String, _ view: some View) { items.append((name, AnyView(view))) }
@@ -63,8 +63,7 @@ private func components(selected: Bool) -> [(String, AnyView)] {
     add("HostGlow", HostGlow(color: .coral).frame(width: 300, height: 200))
     add("AgentEdge", Color.clear.frame(width: 200, height: 100).agentEdge(true, cornerRadius: 18))
     add("TabCapsule", TabCapsule(item: tab, isActive: selected, closeLabel: "Close", agentLabel: "Agent", onSelect: {}, onClose: {}))
-    add("TabStrip", TabStrip(tabs: [tab], selection: .constant(selected ? "a" : nil), labels: labels, onHome: {}, onNewTab: {}, onClose: { _ in }, onMove: { _, _ in }).frame(width: 500))
-    add("TabStrip without home", TabStrip(tabs: [tab], selection: .constant(selected ? "a" : nil), labels: labels, onNewTab: {}, onClose: { _ in }).frame(width: 500))
+    add("TabStrip", TabStrip(tabs: [tab], selection: .constant(selected ? "a" : nil), labels: labels, onNewTab: {}, onClose: { _ in }, onMove: { _, _ in }).frame(width: 500))
     add("SidebarRow", SidebarRow("Production", icon: .folder(.rack, .coral), trailing: .count("4"), isSelected: selected) {})
     add("SidebarRow host", SidebarRow("api-eu-1", icon: .host(.bolt, .coral), trailing: .live("Live"), isSelected: selected) {})
     add("SidebarRailButton", SidebarRailButton("Sessions", icon: .symbol("apple.terminal"), badge: .live("2"), isSelected: selected) {})

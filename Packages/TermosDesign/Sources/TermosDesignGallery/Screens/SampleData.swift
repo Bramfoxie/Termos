@@ -25,7 +25,7 @@ enum Sample {
         }
     }
 
-    static let tabLabels = TabStripLabels(home: "Home", newTab: "New tab", close: "Close tab", overflow: "All tabs", agent: "Agent is driving")
+    static let tabLabels = TabStripLabels(newTab: "New tab", close: "Close tab", overflow: "All tabs", agent: "Agent is driving")
     static let secretLabels = SecretField.Labels(reveal: "Show", hide: "Hide", copy: "Copy")
 
     static func tabs(agent: Bool = false) -> [TabItem<String>] {

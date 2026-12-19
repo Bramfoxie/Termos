@@ -281,14 +281,12 @@ public struct SessionPreview: View {
 
 /// Text for the parts of a tab strip that have no visible title.
 public struct TabStripLabels: Sendable {
-    public var home: String
     public var newTab: String
     public var close: String
     public var overflow: String
     public var agent: String
 
-    public init(home: String, newTab: String, close: String, overflow: String, agent: String) {
-        self.home = home
+    public init(newTab: String, close: String, overflow: String, agent: String) {
         self.newTab = newTab
         self.close = close
         self.overflow = overflow
@@ -296,8 +294,8 @@ public struct TabStripLabels: Sendable {
     }
 }
 
-/// The custom tab strip of a session window: an optional home button, the tab capsules, a
-/// new tab button, and an overflow menu when the tabs do not fit.
+/// The custom tab strip of the sessions top bar: the tab capsules, a new tab button, and an
+/// overflow menu when the tabs do not fit.
 ///
 /// Reordering is a hook: dragging a tab over another calls `onMove(dragged, target)` and the
 /// caller moves the item in its own array.
@@ -305,7 +303,6 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
     var tabs: [TabItem<ID>]
     @Binding var selection: ID?
     var labels: TabStripLabels
-    var onHome: (() -> Void)?
     var onNewTab: () -> Void
     var onClose: (ID) -> Void
     var onMove: ((ID, ID) -> Void)?
@@ -327,7 +324,6 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
         tabs: [TabItem<ID>],
         selection: Binding<ID?>,
         labels: TabStripLabels,
-        onHome: (() -> Void)? = nil,
         onNewTab: @escaping () -> Void,
         onClose: @escaping (ID) -> Void,
         onMove: ((ID, ID) -> Void)? = nil
@@ -335,7 +331,6 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
         self.tabs = tabs
         self._selection = selection
         self.labels = labels
-        self.onHome = onHome
         self.onNewTab = onNewTab
         self.onClose = onClose
         self.onMove = onMove
@@ -343,9 +338,6 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
 
     public var body: some View {
         HStack(spacing: 8) {
-            if let onHome {
-                PrismIconButton(systemImage: "square.grid.2x2", accessibilityLabel: labels.home, diameter: 36, action: onHome)
-            }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {

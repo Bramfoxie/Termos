@@ -106,7 +106,7 @@ struct SessionsTopBar: View {
                     AIPresentation.tab($0, approvals: environment.aiAccess.approvals, library: environment.library, localizer: l)
                 },
             selection: Binding(get: { window.showsTerminal ? window.activeSession : nil }, set: { if let id = $0 { window.show(id) } }),
-            labels: TabStripLabels(home: l(.tabHome), newTab: l(.tabNew), close: l(.tabClose), overflow: l(.tabOverflow), agent: l(.tabAgent)),
+            labels: TabStripLabels(newTab: l(.tabNew), close: l(.tabClose), overflow: l(.tabOverflow), agent: l(.tabAgent)),
             onNewTab: { window.newTab() },
             onClose: { window.requestClose($0) },
             onMove: { moved, target in

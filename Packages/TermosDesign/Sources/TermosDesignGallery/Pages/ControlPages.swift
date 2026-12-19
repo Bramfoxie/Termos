@@ -99,17 +99,15 @@ struct NavigationPage: View {
                     TabCapsule(item: Sample.tabs()[0], isActive: false, compact: true, closeLabel: "Close tab", onSelect: {})
                 }
             }
-            CatalogSection(title: "Tab strip", note: "Scrolls when full; the overflow menu lists every tab. Tabs reorder by drag. In the top bar of the main window the strip has no home button.") {
+            CatalogSection(title: "Tab strip", note: "Scrolls when full; the overflow menu lists every tab. Tabs reorder by drag.") {
                 VStack(alignment: .leading, spacing: 14) {
                     TabStrip(tabs: Sample.tabs(), selection: $selectedTab, labels: Sample.tabLabels, onNewTab: {}, onClose: { _ in }, onMove: { _, _ in })
-                        .frame(width: 1000)
-                    TabStrip(tabs: Sample.tabs(), selection: $selectedTab, labels: Sample.tabLabels, onHome: {}, onNewTab: {}, onClose: { _ in }, onMove: { _, _ in })
                         .frame(width: 1000)
                     TabStrip(tabs: Sample.tabs(agent: true) + Sample.tabs().map { tab in
                         var copy = tab
                         copy.id = tab.id + "-2"
                         return copy
-                    }, selection: $selectedTab, labels: Sample.tabLabels, onHome: {}, onNewTab: {}, onClose: { _ in }, onMove: { _, _ in })
+                    }, selection: $selectedTab, labels: Sample.tabLabels, onNewTab: {}, onClose: { _ in }, onMove: { _, _ in })
                         .frame(width: 640)
                 }
                 .padding(12)

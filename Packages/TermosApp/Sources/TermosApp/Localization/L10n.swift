@@ -1162,7 +1162,6 @@ public enum L10n: String, CaseIterable, Sendable {
     case tabClose = "tab.close"
     case tabCloseConfirmMessage = "tab.closeConfirm.message"
     case tabCloseConfirmTitle = "tab.closeConfirm.title"
-    case tabHome = "tab.home"
     case tabNew = "tab.new"
     case tabOverflow = "tab.overflow"
     case terminalDropBrowserFolder = "terminal.dropBrowserFolder"
