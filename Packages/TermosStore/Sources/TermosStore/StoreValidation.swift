@@ -15,17 +15,7 @@ public enum StoreValidation {
 
     @discardableResult
     public static func hostname(_ raw: String) throws -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw StoreError.invalidHostname }
-        guard !containsControlCharacters(trimmed) else { throw StoreError.invalidHostname }
-        if trimmed.contains(":") || trimmed.hasPrefix("[") || trimmed.hasSuffix("]") {
-            return try canonicalIPv6(trimmed, as: StoreError.invalidHostname)
-        } else if trimmed.allSatisfy({ $0.isNumber || $0 == "." }) {
-            guard isIPv4(trimmed) else { throw StoreError.invalidHostname }
-            return trimmed
-        } else {
-            return try canonicalDNS(trimmed, as: StoreError.invalidHostname)
-        }
+        try hostAddress(raw, as: StoreError.invalidHostname)
     }
 
     @discardableResult
@@ -43,16 +33,20 @@ public enum StoreValidation {
 
     @discardableResult
     public static func bindAddress(_ raw: String) throws -> String {
+        try hostAddress(raw, as: StoreError.invalidBindAddress)
+    }
+
+    private static func hostAddress(_ raw: String, as error: StoreError) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw StoreError.invalidBindAddress }
-        guard !containsControlCharacters(trimmed) else { throw StoreError.invalidBindAddress }
+        guard !trimmed.isEmpty else { throw error }
+        guard !containsControlCharacters(trimmed) else { throw error }
         if trimmed.contains(":") || trimmed.hasPrefix("[") || trimmed.hasSuffix("]") {
-            return try canonicalIPv6(trimmed, as: StoreError.invalidBindAddress)
+            return try canonicalIPv6(trimmed, as: error)
         } else if trimmed.allSatisfy({ $0.isNumber || $0 == "." }) {
-            guard isIPv4(trimmed) else { throw StoreError.invalidBindAddress }
+            guard isIPv4(trimmed) else { throw error }
             return trimmed
         } else {
-            return try canonicalDNS(trimmed, as: StoreError.invalidBindAddress)
+            return try canonicalDNS(trimmed, as: error)
         }
     }
 

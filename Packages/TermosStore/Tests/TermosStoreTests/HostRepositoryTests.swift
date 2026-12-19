@@ -63,6 +63,47 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
     await #expect(throws: StoreError.recordNotFound) { try await fixture.hosts.get(UUID()) }
 }
 
+@Test func hostUpdateRejectsTheSameBadInputAsCreate() async throws {
+    let fixture = try StoreFixture()
+    let host = try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com"))
+    func edit(_ change: (inout HostEdit) -> Void) -> HostEdit {
+        var value = HostEdit(label: "x", hostname: "example.com")
+        change(&value)
+        return value
+    }
+    await #expect(throws: StoreError.emptyLabel) {
+        try await fixture.hosts.update(host.id, edit { $0.label = "" })
+    }
+    await #expect(throws: StoreError.invalidHostname) {
+        try await fixture.hosts.update(host.id, edit { $0.hostname = "999.0.0.1" })
+    }
+    await #expect(throws: StoreError.invalidPort) {
+        try await fixture.hosts.update(host.id, edit { $0.port = 0 })
+    }
+    await #expect(throws: StoreError.invalidUsername) {
+        try await fixture.hosts.update(host.id, edit { $0.usernameOverride = "a\u{7}b" })
+    }
+    await #expect(throws: StoreError.unknownIdentity) {
+        try await fixture.hosts.update(host.id, edit { $0.identityID = UUID() })
+    }
+    await #expect(throws: StoreError.unknownHost) {
+        try await fixture.hosts.update(host.id, edit { $0.jumpHostID = UUID() })
+    }
+    await #expect(throws: StoreError.invalidSymbol) {
+        try await fixture.hosts.update(host.id, edit { $0.symbol = "bad symbol" })
+    }
+    await #expect(throws: StoreError.invalidPalette) {
+        try await fixture.hosts.update(host.id, edit { $0.paletteID = "" })
+    }
+    await #expect(throws: StoreError.invalidFontSize) {
+        try await fixture.hosts.update(host.id, edit { $0.fontSize = -1 })
+    }
+    await #expect(throws: StoreError.invalidFontSize) {
+        try await fixture.hosts.update(host.id, edit { $0.fontFamily = " " })
+    }
+    #expect(try await fixture.hosts.get(host.id) == host)
+}
+
 @Test func hostRejectsJumpCycles() async throws {
     let fixture = try StoreFixture()
     let jumpID = UUID()

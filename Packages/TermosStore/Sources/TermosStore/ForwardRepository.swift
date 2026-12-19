@@ -100,25 +100,16 @@ public struct LiveForwardRepository: ForwardRepository {
 
     public func create(_ input: NewForward) throws -> ForwardSnapshot {
         let context = ModelContext(container)
-        let name = try StoreValidation.label(input.name)
-        let rules = try StoreValidation.rules(input.rules, kind: input.kind)
-        let host = try hostChecked(in: context, id: input.hostID)
-        let folder = try StoreSupport.folderChecked(in: context, id: input.folderID, kind: .forwards)
+        let fields = try Fields(
+            name: input.name, hostID: input.hostID, folderID: input.folderID,
+            kind: input.kind, rules: input.rules, enabled: input.enabled,
+            autoStart: input.autoStart, tint: input.tint, context: context)
         let forwards = try context.fetch(FetchDescriptor<Forward>())
         guard !forwards.contains(where: { $0.id == input.id }) else { throw StoreError.saveFailed }
-        guard let rulesData = Forward.encodeRules(rules) else { throw StoreError.saveFailed }
         let forward = Forward(
-            id: input.id,
-            name: name,
-            kind: input.kind,
-            host: host,
-            folder: folder,
-            enabled: input.enabled,
-            autoStart: input.autoStart,
-            tint: input.tint,
-            sortIndex: StoreSupport.nextSortIndex(forwards.map(\.sortIndex))
-        )
-        forward.rulesData = rulesData
+            id: input.id, host: fields.host,
+            sortIndex: StoreSupport.nextSortIndex(forwards.map(\.sortIndex)))
+        fields.apply(to: forward)
         context.insert(forward)
         try StoreSupport.save(context)
         return Self.snapshot(forward)
@@ -127,19 +118,11 @@ public struct LiveForwardRepository: ForwardRepository {
     public func update(_ id: UUID, _ edit: ForwardEdit) throws -> ForwardSnapshot {
         let context = ModelContext(container)
         let forward = try StoreSupport.forward(in: context, id: id)
-        let name = try StoreValidation.label(edit.name)
-        let rules = try StoreValidation.rules(edit.rules, kind: edit.kind)
-        let host = try hostChecked(in: context, id: edit.hostID)
-        let folder = try StoreSupport.folderChecked(in: context, id: edit.folderID, kind: .forwards)
-        guard let rulesData = Forward.encodeRules(rules) else { throw StoreError.saveFailed }
-        forward.name = name
-        forward.kind = edit.kind
-        forward.rulesData = rulesData
-        forward.host = host
-        forward.folder = folder
-        forward.enabled = edit.enabled
-        forward.autoStart = edit.autoStart
-        forward.tint = edit.tint
+        let fields = try Fields(
+            name: edit.name, hostID: edit.hostID, folderID: edit.folderID,
+            kind: edit.kind, rules: edit.rules, enabled: edit.enabled,
+            autoStart: edit.autoStart, tint: edit.tint, context: context)
+        fields.apply(to: forward)
         try StoreSupport.save(context)
         return Self.snapshot(forward)
     }
@@ -197,11 +180,58 @@ public struct LiveForwardRepository: ForwardRepository {
     }
 
     @StoreActor
-    private func hostChecked(in context: ModelContext, id: UUID) throws -> Host {
+    private static func hostChecked(in context: ModelContext, id: UUID) throws -> Host {
         let hosts = try context.fetch(FetchDescriptor<Host>())
         guard let host = hosts.first(where: { $0.id == id }) else {
             throw StoreError.unknownHost
         }
         return host
+    }
+
+    /// Validated fields shared by create and update.
+    private struct Fields {
+        let name: String
+        let host: Host
+        let folder: Folder?
+        let kind: ForwardKind
+        let rulesData: Data
+        let enabled: Bool
+        let autoStart: AutoStartPolicy
+        let tint: TintName?
+
+        @StoreActor
+        init(
+            name: String,
+            hostID: UUID,
+            folderID: UUID?,
+            kind: ForwardKind,
+            rules: [ForwardRule],
+            enabled: Bool,
+            autoStart: AutoStartPolicy,
+            tint: TintName?,
+            context: ModelContext
+        ) throws {
+            self.name = try StoreValidation.label(name)
+            let validated = try StoreValidation.rules(rules, kind: kind)
+            self.host = try LiveForwardRepository.hostChecked(in: context, id: hostID)
+            self.folder = try StoreSupport.folderChecked(in: context, id: folderID, kind: .forwards)
+            self.kind = kind
+            guard let rulesData = Forward.encodeRules(validated) else { throw StoreError.saveFailed }
+            self.rulesData = rulesData
+            self.enabled = enabled
+            self.autoStart = autoStart
+            self.tint = tint
+        }
+
+        func apply(to forward: Forward) {
+            forward.name = name
+            forward.kind = kind
+            forward.rulesData = rulesData
+            forward.host = host
+            forward.folder = folder
+            forward.enabled = enabled
+            forward.autoStart = autoStart
+            forward.tint = tint
+        }
     }
 }

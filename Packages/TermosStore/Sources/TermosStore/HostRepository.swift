@@ -159,29 +159,17 @@ public struct LiveHostRepository: HostRepository {
         let context = ModelContext(container)
         let hosts = try context.fetch(FetchDescriptor<Host>())
         guard !hosts.contains(where: { $0.id == input.id }) else { throw StoreError.saveFailed }
-        let folder = try StoreSupport.folderChecked(in: context, id: input.folderID, kind: .hosts)
-        let identity = try identityChecked(in: context, id: input.identityID)
-        let jumpHost = try jumpHostChecked(in: context, id: input.jumpHostID, hostID: input.id, hosts: hosts)
-        let host = Host(
-            id: input.id,
-            label: try StoreValidation.label(input.label),
-            hostname: try StoreValidation.hostname(input.hostname),
-            port: try StoreValidation.port(input.port),
-            folder: folder,
-            identity: identity,
-            usernameOverride: try StoreValidation.username(input.usernameOverride),
-            jumpHost: jumpHost,
-            symbol: try StoreValidation.symbol(input.symbol),
-            tint: input.tint,
-            paletteID: try StoreValidation.paletteID(input.paletteID),
-            fontFamily: try StoreValidation.fontFamily(input.fontFamily),
-            fontSize: try StoreValidation.fontSize(input.fontSize),
-            startupCommand: input.startupCommand,
-            aiVisible: input.aiVisible,
-            aiConfirmation: input.aiConfirmation,
-            aiTab: input.aiTab,
-            sortIndex: StoreSupport.nextSortIndex(hosts.map(\.sortIndex))
-        )
+        let fields = try Fields(
+            hostID: input.id, label: input.label, hostname: input.hostname, port: input.port,
+            folderID: input.folderID, identityID: input.identityID,
+            usernameOverride: input.usernameOverride, jumpHostID: input.jumpHostID,
+            symbol: input.symbol, tint: input.tint, paletteID: input.paletteID,
+            fontFamily: input.fontFamily, fontSize: input.fontSize,
+            startupCommand: input.startupCommand, aiVisible: input.aiVisible,
+            aiConfirmation: input.aiConfirmation, aiTab: input.aiTab,
+            context: context, hosts: hosts)
+        let host = Host(id: input.id, sortIndex: StoreSupport.nextSortIndex(hosts.map(\.sortIndex)))
+        fields.apply(to: host)
         context.insert(host)
         try StoreSupport.save(context)
         return HostSnapshot(host)
@@ -191,25 +179,16 @@ public struct LiveHostRepository: HostRepository {
         let context = ModelContext(container)
         let host = try StoreSupport.host(in: context, id: id)
         let hosts = try context.fetch(FetchDescriptor<Host>())
-        let folder = try StoreSupport.folderChecked(in: context, id: edit.folderID, kind: .hosts)
-        let identity = try identityChecked(in: context, id: edit.identityID)
-        let jumpHost = try jumpHostChecked(in: context, id: edit.jumpHostID, hostID: id, hosts: hosts)
-        host.label = try StoreValidation.label(edit.label)
-        host.hostname = try StoreValidation.hostname(edit.hostname)
-        host.port = try StoreValidation.port(edit.port)
-        host.folder = folder
-        host.identity = identity
-        host.usernameOverride = try StoreValidation.username(edit.usernameOverride)
-        host.jumpHost = jumpHost
-        host.symbol = try StoreValidation.symbol(edit.symbol)
-        host.tint = edit.tint
-        host.paletteID = try StoreValidation.paletteID(edit.paletteID)
-        host.fontFamily = try StoreValidation.fontFamily(edit.fontFamily)
-        host.fontSize = try StoreValidation.fontSize(edit.fontSize)
-        host.startupCommand = edit.startupCommand
-        host.aiVisible = edit.aiVisible
-        host.aiConfirmation = edit.aiConfirmation
-        host.aiTab = edit.aiTab
+        let fields = try Fields(
+            hostID: id, label: edit.label, hostname: edit.hostname, port: edit.port,
+            folderID: edit.folderID, identityID: edit.identityID,
+            usernameOverride: edit.usernameOverride, jumpHostID: edit.jumpHostID,
+            symbol: edit.symbol, tint: edit.tint, paletteID: edit.paletteID,
+            fontFamily: edit.fontFamily, fontSize: edit.fontSize,
+            startupCommand: edit.startupCommand, aiVisible: edit.aiVisible,
+            aiConfirmation: edit.aiConfirmation, aiTab: edit.aiTab,
+            context: context, hosts: hosts)
+        fields.apply(to: host)
         try StoreSupport.save(context)
         return HostSnapshot(host)
     }
@@ -301,7 +280,7 @@ public struct LiveHostRepository: HostRepository {
     }
 
     @StoreActor
-    private func identityChecked(in context: ModelContext, id: UUID?) throws -> Identity? {
+    private static func identityChecked(in context: ModelContext, id: UUID?) throws -> Identity? {
         guard let id else { return nil }
         let identities = try context.fetch(FetchDescriptor<Identity>())
         guard let identity = identities.first(where: { $0.id == id }) else {
@@ -311,7 +290,7 @@ public struct LiveHostRepository: HostRepository {
     }
 
     @StoreActor
-    private func jumpHostChecked(
+    private static func jumpHostChecked(
         in context: ModelContext,
         id: UUID?,
         hostID: UUID,
@@ -325,5 +304,85 @@ public struct LiveHostRepository: HostRepository {
         _ = try StoreValidation.jumpHost(hostID: hostID, jumpHostID: id, links: links)
         let all = try context.fetch(FetchDescriptor<Host>())
         return all.first(where: { $0.id == id })
+    }
+
+    /// Validated fields shared by create and update.
+    private struct Fields {
+        let label: String
+        let hostname: String
+        let port: Int
+        let folder: Folder?
+        let identity: Identity?
+        let usernameOverride: String
+        let jumpHost: Host?
+        let symbol: String?
+        let tint: TintName?
+        let paletteID: String?
+        let fontFamily: String?
+        let fontSize: Double?
+        let startupCommand: String
+        let aiVisible: Bool
+        let aiConfirmation: HostCommandConfirmation
+        let aiTab: HostAITabVisibility
+
+        @StoreActor
+        init(
+            hostID: UUID,
+            label: String,
+            hostname: String,
+            port: Int,
+            folderID: UUID?,
+            identityID: UUID?,
+            usernameOverride: String,
+            jumpHostID: UUID?,
+            symbol: String?,
+            tint: TintName?,
+            paletteID: String?,
+            fontFamily: String?,
+            fontSize: Double?,
+            startupCommand: String,
+            aiVisible: Bool,
+            aiConfirmation: HostCommandConfirmation,
+            aiTab: HostAITabVisibility,
+            context: ModelContext,
+            hosts: [Host]
+        ) throws {
+            self.folder = try StoreSupport.folderChecked(in: context, id: folderID, kind: .hosts)
+            self.identity = try LiveHostRepository.identityChecked(in: context, id: identityID)
+            self.jumpHost = try LiveHostRepository.jumpHostChecked(
+                in: context, id: jumpHostID, hostID: hostID, hosts: hosts)
+            self.label = try StoreValidation.label(label)
+            self.hostname = try StoreValidation.hostname(hostname)
+            self.port = try StoreValidation.port(port)
+            self.usernameOverride = try StoreValidation.username(usernameOverride)
+            self.symbol = try StoreValidation.symbol(symbol)
+            self.tint = tint
+            self.paletteID = try StoreValidation.paletteID(paletteID)
+            self.fontFamily = try StoreValidation.fontFamily(fontFamily)
+            self.fontSize = try StoreValidation.fontSize(fontSize)
+            self.startupCommand = startupCommand
+            self.aiVisible = aiVisible
+            self.aiConfirmation = aiConfirmation
+            self.aiTab = aiTab
+        }
+
+        func apply(to host: Host) {
+            host.label = label
+            host.hostname = hostname
+            host.port = port
+            host.folder = folder
+            host.identity = identity
+            host.usernameOverride = usernameOverride
+            host.jumpHost = jumpHost
+            host.symbol = symbol
+            host.tint = tint
+            host.paletteID = paletteID
+            host.fontFamily = fontFamily
+            host.fontSize = fontSize
+            host.startupCommand = startupCommand
+            host.aiVisible = aiVisible
+            host.aiConfirmation = aiConfirmation
+            host.aiTab = aiTab
+        }
     }
 }

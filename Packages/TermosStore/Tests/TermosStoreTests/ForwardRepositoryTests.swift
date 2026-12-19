@@ -69,6 +69,41 @@ private func makeHost(_ fixture: StoreFixture) async throws -> HostSnapshot {
     await #expect(throws: StoreError.recordNotFound) { try await fixture.forwards.get(UUID()) }
 }
 
+@Test func forwardUpdateRejectsTheSameBadInputAsCreate() async throws {
+    let fixture = try StoreFixture()
+    let host = try await makeHost(fixture)
+    let rules = [ForwardRule(listenPort: 8080, destinationHost: "db", destinationPort: 80)]
+    let created = try await fixture.forwards.create(NewForward(
+        name: "x", hostID: host.id, kind: .local, rules: rules))
+    func edit(_ change: (inout ForwardEdit) -> Void) -> ForwardEdit {
+        var value = ForwardEdit(name: "x", hostID: host.id, kind: .local, rules: rules)
+        change(&value)
+        return value
+    }
+    await #expect(throws: StoreError.emptyLabel) {
+        try await fixture.forwards.update(created.id, edit { $0.name = " " })
+    }
+    await #expect(throws: StoreError.incompleteRule) {
+        try await fixture.forwards.update(created.id, edit { $0.rules = [] })
+    }
+    await #expect(throws: StoreError.duplicateListenPort) {
+        try await fixture.forwards.update(created.id, edit {
+            $0.rules = [
+                ForwardRule(listenPort: 8080, destinationHost: "a", destinationPort: 80),
+                ForwardRule(listenPort: 8080, destinationHost: "b", destinationPort: 80),
+            ]
+        })
+    }
+    await #expect(throws: StoreError.unknownHost) {
+        try await fixture.forwards.update(created.id, edit { $0.hostID = UUID() })
+    }
+    let wrongKindFolder = try await fixture.folders.create(NewFolder(name: "other", kind: .hosts))
+    await #expect(throws: StoreError.folderKindMismatch) {
+        try await fixture.forwards.update(created.id, edit { $0.folderID = wrongKindFolder.id })
+    }
+    #expect(try await fixture.forwards.get(created.id) == created)
+}
+
 @Test func forwardReorder() async throws {
     let fixture = try StoreFixture()
     let host = try await makeHost(fixture)
