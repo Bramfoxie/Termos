@@ -67,7 +67,9 @@ private struct TransferGroupSection: View {
             .accessibilityAddTraits(.isHeader)
             GlassList {
                 ForEach(group.items) { item in
-                    TransferItemRow(item: item, center: center, color: group.summary.color, hostName: nil, showsSecondary: true)
+                    TransferItemRow(
+                        item: item, center: center, color: group.summary.color, hostName: nil, showsSecondary: true,
+                        detailed: true)
                 }
             }
         }
@@ -82,11 +84,13 @@ struct TransferItemRow: View {
     /// Shown in the detail line when the row is not under a host header.
     let hostName: String?
     var showsSecondary = false
+    /// Adds paths, the agent session and the measured figures.
+    var detailed = false
     @Environment(\.localizer) private var l
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let text = TransferRowText(item, hostName: hostName, localizer: l, now: context.date)
+            let text = TransferRowText(item, hostName: hostName, localizer: l, now: context.date, full: detailed)
             VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 TransferRow(
@@ -105,6 +109,7 @@ struct TransferItemRow: View {
                         .padding(.trailing, 10)
                 }
             }
+            if detailed { details(history: text.history) }
             if showsSecondary, case .failed(let failure) = item.state {
                 Text(verbatim: l.message(for: failure))
                     .font(PrismTextStyle.caption.font)
@@ -122,12 +127,64 @@ struct TransferItemRow: View {
     }
 
     private var helpText: String {
-        if case .failed(let failure) = item.state { return l.message(for: failure) + "\n" + item.destinationDescription }
-        return item.destinationDescription
+        let path = item.hasLocalFile ? item.destinationDescription : item.serverPath
+        if case .failed(let failure) = item.state { return l.message(for: failure) + "\n" + path }
+        return path
+    }
+
+    private func details(history: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let requester = item.requester {
+                Label {
+                    Text(verbatim: l(
+                        .transferAgentSession, requester.sessionName,
+                        requester.sessionStarted.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(l.locale))))
+                } icon: {
+                    Image(systemName: "sparkles")
+                }
+                .font(PrismTextStyle.caption.font)
+                .foregroundStyle(PrismColorToken.inkSecondary)
+            }
+            pathLine(source: true)
+            pathLine(source: false)
+            if let history {
+                Text(verbatim: history)
+                    .font(PrismTextStyle.monoCaption.font)
+                    .foregroundStyle(PrismColorToken.inkTertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 56)
+        .padding(.trailing, 12)
+        .padding(.bottom, 10)
+        .padding(.top, -4)
+    }
+
+    private func pathLine(source: Bool) -> some View {
+        let local = source == (item.direction == .upload)
+        let path = local ? item.localPath.map { ($0 as NSString).abbreviatingWithTildeInPath } : item.serverPath
+        let text = if let path {
+            l(source ? .transferPathFrom : .transferPathTo, path)
+        } else {
+            l(source ? .transferPathFromAgent : .transferPathToAgent)
+        }
+        return Text(verbatim: text)
+            .font(PrismTextStyle.monoCaption.font)
+            .foregroundStyle(PrismColorToken.inkTertiary)
+            .lineLimit(1)
+            .truncationMode(.middle)
     }
 
     private var primaryAction: TransferRow.Action? {
         let engine = center.engine
+        let showInFinder = TransferRow.Action(
+            title: l(.transferShowInFinder), systemImage: "magnifyingglass", accessibilityLabel: l(.transferShowInFinder)
+        ) { center.showInFinder(item) }
+        // An agent transfer cannot be paused or run again from here, only stopped.
+        if item.requester != nil {
+            guard case .finished = item.state, item.hasLocalFile else { return nil }
+            return showInFinder
+        }
         switch item.state {
         case .running, .connecting, .preparing, .reconnecting, .queued:
             return TransferRow.Action(systemImage: "pause.fill", accessibilityLabel: l(.transferPause)) { engine.pause(item.id) }
@@ -136,7 +193,7 @@ struct TransferItemRow: View {
         case .failed, .cancelled:
             return TransferRow.Action(title: l(.transferRetry), systemImage: "arrow.clockwise", accessibilityLabel: l(.transferRetry)) { engine.retry(item.id) }
         case .finished:
-            return TransferRow.Action(title: l(.transferShowInFinder), systemImage: "magnifyingglass", accessibilityLabel: l(.transferShowInFinder)) { center.showInFinder(item) }
+            return showInFinder
         case .conflict, .waitingForUser:
             return nil
         }
@@ -153,6 +210,8 @@ struct TransferItemRow: View {
     @ViewBuilder private var menu: some View {
         let engine = center.engine
         switch item.state {
+        case _ where item.requester != nil:
+            EmptyView()
         case .paused:
             Button { engine.resume(item.id) } label: { Text(verbatim: l(.transferResume)) }
         case .failed, .cancelled:
@@ -167,9 +226,12 @@ struct TransferItemRow: View {
         }
         Divider()
         Button { center.showInFinder(item) } label: { Text(verbatim: l(.transferShowInFinder)) }
-            .disabled(item.direction == .download && !item.state.isSettled)
-        Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(item.destinationDescription, forType: .string) } label: {
-            Text(verbatim: l(.transferCopyPath))
+            .disabled(!item.hasLocalFile || item.direction == .download && !item.state.isSettled)
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(item.hasLocalFile ? item.destinationDescription : item.serverPath, forType: .string)
+        } label: {
+            Text(verbatim: l(item.hasLocalFile ? .transferCopyPath : .transferCopyRemotePath))
         }
         if item.state.isSettled {
             Divider()

@@ -19974,6 +19974,57 @@
         }
       }
     },
+    "transfer.agentSession" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent session %1$@, started at %2$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеанс агента %1$@, начат в %2$@"
+          }
+        }
+      }
+    },
+    "transfer.averageSpeed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "avg %@/s"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "в среднем %@/с"
+          }
+        }
+      }
+    },
+    "transfer.byAgent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "agent"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "агент"
+          }
+        }
+      }
+    },
     "transfer.bytesOf" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20261,6 +20312,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Скопировать путь назначения"
+          }
+        }
+      }
+    },
+    "transfer.copyRemotePath" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy server path"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопировать путь на сервере"
           }
         }
       }
@@ -20622,6 +20690,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Загружено: %@"
+          }
+        }
+      }
+    },
+    "transfer.path.from" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откуда: %@"
+          }
+        }
+      }
+    },
+    "transfer.path.fromAgent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From content sent by the agent"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откуда: данные от агента"
+          }
+        }
+      }
+    },
+    "transfer.path.to" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Куда: %@"
+          }
+        }
+      }
+    },
+    "transfer.path.toAgent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To the agent, without a file on this Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Куда: агенту, без файла на этом Mac"
           }
         }
       }
@@ -21272,6 +21408,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "на %@"
+          }
+        }
+      }
+    },
+    "transfer.took" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "took %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "за %@"
           }
         }
       }

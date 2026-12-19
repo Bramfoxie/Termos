@@ -117,6 +117,23 @@ public final class TransferItem: Identifiable {
         }
     }
 
+    /// The file or folder on this Mac, nil when the content is not a file here.
+    public var localPath: String? {
+        guard hasLocalFile else { return nil }
+        return switch direction {
+        case .upload: localURL.path
+        case .download: localURL.appendingPathComponent(destinationName).path
+        }
+    }
+
+    /// The file or folder on the server.
+    public var serverPath: String {
+        switch direction {
+        case .upload: remotePath.appending(destinationName).string
+        case .download: remotePath.string
+        }
+    }
+
     /// The local file to reveal in Finder: the source of an upload, the result of a download.
     public var revealURL: URL {
         switch direction {

@@ -91,8 +91,11 @@ struct TransferRowText {
     var state: TransferRow.State
     var detail: String
     var trailingNote: String?
+    /// How far a failed or cancelled transfer came, in the full form only.
+    var history: String?
 
-    init(_ item: TransferItem, hostName: String?, localizer l: Localizer, now: Date) {
+    /// `full` adds percent, average speed and duration, as the Transfers screen shows them.
+    init(_ item: TransferItem, hostName: String?, localizer l: Localizer, now: Date, full: Bool = false) {
         let progress = item.progress
         // A folder of empty files has no bytes to count; its file count says enough.
         let amount: String? = {
@@ -102,18 +105,34 @@ struct TransferRowText {
         }()
         var parts: [String] = []
         trailingNote = nil
+        let percent: String? = {
+            guard full, let fraction = progress.fraction else { return nil }
+            // Rounded down, so that 100% means done.
+            return (Double(Int(fraction * 100)) / 100).formatted(.percent.precision(.fractionLength(0)).locale(l.locale))
+        }()
+        let average = full ? item.averageBytesPerSecond.map { l(.transferAverageSpeed, l.bytes(UInt64($0))) } : nil
+        let took: String? = {
+            guard full, let started = item.startedAt, let finished = item.finishedAt else { return nil }
+            return l(.transferTook, l.duration(finished.timeIntervalSince(started)))
+        }()
+        let agent = !full && item.requester != nil ? l(.transferByAgent) : nil
         switch item.state {
         case .running:
             state = .running
             if let amount { parts.append(amount) }
+            if let percent { parts.append(percent) }
             if item.isDirectory, let files = progress.totalFiles { parts.append(l(.transferFilesOf, progress.completedFiles, files)) }
+            if let agent { parts.append(agent) }
             if let hostName, !hostName.isEmpty { parts.append(hostName) }
             if let speed = item.bytesPerSecond, speed > 0 { parts.append(l(.transferSpeed, l.bytes(UInt64(speed)))) }
+            if let average { parts.append(average) }
             if let left = item.remainingSeconds { parts.append(l(.transferTimeLeft, l.duration(left))) }
         case .paused:
             state = .paused
             if let amount { parts.append(amount) }
+            if let percent { parts.append(percent) }
             if let hostName, !hostName.isEmpty { parts.append(hostName) }
+            if let average { parts.append(average) }
             trailingNote = l(.transferStatePaused)
         case .finished(let outcome):
             state = .finished
@@ -124,6 +143,9 @@ struct TransferRowText {
                 if item.isDirectory { parts.append(l(.transferFilesCount, outcome.transferredFiles)) }
                 if outcome.skippedFiles > 0 { parts.append(l(.transferSkippedCount, outcome.skippedFiles)) }
             }
+            if let took { parts.append(took) }
+            if let average { parts.append(average) }
+            if let agent { parts.append(agent) }
             if let hostName, !hostName.isEmpty {
                 parts.append(item.direction == .upload ? l(.transferToHost, hostName) : l(.transferFromHost, hostName))
             }
@@ -141,6 +163,11 @@ struct TransferRowText {
             if let hostName, !hostName.isEmpty { parts.append(hostName) }
         }
         detail = Self.join(parts)
+        if full, item.state.isSettled {
+            if case .finished = item.state { return }
+            let reached = [progress.completedBytes > 0 ? amount : nil, percent, took, average].compactMap { $0 }
+            history = reached.isEmpty ? nil : Self.join(reached)
+        }
     }
 
     /// Joins detail parts so that a wrapped line breaks only after a separator: "12 MB/s"

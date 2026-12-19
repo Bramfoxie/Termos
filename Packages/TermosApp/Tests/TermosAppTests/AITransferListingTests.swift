@@ -47,7 +47,14 @@ struct AITransferListingTests {
         #expect(items.map(\.hasLocalFile) == [true, true, false])
         #expect(items.map(\.progress.completedBytes) == [100_000, 13, 13])
         #expect(items.map(\.progress.totalBytes) == [100_000, 13, 13])
-        #expect(items[0].localURL.lastPathComponent == "up.bin")
+        #expect(items[0].localPath?.hasSuffix("/up.bin") == true)
+        #expect(items[1].localPath?.hasSuffix("/down.txt") == true && items[2].localPath == nil)
+        #expect(items.map(\.serverPath) == ["/home/tester/up.bin", "/home/tester/remote.txt", "/home/tester/remote.txt"])
+        let english = Localizer(language: .english)
+        let full = TransferRowText(items[0], hostName: nil, localizer: english, now: Date(), full: true)
+        #expect(full.detail.contains("took") && full.detail.contains("avg"), "\(full.detail)")
+        let compact = TransferRowText(items[0], hostName: "web", localizer: english, now: Date())
+        #expect(compact.detail.contains("agent") && !compact.detail.contains("avg"), "\(compact.detail)")
         for (item, size) in zip(items, [100_000, 13, 13] as [UInt64]) {
             guard case .finished(let outcome) = item.state else {
                 Issue.record("\(item.name): \(item.state)")
@@ -73,6 +80,8 @@ struct AITransferListingTests {
         let result = try await call.value
         #expect(result.isError && result.text == "The user cancelled the transfer in the app.", "\(result.text)")
         #expect(item.state == .cancelled)
+        let text = TransferRowText(item, hostName: nil, localizer: Localizer(language: .english), now: Date(), full: true)
+        #expect(text.history?.contains("of") == true && text.history?.contains("%") == true, "\(text.history ?? "nil")")
         #expect(rig.transport.sftp.data("/home/tester/up.bin") == nil)
         #expect(!rig.transport.sftp.allPaths(under: "/home/tester").contains { $0.hasSuffix(".sftp-part") })
         #expect(await eventually {
