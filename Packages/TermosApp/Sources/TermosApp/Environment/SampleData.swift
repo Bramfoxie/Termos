@@ -109,6 +109,15 @@ enum SampleData {
             _ = try await environment.hosts.recordDetectedOS(seed.os, for: host.id)
             hostIDs[seed.label] = host.id
         }
+        if let production = folderIDs["Production"] {
+            let sections: [(String, [String])] = [("Front end", ["api-eu-1", "edge-proxy"]), ("Observability", ["grafana"])]
+            for (title, labels) in sections {
+                let section = try await environment.folders.createSection(in: production, title: title)
+                for label in labels {
+                    if let id = hostIDs[label] { _ = try await environment.hosts.setSection(section.id, for: id) }
+                }
+            }
+        }
         // A host whose login moved away leaves its password in the saved passwords without a host.
         let retired = try await environment.hosts.create(NewHost(
             label: "old-backup", hostname: "10.0.7.3", username: "backup", authMethod: .password, password: "bk-sample-2024"
