@@ -187,6 +187,7 @@ struct WindowButtonsBoxView: View {
             .frame(width: size.width, height: size.height)
             .clipShape(shape)
             .prismGlass(in: shape, level: .bright, shadow: .float)
+            .overlay(shape.strokeBorder(PrismColorToken.controlOutline, lineWidth: 1).allowsHitTesting(false))
             .prismFocusRing(box.state.isFocused, in: shape)
             .contentShape(shape)
             .background {
