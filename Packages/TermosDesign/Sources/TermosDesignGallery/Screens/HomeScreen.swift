@@ -48,12 +48,8 @@ struct HomeWindowContent: View {
 
     private var mainColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "Saturday, 12 December")
-                .prismText(.overline)
-                .foregroundStyle(PrismColorToken.inkTertiary)
             Text(verbatim: "Where to next?")
                 .prismText(.title)
-                .padding(.top, 6)
             QuickConnectField(
                 text: $query,
                 prompt: Text(AttributedString("Connect to a host, or type ") + monoPrompt),

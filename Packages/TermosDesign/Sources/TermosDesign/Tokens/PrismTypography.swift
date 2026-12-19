@@ -27,8 +27,6 @@ public enum PrismTextStyle: String, CaseIterable, Sendable {
     case caption
     /// 12 semibold, status words.
     case status
-    /// 11.5 semibold uppercase, the date above the home title.
-    case overline
     /// 11 semibold uppercase, labels above form groups.
     case groupLabel
     /// 11 semibold, sidebar section titles.
@@ -51,7 +49,6 @@ public enum PrismTextStyle: String, CaseIterable, Sendable {
         case .body, .bodyEmphasis, .mono: 13
         case .callout: 12.5
         case .caption, .status, .monoSmall: 12
-        case .overline: 11.5
         case .groupLabel, .sidebarSection, .monoCaption: 11
         }
     }
@@ -59,7 +56,7 @@ public enum PrismTextStyle: String, CaseIterable, Sendable {
     public var weight: Font.Weight {
         switch self {
         case .title, .sheetTitle, .heading: .bold
-        case .sectionHead, .panelHead, .cardTitle, .bodyEmphasis, .status, .overline, .groupLabel, .sidebarSection: .semibold
+        case .sectionHead, .panelHead, .cardTitle, .bodyEmphasis, .status, .groupLabel, .sidebarSection: .semibold
         case .sidebarItem: .medium
         case .body, .callout, .caption, .mono, .monoSmall, .monoCaption: .regular
         }
@@ -74,7 +71,7 @@ public enum PrismTextStyle: String, CaseIterable, Sendable {
 
     public var isUppercase: Bool {
         switch self {
-        case .overline, .groupLabel: true
+        case .groupLabel: true
         default: false
         }
     }
@@ -86,7 +83,6 @@ public enum PrismTextStyle: String, CaseIterable, Sendable {
         case .sheetTitle: -0.44
         case .sectionHead: -0.08
         case .cardTitle: -0.1
-        case .overline: 0.7
         case .groupLabel, .sidebarSection: 0.44
         default: 0
         }
