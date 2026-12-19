@@ -12,7 +12,7 @@ struct MainWindow: View {
     @State private var isFullScreen = false
     @State private var hostWindow = HostWindow()
     @State private var windowButtons = WindowButtonsVisibility()
-    @State private var railRevealsWindowButtons = false
+    @State private var buttonsBox: WindowButtonsBox
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.localizer) private var l
     @Environment(\.openSettings) private var openSettings
@@ -22,8 +22,9 @@ struct MainWindow: View {
         self.init(model: WindowModel(environment: environment))
     }
 
-    init(model: WindowModel) {
+    init(model: WindowModel, buttonsBox: WindowButtonsBox = WindowButtonsBox()) {
         _model = State(initialValue: model)
+        _buttonsBox = State(initialValue: buttonsBox)
     }
 
     private var environment: AppEnvironment { model.environment }
@@ -68,8 +69,17 @@ struct MainWindow: View {
         .background(LaunchWindowSize(size: environment.launch.windowSize))
         .background(HostWindowReader(host: hostWindow))
         .background(WindowButtonsReader(visibility: windowButtons))
-        .onChange(of: model.showsSidebar || railRevealsWindowButtons, initial: true) { _, shown in
-            windowButtons.setShown(shown, animated: !reduceMotion)
+        .onChange(of: windowButtonsLayout, initial: true) { _, layout in
+            windowButtons.update(shown: layout.shown, placement: layout.placement, animated: true)
+        }
+        .onChange(of: isFullScreen) { _, _ in buttonsBox.send(.reset) }
+        .onAppear {
+            buttonsBox.pointerInBox = { [hostWindow, windowButtons] in
+                guard let window = hostWindow.window else { return false }
+                let point = window.mouseLocationOutsideOfEventStream
+                let frame = WindowButtonsBoxView.frame(for: windowButtons.groupSize)
+                return frame.contains(CGPoint(x: point.x, y: window.frame.height - point.y))
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { notification in
             if notification.object as? NSWindow === hostWindow.window { isFullScreen = true }
@@ -107,6 +117,14 @@ struct MainWindow: View {
         return last == model.id
     }
 
+    /// Shown with the sidebar or the box over the rail logo. The rail keeps the buttons in the
+    /// box even while hidden, so they never show in the AppKit place over the rail.
+    private var windowButtonsLayout: WindowButtonsLayout {
+        let showsBox = !model.showsSidebar && buttonsBox.isShown && !isFullScreen
+        let placement = model.showsSidebar ? nil : WindowButtonsBoxView.frame(for: windowButtons.groupSize)
+        return WindowButtonsLayout(shown: model.showsSidebar || showsBox, placement: placement)
+    }
+
     /// The width the sidebar or the rail takes from the left of the window, with its gap.
     private var sidebarFootprint: CGFloat {
         (model.showsSidebar ? SidebarPanel.width : SidebarRail.width) + PrismWindowLayout.gap
@@ -138,11 +156,20 @@ struct MainWindow: View {
                 if model.showsSidebar {
                     SidebarPanel(model: model, preservesTopSafeArea: isFullScreen)
                 } else {
-                    SidebarRail(model: model, preservesTopSafeArea: isFullScreen, revealsWindowButtons: $railRevealsWindowButtons)
+                    SidebarRail(model: model, isFullScreen: isFullScreen, buttonsBox: buttonsBox)
                 }
             }
             .transition(.opacity)
+            if !model.showsSidebar && buttonsBox.isShown && !isFullScreen {
+                let frame = WindowButtonsBoxView.frame(for: windowButtons.groupSize)
+                WindowButtonsBoxView(box: buttonsBox, size: frame.size)
+                    .padding(.leading, frame.minX)
+                    .padding(.top, frame.minY)
+                    .ignoresSafeArea(.container, edges: .top)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
+            }
         }
+        .animation(.easeOut(duration: WindowButtonsVisibility.fadeDuration), value: buttonsBox.isShown)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { libraryWidth = $0 }
         .animation(.smooth(duration: 0.2), value: showsEditor)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showsSidebar)
@@ -394,4 +421,9 @@ private struct DeletionConfirmation: ViewModifier {
             return ""
         }
     }
+}
+
+private struct WindowButtonsLayout: Equatable {
+    var shown: Bool
+    var placement: CGRect?
 }

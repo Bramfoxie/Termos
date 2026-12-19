@@ -307,22 +307,20 @@ struct SidebarFooter: View {
     }
 }
 
-/// The collapsed sidebar: a rail of icon buttons under the logo. The window buttons are shown
-/// over the logo only while the pointer is over it or it has keyboard focus.
+/// The collapsed sidebar: a rail of icon buttons under the logo, all centered on the middle of
+/// the rail. The pointer over the logo or keyboard focus on it shows the window buttons in a box
+/// over the logo, see `WindowButtonsBoxState`.
 struct SidebarRail: View {
-    /// Wide enough to hold the three window buttons, which AppKit places 19 to 79 points from
-    /// the window edge, so they stay on the rail and clear of the top bar.
-    static let width: CGFloat = 80
-    static let tile: CGFloat = 44
+    static let width = PrismWindowLayout.railWidth
+    static let tile = PrismWindowLayout.railItem
+    static let logoRegionIdentifier = "termos.railLogo"
 
     @Bindable var model: WindowModel
-    let preservesTopSafeArea: Bool
-    /// True while the window buttons are shown over the logo.
-    @Binding var revealsWindowButtons: Bool
-    @State private var isPointerInside = false
+    /// Full screen keeps the system window buttons, so the logo shows no box.
+    let isFullScreen: Bool
+    let buttonsBox: WindowButtonsBox
     @FocusState private var logoFocused: Bool
     @Environment(\.prismAppearance) private var appearance
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GlassPanel(padding: 0) {
@@ -336,30 +334,40 @@ struct SidebarRail: View {
         }
         .frame(width: Self.width)
         .padding(PrismWindowLayout.gap)
-        .ignoresSafeArea(.container, edges: preservesTopSafeArea ? .bottom : [.top, .bottom])
-        .onChange(of: isPointerInside || logoFocused) { _, reveals in revealsWindowButtons = reveals }
-        .onDisappear { revealsWindowButtons = false }
+        .ignoresSafeArea(.container, edges: isFullScreen ? .bottom : [.top, .bottom])
+        .onChange(of: logoFocused) { _, focused in send(focused ? .focusGained : .focusLost) }
+        .onDisappear { buttonsBox.send(.reset) }
     }
 
-    /// The logo row has the height of the expanded header row, so the window buttons are
-    /// centered on it. Its pointer region reaches one gap past the rail, where the zoom
-    /// button ends.
+    /// The logo tile has the same inset from the top of the rail as from its sides. The box
+    /// with the window buttons covers it while shown, so it fades out under the box.
     private var logo: some View {
-        BrandMark(size: 32, tileColor: PrismColorToken.accentMark.rgba(in: appearance))
-            .opacity(revealsWindowButtons ? 0 : 1)
-            .animation(reduceMotion ? nil : .easeInOut(duration: WindowButtonsVisibility.fadeDuration), value: revealsWindowButtons)
-            .prismFocusRing(logoFocused, in: RoundedRectangle(cornerRadius: PrismRadius.tile(32), style: .continuous))
-            .frame(maxWidth: .infinity)
-            .frame(height: PrismWindowLayout.barHeight)
-            .contentShape(Rectangle())
-            .focusable()
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.tile(PrismWindowLayout.railLogo), style: .continuous)
+        return BrandMark(size: PrismWindowLayout.railLogo, tileColor: PrismColorToken.accentMark.rgba(in: appearance))
+            .opacity(buttonsBox.isShown ? 0 : 1)
+            .animation(.easeInOut(duration: WindowButtonsVisibility.fadeDuration), value: buttonsBox.isShown)
+            .prismFocusRing(logoFocused && !buttonsBox.isShown, in: shape)
+            .contentShape(shape)
+            .focusable(interactions: .activate)
             .focused($logoFocused)
             .focusEffectDisabled()
-            .accessibilityLabel(Text(verbatim: "Termos"))
-            .background(BarDragArea())
-            .background {
-                PointerRegion { isPointerInside = $0 }
-                    .padding(.trailing, -PrismWindowLayout.gap)
+            .onKeyPress(.escape) {
+                guard buttonsBox.isShown else { return .ignored }
+                send(.escape)
+                return .handled
             }
+            .accessibilityLabel(Text(verbatim: "Termos"))
+            .background {
+                PointerRegion(identifier: Self.logoRegionIdentifier) { inside in
+                    if inside { send(.pointerEnteredLogo) }
+                }
+            }
+            .padding(PrismWindowLayout.railLogoInset)
+            .frame(maxWidth: .infinity)
+            .background(BarDragArea())
+    }
+
+    private func send(_ event: WindowButtonsBoxState.Event) {
+        if !isFullScreen { buttonsBox.send(event) }
     }
 }

@@ -40,8 +40,8 @@ final class TitleBarWindow {
     let host: NSView
 
     /// The main window, with the unified toolbar its scene asks for.
-    convenience init(model: WindowModel) {
-        self.init(MainWindow(model: model), size: CGSize(width: 1280, height: 820)) { $0.toolbarStyle = .unified }
+    convenience init(model: WindowModel, buttonsBox: WindowButtonsBox = WindowButtonsBox()) {
+        self.init(MainWindow(model: model, buttonsBox: buttonsBox), size: CGSize(width: 1280, height: 820)) { $0.toolbarStyle = .unified }
     }
 
     /// The settings window, set up as the app sets it up.
@@ -135,14 +135,25 @@ final class TitleBarWindow {
         }
     }
 
-    /// The pointer region over the logo of the sidebar rail.
-    func pointerRegion() -> PointerRegion.RegionView? {
+    /// Whether each window button is hidden through `isHidden`.
+    func buttonsHidden() -> [Bool] {
+        WindowButtonsVisibility.kinds.map { window.standardWindowButton($0)?.isHidden ?? false }
+    }
+
+    /// The pointer region with `identifier`, such as the rail logo or the window button box.
+    func region(_ identifier: String) -> PointerRegion.RegionView? {
         func find(_ view: NSView) -> PointerRegion.RegionView? {
-            if let region = view as? PointerRegion.RegionView { return region }
+            if let region = view as? PointerRegion.RegionView, region.identifier?.rawValue == identifier { return region }
             for subview in view.subviews { if let found = find(subview) { return found } }
             return nil
         }
         return find(host)
+    }
+
+    /// The frame of `view`, in points from the top leading window corner.
+    func frame(of view: NSView) -> CGRect {
+        let frame = view.convert(view.bounds, to: nil)
+        return CGRect(x: frame.minX, y: window.frame.height - frame.maxY, width: frame.width, height: frame.height)
     }
 
     func close() {
@@ -165,44 +176,105 @@ struct TitleBarHitTests {
         #expect(window.buttonsShown() == [true, true, true])
     }
 
-    @Test func theRailShowsTheWindowButtonsOnlyOverItsLogo() async throws {
+    @Test func theRailShowsTheWindowButtonsInABoxOverItsLogo() async throws {
         let environment = try await makeEnvironment()
         let model = WindowModel(environment: environment)
-        let window = TitleBarWindow(model: model)
+        let box = WindowButtonsBox(leaveDelay: .seconds(2), menuUnderPointer: { false })
+        let window = TitleBarWindow(model: model, buttonsBox: box)
         defer { window.close() }
         await window.settle()
         let expanded = try #require(window.buttonFrame(.closeButton))
         let height = window.window.frame.height
-        // The collapse button fills the bottom row of the sidebar, beside the settings button.
-        await window.click(at: CGPoint(x: PrismWindowLayout.gap + 60, y: height - PrismWindowLayout.gap - 28))
-        try #require(!model.showsSidebar, "The collapse button hides the sidebar")
+        // Collapse sidebar is the last row of the sidebar.
+        await window.click(at: CGPoint(x: PrismWindowLayout.gap + 60, y: height - PrismWindowLayout.gap - 26))
+        try #require(!model.showsSidebar, "Collapse sidebar hides the sidebar")
         await window.settle()
         #expect(window.buttonsShown() == [false, false, false])
-        #expect(window.buttonFrame(.closeButton) == expanded, "The buttons keep their AppKit place")
+        #expect(window.buttonsHidden() == [true, true, true])
+        #expect(window.region(WindowButtonsBoxView.regionIdentifier) == nil)
 
-        let region = try #require(window.pointerRegion(), "No pointer region over the logo")
-        let regionFrame = region.convert(region.bounds, to: nil)
-        let zoom = try #require(window.buttonFrame(.zoomButton))
-        let close = try #require(window.buttonFrame(.closeButton))
-        let regionTop = height - regionFrame.maxY
-        #expect(regionFrame.minX <= close.minX && regionFrame.maxX >= zoom.maxX)
-        #expect(regionTop <= close.minY && regionTop + regionFrame.height >= close.maxY)
-        // The shown buttons stay on the rail, so they cover no control of the top bar.
-        #expect(close.minX >= PrismWindowLayout.gap + 8 && zoom.maxX <= PrismWindowLayout.gap + SidebarRail.width - 8)
+        // The logo tile is centered on the rail, as far from its top as from its sides.
+        let logo = window.frame(of: try #require(window.region(SidebarRail.logoRegionIdentifier), "No pointer region over the logo"))
+        let inset = PrismWindowLayout.railLogoInset
+        #expect(logo.size == CGSize(width: PrismWindowLayout.railLogo, height: PrismWindowLayout.railLogo))
+        #expect(logo.minX - PrismWindowLayout.gap == inset && logo.minY - PrismWindowLayout.gap == inset)
+        #expect(logo.midX == PrismWindowLayout.gap + SidebarRail.width / 2)
 
-        region.mouseEntered(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: close.midX, y: close.midY)))
+        let logoRegion = try #require(window.region(SidebarRail.logoRegionIdentifier))
+        logoRegion.mouseEntered(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: logo.midX, y: logo.midY)))
+        await window.settle()
+        let boxRegion = try #require(window.region(WindowButtonsBoxView.regionIdentifier), "The box shows over the logo")
+        boxRegion.mouseEntered(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: logo.midX, y: logo.midY)))
+        await window.settle()
+        #expect(box.isShown)
+        #expect(window.buttonsShown() == [true, true, true])
+        try checkButtonsCentered(in: window, box: window.frame(of: boxRegion))
+
+        // The title bar lays the buttons out again on a resize; they return to the box.
+        window.window.setContentSize(CGSize(width: 1200, height: 800))
+        await window.settle()
+        try checkButtonsCentered(in: window, box: window.frame(of: boxRegion))
+
+        // Leaving the box hides it only after the delay.
+        boxRegion.mouseExited(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: 600, y: 400)))
+        #expect(box.isShown)
+        boxRegion.mouseEntered(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: logo.midX, y: logo.midY)))
+        try await Task.sleep(for: .milliseconds(2500))
+        #expect(box.isShown, "Coming back within the delay keeps the box")
+        boxRegion.mouseExited(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: 600, y: 400)))
+        #expect(await waitUntil { !box.isShown })
+        await window.settle()
+        #expect(window.region(WindowButtonsBoxView.regionIdentifier) == nil)
+        #expect(window.buttonsHidden() == [true, true, true])
+
+        // Expand sidebar is the last item of the rail.
+        let railHeight = window.window.frame.height
+        await window.click(at: CGPoint(x: PrismWindowLayout.gap + SidebarRail.width / 2, y: railHeight - PrismWindowLayout.gap - 32))
+        #expect(model.showsSidebar, "Expand sidebar shows the sidebar again")
         await window.settle()
         #expect(window.buttonsShown() == [true, true, true])
-        region.mouseExited(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: 300, y: 300)))
-        await window.settle()
-        #expect(window.buttonsShown() == [false, false, false])
-
-        // The expand button is the last tile of the rail.
-        await window.click(at: CGPoint(x: PrismWindowLayout.gap + SidebarRail.width / 2, y: height - PrismWindowLayout.gap - 28))
-        #expect(model.showsSidebar, "The expand button shows the sidebar again")
-        await window.settle()
-        #expect(window.buttonsShown() == [true, true, true])
+        #expect(window.buttonFrame(.closeButton) == expanded, "The buttons are back in their AppKit place")
         try checkWindowButtons(in: window)
+    }
+
+    @Test func aWindowWithTheRailStartsWithoutTheBox() async throws {
+        let environment = try await makeEnvironment()
+        let model = WindowModel(environment: environment)
+        model.showsSidebar = false
+        let box = WindowButtonsBox(menuUnderPointer: { false })
+        let window = TitleBarWindow(model: model, buttonsBox: box)
+        defer { window.close() }
+        await window.settle()
+        #expect(!box.isShown)
+        #expect(window.buttonsHidden() == [true, true, true])
+        // Hidden buttons sit in the box already, so they never show in the AppKit place.
+        let frame = WindowButtonsBoxView.frame(for: WindowButtonsVisibility.standardGroupSize)
+        try checkButtonsCentered(in: window, box: frame)
+    }
+
+    /// The buttons sit inside `box` with the same padding on every side, take clicks there, and
+    /// the box reaches past the rail over the start of the top bar.
+    private func checkButtonsCentered(in window: TitleBarWindow, box: CGRect) throws {
+        let close = try #require(window.buttonFrame(.closeButton))
+        let miniaturize = try #require(window.buttonFrame(.miniaturizeButton))
+        let zoom = try #require(window.buttonFrame(.zoomButton))
+        #expect(box.minX == PrismWindowLayout.gap && box.minY == PrismWindowLayout.gap)
+        #expect(box.height == SidebarRail.width)
+        #expect(box.maxX > PrismWindowLayout.gap + SidebarRail.width + PrismWindowLayout.gap, "The box reaches over the top bar")
+        let padding = close.minX - box.minX
+        #expect(box.maxX - zoom.maxX == padding, "Leading \(padding), trailing \(box.maxX - zoom.maxX)")
+        #expect(close.minY - box.minY == padding && box.maxY - close.maxY == padding, "Top \(close.minY - box.minY), bottom \(box.maxY - close.maxY)")
+        #expect(close.midY == miniaturize.midY && miniaturize.midY == zoom.midY)
+        for kind in WindowButtonsVisibility.kinds {
+            let button = try #require(window.window.standardWindowButton(kind))
+            let superview = try #require(button.superview)
+            #expect(superview.bounds.contains(button.frame), "\(kind.rawValue) lies outside the title bar")
+            if !button.isHidden {
+                let frame = try #require(window.buttonFrame(kind))
+                let hit = window.hitView(at: CGPoint(x: frame.midX, y: frame.midY))
+                #expect(hit?.isDescendant(of: button) ?? false, "\(kind.rawValue) does not take clicks")
+            }
+        }
     }
 
     @Test func hiddenWindowButtonsStillZoomAndCloseTheWindow() async throws {
@@ -403,5 +475,127 @@ struct TitleBarHitTests {
         }
         // The search field below the strip still takes clicks.
         #expect(settings.reachesContent(at: CGPoint(x: 110, y: 72)))
+    }
+}
+
+@Suite("Window button box")
+struct WindowButtonsBoxStateTests {
+    @Test func theLogoShowsTheBoxAndTheBoxKeepsIt() {
+        var state = WindowButtonsBoxState()
+        #expect(state.handle(.pointerEnteredBox) == nil)
+        #expect(!state.isShown, "A hidden box is no hover area")
+        _ = state.handle(.pointerEnteredLogo)
+        #expect(state.isShown && state.isPointerInside)
+        // Moving from the logo to the zoom button stays inside the box.
+        _ = state.handle(.pointerEnteredBox)
+        #expect(state.isShown && state.pendingLeave == nil)
+    }
+
+    @Test func leavingStartsADelayThatComingBackCancels() throws {
+        var state = WindowButtonsBoxState()
+        _ = state.handle(.pointerEnteredLogo)
+        let firstLeave = state.handle(.pointerExitedBox)
+        let first = try #require(firstLeave)
+        #expect(state.isShown)
+        _ = state.handle(.pointerEnteredBox)
+        _ = state.handle(.leaveDelayElapsed(first))
+        #expect(state.isShown, "A delay that was cancelled does not hide the box")
+        let secondLeave = state.handle(.pointerExitedBox)
+        let second = try #require(secondLeave)
+        #expect(second != first)
+        _ = state.handle(.leaveDelayElapsed(first))
+        #expect(state.isShown, "Only the latest delay counts")
+        _ = state.handle(.leaveDelayElapsed(second))
+        #expect(!state.isShown)
+    }
+
+    @Test func anOpenMenuKeepsTheBox() throws {
+        var state = WindowButtonsBoxState()
+        _ = state.handle(.pointerEnteredLogo)
+        let exitLeave = state.handle(.pointerExitedBox)
+        let leave = try #require(exitLeave)
+        _ = state.handle(.menuOpened)
+        _ = state.handle(.leaveDelayElapsed(leave))
+        #expect(state.isShown && state.isMenuOpen)
+        #expect(state.handle(.pointerExitedBox) == nil, "No delay runs while the menu is open")
+        let closeLeave = state.handle(.menuClosed)
+        let closed = try #require(closeLeave, "Closing the menu outside the box starts the delay")
+        _ = state.handle(.leaveDelayElapsed(closed))
+        #expect(!state.isShown)
+
+        _ = state.handle(.menuOpened)
+        #expect(!state.isMenuOpen, "A menu elsewhere does not show the box")
+        _ = state.handle(.pointerEnteredLogo)
+        _ = state.handle(.menuOpened)
+        #expect(state.handle(.menuClosed) == nil, "The pointer is still inside the box")
+        #expect(state.isShown)
+    }
+
+    @Test func focusShowsTheBoxAndEscapeOrLeavingHidesIt() {
+        var state = WindowButtonsBoxState()
+        _ = state.handle(.focusGained)
+        #expect(state.isShown)
+        _ = state.handle(.pointerEnteredBox)
+        #expect(state.handle(.pointerExitedBox) == nil, "Focus keeps the box without a delay")
+        #expect(state.isShown)
+        _ = state.handle(.escape)
+        #expect(!state.isShown && state.isFocused)
+        _ = state.handle(.focusLost)
+        #expect(!state.isShown)
+        _ = state.handle(.focusGained)
+        _ = state.handle(.focusLost)
+        #expect(!state.isShown, "Focus leaving hides the box at once")
+        _ = state.handle(.pointerEnteredLogo)
+        _ = state.handle(.reset)
+        #expect(state == WindowButtonsBoxState() || (!state.isShown && !state.isPointerInside && !state.isFocused))
+    }
+}
+
+/// Polls `condition` until it holds or `timeout` runs out; a loaded test run can delay the
+/// main actor by more than a second.
+@MainActor
+func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
+    while !condition() {
+        if ContinuousClock.now > deadline { return false }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return true
+}
+
+@MainActor
+@Suite("Window button box timing", .serialized)
+struct WindowButtonsBoxTimingTests {
+    @Test func theBoxHidesAfterTheLeaveDelay() async throws {
+        let box = WindowButtonsBox(leaveDelay: .milliseconds(80), menuUnderPointer: { false })
+        box.send(.pointerEnteredLogo)
+        box.send(.pointerExitedBox)
+        #expect(box.isShown)
+        #expect(await waitUntil { !box.isShown })
+    }
+
+    @Test func aTrackingMenuKeepsTheBoxUntilItCloses() async throws {
+        let box = WindowButtonsBox(leaveDelay: .milliseconds(80), menuUnderPointer: { false })
+        let menu = NSMenu()
+        box.send(.pointerEnteredLogo)
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        box.send(.pointerExitedBox)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(box.isShown && box.state.isMenuOpen)
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        #expect(box.isShown)
+        #expect(await waitUntil { !box.isShown })
+    }
+
+    @Test func aMenuUnderThePointerKeepsTheBox() async throws {
+        final class Flag { var value = true }
+        let menu = Flag()
+        let box = WindowButtonsBox(leaveDelay: .milliseconds(80), menuUnderPointer: { menu.value })
+        box.send(.pointerEnteredLogo)
+        box.send(.pointerExitedBox)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(box.isShown)
+        menu.value = false
+        #expect(await waitUntil { !box.isShown })
     }
 }
