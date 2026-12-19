@@ -18,37 +18,40 @@ struct ForwardsView: View {
     private var environment: AppEnvironment { window.environment }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header.padding(.bottom, 20)
-                StorageWarningBanner().padding(.bottom, 16)
-                if environment.library.hosts.isEmpty {
-                    emptyState(title: l(.forwardsNoHostsTitle), message: l(.forwardsNoHostsMessage), action: l(.toolbarNewHost)) { window.newHost() }
-                } else if environment.library.forwards.isEmpty {
-                    emptyState(title: l(.forwardsEmptyTitle), message: l(.forwardsEmptyMessage), action: l(.forwardsNew)) { window.newForward() }
-                } else {
-                    sections
+        ScreenScaffold {
+            topBar
+        } content: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    StorageWarningBanner().padding(.bottom, 16)
+                    if environment.library.hosts.isEmpty {
+                        emptyState(title: l(.forwardsNoHostsTitle), message: l(.forwardsNoHostsMessage), action: l(.toolbarNewHost)) { window.newHost() }
+                    } else if environment.library.forwards.isEmpty {
+                        emptyState(title: l(.forwardsEmptyTitle), message: l(.forwardsEmptyMessage), action: l(.forwardsNew)) { window.newForward() }
+                    } else {
+                        sections
+                    }
                 }
+                .screenContentInsets()
             }
-            .pageInsets()
         }
         .background(WindowBackdrop(colors: [.teal, .blue, .violet], intensity: 0.8))
     }
 
-    private var header: some View {
-        ScreenHeader(overline: l(.forwardsEnabledOverline, model.enabledCount), title: l(.sidebarForwards)) { presentation in
-            HStack(spacing: 8) {
-                filterControl(presentation)
-                HStack(spacing: 4) {
-                    HeaderActionButton(
-                        title: l(.forwardsNew), systemImage: "plus", presentation: presentation, tooltip: l(.forwardsNewHelp)
-                    ) { window.newForward() }
-                    ToolbarMenuButton(accessibilityLabel: l(.forwardsNewFolder)) {
-                        Button { window.newFolder(.forwards) } label: { Text(verbatim: l(.forwardsNewFolder)) }
-                    }
+    /// The kind filter at the leading end; New forward with its menu at the trailing end.
+    private var topBar: some View {
+        TopBar { presentation in
+            filterControl(presentation)
+        } trailing: { presentation in
+            HStack(spacing: PrismSpacing.s4) {
+                HeaderActionButton(
+                    title: l(.forwardsNew), systemImage: "plus", presentation: presentation, tooltip: l(.forwardsNewHelp)
+                ) { window.newForward() }
+                ToolbarMenuButton(accessibilityLabel: l(.forwardsNewFolder), size: PrismWindowLayout.barControl) {
+                    Button { window.newFolder(.forwards) } label: { Text(verbatim: l(.forwardsNewFolder)) }
                 }
-                .disabled(environment.library.hosts.isEmpty)
             }
+            .disabled(environment.library.hosts.isEmpty)
         }
     }
 
@@ -57,12 +60,14 @@ struct ForwardsView: View {
             if presentation == .expanded {
                 PrismSegmentedControl(selection: $model.filter, segments: ForwardsViewModel.Filter.allCases.map { filter in
                     PrismSegment(filter, title: filterTitle(filter))
-                })
+                }, size: PrismWindowLayout.barControl)
+                .fixedSize()
             } else {
                 ToolbarMenuButton(
                     accessibilityLabel: filterTitle(model.filter),
                     systemImage: "line.3.horizontal.decrease",
-                    title: presentation == .icons ? nil : filterTitle(model.filter)
+                    title: presentation == .icons || presentation == .overflow ? nil : filterTitle(model.filter),
+                    size: PrismWindowLayout.barControl
                 ) {
                     Picker(selection: $model.filter) {
                         ForEach(ForwardsViewModel.Filter.allCases) { filter in
