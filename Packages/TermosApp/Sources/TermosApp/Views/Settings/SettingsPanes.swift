@@ -54,14 +54,14 @@ struct TerminalSettingsPane: View {
                 VStack(alignment: .leading, spacing: PrismSpacing.s8) {
                     GroupLabel(l(.settingsFont))
                     PrismGroup {
-                        FormRow(l(.settingsFontFamily), labelWidth: 72) {
+                        SettingsRow(title: l(.settingsFontFamily)) {
                             PrismMenuField(accessibilityLabel: l(.settingsFontFamily)) {
                                 ForEach(FontCatalog.monospacedFamilies, id: \.self) { family in
                                     Button { settings.fontFamily = family } label: { Text(verbatim: family) }
                                 }
                             } label: { Text(verbatim: settings.fontFamily) }
                         }
-                        FormRow(l(.settingsFontSize), labelWidth: 72) {
+                        SettingsRow(title: l(.settingsFontSize)) {
                             Text(verbatim: l(.settingsPoints, HostEditorModel.format(size: settings.fontSize)))
                                 .font(PrismTextStyle.body.font.monospacedDigit())
                                 .foregroundStyle(PrismColorToken.inkPrimary)
@@ -74,7 +74,6 @@ struct TerminalSettingsPane: View {
                                 settings.fontSize += 1
                             }
                             .disabled(settings.fontSize >= AppSettings.fontSizeRange.upperBound)
-                            Spacer()
                         }
                         ToggleRow(l(.settingsCursorBlink), isOn: $settings.cursorBlink)
                     }

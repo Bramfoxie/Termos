@@ -165,12 +165,15 @@ struct AIClientSection: View {
 
     var body: some View {
         SettingsSection(title: l(.agentClientsTitle), note: l(.agentClientsNote)) {
-            VStack(alignment: .leading, spacing: 10) {
+            SettingsRow(title: l(.agentSnippetLabel, model.client.title)) {
                 PrismSegmentedControl(
                     selection: $model.client,
                     segments: AIClientKind.allCases.map { PrismSegment($0, title: $0.title) }
                 )
                 .fixedSize()
+                .accessibilityLabel(Text(verbatim: l(.agentClientsTitle)))
+            }
+            VStack(alignment: .leading, spacing: 10) {
                 Text(verbatim: model.snippet(for: model.client))
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(PrismColorToken.terminalForeground)
@@ -209,54 +212,31 @@ struct AIDefaultsSection: View {
 
     var body: some View {
         SettingsSection(title: l(.aiDefaults)) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: l(.aiConfirmationDefault))
-                    .font(PrismTextStyle.body.font)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
+            SettingsRow(title: l(.aiConfirmationDefault), subtitle: AIPresentation.defaultConfirmationNote(localizer: l)) {
                 PrismSegmentedControl(selection: $settings.aiConfirmation, segments: [
                     PrismSegment(AICommandConfirmation.confirmEach, title: l(.aiPolicyConfirm)),
                     PrismSegment(AICommandConfirmation.autoRun, title: l(.aiPolicyAutoRun)),
                 ])
                 .fixedSize()
-                Text(verbatim: AIPresentation.defaultConfirmationNote(localizer: l))
-                    .font(PrismTextStyle.caption.font)
-                    .lineSpacing(2)
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(Text(verbatim: l(.aiConfirmationDefault)))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(PrismSpacing.s12)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: l(.agentShowTabs))
-                    .font(PrismTextStyle.body.font)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
+            SettingsRow(title: l(.agentShowTabs), subtitle: AIPresentation.defaultTabNote(showsTabs: settings.aiShowsTabs, localizer: l)) {
                 PrismSegmentedControl(selection: $settings.aiShowsTabs, segments: [
                     PrismSegment(true, title: l(.agentTabShow)),
                     PrismSegment(false, title: l(.agentTabHide)),
                 ])
                 .fixedSize()
                 .accessibilityLabel(Text(verbatim: l(.agentShowTabs)))
-                Text(verbatim: AIPresentation.defaultTabNote(showsTabs: settings.aiShowsTabs, localizer: l))
-                    .font(PrismTextStyle.caption.font)
-                    .lineSpacing(2)
-                    .foregroundStyle(PrismColorToken.inkTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(PrismSpacing.s12)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: l(.aiCloseBehavior))
-                    .font(PrismTextStyle.body.font)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
+            SettingsRow(title: l(.aiCloseBehavior)) {
                 PrismSegmentedControl(selection: $settings.aiCloseBehavior, segments: [
                     PrismSegment(AICloseBehavior.ask, title: l(.aiCloseAsk)),
                     PrismSegment(AICloseBehavior.keepAlive, title: l(.aiCloseKeep)),
                     PrismSegment(AICloseBehavior.disconnect, title: l(.aiCloseDisconnect)),
                 ])
                 .fixedSize()
+                .accessibilityLabel(Text(verbatim: l(.aiCloseBehavior)))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(PrismSpacing.s12)
         }
     }
 }

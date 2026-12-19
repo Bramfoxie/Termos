@@ -18,14 +18,12 @@ struct AIAccessSettingsPane: View {
             SettingsTitle(title: l(.settingsAIAccess))
             SettingsHero(systemImage: "sparkles", colors: [.pink, .coral], title: l(.aiAllowAgents), message: l(.aiHeroMessage)) {
                 Toggle(isOn: Binding(get: { settings.aiEnabled }, set: { value in Task { await model.setEnabled(value) } })) {
-                    EmptyView()
+                    Text(verbatim: l(.aiAllowAgents))
                 }
+                .labelsHidden()
                 .toggleStyle(PrismSwitchToggleStyle())
                 .fixedSize()
-                .accessibilityLabel(Text(verbatim: l(.aiAllowAgents)))
             }
-            // One column: in two, the segmented controls and the client tabs of this
-            // narrow pane cut their titles.
             AIDefaultsSection(settings: settings)
             AIServerSection(model: model)
             AIClientSection(model: model)
