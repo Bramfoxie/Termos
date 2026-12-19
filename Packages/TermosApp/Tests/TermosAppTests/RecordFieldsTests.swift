@@ -277,6 +277,9 @@ private struct PinFailingHosts: HostRepository {
     @StoreActor func recordDetectedOS(_ os: String, for id: UUID) throws -> HostSnapshot {
         try base.recordDetectedOS(os, for: id)
     }
+    @StoreActor func setSection(_ sectionID: UUID?, for id: UUID) throws -> HostSnapshot {
+        try base.setSection(sectionID, for: id)
+    }
     @StoreActor func connectionSecrets(for id: UUID) throws -> HostConnectionSecrets {
         try base.connectionSecrets(for: id)
     }

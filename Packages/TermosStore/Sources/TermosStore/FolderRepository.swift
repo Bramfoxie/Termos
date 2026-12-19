@@ -42,6 +42,14 @@ public protocol FolderRepository: Sendable {
     @StoreActor func update(_ id: UUID, _ edit: FolderEdit) throws -> FolderSnapshot
     @StoreActor func delete(_ id: UUID) throws
     @StoreActor func reorder(_ ids: [UUID]) throws -> [FolderSnapshot]
+    /// Adds a section after the last one of the host folder `folderID`.
+    @StoreActor func createSection(in folderID: UUID, title: String) throws -> FolderSectionSnapshot
+    @StoreActor func renameSection(_ id: UUID, title: String) throws -> FolderSectionSnapshot
+    @StoreActor func setSectionCollapsed(_ collapsed: Bool, for id: UUID) throws -> FolderSectionSnapshot
+    /// Orders the sections of `folderID`. `ids` must be exactly its sections.
+    @StoreActor func reorderSections(in folderID: UUID, _ ids: [UUID]) throws -> [FolderSectionSnapshot]
+    /// Deletes the section. Its hosts stay in the folder without a section.
+    @StoreActor func deleteSection(_ id: UUID) throws
 }
 
 public struct LiveFolderRepository: FolderRepository {
@@ -108,5 +116,51 @@ public struct LiveFolderRepository: FolderRepository {
         try StoreSupport.reorder(folders, ids: ids, idOf: \.id, setIndex: { $0.sortIndex = $1 })
         try StoreSupport.save(context)
         return try list(kind: nil)
+    }
+
+    public func createSection(in folderID: UUID, title: String) throws -> FolderSectionSnapshot {
+        let context = ModelContext(container)
+        guard let folder = try StoreSupport.folderChecked(in: context, id: folderID, kind: .hosts) else {
+            throw StoreError.unknownFolder
+        }
+        let section = FolderSection(
+            title: try StoreValidation.label(title),
+            sortIndex: StoreSupport.nextSortIndex(folder.sections.map(\.sortIndex)),
+            folder: folder)
+        context.insert(section)
+        try StoreSupport.save(context)
+        return FolderSectionSnapshot(section)
+    }
+
+    public func renameSection(_ id: UUID, title: String) throws -> FolderSectionSnapshot {
+        let context = ModelContext(container)
+        let section = try StoreSupport.section(in: context, id: id)
+        section.title = try StoreValidation.label(title)
+        try StoreSupport.save(context)
+        return FolderSectionSnapshot(section)
+    }
+
+    public func setSectionCollapsed(_ collapsed: Bool, for id: UUID) throws -> FolderSectionSnapshot {
+        let context = ModelContext(container)
+        let section = try StoreSupport.section(in: context, id: id)
+        section.isCollapsed = collapsed
+        try StoreSupport.save(context)
+        return FolderSectionSnapshot(section)
+    }
+
+    public func reorderSections(in folderID: UUID, _ ids: [UUID]) throws -> [FolderSectionSnapshot] {
+        let context = ModelContext(container)
+        let folder = try StoreSupport.folder(in: context, id: folderID)
+        try StoreSupport.reorder(folder.sections, ids: ids, idOf: \.id, setIndex: { $0.sortIndex = $1 })
+        try StoreSupport.save(context)
+        return folder.orderedSections.map(FolderSectionSnapshot.init)
+    }
+
+    public func deleteSection(_ id: UUID) throws {
+        let context = ModelContext(container)
+        let section = try StoreSupport.section(in: context, id: id)
+        for host in section.hosts { host.section = nil }
+        context.delete(section)
+        try StoreSupport.save(context)
     }
 }

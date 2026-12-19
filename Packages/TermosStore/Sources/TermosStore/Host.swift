@@ -22,6 +22,8 @@ public final class Host {
     public var port: Int = 22
 
     public var folder: Folder? = nil
+    /// One of the sections of `folder`, or nil.
+    public var section: FolderSection? = nil
     /// The shared key of a host that logs in with a key. Until `CredentialMigration` has handled
     /// the host it may also be a password or agent identity of schema version 3.
     public var identity: Identity? = nil
@@ -171,6 +173,9 @@ public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
     public let port: Int
     public let folderID: UUID?
     public let folderName: String?
+    /// One of the sections of the folder; nil for no section.
+    public let sectionID: UUID?
+    public let sectionTitle: String?
     public let username: String
     public let authMethod: HostAuthMethod
     /// The shared key of a host with method `.key`.
@@ -203,6 +208,8 @@ public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
         port: Int,
         folderID: UUID?,
         folderName: String?,
+        sectionID: UUID? = nil,
+        sectionTitle: String? = nil,
         username: String = "",
         authMethod: HostAuthMethod = .ask,
         keyID: UUID? = nil,
@@ -232,6 +239,8 @@ public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.port = port
         self.folderID = folderID
         self.folderName = folderName
+        self.sectionID = sectionID
+        self.sectionTitle = sectionTitle
         self.username = username
         self.authMethod = authMethod
         self.keyID = keyID
@@ -264,6 +273,8 @@ public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
             port: host.port,
             folderID: host.folder?.id,
             folderName: host.folder?.name,
+            sectionID: host.section?.id,
+            sectionTitle: host.section?.title,
             username: host.effectiveUsername,
             authMethod: host.authMethod,
             keyID: host.key?.id,

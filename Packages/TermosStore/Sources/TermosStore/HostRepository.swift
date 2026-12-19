@@ -30,6 +30,8 @@ public struct NewHost: Sendable {
     public var hostname: String
     public var port: Int
     public var folderID: UUID?
+    /// A section of the folder, or nil.
+    public var sectionID: UUID?
     public var username: String
     public var authMethod: HostAuthMethod
     /// The shared key; read only for `.key`.
@@ -53,6 +55,7 @@ public struct NewHost: Sendable {
         hostname: String,
         port: Int = StoreValidation.defaultSSHPort,
         folderID: UUID? = nil,
+        sectionID: UUID? = nil,
         username: String = "",
         authMethod: HostAuthMethod = .ask,
         keyID: UUID? = nil,
@@ -73,6 +76,7 @@ public struct NewHost: Sendable {
         self.hostname = hostname
         self.port = port
         self.folderID = folderID
+        self.sectionID = sectionID
         self.username = username
         self.authMethod = authMethod
         self.keyID = keyID
@@ -95,6 +99,9 @@ public struct HostEdit: Sendable, Equatable {
     public var hostname: String
     public var port: Int
     public var folderID: UUID?
+    /// A section of `folderID`, or nil. A section of the host's previous folder is dropped when
+    /// the edit moves the host to another folder.
+    public var sectionID: UUID?
     public var username: String
     public var authMethod: HostAuthMethod
     /// The shared key; read only for `.key`.
@@ -116,6 +123,7 @@ public struct HostEdit: Sendable, Equatable {
         hostname: String,
         port: Int = StoreValidation.defaultSSHPort,
         folderID: UUID? = nil,
+        sectionID: UUID? = nil,
         username: String = "",
         authMethod: HostAuthMethod = .ask,
         keyID: UUID? = nil,
@@ -135,6 +143,7 @@ public struct HostEdit: Sendable, Equatable {
         self.hostname = hostname
         self.port = port
         self.folderID = folderID
+        self.sectionID = sectionID
         self.username = username
         self.authMethod = authMethod
         self.keyID = keyID
@@ -158,6 +167,7 @@ public struct HostEdit: Sendable, Equatable {
             hostname: host.hostname,
             port: host.port,
             folderID: host.folderID,
+            sectionID: host.sectionID,
             username: host.username,
             authMethod: host.authMethod,
             keyID: host.keyID,
@@ -180,6 +190,7 @@ public struct HostEdit: Sendable, Equatable {
         take(\.hostname, of: draft, changedSince: original)
         take(\.port, of: draft, changedSince: original)
         take(\.folderID, of: draft, changedSince: original)
+        take(\.sectionID, of: draft, changedSince: original)
         take(\.username, of: draft, changedSince: original)
         take(\.authMethod, of: draft, changedSince: original)
         take(\.keyID, of: draft, changedSince: original)
@@ -211,6 +222,7 @@ extension NewHost {
             hostname: edit.hostname,
             port: edit.port,
             folderID: edit.folderID,
+            sectionID: edit.sectionID,
             username: edit.username,
             authMethod: edit.authMethod,
             keyID: edit.keyID,
@@ -244,6 +256,8 @@ public protocol HostRepository: Sendable {
     /// Orders the pinned hosts. `ids` must be exactly the pinned hosts.
     @StoreActor func reorderPinned(_ ids: [UUID]) throws -> [HostSnapshot]
     @StoreActor func recordDetectedOS(_ os: String, for id: UUID) throws -> HostSnapshot
+    /// Puts the host in `sectionID`, a section of its folder, or in no section.
+    @StoreActor func setSection(_ sectionID: UUID?, for id: UUID) throws -> HostSnapshot
     @StoreActor func connectionSecrets(for id: UUID) throws -> HostConnectionSecrets
     /// The host's saved password, read for the user to view. Nil when none is saved.
     @StoreActor func password(for id: UUID) throws -> String?
@@ -278,7 +292,8 @@ public struct LiveHostRepository: HostRepository {
         guard !hosts.contains(where: { $0.id == input.id }) else { throw StoreError.saveFailed }
         let fields = try Fields(
             hostID: input.id, label: input.label, hostname: input.hostname, port: input.port,
-            folderID: input.folderID, username: input.username, authMethod: input.authMethod,
+            folderID: input.folderID, sectionID: input.sectionID, current: nil,
+            username: input.username, authMethod: input.authMethod,
             keyID: input.keyID, password: input.password.map(HostPasswordChange.set) ?? .keep,
             jumpHostID: input.jumpHostID,
             symbol: input.symbol, tint: input.tint, paletteID: input.paletteID,
@@ -300,7 +315,8 @@ public struct LiveHostRepository: HostRepository {
         let hosts = try context.fetch(FetchDescriptor<Host>())
         let fields = try Fields(
             hostID: id, label: edit.label, hostname: edit.hostname, port: edit.port,
-            folderID: edit.folderID, username: edit.username, authMethod: edit.authMethod,
+            folderID: edit.folderID, sectionID: edit.sectionID, current: host,
+            username: edit.username, authMethod: edit.authMethod,
             keyID: edit.keyID, password: edit.password, jumpHostID: edit.jumpHostID,
             symbol: edit.symbol, tint: edit.tint, paletteID: edit.paletteID,
             fontFamily: edit.fontFamily, fontSize: edit.fontSize,
@@ -405,6 +421,14 @@ public struct LiveHostRepository: HostRepository {
         return HostSnapshot(host)
     }
 
+    public func setSection(_ sectionID: UUID?, for id: UUID) throws -> HostSnapshot {
+        let context = ModelContext(container)
+        let host = try StoreSupport.host(in: context, id: id)
+        host.section = try StoreSupport.sectionChecked(in: context, id: sectionID, folder: host.folder)
+        try StoreSupport.save(context)
+        return HostSnapshot(host)
+    }
+
     public func connectionSecrets(for id: UUID) throws -> HostConnectionSecrets {
         let context = ModelContext(container)
         let host = try StoreSupport.host(in: context, id: id)
@@ -473,6 +497,7 @@ public struct LiveHostRepository: HostRepository {
         let hostname: String
         let port: Int
         let folder: Folder?
+        let section: FolderSection?
         let username: String
         let authMethod: HostAuthMethod
         let key: Identity?
@@ -495,6 +520,8 @@ public struct LiveHostRepository: HostRepository {
             hostname: String,
             port: Int,
             folderID: UUID?,
+            sectionID: UUID?,
+            current: Host?,
             username: String,
             authMethod: HostAuthMethod,
             keyID: UUID?,
@@ -512,7 +539,14 @@ public struct LiveHostRepository: HostRepository {
             context: ModelContext,
             hosts: [Host]
         ) throws {
-            self.folder = try StoreSupport.folderChecked(in: context, id: folderID, kind: .hosts)
+            let folder = try StoreSupport.folderChecked(in: context, id: folderID, kind: .hosts)
+            self.folder = folder
+            if let current, let sectionID, current.section?.id == sectionID, current.folder?.id != folder?.id {
+                // The host moves to another folder; its old section stays behind.
+                self.section = nil
+            } else {
+                self.section = try StoreSupport.sectionChecked(in: context, id: sectionID, folder: folder)
+            }
             self.key = try LiveHostRepository.keyChecked(in: context, id: keyID, method: authMethod)
             self.jumpHost = try LiveHostRepository.jumpHostChecked(
                 in: context, id: jumpHostID, hostID: hostID, hosts: hosts)
@@ -542,6 +576,7 @@ public struct LiveHostRepository: HostRepository {
             host.hostname = hostname
             host.port = port
             host.folder = folder
+            host.section = section
             host.username = username
             host.authMethodRaw = authMethod.rawValue
             // A password or agent identity of schema version 3 stays attached until

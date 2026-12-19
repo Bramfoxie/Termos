@@ -13,6 +13,8 @@ public enum StoreError: DomainError, Equatable {
     case unknownKey
     case unknownHost
     case folderKindMismatch
+    /// The section does not exist or does not belong to the host's folder.
+    case unknownSection
     case recordNotFound
     case secretRequired
     case secretNotAllowed
@@ -55,6 +57,7 @@ public enum StoreError: DomainError, Equatable {
         case .unknownKey: return "store.unknownKey"
         case .unknownHost: return "store.unknownHost"
         case .folderKindMismatch: return "store.folderKindMismatch"
+        case .unknownSection: return "store.unknownSection"
         case .recordNotFound: return "store.recordNotFound"
         case .secretRequired: return "store.secretRequired"
         case .secretNotAllowed: return "store.secretNotAllowed"
@@ -99,6 +102,7 @@ public enum StoreError: DomainError, Equatable {
         case .unknownKey: return "store.error.unknownKey"
         case .unknownHost: return "store.error.unknownHost"
         case .folderKindMismatch: return "store.error.folderKindMismatch"
+        case .unknownSection: return "store.error.unknownSection"
         case .recordNotFound: return "store.error.recordNotFound"
         case .secretRequired: return "store.error.secretRequired"
         case .secretNotAllowed: return "store.error.secretNotAllowed"

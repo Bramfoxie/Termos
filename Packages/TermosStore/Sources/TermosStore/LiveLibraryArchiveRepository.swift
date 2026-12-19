@@ -77,6 +77,7 @@ public struct LiveLibraryArchiveRepository: LibraryArchiveRepository {
         retired: inout Set<UUID>
     ) throws {
         var folders = try index(Folder.self, in: context)
+        var sections = try index(FolderSection.self, in: context)
         var keys = Dictionary(try LiveKeyRepository.keys(in: context).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var hosts = try index(Host.self, in: context)
         let saved = try index(SavedPassword.self, in: context)
@@ -92,6 +93,7 @@ public struct LiveLibraryArchiveRepository: LibraryArchiveRepository {
             folder.sortIndex = record.sortIndex
             folder.createdAt = record.createdAt
             folders[record.id] = folder
+            restoreSections(record.kind == .hosts ? record.sections : [], of: folder, in: context, index: &sections)
         }
 
         for record in archive.keys {
@@ -143,6 +145,7 @@ public struct LiveLibraryArchiveRepository: LibraryArchiveRepository {
             host.hostname = record.hostname
             host.port = record.port
             host.folder = try resolve(record.folderID, in: folders)
+            host.section = record.sectionID.flatMap { sections[$0] }
             host.username = record.username
             host.authMethodRaw = record.authMethod.rawValue
             let key = record.authMethod == .key ? try resolve(record.keyID, in: keys) : nil
@@ -175,6 +178,11 @@ public struct LiveLibraryArchiveRepository: LibraryArchiveRepository {
         for record in archive.hosts {
             hosts[record.id]?.jumpHost = try resolve(record.jumpHostID, in: hosts)
         }
+        // A host whose section is not one of its folder's after the restore, such as a new host
+        // added to a folder that kept its own sections, goes to no section.
+        for host in hosts.values where host.section != nil && host.section?.folder?.id != host.folder?.id {
+            host.section = nil
+        }
 
         for record in archive.forwards {
             guard let host = hosts[record.hostID], let rules = Forward.encodeRules(record.rules) else {
@@ -206,6 +214,29 @@ public struct LiveLibraryArchiveRepository: LibraryArchiveRepository {
             route.replacesExisting = false
             route.sortIndex = record.sortIndex
             route.createdAt = record.createdAt
+        }
+    }
+
+    /// Gives `folder` exactly the sections of `records`. Sections it loses are deleted; their
+    /// hosts stay in the folder without a section.
+    private func restoreSections(
+        _ records: [FolderSectionSnapshot], of folder: Folder, in context: ModelContext,
+        index sections: inout [UUID: FolderSection]
+    ) {
+        let kept = Set(records.map(\.id))
+        for section in folder.sections where !kept.contains(section.id) {
+            for host in section.hosts { host.section = nil }
+            sections[section.id] = nil
+            context.delete(section)
+        }
+        for record in records {
+            let section = sections[record.id] ?? insert(FolderSection(id: record.id), in: context)
+            section.title = record.title
+            section.sortIndex = record.sortIndex
+            section.isCollapsed = record.isCollapsed
+            section.createdAt = record.createdAt
+            section.folder = folder
+            sections[record.id] = section
         }
     }
 

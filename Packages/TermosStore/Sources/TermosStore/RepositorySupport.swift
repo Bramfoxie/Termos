@@ -21,6 +21,26 @@ enum StoreSupport {
     }
 
     @StoreActor
+    static func section(in context: ModelContext, id: UUID) throws -> FolderSection {
+        let sections = try context.fetch(FetchDescriptor<FolderSection>())
+        guard let section = sections.first(where: { $0.id == id }) else {
+            throw StoreError.recordNotFound
+        }
+        return section
+    }
+
+    /// The section `id` of `folder` for a host. Nil for no section; a section of another folder,
+    /// or any section without a folder, is refused.
+    @StoreActor
+    static func sectionChecked(in context: ModelContext, id: UUID?, folder: Folder?) throws -> FolderSection? {
+        guard let id else { return nil }
+        guard let folder, let section = folder.sections.first(where: { $0.id == id }) else {
+            throw StoreError.unknownSection
+        }
+        return section
+    }
+
+    @StoreActor
     static func key(in context: ModelContext, id: UUID) throws -> Identity {
         let keys = try context.fetch(FetchDescriptor<Identity>())
         guard let key = keys.first(where: { $0.id == id && $0.kind == .key }) else {

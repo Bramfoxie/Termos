@@ -3,25 +3,30 @@ import Darwin
 import Foundation
 import SwiftData
 
-/// The current schema. Version 4 adds the login of a host (method, own password) and saved
-/// passwords that belong to no host; `CredentialMigration` moves the logins of version 3 hosts.
-public enum TermosStoreSchemaV4: VersionedSchema {
+/// The current schema. Version 5 adds sections inside host folders.
+public enum TermosStoreSchemaV5: VersionedSchema {
     public static var versionIdentifier: Schema.Version {
-        Schema.Version(4, 0, 0)
+        Schema.Version(5, 0, 0)
     }
 
     public static var models: [any PersistentModel.Type] {
-        [Folder.self, Identity.self, Host.self, Forward.self, SecretLedgerEntry.self, NetworkRoute.self, SavedPassword.self]
+        [
+            Folder.self, FolderSection.self, Identity.self, Host.self, Forward.self, SecretLedgerEntry.self,
+            NetworkRoute.self, SavedPassword.self,
+        ]
     }
 }
 
 public enum TermosStoreMigrationPlan: SchemaMigrationPlan {
     public static var schemas: [any VersionedSchema.Type] {
-        [TermosStoreSchemaV1.self, TermosStoreSchemaV2.self, TermosStoreSchemaV3.self, TermosStoreSchemaV4.self]
+        [
+            TermosStoreSchemaV1.self, TermosStoreSchemaV2.self, TermosStoreSchemaV3.self, TermosStoreSchemaV4.self,
+            TermosStoreSchemaV5.self,
+        ]
     }
 
     public static var stages: [MigrationStage] {
-        [migrateV1toV2, migrateV2toV3, migrateV3toV4]
+        [migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5]
     }
 
     /// Version 2 keeps the index columns of version 1 as `legacyTint` and `legacyPalette`.
@@ -58,6 +63,12 @@ public enum TermosStoreMigrationPlan: SchemaMigrationPlan {
     static let migrateV3toV4 = MigrationStage.lightweight(
         fromVersion: TermosStoreSchemaV3.self,
         toVersion: TermosStoreSchemaV4.self
+    )
+
+    /// Adds the section entity and the optional section of a host. Every host starts without one.
+    static let migrateV4toV5 = MigrationStage.lightweight(
+        fromVersion: TermosStoreSchemaV4.self,
+        toVersion: TermosStoreSchemaV5.self
     )
 }
 
@@ -173,8 +184,10 @@ public enum StoreBackup {
         guard FileManager.default.fileExists(atPath: storeURL.path),
               let metadata = try? NSPersistentStoreCoordinator.metadataForPersistentStore(type: .sqlite, at: storeURL)
         else { return nil }
-        if isCompatible(TermosStoreSchemaV4.self, metadata) { return nil }
-        let older: [any VersionedSchema.Type] = [TermosStoreSchemaV3.self, TermosStoreSchemaV2.self, TermosStoreSchemaV1.self]
+        if isCompatible(TermosStoreSchemaV5.self, metadata) { return nil }
+        let older: [any VersionedSchema.Type] = [
+            TermosStoreSchemaV4.self, TermosStoreSchemaV3.self, TermosStoreSchemaV2.self, TermosStoreSchemaV1.self,
+        ]
         return older.first(where: { isCompatible($0, metadata) })?.versionIdentifier.major
     }
 
@@ -234,7 +247,7 @@ public func defaultStoreDirectory() throws -> URL {
 
 private func makeStoreContainer(configuration: ModelConfiguration) throws -> ModelContainer {
     try ModelContainer(
-        for: Schema(versionedSchema: TermosStoreSchemaV4.self),
+        for: Schema(versionedSchema: TermosStoreSchemaV5.self),
         migrationPlan: TermosStoreMigrationPlan.self,
         configurations: [configuration]
     )

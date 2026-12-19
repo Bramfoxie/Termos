@@ -333,7 +333,7 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
 @Test func hostDraftMergeTakesEveryField() {
     let original = HostEdit(label: "a", hostname: "a.example.com")
     let draft = HostEdit(
-        label: "b", hostname: "b.example.com", port: 2222, folderID: UUID(),
+        label: "b", hostname: "b.example.com", port: 2222, folderID: UUID(), sectionID: UUID(),
         username: "root", authMethod: .key, keyID: UUID(), password: .set("pw"), jumpHostID: UUID(), symbol: "os:debian", tint: .pink, paletteID: "night",
         fontFamily: "Menlo", fontSize: 17, startupCommand: "uptime", aiVisible: true,
         aiConfirmation: .neverConfirm, aiTab: .off)
