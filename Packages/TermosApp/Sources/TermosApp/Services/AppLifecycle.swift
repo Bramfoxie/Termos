@@ -130,7 +130,9 @@ public final class TermosAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        environment.quit.shouldTerminate()
+        // Quit from the Dock menu reaches an app in the background; its question needs the keyboard.
+        if QuitCoordinator.hasLiveWork(environment), !sender.isActive { sender.activate() }
+        return environment.quit.shouldTerminate()
     }
 
     /// Sessions keep running when the last window closes; reopening shows them again.
