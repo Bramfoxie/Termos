@@ -414,4 +414,11 @@ struct MetricTests {
         #expect(rowCenter == buttonCenter)
         #expect(PrismWindowLayout.barControl.height == PrismWindowLayout.barHeight)
     }
+
+    @Test func theRailIsAsWideAsItsLogoWithEqualInsets() {
+        let layout = PrismWindowLayout.self
+        #expect((layout.railWidth - layout.railLogo) / 2 == layout.railLogoInset)
+        #expect(layout.railItem <= layout.railWidth - 2 * PrismSpacing.s8)
+        #expect(layout.railItem > layout.railLogo)
+    }
 }

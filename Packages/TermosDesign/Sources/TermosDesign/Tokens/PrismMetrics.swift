@@ -47,6 +47,15 @@ public enum PrismWindowLayout {
     public static let barHeight: CGFloat = PrismControlSize.large.height
     /// The control size of the top bar.
     public static let barControl: PrismControlSize = .large
+    /// The side of a collapsed sidebar item and its selection.
+    public static let railItem: CGFloat = 44
+    /// The side of the logo tile on top of the collapsed sidebar.
+    public static let railLogo: CGFloat = 40
+    /// The inset of the logo tile from the top and both sides of the collapsed sidebar.
+    public static let railLogoInset: CGFloat = PrismSpacing.s12
+    /// The collapsed sidebar is as wide as its logo tile with its insets; every item is
+    /// centered on its middle.
+    public static let railWidth: CGFloat = railLogo + 2 * railLogoInset
 }
 
 /// The spacing scale. Layouts use only these values.
