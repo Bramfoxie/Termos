@@ -2,9 +2,16 @@ import AppKit
 import SwiftUI
 import TermosDesign
 import TermosSSH
+import TermosStore
 import Testing
 
 @testable import TermosApp
+
+private final class OffscreenTestWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
 
 /// A window as the app shows it: full size content under a transparent title bar.
 @MainActor
@@ -23,21 +30,22 @@ private final class TitleBarWindow {
     }
 
     init(_ root: some View, size: CGSize, configure: (NSWindow) -> Void) {
-        window = NSWindow(
-            contentRect: CGRect(origin: .zero, size: size),
+        window = OffscreenTestWindow(
+            contentRect: CGRect(origin: CGPoint(x: -30000, y: -30000), size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
         window.titlebarAppearsTransparent = true
         configure(window)
         let hosting = NSHostingView(rootView: root.environment(\.localizer, Localizer(language: .english)))
         hosting.sceneBridgingOptions = [.toolbars, .title]
         window.contentView = hosting
         host = hosting
-        // Key and on screen, so controls take clicks, but outside every display.
-        window.setFrameOrigin(CGPoint(x: -30000, y: -30000))
         window.orderFrontRegardless()
         window.makeKey()
+        window.setFrameOrigin(CGPoint(x: -30000, y: -30000))
     }
 
     func settle() async {
@@ -46,6 +54,7 @@ private final class TitleBarWindow {
             try? await Task.sleep(for: .milliseconds(5))
         }
         window.layoutIfNeeded()
+        #expect(window.alphaValue == 0 && window.ignoresMouseEvents)
     }
 
     /// The view that gets a click at `point`, in points from the top leading window corner.
@@ -102,8 +111,7 @@ private final class TitleBarWindow {
 @MainActor
 @Suite("Title bar hit testing", .removesDefaultsSuites)
 struct TitleBarHitTests {
-    /// Where the sidebar toggle has to be: right of the window buttons, inside the sidebar panel.
-    private static let toggleStrip = stride(from: 90.0, through: 240.0, by: 1.0).map { CGPoint(x: $0, y: 26) }
+    private static let navigationStrip = stride(from: 90.0, through: 150.0, by: 1.0).map { CGPoint(x: $0, y: 26) }
 
     @Test func sidebarToggleTakesClicksInBothStates() async throws {
         let environment = try await makeEnvironment()
@@ -112,17 +120,39 @@ struct TitleBarHitTests {
         defer { window.close() }
         await window.settle()
         #expect(model.showsSidebar)
-        let shown = try #require(window.firstToolbarItemSpan(in: Self.toggleStrip), "No control in the title bar strip")
-        #expect(shown.upperBound - shown.lowerBound >= 28, "The toggle is at least 28 points wide")
-        await window.click(at: CGPoint(x: (shown.lowerBound + shown.upperBound) / 2, y: 26))
-        #expect(!model.showsSidebar, "A click on the toggle hides the sidebar")
+        let sidebar = CGPoint(x: SidebarPanel.inset + SidebarPanel.width - 25, y: 30)
+        #expect(window.reachesContent(at: sidebar))
+        await window.click(at: sidebar)
+        try #require(!model.showsSidebar, "A click inside the sidebar hides it")
 
-        let hidden = try #require(window.firstToolbarItemSpan(in: Self.toggleStrip), "No control after hiding the sidebar")
-        #expect(hidden.overlaps(shown), "The toggle stays at about the same place")
+        let hidden = try #require(window.firstToolbarItemSpan(in: Self.navigationStrip), "No control beside the window buttons")
+        let zoom = try #require(window.buttonFrame(.zoomButton))
+        #expect(hidden.lowerBound > zoom.maxX)
+        #expect(hidden.upperBound < sidebar.x)
         await window.click(at: CGPoint(x: (hidden.lowerBound + hidden.upperBound) / 2, y: 26))
         #expect(model.showsSidebar, "The toggle shows the sidebar again")
-        await window.click(at: CGPoint(x: (shown.lowerBound + shown.upperBound) / 2, y: 26))
+        await window.click(at: sidebar)
         #expect(!model.showsSidebar)
+    }
+
+    @Test func hostAddressCopiesWithoutOpeningASession() async throws {
+        let pasteboard = FakePasteboard()
+        let environment = try await makeEnvironment(pasteboard: pasteboard)
+        let host = try await environment.hosts.create(NewHost(
+            label: "Test host with a title longer than the list column", hostname: "198.51.100.192", port: 65535
+        ))
+        await environment.library.reload()
+        environment.settings.homeLayout = .list
+        let model = WindowModel(environment: environment)
+        model.selection = .allHosts
+        let window = TitleBarWindow(model: model)
+        defer { window.close() }
+        await window.settle()
+
+        await window.click(at: CGPoint(x: 800, y: 109))
+        #expect(pasteboard.contents == "198.51.100.192:65535")
+        #expect(environment.sessions.handles.isEmpty)
+        #expect(host.listAddress == pasteboard.contents)
     }
 
     @Test func emptyTitleBarStillMovesTheWindow() async throws {
@@ -170,7 +200,7 @@ struct TitleBarHitTests {
         let close = try #require(settings.buttonFrame(.closeButton))
         #expect(close == expected)
         // Inside the sidebar panel, which starts at the window panel inset.
-        #expect(close.minX >= PrismRadius.windowPanelInset + 8 && close.minY >= PrismRadius.windowPanelInset + 8)
+        #expect(close.minX >= PrismRadius.windowPanelInset && close.minY >= PrismRadius.windowPanelInset)
 
         for point in [CGPoint(x: 120, y: 20), CGPoint(x: 400, y: 26), CGPoint(x: 900, y: 26)] {
             let view = try #require(settings.hitView(at: point))

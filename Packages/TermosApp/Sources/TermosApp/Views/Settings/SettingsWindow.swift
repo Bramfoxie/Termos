@@ -31,11 +31,8 @@ struct SettingsWindow: View {
         .background(AuxiliaryWindowReader(placer: placer))
         .background(WindowBackdrop(colors: [.violet, .teal], intensity: 0.7))
         .navigationTitle(Text(verbatim: l(pane.title)))
-        // A unified toolbar, even an empty one, sets the window buttons as low and as far in as
-        // in the main window, inside the sidebar panel.
-        .toolbar { ToolbarSpacer(.flexible) }
         .toolbar(removing: .title)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .toolbarVisibility(.hidden, for: .windowToolbar)
     }
 
     private var detail: some View {
@@ -91,7 +88,7 @@ struct SettingsWindow: View {
         .padding(.top, 48)
         .padding(.bottom, 12)
         .frame(maxHeight: .infinity)
-        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous), level: .strong)
+        .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous), level: .strong, shadow: .contact)
         .padding(PrismRadius.windowPanelInset)
         .ignoresSafeArea(.container, edges: .top)
         .onSubmit(of: .search) { if let first = visiblePanes.first { pane = first } }
