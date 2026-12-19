@@ -409,7 +409,9 @@ struct MetricTests {
 
     @Test func theTopBarRowIsCenteredOnTheWindowButtons() {
         // A unified toolbar puts the 14 point window buttons 19 points from the top.
-        #expect(PrismWindowLayout.gap + PrismWindowLayout.barHeight / 2 == 19 + 14 / 2)
+        let buttonCenter: CGFloat = 19 + 14 / 2
+        let rowCenter = PrismWindowLayout.gap + PrismWindowLayout.barHeight / 2
+        #expect(rowCenter == buttonCenter)
         #expect(PrismWindowLayout.barControl.height == PrismWindowLayout.barHeight)
     }
 }
