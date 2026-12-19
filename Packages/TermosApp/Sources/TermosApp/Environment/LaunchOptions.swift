@@ -12,6 +12,7 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
     case aiAccess = "ai"
     case hostEditor = "host-editor"
     case hostEditorLogin = "host-editor-login"
+    case hostEditorAppearance = "host-editor-appearance"
     case hostEditorTerminal = "host-editor-terminal"
     case hostEditorAI = "host-editor-ai"
     case hostEditorAdvanced = "host-editor-advanced"
@@ -36,6 +37,7 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
         switch self {
         case .hostEditor: .general
         case .hostEditorLogin: .login
+        case .hostEditorAppearance: .appearance
         case .hostEditorTerminal: .terminal
         case .hostEditorAI: .ai
         case .hostEditorAdvanced: .advanced

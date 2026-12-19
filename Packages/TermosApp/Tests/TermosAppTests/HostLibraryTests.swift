@@ -189,7 +189,7 @@ struct HostLibraryTests {
         let screens = HostEditorModel.Tab.allCases.compactMap { tab in
             LaunchScreen.allCases.first { $0.hostEditorTab == tab }
         }
-        #expect(screens == [.hostEditor, .hostEditorLogin, .hostEditorTerminal, .hostEditorAI, .hostEditorAdvanced])
+        #expect(screens == [.hostEditor, .hostEditorLogin, .hostEditorAppearance, .hostEditorTerminal, .hostEditorAI, .hostEditorAdvanced])
     }
 
     @Test func validationReportsEachField() async throws {

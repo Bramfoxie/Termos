@@ -13,7 +13,7 @@ public final class HostEditorModel: Identifiable {
 
     /// The panes of the editor sheet, in the order they are shown.
     public enum Tab: String, Hashable, Sendable, CaseIterable {
-        case general, login, terminal, ai, advanced
+        case general, login, appearance, terminal, ai, advanced
     }
 
     public let id = UUID()
@@ -120,6 +120,10 @@ public final class HostEditorModel: Identifiable {
     }
 
     public func error(_ field: Field) -> StoreError? { errors[field] }
+
+    public func hasErrors(on tab: Tab) -> Bool {
+        errors.keys.contains { Self.tab(for: $0) == tab }
+    }
 
     /// The tab that shows the field, or nil for an error shown under the tabs.
     public static func tab(for field: Field) -> Tab? {

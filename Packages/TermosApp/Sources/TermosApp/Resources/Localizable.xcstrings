@@ -9000,6 +9000,23 @@
         }
       }
     },
+    "hostEditor.addressNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host name or IP address, and the SSH port."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Имя хоста или IP-адрес и порт SSH."
+          }
+        }
+      }
+    },
     "hostEditor.AIVisible" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9306,6 +9323,23 @@
         }
       }
     },
+    "hostEditor.jumpHostNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect through another saved host."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключаться через другой сохранённый хост."
+          }
+        }
+      }
+    },
     "hostEditor.key" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9561,6 +9595,23 @@
         }
       }
     },
+    "hostEditor.nameNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shown in the sidebar and on tabs."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Видно в боковой панели и на вкладках."
+          }
+        }
+      }
+    },
     "hostEditor.newTitle" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9642,6 +9693,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Пароль"
+          }
+        }
+      }
+    },
+    "hostEditor.passwordNew" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New password"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новый пароль"
           }
         }
       }
