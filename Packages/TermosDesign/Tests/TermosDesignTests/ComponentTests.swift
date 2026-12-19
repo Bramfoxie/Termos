@@ -228,9 +228,9 @@ struct ComponentTests {
         let row = frames.value.first { $0.title == "Home" }
         let rail = frames.value.first { $0.title == "Sessions" }
         #expect(row?.kind == .row && row?.isSelected == true)
-        #expect(row?.frame.size == CGSize(width: 220, height: 32))
+        #expect(row?.frame.size == CGSize(width: 220, height: PrismWindowLayout.sidebarRow))
         #expect(rail?.kind == .railButton && rail?.isSelected == false)
-        #expect(rail?.frame.size == CGSize(width: PrismWindowLayout.railItem, height: PrismWindowLayout.railItem))
+        #expect(rail?.frame.size == CGSize(width: PrismWindowLayout.railItem, height: PrismWindowLayout.sidebarRow))
         #expect(rail?.frame.midX == 110)
     }
 #endif

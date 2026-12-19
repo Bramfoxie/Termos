@@ -85,14 +85,14 @@ struct SidebarLayoutTests {
         for item in items {
             #expect(item.kind == .railButton, "\(item.title) is a rail button")
             #expect(item.frame.midX == axis, "\(item.title) is centered at \(item.frame.midX), not \(axis)")
-            #expect(item.frame.width == SidebarRail.tile && item.frame.height == SidebarRail.tile)
+            #expect(item.frame.width == SidebarRail.tile && item.frame.height == PrismWindowLayout.sidebarRow)
         }
         #expect(items.filter(\.isSelected).map(\.title) == ["Example"])
         let expand = try frames.item(l(.sidebarExpand))
         let settings = try frames.item(l(.sidebarSettings))
         let lowest = items.filter { $0.title != expand.title }.map(\.frame.maxY).max() ?? 0
         #expect(expand.frame.minY >= lowest, "Expand is the last item")
-        #expect(expand.frame.minY - settings.frame.maxY == PrismSpacing.s4, "Settings sits right above expand")
+        #expect(expand.frame.minY - settings.frame.maxY == PrismWindowLayout.sidebarRowSpacing, "Settings sits right above expand")
     }
 }
 #endif

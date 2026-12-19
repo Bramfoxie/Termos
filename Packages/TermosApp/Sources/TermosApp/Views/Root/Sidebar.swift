@@ -25,7 +25,7 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: isCollapsed ? .center : .leading, spacing: isCollapsed ? PrismSpacing.s4 : 2) {
+            VStack(alignment: isCollapsed ? .center : .leading, spacing: PrismWindowLayout.sidebarRowSpacing) {
                 item(.home, title: l(.sidebarHome), icon: .symbol("square.grid.2x2"))
                 item(.sessions, title: l(.sidebarSessions), icon: .symbol("apple.terminal"), trailing: sessionsTrailing)
                 item(.forwards, title: l(.sidebarForwards), icon: .symbol("arrow.left.arrow.right"), trailing: forwardsTrailing)
@@ -38,7 +38,7 @@ struct SidebarView: View {
             .frame(maxWidth: .infinity, alignment: isCollapsed ? .center : .leading)
             SidebarDivider()
             ScrollView {
-                VStack(alignment: isCollapsed ? .center : .leading, spacing: isCollapsed ? PrismSpacing.s4 : 2) {
+                VStack(alignment: isCollapsed ? .center : .leading, spacing: PrismWindowLayout.sidebarRowSpacing) {
                     item(.allHosts, title: l(.sidebarAllHosts), icon: .symbol("square.stack.3d.up"), trailing: count(library.hosts.count))
                         .dropDestination(for: LibraryItemReference.self) { items, _ in
                             return drop(items, onFolder: nil)
@@ -284,7 +284,7 @@ struct SidebarFooter: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        VStack(alignment: isCollapsed ? .center : .leading, spacing: isCollapsed ? PrismSpacing.s4 : 2) {
+        VStack(alignment: isCollapsed ? .center : .leading, spacing: PrismWindowLayout.sidebarRowSpacing) {
             item(l(.sidebarSettings), symbol: "gearshape") { openSettings() }
             if isCollapsed {
                 item(l(.sidebarExpand), symbol: "sidebar.leading") { model.showsSidebar = true }

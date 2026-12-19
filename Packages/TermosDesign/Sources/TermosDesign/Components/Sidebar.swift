@@ -113,7 +113,7 @@ struct SidebarIcon: View {
     }
 }
 
-/// A square icon button of the collapsed sidebar, with the fills of a sidebar row. The title
+/// An icon button of the collapsed sidebar, with the height and fills of a sidebar row. The title
 /// is its tooltip and accessibility label; `badge` draws a live dot or a waiting count on the
 /// corner, and a plain count only reaches VoiceOver.
 public struct SidebarRailButton: View {
@@ -140,8 +140,8 @@ public struct SidebarRailButton: View {
 
     public var body: some View {
         Button(action: action) {
-            SidebarIcon(icon: icon, size: side * 0.55)
-                .frame(width: side, height: side)
+            SidebarIcon(icon: icon, size: 22)
+                .frame(width: side, height: PrismWindowLayout.sidebarRow)
                 .overlay(alignment: .topTrailing) { badgeView }
         }
         .buttonStyle(SidebarRowStyle(isSelected: isSelected, side: side))
@@ -224,7 +224,7 @@ extension View {
 
 struct SidebarRowStyle: ButtonStyle {
     var isSelected: Bool
-    /// The side of a square rail button; rows are 32 points high and as wide as their content.
+    /// The width of a rail button; rows are as wide as their content. Both have the row height.
     var side: CGFloat? = nil
 
     func makeBody(configuration: Configuration) -> some View {
@@ -247,7 +247,7 @@ struct SidebarRowBody: View {
         let shape = RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous)
         configuration.label
             .padding(.horizontal, side == nil ? 10 : 0)
-            .frame(width: side, height: side ?? 32)
+            .frame(width: side, height: PrismWindowLayout.sidebarRow)
             .background {
                 if isSelected {
                     shape
