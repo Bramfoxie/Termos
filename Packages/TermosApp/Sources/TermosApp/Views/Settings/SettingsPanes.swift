@@ -82,9 +82,11 @@ private struct AccentSwatches: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .focusable()
+        .focusable(interactions: .activate)
         .focused($focused, equals: accent)
         .focusEffectDisabled()
+        .onKeyPress(.space) { selection = accent; return .handled }
+        .onKeyPress(.return) { selection = accent; return .handled }
         .prismFocusRing(focused == accent, in: Circle())
         .help(name)
         .accessibilityLabel(name)
