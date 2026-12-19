@@ -7,7 +7,7 @@ import Testing
 
 @testable import TermosApp
 
-private final class OffscreenTestWindow: NSWindow {
+final class OffscreenTestWindow: NSWindow {
     private(set) var dragRequests = 0
     private(set) var zoomRequests = 0
 
@@ -35,7 +35,7 @@ private final class TopBarObservation {
 
 /// A window as the app shows it: full size content under a transparent title bar.
 @MainActor
-private final class TitleBarWindow {
+final class TitleBarWindow {
     let window: OffscreenTestWindow
     let host: NSView
 

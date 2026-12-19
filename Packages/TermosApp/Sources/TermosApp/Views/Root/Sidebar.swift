@@ -237,14 +237,12 @@ private struct SidebarDivider: View {
 }
 
 /// The expanded sidebar: a glass panel with the window buttons and the app name in its header
-/// row, the navigation, and the collapse and settings buttons at the bottom.
+/// row, the navigation, and Settings and Collapse sidebar at the bottom.
 struct SidebarPanel: View {
     static let width: CGFloat = 240
 
     @Bindable var model: WindowModel
     let preservesTopSafeArea: Bool
-    @Environment(\.localizer) private var l
-    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         GlassPanel(padding: 0) {
@@ -253,7 +251,7 @@ struct SidebarPanel: View {
                 SidebarDivider()
                 SidebarView(model: model)
                 SidebarDivider()
-                footer
+                SidebarFooter(model: model)
             }
         }
         .frame(width: Self.width)
@@ -275,18 +273,37 @@ struct SidebarPanel: View {
         .frame(height: PrismWindowLayout.barHeight)
         .background(BarDragArea())
     }
+}
 
-    private var footer: some View {
-        HStack(spacing: PrismSpacing.s8) {
-            Button { model.showsSidebar = false } label: {
-                Label { Text(verbatim: l(.sidebarCollapse)) } icon: { Image(systemName: "sidebar.leading") }
+/// The last group of the sidebar: Settings, then Collapse or Expand sidebar as the very last
+/// item. Both are actions drawn as sidebar items, so neither ever shows the selected state.
+struct SidebarFooter: View {
+    @Bindable var model: WindowModel
+    var isCollapsed = false
+    @Environment(\.localizer) private var l
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        VStack(alignment: isCollapsed ? .center : .leading, spacing: isCollapsed ? PrismSpacing.s4 : 2) {
+            item(l(.sidebarSettings), symbol: "gearshape") { openSettings() }
+            if isCollapsed {
+                item(l(.sidebarExpand), symbol: "sidebar.leading") { model.showsSidebar = true }
+            } else {
+                item(l(.sidebarCollapse), symbol: "sidebar.leading") { model.showsSidebar = false }
             }
-            .buttonStyle(.prism(.secondary, fullWidth: true))
-            .help(Text(verbatim: l(.sidebarCollapse)))
-            PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings), style: .plain) { openSettings() }
-                .help(Text(verbatim: l(.sidebarSettings)))
         }
-        .padding(10)
+        .padding(.horizontal, isCollapsed ? 0 : 10)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: isCollapsed ? .center : .leading)
+    }
+
+    @ViewBuilder
+    private func item(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        if isCollapsed {
+            SidebarRailButton(title, icon: .symbol(symbol), side: SidebarRail.tile, action: action)
+        } else {
+            SidebarRow(title, icon: .symbol(symbol), action: action)
+        }
     }
 }
 
@@ -304,8 +321,6 @@ struct SidebarRail: View {
     @Binding var revealsWindowButtons: Bool
     @State private var isPointerInside = false
     @FocusState private var logoFocused: Bool
-    @Environment(\.localizer) private var l
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.prismAppearance) private var appearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -316,12 +331,7 @@ struct SidebarRail: View {
                 SidebarDivider()
                 SidebarView(model: model, isCollapsed: true)
                 SidebarDivider()
-                VStack(spacing: PrismSpacing.s8) {
-                    PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings), style: .plain, diameter: Self.tile) { openSettings() }
-                        .help(Text(verbatim: l(.sidebarSettings)))
-                    TopBarIconButton(systemImage: "sidebar.leading", title: l(.sidebarExpand)) { model.showsSidebar = true }
-                }
-                .padding(.vertical, 10)
+                SidebarFooter(model: model, isCollapsed: true)
             }
         }
         .frame(width: Self.width)
