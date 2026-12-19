@@ -35,6 +35,21 @@ struct HostContextMenu: View {
                 .disabled(host.folderID == folder.id)
             }
         } label: { Text(verbatim: l(.hostMoveToFolder)) }
+        if let sections = environment.library.folder(host.folderID)?.sections, !sections.isEmpty {
+            Menu {
+                Button { Task { await window.actions.moveHost(host.id, toSection: nil) } } label: {
+                    Text(verbatim: l(.hostNoSection))
+                }
+                .disabled(host.sectionID == nil)
+                Divider()
+                ForEach(sections) { section in
+                    Button { Task { await window.actions.moveHost(host.id, toSection: section.id) } } label: {
+                        Text(verbatim: section.title)
+                    }
+                    .disabled(host.sectionID == section.id)
+                }
+            } label: { Text(verbatim: l(.hostMoveToSection)) }
+        }
         Button { window.newRoute(toHost: host.id) } label: { Text(verbatim: l(.hostAddRoute)) }
         if let scope = reorderScope {
             Divider()
@@ -53,6 +68,8 @@ struct HostCard: View {
     let host: HostSnapshot
     @Bindable var window: WindowModel
     var reorderScope: [UUID]?
+    /// True in a folder shown by section: hosts of other sections dropped here join this one.
+    var takesSectionDrops = false
     var now: Date
     @Environment(\.localizer) private var l
 
@@ -68,7 +85,7 @@ struct HostCard: View {
             pinLabel: host.isPinned ? l(.hostPinned) : nil,
             action: { window.actions.connect(.host(host.id)) }
         )
-        .hostInteractions(host: host, window: window, reorderScope: reorderScope)
+        .hostInteractions(host: host, window: window, reorderScope: reorderScope, takesSectionDrops: takesSectionDrops)
         .accessibilityHint(Text(verbatim: l(.hostConnectHint)))
     }
 }
@@ -78,6 +95,8 @@ struct HostRow: View {
     let host: HostSnapshot
     @Bindable var window: WindowModel
     var reorderScope: [UUID]?
+    /// True in a folder shown by section: hosts of other sections dropped here join this one.
+    var takesSectionDrops = false
     var now: Date
     @Environment(\.localizer) private var l
 
@@ -93,7 +112,7 @@ struct HostRow: View {
             addressButton: hostAddressButton(host, localizer: l, pasteboard: environment.pasteboard),
             action: { window.actions.connect(.host(host.id)) }
         )
-        .hostInteractions(host: host, window: window, reorderScope: reorderScope)
+        .hostInteractions(host: host, window: window, reorderScope: reorderScope, takesSectionDrops: takesSectionDrops)
         .accessibilityHint(Text(verbatim: l(.hostConnectHint)))
     }
 }
@@ -124,8 +143,10 @@ func hostAddressButton(_ host: HostSnapshot, localizer: Localizer, pasteboard: a
 
 extension View {
     /// Context menu, drag source and drop target for reordering, plus accessibility actions.
-    func hostInteractions(host: HostSnapshot, window: WindowModel, reorderScope: [UUID]?) -> some View {
-        modifier(HostInteractions(host: host, window: window, reorderScope: reorderScope))
+    func hostInteractions(
+        host: HostSnapshot, window: WindowModel, reorderScope: [UUID]?, takesSectionDrops: Bool = false
+    ) -> some View {
+        modifier(HostInteractions(host: host, window: window, reorderScope: reorderScope, takesSectionDrops: takesSectionDrops))
     }
 }
 
@@ -133,8 +154,29 @@ private struct HostInteractions: ViewModifier {
     let host: HostSnapshot
     let window: WindowModel
     let reorderScope: [UUID]?
+    let takesSectionDrops: Bool
     @State private var isTargeted = false
     @Environment(\.localizer) private var l
+
+    private var acceptsDrops: Bool { reorderScope != nil || takesSectionDrops }
+
+    /// Reorders a host of this list before this one, or moves a host of another section of the
+    /// same folder into this host's section, before it when the list is in manual order.
+    private func drop(_ items: [String]) -> Bool {
+        var moved = false
+        for case .host(let id) in items.compactMap(HostListDrop.init) where id != host.id {
+            if let scope = reorderScope, scope.contains(id) {
+                moved = true
+                Task { await window.actions.moveHost(id, before: host.id, visible: scope) }
+            } else if takesSectionDrops, let dragged = window.environment.library.host(id),
+                      dragged.folderID == host.folderID, dragged.sectionID != host.sectionID {
+                moved = true
+                let target = reorderScope == nil ? nil : host.id
+                Task { await window.actions.moveHost(id, toSection: host.sectionID, before: target) }
+            }
+        }
+        return moved
+    }
 
     func body(content: Content) -> some View {
         content
@@ -142,15 +184,9 @@ private struct HostInteractions: ViewModifier {
             .draggable(LibraryItemReference.host(host.id)) {
                 HostDragPreview(host: host, window: window)
             }
-            .dropDestination(for: LibraryItemReference.self) { items, _ in
-                guard let scope = reorderScope else { return false }
-                var moved = false
-                for case .host(let id) in items where id != host.id && scope.contains(id) {
-                    moved = true
-                    Task { await window.actions.moveHost(id, before: host.id, visible: scope) }
-                }
-                return moved
-            } isTargeted: { isTargeted = $0 && reorderScope != nil }
+            .dropDestination(for: String.self) { items, _ in
+                drop(items)
+            } isTargeted: { isTargeted = $0 && acceptsDrops }
             .overlay(alignment: .leading) {
                 if isTargeted {
                     Capsule().fill(PrismColorToken.accent).frame(width: 3).padding(.vertical, 6).offset(x: -8)

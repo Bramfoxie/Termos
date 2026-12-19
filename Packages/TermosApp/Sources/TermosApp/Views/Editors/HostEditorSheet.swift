@@ -215,6 +215,31 @@ struct HostEditorSheet: View {
             SettingsRow(title: l(.hostEditorFolder)) {
                 folderMenu.frame(width: fieldWidth)
             }
+            if !editor.sections.isEmpty {
+                SettingsRow(title: l(.hostEditorSection)) {
+                    sectionMenu.frame(width: fieldWidth)
+                }
+            }
+            if let error = editor.error(.folder) {
+                inlineError(l(error))
+            }
+        }
+    }
+
+    private var sectionMenu: some View {
+        let selected = editor.sections.first { $0.id == editor.sectionID }
+        return PrismMenuField(accessibilityLabel: l(.hostEditorSection)) {
+            Button { editor.sectionID = nil } label: { Text(verbatim: l(.hostNoSection)) }
+            Divider()
+            ForEach(editor.sections) { section in
+                Button { editor.sectionID = section.id } label: { Text(verbatim: section.title) }
+            }
+        } label: {
+            if let selected {
+                Text(verbatim: selected.title)
+            } else {
+                Text(verbatim: l(.hostNoSection)).foregroundStyle(PrismColorToken.inkSecondary)
+            }
         }
     }
 

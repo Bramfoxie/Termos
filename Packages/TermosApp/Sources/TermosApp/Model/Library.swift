@@ -160,6 +160,12 @@ public final class Library {
         return hostFolders.first { $0.id == id } ?? forwardFolders.first { $0.id == id }
     }
 
+    /// A section of any host folder.
+    public func section(_ id: UUID?) -> FolderSectionSnapshot? {
+        guard let id else { return nil }
+        return hostFolders.lazy.compactMap { $0.section(id) }.first
+    }
+
     public func key(_ id: UUID?) -> KeySnapshot? {
         guard let id else { return nil }
         return keys.first { $0.id == id }

@@ -24,7 +24,14 @@ public final class HostEditorModel: Identifiable {
     public var label = "" { didSet { clearError(.name) } }
     public var hostname = "" { didSet { clearError(.address) } }
     public var portText = "22" { didSet { clearError(.port) } }
-    public var folderID: UUID? { didSet { clearError(.folder) } }
+    public var folderID: UUID? {
+        didSet {
+            clearError(.folder)
+            if folderID != oldValue { sectionID = nil }
+        }
+    }
+    /// A section of `folderID`, or nil. Choosing another folder clears it.
+    public var sectionID: UUID? { didSet { clearError(.folder) } }
     public var color: HostColor
     public var symbol: HostSymbol = Presentation.defaultHostSymbol
     public var jumpHostID: UUID? { didSet { clearError(.jumpHost) } }
@@ -97,6 +104,7 @@ public final class HostEditorModel: Identifiable {
         hostname = host.hostname
         portText = String(host.port)
         folderID = host.folderID
+        sectionID = host.sectionID
         color = Presentation.color(tint: host.tint, id: host.id)
         symbol = host.symbol.map(HostSymbolCoding.decode) ?? Presentation.defaultHostSymbol
         jumpHostID = host.jumpHostID
@@ -115,6 +123,9 @@ public final class HostEditorModel: Identifiable {
     }
 
     public var library: Library { environment.library }
+
+    /// The sections the draft's folder offers; empty without a folder.
+    public var sections: [FolderSectionSnapshot] { library.folder(folderID)?.sections ?? [] }
 
     /// Hosts that can be the jump host without forming a cycle.
     public var jumpHostCandidates: [HostSnapshot] {
@@ -235,6 +246,7 @@ public final class HostEditorModel: Identifiable {
         draft.hostname = hostname
         draft.port = port
         draft.folderID = folderID
+        draft.sectionID = sectionID
         draft.username = username
         draft.authMethod = authMethod
         draft.keyID = authMethod == .key ? keyID : nil
@@ -298,7 +310,7 @@ public final class HostEditorModel: Identifiable {
         case .invalidPort: .port
         case .invalidUsername: .username
         case .jumpHostCycle, .unknownHost: .jumpHost
-        case .unknownFolder, .folderKindMismatch: .folder
+        case .unknownFolder, .folderKindMismatch, .unknownSection: .folder
         case .unknownKey: .key
         case .secretRequired, .secretNotAllowed: .password
         case .invalidFontSize: .fontSize

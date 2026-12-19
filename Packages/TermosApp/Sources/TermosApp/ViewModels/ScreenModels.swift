@@ -83,8 +83,23 @@ struct HostStatus: Equatable {
 @MainActor
 @Observable
 public final class HostsViewModel {
+    /// The hosts of one section of a folder, or of no section, as the list shows them.
+    public struct HostGroup: Identifiable, Sendable {
+        /// Nil for the hosts without a section, which are shown first and without a heading.
+        public let section: FolderSectionSnapshot?
+        /// Empty while the section is collapsed.
+        public let hosts: [HostSnapshot]
+        /// The hosts of the section, those that match while searching.
+        public let count: Int
+        public let isCollapsed: Bool
+
+        public var id: UUID? { section?.id }
+    }
+
     public let folderID: UUID?
     public var searchText = ""
+    /// The section whose title is being edited in place.
+    public var renamingSection: UUID?
 
     @ObservationIgnored let environment: AppEnvironment
 
@@ -121,7 +136,53 @@ public final class HostsViewModel {
 
     /// Manual reordering is offered only in manual order without a search.
     public var canReorder: Bool {
-        sortOrder == .manual && searchText.trimmingCharacters(in: .whitespaces).isEmpty
+        sortOrder == .manual && !isSearching
+    }
+
+    public var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// The sections of the folder; empty for all hosts, which are never shown in sections.
+    public var sections: [FolderSectionSnapshot] {
+        folderID == nil ? [] : folder?.sections ?? []
+    }
+
+    public var showsSections: Bool { !sections.isEmpty }
+
+    /// The visible hosts by section: hosts without a section first, then each section in order.
+    /// A search hides sections without a match and shows the matches of collapsed sections.
+    public var groups: [HostGroup] {
+        let sections = sections
+        let visible = visibleHosts
+        let known = Set(sections.map(\.id))
+        let searching = isSearching
+        var result: [HostGroup] = []
+        let loose = visible.filter { $0.sectionID.map { !known.contains($0) } ?? true }
+        if !loose.isEmpty {
+            result.append(HostGroup(section: nil, hosts: loose, count: loose.count, isCollapsed: false))
+        }
+        for section in sections {
+            let hosts = visible.filter { $0.sectionID == section.id }
+            if searching && hosts.isEmpty { continue }
+            let collapsed = section.isCollapsed && !searching
+            result.append(HostGroup(section: section, hosts: collapsed ? [] : hosts, count: hosts.count, isCollapsed: collapsed))
+        }
+        return result
+    }
+
+    /// Adds a section titled `title` at the end of the folder and starts editing its title.
+    public func newSection(title: String, actions: LibraryActions) async {
+        guard let folderID, let section = await actions.createSection(in: folderID, title: title) else { return }
+        renamingSection = section.id
+    }
+
+    /// Saves a non-empty title and ends editing. An empty title keeps the previous one.
+    public func finishRenaming(_ id: UUID, title: String, actions: LibraryActions) async {
+        if renamingSection == id { renamingSection = nil }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        await actions.renameSection(id, title: trimmed)
     }
 }
 

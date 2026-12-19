@@ -41,6 +41,59 @@ public final class LibraryActions {
         return created
     }
 
+    /// Puts the host in `section` of its folder, or in no section, after the hosts already there.
+    public func moveHost(_ id: UUID, toSection section: UUID?) async {
+        guard let host = library.host(id), host.sectionID != section else { return }
+        await moveHost(id, toSection: section, before: nil)
+    }
+
+    /// Puts the host in `section` of its folder, or in no section, at the slot of `target` among
+    /// the hosts of that section, or after them with no target.
+    public func moveHost(_ id: UUID, toSection section: UUID?, before target: UUID?) async {
+        guard let host = library.host(id), let folder = host.folderID else { return }
+        let visible = library.hosts(in: folder).filter { $0.sectionID == section || $0.id == id }.map(\.id)
+        let order = Ordering.move(id, before: target, visible: visible, all: library.hosts.map(\.id))
+        await perform {
+            if host.sectionID != section { _ = try await environment.hosts.setSection(section, for: id) }
+            if let order { _ = try await environment.hosts.reorder(order) }
+        }
+    }
+
+    /// Adds a section after the last one of `folder` and returns it.
+    @discardableResult
+    public func createSection(in folder: UUID, title: String) async -> FolderSectionSnapshot? {
+        var created: FolderSectionSnapshot?
+        await perform { created = try await environment.folders.createSection(in: folder, title: title) }
+        return created
+    }
+
+    public func renameSection(_ id: UUID, title: String) async {
+        guard library.section(id)?.title != title else { return }
+        await perform { _ = try await environment.folders.renameSection(id, title: title) }
+    }
+
+    public func setSectionCollapsed(_ collapsed: Bool, section id: UUID) async {
+        await perform { _ = try await environment.folders.setSectionCollapsed(collapsed, for: id) }
+    }
+
+    /// Moves the section `id` of `folder` to the slot of `target`, or to the end with no target.
+    public func moveSection(_ id: UUID, before target: UUID?, in folder: UUID) async {
+        let ids = library.folder(folder)?.sections.map(\.id) ?? []
+        guard let order = Ordering.move(id, before: target, visible: ids, all: ids) else { return }
+        await perform { _ = try await environment.folders.reorderSections(in: folder, order) }
+    }
+
+    public func stepSection(_ id: UUID, by offset: Int, in folder: UUID) async {
+        let ids = library.folder(folder)?.sections.map(\.id) ?? []
+        guard let order = Ordering.step(id, by: offset, visible: ids, all: ids) else { return }
+        await perform { _ = try await environment.folders.reorderSections(in: folder, order) }
+    }
+
+    /// Deletes the section. Its hosts stay in the folder without a section.
+    public func deleteSection(_ id: UUID) async {
+        await perform { try await environment.folders.deleteSection(id) }
+    }
+
     public func moveHost(_ id: UUID, toFolder folder: UUID?) async {
         guard let host = library.host(id), host.folderID != folder else { return }
         await perform {
