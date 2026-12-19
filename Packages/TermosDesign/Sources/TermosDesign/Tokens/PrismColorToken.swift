@@ -89,14 +89,14 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
         case (true, true): value = entry.darkContrast ?? entry.dark
         }
         if appearance.accent != .violet {
-            let tint = appearance.accent.base(systemColor: appearance.systemAccent)
+            let tint = appearance.accent.lightSource(systemColor: appearance.systemAccent)
             switch self {
             case .accent, .accentSoft, .accentMark, .terminalSelection:
                 value = value.tinted(with: tint)
             case .background, .surface, .surfaceOutline, .field, .controlHover, .controlPressed, .controlOutline,
                  .disabledFill, .disabledInk, .disabledOutline, .glassSurface, .glassFill, .glassStrong,
                  .glassBright, .sheetFill, .rimHighlight, .scrim:
-                value = value.harmonized(with: tint)
+                value = value.rotatingHue(to: tint)
             default: break
             }
         }

@@ -12,16 +12,17 @@ public enum PrismAccent: String, CaseIterable, Identifiable, Sendable {
 
     public var id: Self { self }
 
-    func base(systemColor: PrismRGBA?) -> PrismRGBA {
+    /// The color of the accent as a light source, for washes and decorative tiles.
+    public func lightSource(systemColor: PrismRGBA?) -> PrismRGBA {
         switch self {
-        case .violet: PrismRGBA(hex: 0x8B5CF6)
-        case .blue: PrismRGBA(hex: 0x2977D8)
-        case .teal: PrismRGBA(hex: 0x008D90)
-        case .green: PrismRGBA(hex: 0x339342)
-        case .orange: PrismRGBA(hex: 0xE0711D)
-        case .pink: PrismRGBA(hex: 0xD54689)
-        case .graphite: PrismRGBA(hex: 0x727272)
-        case .system: systemColor ?? PrismAccent.blue.base(systemColor: nil)
+        case .violet: HostColor.violet.rgba
+        case .blue: PrismRGBA(hex: 0x3B82F6)
+        case .teal: PrismRGBA(hex: 0x14B8A6)
+        case .green: PrismRGBA(hex: 0x22C55E)
+        case .orange: PrismRGBA(hex: 0xF97316)
+        case .pink: PrismRGBA(hex: 0xEC4899)
+        case .graphite: PrismRGBA(hex: 0x8B8D96)
+        case .system: systemColor ?? PrismAccent.blue.lightSource(systemColor: nil)
         }
     }
 
@@ -50,13 +51,5 @@ extension PrismRGBA {
             }
         }
         return tint.mixed(with: endpoint, amount: (low + high) / 2).withAlpha(alpha)
-    }
-
-    func harmonized(with tint: PrismRGBA) -> PrismRGBA {
-        let chroma = max(red, green, blue) - min(red, green, blue)
-        let tintChroma = max(tint.red, tint.green, tint.blue) - min(tint.red, tint.green, tint.blue)
-        let gray = PrismRGBA(red: 0.5, green: 0.5, blue: 0.5)
-        let strength = min(1, chroma / max(tintChroma, 0.01))
-        return tinted(with: gray.mixed(with: tint, amount: strength))
     }
 }

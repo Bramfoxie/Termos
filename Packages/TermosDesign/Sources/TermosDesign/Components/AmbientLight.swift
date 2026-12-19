@@ -32,7 +32,9 @@ struct LightBlob: Sendable {
 /// The host colored light across the top of a screen. One to three colors spread from left
 /// to right; home uses the colors of the live sessions.
 public struct AmbientWash: View {
+    /// Nil for the accent light, which then has `count` sources.
     var colors: [PrismRGBA]?
+    var count: Int
     var intensity: Double
 
     @Environment(\.prismAppearance) private var appearance
@@ -40,11 +42,14 @@ public struct AmbientWash: View {
     /// - Parameter intensity: multiplies the light, 0...1.
     public init(colors: [HostColor], intensity: Double = 1) {
         self.colors = colors.prefix(3).map(\.rgba)
+        self.count = self.colors?.count ?? 0
         self.intensity = intensity
     }
 
-    public init(intensity: Double = 1) {
+    /// Light in the accent color, laid out like `count` host colors.
+    public init(accentLights count: Int, intensity: Double = 1) {
         self.colors = nil
+        self.count = min(max(count, 1), 3)
         self.intensity = intensity
     }
 
@@ -67,7 +72,8 @@ public struct AmbientWash: View {
     }
 
     private var blobs: [LightBlob] {
-        let colors = colors ?? [appearance.accent.base(systemColor: appearance.systemAccent)]
+        let accent = appearance.accent.lightSource(systemColor: appearance.systemAccent)
+        let colors = colors ?? Array(repeating: accent, count: count)
         let layouts: [(UnitPoint, CGFloat, CGFloat, Double)] = switch colors.count {
         case 1: [(UnitPoint(x: 0.5, y: -0.08), 720, 380, Self.peakOpacity)]
         case 2: [(UnitPoint(x: 0.25, y: -0.06), 560, 340, Self.peakOpacity), (UnitPoint(x: 0.75, y: -0.08), 560, 340, 0.50)]

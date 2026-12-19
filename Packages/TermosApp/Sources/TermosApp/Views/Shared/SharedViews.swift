@@ -56,7 +56,7 @@ struct WindowBackdrop: View {
                 if accent == .violet {
                     AmbientWash(colors: colors, intensity: intensity)
                 } else {
-                    AmbientWash(intensity: intensity)
+                    AmbientWash(accentLights: colors.count, intensity: intensity)
                 }
             }
             .frame(height: 520)

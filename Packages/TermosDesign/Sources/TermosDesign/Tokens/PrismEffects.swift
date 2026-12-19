@@ -31,9 +31,9 @@ public struct PrismShadow: Hashable, Sendable {
     public static func recipe(_ kind: Kind, in appearance: PrismAppearance) -> PrismShadow {
         let shadow = violetRecipe(kind, in: appearance)
         guard appearance.accent != .violet else { return shadow }
-        let tint = appearance.accent.base(systemColor: appearance.systemAccent)
+        let source = appearance.accent.lightSource(systemColor: appearance.systemAccent)
         return PrismShadow(drops: shadow.drops.map {
-            Drop(color: $0.color.harmonized(with: tint), radius: $0.radius, y: $0.y)
+            Drop(color: $0.color.rotatingHue(to: source), radius: $0.radius, y: $0.y)
         })
     }
 

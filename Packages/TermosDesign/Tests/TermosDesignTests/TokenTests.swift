@@ -239,7 +239,7 @@ struct ColorTokenTests {
             let flags = InteractionFlags(hovered: false, pressed: false, focused: false, enabled: true, forced: state)
             let standard = ControlChrome(shape: size.shape, flags: flags, solid: nil, hasError: false)
             let selected = ControlChrome(shape: size.shape, flags: flags, solid: .accent, hasError: false)
-            let colors = HostColor.allCases.map(\.rgba) + [appearance.accent.base(systemColor: appearance.systemAccent)]
+            let colors = HostColor.allCases.map(\.rgba) + [appearance.accent.lightSource(systemColor: appearance.systemAccent)]
             for color in colors {
                 let wash = color.withAlpha(AmbientWash.peakOpacity * AmbientWash.opacity(in: appearance)).composited(over: page)
                 let backdrop = glass.composited(over: wash)
@@ -313,6 +313,28 @@ struct ColorTokenTests {
         }
         let hairline = PrismColorToken.hairline
         #expect(hairline.rgba(in: high).alpha >= hairline.rgba(in: normal).alpha)
+    }
+
+    @Test("The window keeps the lightness and chroma of violet in the accent hue", arguments: [ColorScheme.light, .dark])
+    func windowKeepsTheVioletRange(_ scheme: ColorScheme) {
+        let violet = PrismColorToken.background.rgba(in: PrismAppearance(colorScheme: scheme))
+        for accent in [PrismAccent.blue, .teal, .green, .orange, .pink] {
+            var appearance = PrismAppearance(colorScheme: scheme)
+            appearance.accent = accent
+            let value = PrismColorToken.background.rgba(in: appearance)
+            #expect(abs(value.relativeLuminance - violet.relativeLuminance) < 0.005, "\(accent)")
+            #expect(value.chroma >= violet.chroma * 0.85, "\(accent): \(value.chroma) of \(violet.chroma)")
+        }
+    }
+
+    @Test("Accent lights are as bright and colorful as the violet light")
+    func accentLights() {
+        let violet = PrismAccent.violet.lightSource(systemColor: nil)
+        for accent in [PrismAccent.blue, .teal, .green, .orange, .pink] {
+            let light = accent.lightSource(systemColor: nil)
+            #expect((violet.oklab.lightness - 0.01...0.75).contains(light.oklab.lightness), "\(accent)")
+            #expect(light.chroma >= 0.12, "\(accent): \(light.chroma)")
+        }
     }
 
     @Test("Shadows take the hue of the accent", arguments: [ColorScheme.light, .dark])
