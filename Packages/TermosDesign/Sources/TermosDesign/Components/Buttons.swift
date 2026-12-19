@@ -108,6 +108,7 @@ struct PrismButtonLabelStyle: LabelStyle {
 public struct PrismIconButton: View {
     public enum Style: Sendable {
         case glass
+        case plain
         /// Adds horizontal space inside a toolbar group.
         case toolbar
     }
@@ -171,14 +172,36 @@ struct PrismIconButtonBody: View {
         let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
         let size = PrismControlSize.allCases.min { abs($0.height - diameter) < abs($1.height - diameter) } ?? .regular
         let width = size.height + (style == .toolbar ? PrismSpacing.s4 : 0)
+        let shape = size.shape
         configuration.label
             .font(.system(size: size.fontSize, weight: .semibold))
             .foregroundStyle(!isEnabled ? PrismColorToken.disabledInk : isActive ? .onAccent : .inkSecondary)
             .frame(width: width, height: size.height)
-            .controlChrome(size: size, flags: flags, solid: isActive ? .accent : nil)
+            .modifier(IconButtonChrome(plain: style == .plain, size: size, flags: flags, solid: isActive ? .accent : nil))
+            .contentShape(shape)
             .onHover { isHovering = $0 }
             .focusEffectDisabled()
             .prismAnimation(PrismMotion.quick, value: flags)
+    }
+}
+
+private struct IconButtonChrome: ViewModifier {
+    var plain: Bool
+    var size: PrismControlSize
+    var flags: InteractionFlags
+    var solid: PrismColorToken?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if plain {
+            let fill = solid ?? (flags.isPressed ? .controlPressed : flags.isHovered ? .controlHover : nil)
+            content
+                .background {
+                    if let fill { size.shape.fill(fill) }
+                }
+                .prismFocusRing(flags.isFocused, in: size.shape)
+        } else {
+            content.controlChrome(size: size, flags: flags, solid: solid)
+        }
     }
 }
 

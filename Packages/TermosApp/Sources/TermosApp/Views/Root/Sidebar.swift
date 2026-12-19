@@ -156,7 +156,7 @@ struct SidebarView: View {
                     .tracking(-0.14)
                     .foregroundStyle(PrismColorToken.inkPrimary)
                 Spacer()
-                PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings), style: .toolbar, diameter: 26) {
+                PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings), style: .plain, diameter: 26) {
                     openSettings()
                 }
                 .help(Text(verbatim: l(.sidebarSettings)))
@@ -222,16 +222,18 @@ struct SidebarView: View {
 struct SidebarPanel: View {
     static let width: CGFloat = 240
     static let inset = PrismRadius.windowPanelInset
-    /// Leaves room for the window buttons and the sidebar toggle of the toolbar, which sit
-    /// over the panel.
-    private static let headerHeight: CGFloat = 44
-
     @Bindable var model: WindowModel
+    @Environment(\.localizer) private var l
 
     var body: some View {
         GlassPanel(padding: 0) {
             VStack(spacing: 0) {
-                Color.clear.frame(height: Self.headerHeight)
+                PrismIconButton(systemImage: "sidebar.leading", accessibilityLabel: l(.menuHideSidebar), style: .plain, diameter: 30) {
+                    model.showsSidebar = false
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .frame(height: 44)
+                .padding(.trailing, 10)
                 SidebarView(model: model)
             }
         }

@@ -129,20 +129,11 @@ struct MainWindow: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { libraryWidth = $0 }
         .animation(.smooth(duration: 0.2), value: showsEditor)
         .animation(.smooth(duration: 0.25), value: model.showsSidebar)
-        // The toggle is a toolbar item in both states. A button drawn by the sidebar under the
-        // title bar gets no clicks: the toolbar view lies above the content there.
-        // Over the panel the toggle has no glass backing, which would touch the panel edge.
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if model.showsSidebar {
-                    PrismIconButton(systemImage: "sidebar.leading", accessibilityLabel: l(.menuHideSidebar), style: .toolbar, diameter: 30) {
-                        model.showsSidebar = false
-                    }
-                } else {
-                    ToolbarGroup {
-                        PrismIconButton(systemImage: "sidebar.leading", accessibilityLabel: l(.menuShowSidebar), style: .toolbar, diameter: 30) {
-                            model.showsSidebar = true
-                        }
+                if !model.showsSidebar {
+                    PrismIconButton(systemImage: "sidebar.leading", accessibilityLabel: l(.menuShowSidebar), style: .plain, diameter: 30) {
+                        model.showsSidebar = true
                     }
                 }
             }
