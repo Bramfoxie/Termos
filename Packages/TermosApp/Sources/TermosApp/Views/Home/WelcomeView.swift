@@ -10,6 +10,10 @@ struct WelcomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                ScreenHeader(title: l(.homeTitle)) {
+                    NewHostButton(window: window)
+                }
+                .padding(.bottom, 32)
                 StorageWarningBanner()
                     .frame(maxWidth: 720)
                     .padding(.bottom, 24)
@@ -37,9 +41,7 @@ struct WelcomeView: View {
                 .frame(maxWidth: 740)
                 .padding(.top, 40)
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 90)
-            .padding(.bottom, 40)
+            .pageInsets(bottom: 40)
             .frame(maxWidth: .infinity)
         }
     }

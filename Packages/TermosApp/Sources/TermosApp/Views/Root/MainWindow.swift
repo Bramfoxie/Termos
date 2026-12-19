@@ -106,6 +106,7 @@ struct MainWindow: View {
         let isCovered = showsEditor && placement == .over
         return ZStack(alignment: .topLeading) {
             DetailView(model: model)
+                .ignoresSafeArea(.container, edges: model.showsSidebar ? .top : [])
                 .safeAreaPadding(.leading, sidebarWidth)
                 .safeAreaPadding(.trailing, showsEditor && placement == .beside ? EditorPlacement.panelWidth + EditorPlacement.inset : 0)
                 .accessibilityHidden(isCovered)
@@ -141,6 +142,7 @@ struct MainWindow: View {
         }
         .navigationTitle(Text(verbatim: title))
         .toolbar(removing: .title)
+        .toolbarVisibility(model.showsSidebar ? .hidden : .visible, for: .windowToolbar)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onAppear(perform: restoreSelection)
         .onChange(of: model.selection) { _, selection in

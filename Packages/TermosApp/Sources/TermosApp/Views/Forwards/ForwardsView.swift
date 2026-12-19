@@ -20,9 +20,8 @@ struct ForwardsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                header.padding(.bottom, 20)
                 StorageWarningBanner().padding(.bottom, 16)
-                header
-                .padding(.bottom, 20)
                 if environment.library.hosts.isEmpty {
                     emptyState(title: l(.forwardsNoHostsTitle), message: l(.forwardsNoHostsMessage), action: l(.toolbarNewHost)) { window.newHost() }
                 } else if environment.library.forwards.isEmpty {
@@ -31,47 +30,45 @@ struct ForwardsView: View {
                     sections
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 32)
+            .pageInsets()
         }
-        .fadingUnderToolbar()
         .background(WindowBackdrop(colors: [.teal, .blue, .violet], intensity: 0.8))
-        .toolbar {
-            ToolbarSpacer(.flexible)
-            ToolbarItem(placement: .automatic) {
-                ToolbarGroup {
-                    ToolbarTextButton(l(.forwardsNew), systemImage: "plus") {
-                        window.newForward()
-                    }
-                    .help(Text(verbatim: l(.forwardsNewHelp)))
+    }
+
+    private var header: some View {
+        ScreenHeader(overline: l(.forwardsEnabledOverline, model.enabledCount), title: l(.sidebarForwards)) {
+            HStack(spacing: 8) {
+                filterControl
+                HStack(spacing: 4) {
+                    ToolbarTextButton(l(.forwardsNew), systemImage: "plus") { window.newForward() }
+                        .fixedSize()
+                        .help(Text(verbatim: l(.forwardsNewHelp)))
                     ToolbarMenuButton(accessibilityLabel: l(.forwardsNewFolder)) {
                         Button { window.newFolder(.forwards) } label: { Text(verbatim: l(.forwardsNewFolder)) }
                     }
                 }
                 .disabled(environment.library.hosts.isEmpty)
             }
-            .sharedBackgroundVisibility(.hidden)
-        }
-    }
-
-    /// The filter drops under the title when both do not fit on one line.
-    private var header: some View {
-        let overline = l(.forwardsEnabledOverline, model.enabledCount)
-        return ViewThatFits(in: .horizontal) {
-            ScreenHeader(overline: overline, title: l(.sidebarForwards)) { filterControl }
-            VStack(alignment: .leading, spacing: 14) {
-                ScreenHeader(overline: overline, title: l(.sidebarForwards))
-                filterControl
-            }
         }
     }
 
     @ViewBuilder private var filterControl: some View {
         if !environment.library.forwards.isEmpty {
-            PrismSegmentedControl(selection: $model.filter, segments: ForwardsViewModel.Filter.allCases.map { filter in
-                PrismSegment(filter, title: filterTitle(filter))
-            })
+            Menu {
+                Picker(selection: $model.filter) {
+                    ForEach(ForwardsViewModel.Filter.allCases) { filter in
+                        Text(verbatim: filterTitle(filter)).tag(filter)
+                    }
+                } label: { EmptyView() }
+                .pickerStyle(.inline)
+            } label: {
+                Label {
+                    Text(verbatim: filterTitle(model.filter))
+                } icon: {
+                    Image(systemName: "line.3.horizontal.decrease")
+                }
+            }
+            .menuStyle(.button)
             .fixedSize()
         }
     }

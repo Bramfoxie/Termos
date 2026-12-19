@@ -30,16 +30,14 @@ struct AgentsScreen: View {
                     // The log reaches the bottom of the window while it is short.
                     AIActivitySection(
                         log: log, library: environment.library,
-                        minHeight: max(220, viewportHeight - topHeight - Self.bottomPadding))
+                        minHeight: max(220, viewportHeight - topHeight - Self.bottomPadding - PrismRadius.windowPanelInset))
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, Self.bottomPadding)
+            .pageInsets(bottom: Self.bottomPadding)
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
             viewportHeight = height
         }
-        .fadingUnderToolbar()
         .background(WindowBackdrop(colors: [.pink, .violet], intensity: 0.8))
         .agentStopConfirmation(
             isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
@@ -52,7 +50,6 @@ struct AgentsScreen: View {
     private func top(_ state: AgentsScreenState) -> some View {
         let center = environment.aiAccess
         return VStack(alignment: .leading, spacing: 0) {
-            StorageWarningBanner().padding(.bottom, 16)
             ScreenHeader(
                 overline: l(.agentSessionsCount, center.sessions.sessions.count),
                 title: l(.sidebarAgents)
@@ -64,11 +61,10 @@ struct AgentsScreen: View {
                     }
                     .buttonStyle(.prism(.secondary, size: .small))
                     .fixedSize()
-                    // Centres the button on the title line.
-                    .padding(.bottom, 6)
                 }
             }
             .padding(.bottom, 20)
+            StorageWarningBanner().padding(.bottom, 16)
             if !center.approvals.pending.isEmpty {
                 GroupLabel(l(.agentPendingTitle, center.approvals.pending.count)).padding(.bottom, 8)
                 VStack(spacing: 12) {
@@ -83,7 +79,6 @@ struct AgentsScreen: View {
                 AISessionsSection(window: window, stopping: $stopping)
             }
         }
-        .padding(.top, 8)
     }
 
     @ViewBuilder

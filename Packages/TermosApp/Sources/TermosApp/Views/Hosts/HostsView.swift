@@ -21,9 +21,8 @@ struct HostsView: View {
         let scope = model.canReorder ? hosts.map(\.id) : nil
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                header.padding(.bottom, 20)
                 StorageWarningBanner().padding(.bottom, 16)
-                header
-                controls.padding(.top, 20).padding(.bottom, 16)
                 if model.members.isEmpty {
                     emptyFolder
                 } else if hosts.isEmpty {
@@ -48,25 +47,9 @@ struct HostsView: View {
                     }
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 32)
+            .pageInsets()
         }
-        .fadingUnderToolbar()
         .background(WindowBackdrop(colors: folderColor.map { [$0] } ?? [.violet, .teal], intensity: 0.8))
-        .toolbar {
-            ToolbarSpacer(.flexible)
-            ToolbarItem(placement: .automatic) {
-                ToolbarGroup {
-                    LayoutPicker(layout: Bindable(environment.settings).homeLayout)
-                    ToolbarTextButton(l(.toolbarNewHost), systemImage: "plus") {
-                        window.newHost()
-                    }
-                    .help(Text(verbatim: l(.toolbarNewHostHelp)))
-                }
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
         .onChange(of: window.searchFocusRequest) { _, _ in searchFocused = true }
     }
 
@@ -75,41 +58,47 @@ struct HostsView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .bottom, spacing: 14) {
-            if let folder = model.folder, let color = folderColor {
-                FolderBadge(symbol: .system(folder.symbol), color: color, size: 44)
-            }
-            ScreenHeader(overline: l(.hostsCount, model.members.count), title: model.folder?.name ?? l(.sidebarAllHosts))
-            if let folder = model.folder {
-                Button { window.editFolder(folder.id) } label: {
-                    Label { Text(verbatim: l(.folderEdit)) } icon: { Image(systemName: "pencil") }
+        ScreenHeader(
+            overline: l(.hostsCount, model.members.count),
+            title: model.folder?.name ?? l(.sidebarAllHosts),
+            folderBadge: folderBadge
+        ) {
+            HStack(spacing: 8) {
+                PrismSearchField(text: $model.searchText, prompt: l(.hostsSearchPrompt), clearLabel: l(.commonClear), focus: $searchFocused)
+                    .frame(minWidth: 100, idealWidth: 170, maxWidth: 240)
+                sortMenu
+                LayoutPicker(layout: Bindable(environment.settings).homeLayout)
+                    .fixedSize()
+                if let folder = model.folder {
+                    PrismIconButton(systemImage: "pencil", accessibilityLabel: l(.folderEdit)) {
+                        window.editFolder(folder.id)
+                    }
                 }
-                .buttonStyle(.prism(.secondary, size: .small))
-                .padding(.bottom, 6)
+                NewHostButton(window: window)
             }
         }
     }
 
-    private var controls: some View {
-        HStack(spacing: 12) {
-            PrismSearchField(text: $model.searchText, prompt: l(.hostsSearchPrompt), clearLabel: l(.commonClear), focus: $searchFocused)
-                .frame(maxWidth: 380)
-            Spacer()
-            Menu {
-                Picker(selection: $model.sortOrder) {
-                    ForEach(HostSortOrder.allCases) { order in
-                        Text(verbatim: sortName(order)).tag(order)
-                    }
-                } label: { EmptyView() }
-                .pickerStyle(.inline)
-            } label: {
-                Label { Text(verbatim: l(.hostsSortLabel, sortName(model.sortOrder))) } icon: { Image(systemName: "arrow.up.arrow.down") }
-            }
-            .menuStyle(.button)
-            .buttonStyle(.prism(.secondary, size: .small))
-            .fixedSize()
-            .accessibilityLabel(Text(verbatim: l(.hostsSortAccessibility, sortName(model.sortOrder))))
+    private var folderBadge: FolderBadge? {
+        guard let folder = model.folder, let color = folderColor else { return nil }
+        return FolderBadge(symbol: .system(folder.symbol), color: color, size: 30)
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker(selection: $model.sortOrder) {
+                ForEach(HostSortOrder.allCases) { order in
+                    Text(verbatim: sortName(order)).tag(order)
+                }
+            } label: { EmptyView() }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
         }
+        .menuStyle(.button)
+        .fixedSize()
+        .help(Text(verbatim: l(.hostsSortLabel, sortName(model.sortOrder))))
+        .accessibilityLabel(Text(verbatim: l(.hostsSortAccessibility, sortName(model.sortOrder))))
     }
 
     private func sortName(_ order: HostSortOrder) -> String {

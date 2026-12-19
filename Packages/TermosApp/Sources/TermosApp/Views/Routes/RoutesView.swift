@@ -15,11 +15,13 @@ struct RoutesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                StorageWarningBanner().padding(.bottom, 16)
                 ScreenHeader(overline: l(.routesEnabledOverline, enabledCount), title: l(.sidebarRoutes)) {
-                    EmptyView()
+                    ToolbarTextButton(l(.routesNew), systemImage: "plus") { window.newRoute() }
+                        .fixedSize()
+                        .help(Text(verbatim: l(.routesNewHelp)))
                 }
                 .padding(.bottom, 20)
+                StorageWarningBanner().padding(.bottom, 16)
                 if library.routes.isEmpty {
                     emptyState
                 } else {
@@ -38,24 +40,9 @@ struct RoutesView: View {
                         .padding(.horizontal, 4)
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 32)
+            .pageInsets()
         }
-        .fadingUnderToolbar()
         .background(WindowBackdrop(colors: [.blue, .violet, .teal], intensity: 0.8))
-        .toolbar {
-            ToolbarSpacer(.flexible)
-            ToolbarItem(placement: .automatic) {
-                ToolbarGroup {
-                    ToolbarTextButton(l(.routesNew), systemImage: "plus") {
-                        window.newRoute()
-                    }
-                    .help(Text(verbatim: l(.routesNewHelp)))
-                }
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
     }
 
     private var enabledCount: Int { library.routes.filter(\.enabled).count }

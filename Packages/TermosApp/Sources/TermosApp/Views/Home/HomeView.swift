@@ -27,54 +27,42 @@ struct HomeView: View {
             }
         }
         .background(WindowBackdrop(colors: model.isFirstLaunch ? [.coral, .pink, .violet] : model.ambientColors, intensity: model.isFirstLaunch ? 0.7 : 1))
-        .toolbar { toolbar }
-    }
-
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarSpacer(.flexible)
-        ToolbarItem(placement: .automatic) {
-            ToolbarGroup {
-                if !model.isFirstLaunch {
-                    LayoutPicker(layout: Bindable(environment.settings).homeLayout)
-                }
-                ToolbarTextButton(l(.toolbarNewHost), systemImage: "plus") {
-                    window.newHost()
-                }
-                .help(Text(verbatim: l(.toolbarNewHostHelp)))
-            }
-        }
-        .sharedBackgroundVisibility(.hidden)
     }
 
     private var content: some View {
         ScrollView {
             let wide = width >= 1060
             VStack(alignment: .leading, spacing: 0) {
+                TimelineView(.everyMinute) { context in
+                    ScreenHeader(overline: Presentation.homeDate(context.date, localizer: l), title: l(.homeTitle)) {
+                        HStack(spacing: 8) {
+                            LayoutPicker(layout: Bindable(environment.settings).homeLayout)
+                            NewHostButton(window: window)
+                        }
+                        .fixedSize()
+                    }
+                }
+                .padding(.bottom, 20)
                 StorageWarningBanner().padding(.bottom, 16)
                 if wide {
                     HStack(alignment: .top, spacing: 24) {
                         mainColumn
-                        sideColumn.frame(width: 316).padding(.top, 70)
+                        sideColumn.frame(width: 316)
                     }
                 } else {
                     mainColumn
                     sideColumn.padding(.top, 28)
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 32)
+            .pageInsets()
         }
-        .fadingUnderToolbar()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     private var mainColumn: some View {
         TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 0) {
-                ScreenHeader(overline: Presentation.homeDate(context.date, localizer: l), title: l(.homeTitle))
                 QuickConnectView(window: window)
-                    .padding(.top, 18)
                 liveSessions
                 pinned(now: context.date)
                 recent(now: context.date)

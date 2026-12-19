@@ -10,7 +10,11 @@ struct SessionsView: View {
     var body: some View {
         let handles = window.environment.sessions.handles
         let live = window.environment.sessions.liveHandles.count
-        ServiceScreen(overline: l(.sessionsOverline, handles.count), title: l(.sidebarSessions), colors: [.green, .teal]) {
+        ServiceScreen(colors: [.green, .teal]) {
+            ScreenHeader(overline: l(.sessionsOverline, handles.count), title: l(.sidebarSessions)) {
+                NewHostButton(window: window)
+            }
+        } content: {
             if handles.isEmpty {
                 ServiceEmptyCard(
                     systemImage: "apple.terminal",
@@ -33,18 +37,7 @@ struct SessionsView: View {
                 }
             }
         }
-        .toolbar {
-            ToolbarSpacer(.flexible)
-            ToolbarItem(placement: .automatic) {
-                ToolbarGroup {
-                    ToolbarTextButton(l(.toolbarNewHost), systemImage: "plus") {
-                        window.newHost()
-                    }
-                    .help(Text(verbatim: l(.toolbarNewHostHelp)))
-                }
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
+
     }
 }
 

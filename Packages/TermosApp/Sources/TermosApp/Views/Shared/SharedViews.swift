@@ -82,20 +82,25 @@ typealias PanelEmptyState = PrismEmptyState<EmptyView>
 struct ScreenHeader<Trailing: View>: View {
     var overline: String?
     var title: String
+    var folderBadge: FolderBadge?
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 16) {
+        HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 if let overline {
                     Text(verbatim: overline)
                         .prismText(.overline)
                         .foregroundStyle(PrismColorToken.inkTertiary)
                 }
-                Text(verbatim: title)
-                    .prismText(.title)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 8) {
+                    folderBadge
+                    Text(verbatim: title)
+                        .prismText(.title)
+                        .foregroundStyle(PrismColorToken.inkPrimary)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                }
             }
             Spacer(minLength: 0)
             trailing
@@ -106,6 +111,26 @@ struct ScreenHeader<Trailing: View>: View {
 extension ScreenHeader where Trailing == EmptyView {
     init(overline: String? = nil, title: String) {
         self.init(overline: overline, title: title) { EmptyView() }
+    }
+}
+
+extension View {
+    func pageInsets(bottom: CGFloat = 32) -> some View {
+        padding([.leading, .top, .trailing], PrismRadius.windowPanelInset)
+            .padding(.bottom, bottom)
+    }
+}
+
+struct NewHostButton: View {
+    let window: WindowModel
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        ToolbarTextButton(l(.toolbarNewHost), systemImage: "plus") {
+            window.newHost()
+        }
+        .fixedSize()
+        .help(Text(verbatim: l(.toolbarNewHostHelp)))
     }
 }
 

@@ -2,22 +2,19 @@ import SwiftUI
 import TermosDesign
 import TermosStore
 
-struct ServiceScreen<Content: View>: View {
-    var overline: String
-    var title: String
+struct ServiceScreen<Header: View, Content: View>: View {
     var colors: [HostColor]
+    @ViewBuilder var header: Header
     @ViewBuilder var content: Content
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                header.padding(.bottom, 20)
                 StorageWarningBanner().padding(.bottom, 16)
-                ScreenHeader(overline: overline, title: title).padding(.bottom, 20)
                 content
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 32)
+            .pageInsets()
         }
         .background(WindowBackdrop(colors: colors, intensity: 0.8))
     }
