@@ -149,6 +149,12 @@ struct NavigationPage: View {
                         }
                     }
                 }
+                        StatesRow(title: "rail", states: [.normal, .hover, .pressed, .focused, .selected], spacing: 10) { state in
+                            SidebarRailButton("Sessions", icon: .symbol("apple.terminal"), badge: .live("2"), isSelected: state.isSelected) {}
+                        }
+                        StatesRow(title: "", states: [.normal, .selected, .disabled], spacing: 10) { state in
+                            SidebarRailButton("Production", icon: .folder(.rack, .coral), badge: .attention("3"), isSelected: state.isSelected) {}
+                        }
                 CatalogSection(title: "Headers") {
                     VStack(alignment: .leading, spacing: 16) {
                         SidebarSectionHeader("Folders")

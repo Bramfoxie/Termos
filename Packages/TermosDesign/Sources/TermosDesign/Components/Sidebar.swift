@@ -52,18 +52,8 @@ public struct SidebarRow: View {
         .accessibilityValue(accessibilityValue)
     }
 
-    @ViewBuilder private var iconView: some View {
-        switch icon {
-        case .symbol(let name):
-            Image(systemName: name)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(PrismColorToken.accent)
-                .frame(width: 22, height: 22)
-        case .folder(let symbol, let color):
-            FolderBadge(symbol: symbol, color: color, size: 22)
-        case .host(let symbol, let color):
-            HostTile(symbol: symbol, color: color, size: 22)
-        }
+    private var iconView: some View {
+        SidebarIcon(icon: icon, size: 22)
     }
 
     @Environment(\.prismAppearance) private var appearance
@@ -103,17 +93,107 @@ public struct SidebarRow: View {
     }
 }
 
+struct SidebarIcon: View {
+    var icon: SidebarRow.Icon
+    var size: CGFloat
+
+    var body: some View {
+        switch icon {
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(.system(size: size * 0.68, weight: .medium))
+                .foregroundStyle(PrismColorToken.accent)
+                .frame(width: size, height: size)
+        case .folder(let symbol, let color):
+            FolderBadge(symbol: symbol, color: color, size: size)
+        case .host(let symbol, let color):
+            HostTile(symbol: symbol, color: color, size: size)
+        }
+    }
+}
+
+/// A square icon button of the collapsed sidebar, with the fills of a sidebar row. The title
+/// is its tooltip and accessibility label; `badge` draws a live dot or a waiting count on the
+/// corner, and a plain count only reaches VoiceOver.
+public struct SidebarRailButton: View {
+    var title: String
+    var icon: SidebarRow.Icon
+    var badge: SidebarRow.Trailing
+    var isSelected: Bool
+    var side: CGFloat
+    var action: () -> Void
+
+    public init(
+        _ title: String, icon: SidebarRow.Icon, badge: SidebarRow.Trailing = .none, isSelected: Bool = false,
+        side: CGFloat = 40, action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.icon = icon
+        self.badge = badge
+        self.isSelected = isSelected
+        self.side = side
+        self.action = action
+    }
+
+    @Environment(\.prismAppearance) private var appearance
+
+    public var body: some View {
+        Button(action: action) {
+            SidebarIcon(icon: icon, size: side * 0.55)
+                .frame(width: side, height: side)
+                .overlay(alignment: .topTrailing) { badgeView }
+        }
+        .buttonStyle(SidebarRowStyle(isSelected: isSelected, side: side))
+        .help(Text(verbatim: title))
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(accessibilityValue)
+    }
+
+    @ViewBuilder private var badgeView: some View {
+        switch badge {
+        case .none, .count:
+            EmptyView()
+        case .live:
+            Circle()
+                .fill(PrismColorToken.statusOkText)
+                .frame(width: 7, height: 7)
+                .padding(6)
+                .accessibilityHidden(true)
+        case .attention(let text):
+            Text(verbatim: text)
+                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                .foregroundStyle(PrismColorToken.statusWarnRing.rgba(in: appearance).contrastingInk.color)
+                .padding(.horizontal, 4)
+                .frame(minWidth: 16, minHeight: 16)
+                .background(Capsule().fill(PrismColorToken.statusWarnRing))
+                .padding(2)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var accessibilityValue: Text {
+        switch badge {
+        case .none: Text(verbatim: "")
+        case .count(let text), .live(let text), .attention(let text): Text(verbatim: text)
+        }
+    }
+}
+
 struct SidebarRowStyle: ButtonStyle {
     var isSelected: Bool
+    /// The side of a square rail button; rows are 32 points high and as wide as their content.
+    var side: CGFloat? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        SidebarRowBody(configuration: configuration, isSelected: isSelected)
+        SidebarRowBody(configuration: configuration, isSelected: isSelected, side: side)
     }
 }
 
 struct SidebarRowBody: View {
     var configuration: ButtonStyleConfiguration
     var isSelected: Bool
+    var side: CGFloat?
 
     @State private var isHovering = false
     @Environment(\.isFocused) private var isFocused
@@ -124,8 +204,8 @@ struct SidebarRowBody: View {
         let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
         let shape = RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous)
         configuration.label
-            .padding(.horizontal, 10)
-            .frame(height: 32)
+            .padding(.horizontal, side == nil ? 10 : 0)
+            .frame(width: side, height: side ?? 32)
             .background {
                 if isSelected {
                     shape

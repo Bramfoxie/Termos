@@ -67,6 +67,8 @@ private func components(selected: Bool) -> [(String, AnyView)] {
     add("SidebarRow", SidebarRow("Production", icon: .folder(.rack, .coral), trailing: .count("4"), isSelected: selected) {})
     add("SidebarRow host", SidebarRow("api-eu-1", icon: .host(.bolt, .coral), trailing: .live("Live"), isSelected: selected) {})
     add("SectionHeader", SectionHeader("Recent", actionTitle: "Show all") {})
+    add("SidebarRailButton", SidebarRailButton("Sessions", icon: .symbol("apple.terminal"), badge: .live("2"), isSelected: selected) {})
+    add("SidebarRailButton folder", SidebarRailButton("Production", icon: .folder(.rack, .coral), badge: .attention("3"), isSelected: selected) {})
     add("PrismSearchField", PrismSearchField(text: .constant("prod"), prompt: "Search", clearLabel: "Clear").frame(width: 240))
     add("QuickConnectField", QuickConnectField(text: .constant(""), prompt: Text(verbatim: "Connect"), accessibilityLabel: "Quick connect", onSubmit: {}).frame(width: 400))
     add("Fields with caller focus", CallerFocusedFields())
