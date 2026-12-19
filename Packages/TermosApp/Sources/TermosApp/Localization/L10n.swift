@@ -642,6 +642,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case keyEditorPassphraseRemove = "keyEditor.passphraseRemove"
     case hostEditorPasswordPrompt = "hostEditor.passwordPrompt"
     case keyEditorSaved = "keyEditor.saved"
+    case quickConnectShortPrompt = "quickConnect.shortPrompt"
     case secretStorageKeychain = "secret.storageKeychain"
     case secretStorageLoginKeychain = "secret.storageLoginKeychain"
     case secretStorageMemory = "secret.storageMemory"

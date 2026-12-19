@@ -55,9 +55,11 @@ struct HomeView: View {
 
     /// Quick connect at the leading end; layout and New host at the trailing end.
     private var topBar: some View {
-        TopBar { _ in
-            QuickConnectView(window: window)
-                .frame(minWidth: 240, idealWidth: 340, maxWidth: 460)
+        // The field asks for the width of its prompt, so the bar shortens the prompt before it
+        // would cut it.
+        TopBar { presentation in
+            QuickConnectView(window: window, isCompact: presentation != .expanded)
+                .frame(minWidth: 240, maxWidth: 520)
         } trailing: { presentation in
             HStack(spacing: PrismSpacing.s8) {
                 LayoutPicker(layout: Bindable(environment.settings).homeLayout, size: PrismWindowLayout.barControl)

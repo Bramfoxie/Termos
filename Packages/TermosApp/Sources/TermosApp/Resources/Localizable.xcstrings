@@ -11654,6 +11654,23 @@
         }
       }
     },
+    "quickConnect.shortPrompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host or"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хост или"
+          }
+        }
+      }
+    },
     "secret.storageKeychain" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -275,6 +275,11 @@ struct TitleBarHitTests {
                 if selection == .sessions { model.showTerminal() } else { model.showLibrary(); model.selection = selection }
                 await window.settle()
                 try checkBar("\(selection), sidebar \(showsSidebar)")
+                if selection == .home, let field = observation.parts.first(where: { $0.part == .leading }) {
+                    let prompt = NSHostingView(rootView: QuickConnectView(window: model, isCompact: field.presentation != .expanded)
+                        .environment(\.localizer, localizer)).fittingSize.width
+                    #expect(field.frame.width >= prompt - 1, "The quick connect prompt is cut, sidebar \(showsSidebar)")
+                }
             }
         }
     }
