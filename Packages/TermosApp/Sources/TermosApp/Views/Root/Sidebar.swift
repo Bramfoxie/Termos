@@ -35,7 +35,7 @@ struct SidebarView: View {
             }
             .padding(.horizontal, isCollapsed ? 0 : 10)
             .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: isCollapsed ? .center : .leading)
             SidebarDivider()
             ScrollView {
                 VStack(alignment: isCollapsed ? .center : .leading, spacing: isCollapsed ? PrismSpacing.s4 : 2) {
@@ -52,7 +52,7 @@ struct SidebarView: View {
                 }
                 .padding(.horizontal, isCollapsed ? 0 : 10)
                 .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: isCollapsed ? .center : .leading)
             }
             .scrollIndicators(.never)
         }

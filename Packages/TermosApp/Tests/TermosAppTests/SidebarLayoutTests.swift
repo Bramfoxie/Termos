@@ -63,5 +63,36 @@ struct SidebarLayoutTests {
             #expect(try !frames.item(l(.sidebarSettings)).isSelected)
         }
     }
+
+    @Test(arguments: [AppLanguage.english, .russian])
+    func railItemsShareOneVerticalAxis(language: AppLanguage) async throws {
+        let environment = try await makeEnvironment()
+        let folder = try await addFolder(environment, name: "Example")
+        _ = try await addFolder(environment, name: "Second")
+        let l = Localizer(language: language)
+        let model = WindowModel(environment: environment)
+        model.showsSidebar = false
+        model.selection = .folder(folder.id)
+        let frames = SidebarFrames()
+        let window = open(model, language: language, frames: frames)
+        defer { window.close() }
+        await window.settle()
+
+        let axis = PrismWindowLayout.gap + SidebarRail.width / 2
+        let items = frames.items
+        // Six screens, all hosts, two folders, settings and expand.
+        #expect(items.count == 11)
+        for item in items {
+            #expect(item.kind == .railButton, "\(item.title) is a rail button")
+            #expect(item.frame.midX == axis, "\(item.title) is centered at \(item.frame.midX), not \(axis)")
+            #expect(item.frame.width == SidebarRail.tile && item.frame.height == SidebarRail.tile)
+        }
+        #expect(items.filter(\.isSelected).map(\.title) == ["Example"])
+        let expand = try frames.item(l(.sidebarExpand))
+        let settings = try frames.item(l(.sidebarSettings))
+        let lowest = items.filter { $0.title != expand.title }.map(\.frame.maxY).max() ?? 0
+        #expect(expand.frame.minY >= lowest, "Expand is the last item")
+        #expect(expand.frame.minY - settings.frame.maxY == PrismSpacing.s4, "Settings sits right above expand")
+    }
 }
 #endif
