@@ -85,24 +85,20 @@ struct AIHostPolicySection: View {
     private func row(_ host: HostSnapshot) -> some View {
         let summary = Presentation.summary(for: host, library: environment.library)
         return HStack(spacing: 10) {
-            Button { edit(host.id) } label: {
-                HStack(spacing: 10) {
-                    HostTile(symbol: summary.symbol, color: summary.color, size: 26)
-                    VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 10) {
+                HostTile(symbol: summary.symbol, color: summary.color, size: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Button { edit(host.id) } label: {
                         Text(verbatim: host.label)
                             .font(PrismTextStyle.bodyEmphasis.font)
-                            .foregroundStyle(host.aiVisible ? PrismColorToken.inkPrimary : PrismColorToken.inkTertiary)
-                        Text(verbatim: host.hostname)
-                            .font(PrismTextStyle.monoCaption.font)
-                            .foregroundStyle(PrismColorToken.inkTertiary)
+                            .foregroundStyle(host.aiVisible ? PrismColorToken.inkPrimary : .inkTertiary)
+                            .lineLimit(1)
                     }
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .buttonStyle(.plain)
+                    .help(Text(verbatim: l(.hostEdit)))
+                    hostAddressButton(host, localizer: l, pasteboard: environment.pasteboard)
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help(Text(verbatim: l(.hostEdit)))
             .frame(maxWidth: .infinity, alignment: .leading)
             confirmationMenu(host)
             tabMenu(host)

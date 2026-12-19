@@ -260,29 +260,36 @@ public struct HostListRow: View {
     var status: ConnectionStatus
     var statusText: String?
     var lastSeen: String
+    var addressButton: HostAddressButton?
     var action: () -> Void
 
-    public init(host: HostSummary, status: ConnectionStatus, statusText: String? = nil, lastSeen: String, action: @escaping () -> Void) {
+    public init(
+        host: HostSummary, status: ConnectionStatus, statusText: String? = nil, lastSeen: String,
+        addressButton: HostAddressButton? = nil, action: @escaping () -> Void
+    ) {
         self.host = host
         self.status = status
         self.statusText = statusText
         self.lastSeen = lastSeen
+        self.addressButton = addressButton
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
-            ColumnsLayout([.fixed(28), .flexible(1.3), .flexible(1.4), .flexible(1), .fixed(110)]) {
+            ColumnsLayout([.fixed(28), .flexible(1.3), .fixed(164), .flexible(1), .fixed(110)]) {
                 HostTile(symbol: host.symbol, color: host.color, size: 28)
                 Text(verbatim: host.name)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(PrismColorToken.inkPrimary)
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(verbatim: host.address)
                     .font(PrismTextStyle.monoSmall.font)
-                    .foregroundStyle(PrismColorToken.inkSecondary)
-                    .truncationMode(.middle)
+                    .foregroundStyle(addressButton == nil ? AnyShapeStyle(PrismColorToken.inkSecondary) : AnyShapeStyle(Color.clear))
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .anchorPreference(key: AddressCellBounds.self, value: .bounds) { $0 }
                 Group {
                     if let os = host.os, let osName = host.osName {
                         OSLabel(osName, glyph: os)
@@ -298,14 +305,30 @@ public struct HostListRow: View {
                             .foregroundStyle(PrismColorToken.inkTertiary)
                     }
                 }
+                .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .lineLimit(1)
-            .padding(.horizontal, 16)
-            .frame(height: 46)
+            .padding(9)
         }
         .buttonStyle(ListRowButtonStyle())
         .accessibilityElement(children: .combine)
+        .overlayPreferenceValue(AddressCellBounds.self) { bounds in
+            if let addressButton, let bounds {
+                GeometryReader { geometry in
+                    let rect = geometry[bounds]
+                    addressButton.frame(width: rect.width, alignment: .leading)
+                        .offset(x: rect.minX, y: rect.midY - max(rect.height, 28) / 2)
+                }
+            }
+        }
+    }
+}
+
+private struct AddressCellBounds: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
     }
 }
 

@@ -84,17 +84,41 @@ struct HostRow: View {
 
     var body: some View {
         let environment = window.environment
-        let summary = Presentation.summary(for: host, library: environment.library)
+        let summary = host.listSummary(library: environment.library)
         let status = HostStatus(host: host.id, environment: environment, localizer: l)
         HostListRow(
             host: summary,
             status: status.status,
             statusText: status.status == .idle ? nil : status.text,
             lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l) ?? "",
+            addressButton: hostAddressButton(host, localizer: l, pasteboard: environment.pasteboard),
             action: { window.actions.connect(.host(host.id)) }
         )
         .hostInteractions(host: host, window: window, reorderScope: reorderScope)
         .accessibilityHint(Text(verbatim: l(.hostConnectHint)))
+    }
+}
+
+extension HostSnapshot {
+    var listAddress: String {
+        Presentation.address(host: hostname, port: port, user: "")
+    }
+
+    @MainActor
+    func listSummary(library: Library) -> HostSummary {
+        var summary = Presentation.summary(for: self, library: library)
+        summary.address = listAddress
+        return summary
+    }
+}
+
+@MainActor
+func hostAddressButton(_ host: HostSnapshot, localizer: Localizer, pasteboard: any Pasteboard) -> HostAddressButton {
+    let address = host.listAddress
+    return HostAddressButton(
+        address: address, copyLabel: localizer(.hostCopyAddress, address), copiedLabel: localizer(.hostAddressCopied)
+    ) {
+        pasteboard.write(address)
     }
 }
 

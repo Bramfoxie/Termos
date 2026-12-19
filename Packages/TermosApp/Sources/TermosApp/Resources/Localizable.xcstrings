@@ -8643,6 +8643,23 @@
         }
       }
     },
+    "host.addressCopied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопировано"
+          }
+        }
+      }
+    },
     "host.addRoute" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8690,6 +8707,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Открывает сеанс"
+          }
+        }
+      }
+    },
+    "host.copyAddress" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy address %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скопировать адрес %@"
           }
         }
       }
