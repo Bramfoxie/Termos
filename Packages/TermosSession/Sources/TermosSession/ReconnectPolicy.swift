@@ -91,3 +91,32 @@ struct BackoffCounter {
 
     mutating func reset() { attempt = 0 }
 }
+
+/// Waits and tries again after a loss, until `attempt` returns nil or `nextAttempt` has no
+/// further attempt. `attempt` returns the cause when the next one should follow.
+/// `waiting` gets the time of an attempt before the wait for it and nil when it starts.
+@MainActor
+func reconnect<Cause>(
+    after cause: Cause,
+    policy: ReconnectPolicy,
+    clock: any EngineClock,
+    signal: RetrySignal,
+    nextAttempt: () -> Int?,
+    isStopped: () -> Bool,
+    waiting: (_ attempt: Int, _ nextRetry: Date?) -> Void,
+    gaveUp: (Cause) -> Void,
+    attempt: @MainActor () async -> Cause?
+) async {
+    var cause = cause
+    while true {
+        guard let number = nextAttempt() else { return gaveUp(cause) }
+        let delay = policy.delay(forAttempt: number, random: clock.random())
+        if isStopped() { return }
+        waiting(number, clock.now.addingTimeInterval(delay.seconds))
+        await signal.pause(delay, clock: clock)
+        if isStopped() { return }
+        waiting(number, nil)
+        guard let next = await attempt() else { return }
+        cause = next
+    }
+}

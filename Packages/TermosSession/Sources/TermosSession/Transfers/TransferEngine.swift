@@ -556,44 +556,47 @@ final class TransferRunner {
     }
 
     private func run() async {
-        while true {
-            meter.reset()
-            let before = meter.moved
-            var reported: (any Error)?
-            do {
-                try await attempt()
-            } catch {
-                reported = error
-            }
-            if stopping {
-                await endAttempt(cleaningUp: cleansUpOnStop)
-                return
-            }
-            guard let error = reported else {
-                await endAttempt(cleaningUp: false)
-                finish()
-                return
-            }
-            let failure = Self.failure(error)
-            let reconnects = Self.reconnects(after: failure)
-            await endAttempt(cleaningUp: !reconnects)
-            guard reconnects else {
-                end(.failed(failure))
-                return
-            }
-            if meter.moved > before { backoff.reset() }
-            guard let attempt = backoff.next() else {
-                end(.failed(.reconnectGaveUp(failure.sftpError ?? .connectionLost)))
-                return
-            }
-            let delay = context.transferPolicy.delay(forAttempt: attempt, random: context.clock.random())
-            if stopping { return }
-            item.state = .reconnecting(attempt: attempt, nextRetry: context.clock.now.addingTimeInterval(delay.seconds))
-            await retrySignal.pause(delay, clock: context.clock)
-            if stopping || Task.isCancelled { return }
-            item.state = .reconnecting(attempt: attempt, nextRetry: nil)
-            item.reconnectCount += 1
+        guard let loss = await runOnce() else { return }
+        await reconnect(
+            after: loss, policy: context.transferPolicy, clock: context.clock, signal: retrySignal,
+            nextAttempt: { backoff.next() },
+            isStopped: { stopping || Task.isCancelled },
+            waiting: { attempt, nextRetry in
+                item.state = .reconnecting(attempt: attempt, nextRetry: nextRetry)
+                if nextRetry == nil { item.reconnectCount += 1 }
+            },
+            gaveUp: { end(.failed(.reconnectGaveUp($0.sftpError ?? .connectionLost))) },
+            attempt: { await runOnce() })
+    }
+
+    /// The failure to reconnect after, nil when the run ended or was stopped.
+    private func runOnce() async -> TransferFailure? {
+        meter.reset()
+        let before = meter.moved
+        var reported: (any Error)?
+        do {
+            try await attempt()
+        } catch {
+            reported = error
         }
+        if stopping {
+            await endAttempt(cleaningUp: cleansUpOnStop)
+            return nil
+        }
+        guard let error = reported else {
+            await endAttempt(cleaningUp: false)
+            finish()
+            return nil
+        }
+        let failure = Self.failure(error)
+        let reconnects = Self.reconnects(after: failure)
+        await endAttempt(cleaningUp: !reconnects)
+        guard reconnects else {
+            end(.failed(failure))
+            return nil
+        }
+        if meter.moved > before { backoff.reset() }
+        return failure
     }
 
     private func attempt() async throws {

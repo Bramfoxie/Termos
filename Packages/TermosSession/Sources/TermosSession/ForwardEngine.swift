@@ -247,7 +247,6 @@ final class ForwardRunner {
     private var backoff: BackoffCounter
     private var activeSince: Date?
     private var reconnecting = false
-    private var lastLoss: SSHError = .connectionLost
     private let retrySignal = RetrySignal()
     private var stopped = false
     private(set) var state: ForwardState = .inactive {
@@ -327,33 +326,33 @@ final class ForwardRunner {
         }
     }
 
-    private func reconnectLoop() async {
+    private func reconnectLoop(after loss: SSHError) async {
         reconnecting = true
-        while !Task.isCancelled, !stopped {
-            guard let attempt = backoff.next() else {
-                state = .failed(.connection(.reconnectGaveUp(lastLoss)))
-                return
+        guard !Task.isCancelled, !stopped else { return }
+        await reconnect(
+            after: loss, policy: context.forwardPolicy, clock: context.clock, signal: retrySignal,
+            nextAttempt: { backoff.next() },
+            isStopped: { Task.isCancelled || stopped },
+            waiting: { state = .reconnecting(attempt: $0, nextRetry: $1) },
+            gaveUp: { state = .failed(.connection(.reconnectGaveUp($0))) },
+            attempt: { await reconnectOnce() })
+    }
+
+    /// The loss to try again after, nil when the forward is active or ends here.
+    private func reconnectOnce() async -> SSHError? {
+        do {
+            try await activate()
+            return nil
+        } catch {
+            guard !Task.isCancelled, !stopped else { return nil }
+            teardown()
+            let failure = failure(error)
+            guard case .connection(let reason) = failure, let ssh = reason.sshError, ReconnectPolicy.isRetryable(ssh)
+            else {
+                state = .failed(failure)
+                return nil
             }
-            let delay = context.forwardPolicy.delay(forAttempt: attempt, random: context.clock.random())
-            state = .reconnecting(attempt: attempt, nextRetry: context.clock.now.addingTimeInterval(delay.seconds))
-            await retrySignal.pause(delay, clock: context.clock)
-            guard !Task.isCancelled, !stopped else { return }
-            state = .reconnecting(attempt: attempt, nextRetry: nil)
-            do {
-                try await activate()
-                return
-            } catch {
-                guard !Task.isCancelled, !stopped else { return }
-                teardown()
-                let failure = failure(error)
-                guard case .connection(let reason) = failure, let ssh = reason.sshError,
-                    ReconnectPolicy.isRetryable(ssh)
-                else {
-                    state = .failed(failure)
-                    return
-                }
-                lastLoss = ssh
-            }
+            return ssh
         }
     }
 
@@ -421,13 +420,12 @@ final class ForwardRunner {
             }
         case .lost(let error):
             guard case .active = state else { return }
-            lastLoss = error
             backoff.noteLoss(connectedSince: activeSince, now: context.clock.now)
             connection = nil
             added = []
             activeSince = nil
             task?.cancel()
-            task = Task { [weak self] in await self?.reconnectLoop() }
+            task = Task { [weak self] in await self?.reconnectLoop(after: error) }
         }
     }
 }

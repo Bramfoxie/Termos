@@ -38,7 +38,6 @@ public final class Session: Identifiable {
     @ObservationIgnored private var shell: (any SSHShell)?
     @ObservationIgnored private var hadShell = false
     @ObservationIgnored private var reconnecting = false
-    @ObservationIgnored private var lastLoss: SSHError = .connectionLost
     @ObservationIgnored private let retrySignal = RetrySignal()
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var secretPromptSeen = false
@@ -256,31 +255,32 @@ public final class Session: Identifiable {
         }
     }
 
-    private func reconnectLoop() async {
+    private func reconnectLoop(after loss: SSHError) async {
         reconnecting = true
-        while !Task.isCancelled, !closed {
-            guard let attempt = backoff.next() else {
-                state = .failed(.reconnectGaveUp(lastLoss))
-                return
+        guard !Task.isCancelled, !closed else { return }
+        await reconnect(
+            after: loss, policy: context.sessionPolicy, clock: context.clock, signal: retrySignal,
+            nextAttempt: { backoff.next() },
+            isStopped: { Task.isCancelled || closed },
+            waiting: { state = .reconnecting(attempt: $0, nextRetry: $1) },
+            gaveUp: { state = .failed(.reconnectGaveUp($0)) },
+            attempt: { await reconnectOnce() })
+    }
+
+    /// The loss to try again after, nil when the session is connected or ends here.
+    private func reconnectOnce() async -> SSHError? {
+        do {
+            try await connectOnce()
+            return nil
+        } catch {
+            guard !Task.isCancelled, !closed else { return nil }
+            releaseConnection()
+            let failure = sessionFailure(error)
+            guard let ssh = failure.sshError, ReconnectPolicy.isRetryable(ssh) else {
+                state = .failed(failure)
+                return nil
             }
-            let delay = context.sessionPolicy.delay(forAttempt: attempt, random: context.clock.random())
-            state = .reconnecting(attempt: attempt, nextRetry: context.clock.now.addingTimeInterval(delay.seconds))
-            await retrySignal.pause(delay, clock: context.clock)
-            guard !Task.isCancelled, !closed else { return }
-            state = .reconnecting(attempt: attempt, nextRetry: nil)
-            do {
-                try await connectOnce()
-                return
-            } catch {
-                guard !Task.isCancelled, !closed else { return }
-                releaseConnection()
-                let failure = sessionFailure(error)
-                guard let ssh = failure.sshError, ReconnectPolicy.isRetryable(ssh) else {
-                    state = .failed(failure)
-                    return
-                }
-                lastLoss = ssh
-            }
+            return ssh
         }
     }
 
@@ -381,7 +381,6 @@ public final class Session: Identifiable {
     }
 
     private func lost(_ error: SSHError) {
-        lastLoss = error
         backoff.noteLoss(connectedSince: connectedAt, now: context.clock.now)
         // Leaves .connected at once: a dead shell invalidates the pool entry, which reports
         // the loss here as well, and both paths check for .connected.
@@ -392,7 +391,7 @@ public final class Session: Identifiable {
         io.detach()
         io.inject(SessionMessages.line(context.messages.connectionLost(context.clock.now)))
         task?.cancel()
-        task = Task { [weak self] in await self?.reconnectLoop() }
+        task = Task { [weak self] in await self?.reconnectLoop(after: error) }
     }
 
     private func shellEnded(_ generation: Int) {
