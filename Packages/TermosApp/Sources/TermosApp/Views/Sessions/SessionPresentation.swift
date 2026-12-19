@@ -20,7 +20,10 @@ enum SessionPresentation {
             var summary = Presentation.summary(for: host, library: library)
             if let os = handle.session.detectedOS, summary.osName == nil {
                 summary.osName = os
-                summary.os = Presentation.osGlyph(for: os)
+                summary.os = Presentation.osGlyph(
+                    osReleaseID: handle.session.detectedOSID,
+                    idLike: handle.session.detectedOSIDLike,
+                    detectedName: os)
             }
             return summary
         }
@@ -37,7 +40,10 @@ enum SessionPresentation {
         return HostSummary(
             id: handle.id.uuidString, name: name, address: address, symbol: .terminal,
             color: Presentation.defaultColor(for: handle.id),
-            os: handle.session.detectedOS.flatMap(Presentation.osGlyph(for:)),
+            os: Presentation.osGlyph(
+                osReleaseID: handle.session.detectedOSID,
+                idLike: handle.session.detectedOSIDLike,
+                detectedName: handle.session.detectedOS),
             osName: handle.session.detectedOS)
     }
 

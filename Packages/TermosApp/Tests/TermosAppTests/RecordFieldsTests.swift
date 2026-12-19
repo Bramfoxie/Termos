@@ -56,7 +56,9 @@ struct RecordFieldsTests {
         #expect(Presentation.osGlyph(for: "Windows Server 2022 Datacenter") == .windows)
         #expect(Presentation.osGlyph(for: "Ubuntu 24.04.1 LTS") == .ubuntu)
         #expect(Presentation.osGlyph(for: "macOS 26.1") == .macOS)
-        #expect(Presentation.osGlyph(for: "Fedora Linux 41") == .linux)
+        #expect(Presentation.osGlyph(for: "Fedora Linux 41") == .fedora)
+        #expect(Presentation.osGlyph(for: "FreeBSD 14.2") == .freeBSD)
+        #expect(Presentation.osGlyph(osReleaseID: "endeavouros", idLike: "arch", detectedName: "EndeavourOS") == .arch)
         #expect(Presentation.osGlyph(for: "") == nil)
     }
 

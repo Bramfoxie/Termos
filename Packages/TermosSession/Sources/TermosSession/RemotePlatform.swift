@@ -56,10 +56,15 @@ public enum RemotePlatform: Sendable, Equatable {
 public struct PlatformReport: Sendable, Equatable {
     public var platform: RemotePlatform
     public var osName: String?
+    /// The os-release ID and ID_LIKE values, when the host reports them.
+    public var osID: String?
+    public var idLike: String?
 
-    public init(platform: RemotePlatform, osName: String? = nil) {
+    public init(platform: RemotePlatform, osName: String? = nil, osID: String? = nil, idLike: String? = nil) {
         self.platform = platform
         self.osName = osName
+        self.osID = osID
+        self.idLike = idLike
     }
 }
 
@@ -90,7 +95,7 @@ enum PlatformProbe {
 
     static let posixScript = """
         printf 'termos-posix %s\\n' "$(uname -s 2>/dev/null)"
-        if [ -r /etc/os-release ]; then . /etc/os-release; echo "${PRETTY_NAME:-$NAME $VERSION_ID}"
+        if [ -r /etc/os-release ]; then . /etc/os-release; echo "${PRETTY_NAME:-$NAME $VERSION_ID}"; echo "termos-id=${ID:-}"; echo "termos-idlike=${ID_LIKE:-}"
         elif command -v sw_vers >/dev/null 2>&1; then echo "macOS $(sw_vers -productVersion)"
         else uname -sr; fi
 
@@ -123,14 +128,14 @@ enum PlatformProbe {
     static let windowsCommand = PowerShell.commandLine(windowsScript, readsInput: false)
 
     static func detect(on connection: any SSHConnection) async -> PlatformReport {
-        var posix: (name: String?, emulated: Bool)?
+        var posix: (name: String?, emulated: Bool, osID: String?, idLike: String?)?
         if let result = try? await connection.exec(posixCommand, stdin: Data(posixScript.utf8), timeout: 10),
             result.exitStatus == 0
         {
             posix = parsePOSIX(result.stdoutText)
         }
         if let posix, !posix.emulated {
-            return PlatformReport(platform: .posix, osName: posix.name)
+            return PlatformReport(platform: .posix, osName: posix.name, osID: posix.osID, idLike: posix.idLike)
         }
         guard !Task.isCancelled else { return PlatformReport(platform: posix == nil ? .unknown : .posix) }
         if let result = try? await connection.exec(windowsCommand, stdin: nil, timeout: 20), result.exitStatus == 0,
@@ -138,19 +143,26 @@ enum PlatformProbe {
         {
             return report
         }
-        if let posix { return PlatformReport(platform: .posix, osName: posix.name) }
+        if let posix { return PlatformReport(platform: .posix, osName: posix.name, osID: posix.osID, idLike: posix.idLike) }
         return PlatformReport(platform: .unknown)
     }
 
     /// The OS name, and whether `uname` names a POSIX layer on Windows (MSYS2, Git for Windows,
     /// Cygwin), whose login shell may still be cmd.exe. Nil without the probe's first line.
-    static func parsePOSIX(_ output: String) -> (name: String?, emulated: Bool)? {
+    static func parsePOSIX(_ output: String) -> (name: String?, emulated: Bool, osID: String?, idLike: String?)? {
         let lines = output.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard let index = lines.firstIndex(where: { $0.hasPrefix("termos-posix") }) else { return nil }
         let kernel = lines[index].dropFirst("termos-posix".count).trimmingCharacters(in: .whitespaces).uppercased()
         let emulated = ["MINGW", "MSYS", "CYGWIN"].contains { kernel.hasPrefix($0) }
         let rest = lines[(index + 1)...].joined(separator: "\n")
-        return (osName(rest), emulated)
+        func field(_ prefix: String) -> String? {
+            for line in lines[(index + 1)...] where line.hasPrefix(prefix) {
+                let value = line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+                return value.isEmpty ? nil : value
+            }
+            return nil
+        }
+        return (osName(rest), emulated, field("termos-id="), field("termos-idlike="))
     }
 
     /// Nil when the output lacks the probe's marker line, or names a POSIX shell as the parent.

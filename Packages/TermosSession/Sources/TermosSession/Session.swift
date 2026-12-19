@@ -20,6 +20,9 @@ public final class Session: Identifiable {
     public private(set) var connectedAt: Date?
     /// The remote OS name, when detected after the first connect.
     public private(set) var detectedOS: String?
+    /// The os-release ID and ID_LIKE values detected with the OS name.
+    public private(set) var detectedOSID: String?
+    public private(set) var detectedOSIDLike: String?
     /// Shells started in this tab after the first one.
     public private(set) var reconnectCount = 0
     public let io: SessionTerminalIO
@@ -339,8 +342,11 @@ public final class Session: Identifiable {
                 log.logger.error("Recording the connection failed: \(String(describing: error), privacy: .public)")
             }
             guard detect else { return }
-            if let os = await pool.platform(for: key)?.osName {
+            let report = await pool.platform(for: key)
+            if let os = report?.osName {
                 self?.detectedOS = os
+                self?.detectedOSID = report?.osID
+                self?.detectedOSIDLike = report?.idLike
                 if (try? await hosts.recordDetectedOS(os, for: hostID)) != nil, let self {
                     self.onHostRecordChanged?(self)
                 }

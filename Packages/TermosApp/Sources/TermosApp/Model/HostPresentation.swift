@@ -32,14 +32,11 @@ enum Presentation {
     }
 
     static func osGlyph(for detectedOS: String) -> OSGlyph? {
-        let os = detectedOS.lowercased()
-        guard !os.isEmpty else { return nil }
-        if os.contains("ubuntu") { return .ubuntu }
-        if os.contains("debian") { return .debian }
-        if os.contains("alpine") { return .alpine }
-        if os.contains("macos") || os.contains("darwin") { return .macOS }
-        if os.hasPrefix("windows") || os.hasPrefix("microsoft windows") { return .windows }
-        return .linux
+        OSGlyph(detectedName: detectedOS)
+    }
+
+    static func osGlyph(osReleaseID: String?, idLike: String?, detectedName: String?) -> OSGlyph? {
+        OSGlyph.resolve(osReleaseID: osReleaseID ?? "", idLike: idLike ?? "", detectedName: detectedName)
     }
 
     /// `user@host`, with `:port` when the port is not 22.

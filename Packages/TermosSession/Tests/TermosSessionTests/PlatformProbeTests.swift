@@ -41,6 +41,11 @@ struct PlatformProbeTests {
         #expect(!parsed.emulated)
         let mac = try #require(PlatformProbe.parsePOSIX("motd line\ntermos-posix Darwin\nmacOS 26.1\n"))
         #expect(mac.name == "macOS 26.1")
+        let endeavour = try #require(PlatformProbe.parsePOSIX(
+            "termos-posix Linux\nEndeavourOS\ntermos-id=endeavouros\ntermos-idlike=arch\n"))
+        #expect(endeavour.name == "EndeavourOS")
+        #expect(endeavour.osID == "endeavouros")
+        #expect(endeavour.idLike == "arch")
     }
 
     @Test("A POSIX layer on Windows counts as emulated, and output without the marker as no answer")
