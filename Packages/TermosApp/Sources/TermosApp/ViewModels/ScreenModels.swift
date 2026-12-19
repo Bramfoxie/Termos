@@ -200,7 +200,9 @@ public final class KeysViewModel {
 
     public var secretStatus: SecretStorageStatus { environment.secretStatus }
 
-    public var passwordCount: Int { environment.library.hosts.filter(\.hasPassword).count }
+    public var passwordCount: Int {
+        environment.library.hosts.filter(\.hasPassword).count + savedPasswords.filter(\.hasSecret).count
+    }
     public var keyCount: Int { keys.filter(\.hasPrivateKey).count }
     public var passphraseCount: Int { keys.filter(\.hasPassphrase).count }
 }

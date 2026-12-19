@@ -5391,6 +5391,40 @@
         }
       }
     },
+    "delete.savedPasswordMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The password is removed from the Keychain. No host uses it."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль будет удалён из связки ключей. Ни один хост его не использует."
+          }
+        }
+      }
+    },
+    "delete.savedPasswordTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete the saved password “%@”?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить сохранённый пароль «%@»?"
+          }
+        }
+      }
+    },
     "error.keyFileUnreadable" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14894,6 +14928,57 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Секрет скрывается через"
+          }
+        }
+      }
+    },
+    "security.savedPasswordDelete" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить %@"
+          }
+        }
+      }
+    },
+    "security.savedPasswords" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unused saved passwords"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неиспользуемые сохранённые пароли"
+          }
+        }
+      }
+    },
+    "security.savedPasswordsNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passwords that no host uses: from former shared logins and from hosts whose login changed. Copy one into the login of a host, or delete it."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароли, которые не использует ни один хост: от прежних общих учётных записей и от хостов, у которых сменился вход. Скопируйте пароль во вход хоста или удалите его."
           }
         }
       }

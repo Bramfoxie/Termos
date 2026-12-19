@@ -129,6 +129,33 @@ struct KeyTests {
 }
 
 @MainActor
+@Suite("Unused saved passwords", .removesDefaultsSuites)
+struct SavedPasswordTests {
+    @Test func aDetachedPasswordIsListedRevealedAndDeleted() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "old-nas", username: "admin", authMethod: .password, password: "kept")
+        var edit = HostEdit(host)
+        edit.authMethod = .ask
+        edit.password = .detach
+        _ = try await environment.hosts.update(host.id, edit)
+        await environment.library.reload()
+
+        let model = KeysViewModel(environment: environment)
+        let entry = try #require(model.savedPasswords.first)
+        #expect(entry.name == "old-nas" && entry.username == "admin" && entry.hasSecret)
+        #expect(model.passwordCount == 1)
+
+        let reveal = SecretRevealModel(owner: .savedPassword(entry.id), environment: environment)
+        await reveal.copy(.password, reason: "test")
+        #expect(reveal.lastCopied == .password)
+
+        #expect(await LibraryActions(environment: environment).deleteSavedPassword(entry.id))
+        #expect(environment.library.savedPasswords.isEmpty)
+        #expect(try await environment.savedPasswords.list().isEmpty)
+    }
+}
+
+@MainActor
 @Suite("Reveal and copy", .removesDefaultsSuites)
 struct SecretRevealTests {
     @Test func revealNeedsAuthenticationAndHidesAgain() async throws {

@@ -8,6 +8,7 @@ struct SecuritySettingsPane: View {
     @State private var actions: LibraryActions
     @State private var editor: KeyEditorModel?
     @State private var pendingDeletion: KeySnapshot?
+    @State private var pendingPasswordDeletion: SavedPasswordSnapshot?
     @Environment(\.localizer) private var l
 
     init(environment: AppEnvironment) {
@@ -27,6 +28,9 @@ struct SecuritySettingsPane: View {
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 0) {
                     keysSection
+                    if !model.savedPasswords.isEmpty {
+                        savedPasswordsSection
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 0) {
@@ -59,6 +63,16 @@ struct SecuritySettingsPane: View {
             }],
             cancelTitle: l(.commonCancel)
         ) { pendingDeletion = nil }
+        .prismConfirmation(
+            isPresented: Binding(get: { pendingPasswordDeletion != nil }, set: { if !$0 { pendingPasswordDeletion = nil } }),
+            title: pendingPasswordDeletion.map { l(.deleteSavedPasswordTitle, $0.name) } ?? "",
+            message: l(.deleteSavedPasswordMessage),
+            details: [],
+            actions: [.init(l(.commonDelete), role: .destructive) {
+                if let pendingPasswordDeletion { Task { await actions.deleteSavedPassword(pendingPasswordDeletion.id) } }
+            }],
+            cancelTitle: l(.commonCancel)
+        ) { pendingPasswordDeletion = nil }
         .failureAlert(Binding(get: { actions.failure }, set: { actions.failure = $0 }), localizer: l)
     }
 
@@ -177,6 +191,14 @@ struct SecuritySettingsPane: View {
         .accessibilityElement(children: .contain)
     }
 
+    private var savedPasswordsSection: some View {
+        SettingsSection(title: l(.securitySavedPasswords), note: l(.securitySavedPasswordsNote)) {
+            ForEach(model.savedPasswords) { entry in
+                SavedPasswordRow(entry: entry, environment: environment) { pendingPasswordDeletion = entry }
+            }
+        }
+    }
+
     private func valueText(_ text: String) -> some View {
         Text(verbatim: text)
             .font(PrismTextStyle.body.font)
@@ -188,5 +210,46 @@ struct SecuritySettingsPane: View {
         let hosts = model.hosts(using: key.id)
         if hosts.isEmpty { return l(.deleteKeyMessage) }
         return l(.deleteKeyMessageHosts, hosts.count)
+    }
+}
+
+/// A saved password that no host uses, with show, copy and delete.
+private struct SavedPasswordRow: View {
+    let entry: SavedPasswordSnapshot
+    let environment: AppEnvironment
+    let onDelete: () -> Void
+    @State private var reveal: SecretRevealModel?
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                HostTile(symbol: .system("ellipsis.rectangle"), color: .blue, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: entry.name)
+                        .font(PrismTextStyle.bodyEmphasis.font)
+                        .foregroundStyle(PrismColorToken.inkPrimary)
+                        .lineLimit(1)
+                    if !entry.username.isEmpty {
+                        Text(verbatim: entry.username)
+                            .font(PrismTextStyle.caption.font.monospaced())
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                PrismIconButton(systemImage: "trash", accessibilityLabel: l(.securitySavedPasswordDelete, entry.name), diameter: 26) {
+                    onDelete()
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            if entry.hasSecret, let reveal {
+                SecretRows(content: .password(name: entry.name), reveal: reveal)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .onAppear { reveal = SecretRevealModel(owner: .savedPassword(entry.id), environment: environment) }
+        .onDisappear { reveal?.hideAll() }
     }
 }
