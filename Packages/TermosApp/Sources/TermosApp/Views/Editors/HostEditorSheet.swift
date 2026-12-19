@@ -363,7 +363,8 @@ struct HostEditorSheet: View {
 
     private var passwordNote: String {
         if editor.isRemovingSavedPassword { return l(.hostEditorPasswordRemoved) }
-        return editor.hasSavedPassword ? l(.hostEditorPasswordReplaceNote) : l(.hostEditorPasswordNone)
+        if editor.hasSavedPassword { return l(.hostEditorPasswordReplaceNote) }
+        return editor.isCopyWithoutPassword ? l(.hostEditorPasswordNotCopied) : l(.hostEditorPasswordNone)
     }
 
     private var revealedPassword: String? { reveal?.revealedValue(.password) }

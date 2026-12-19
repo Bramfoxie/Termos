@@ -16,6 +16,8 @@ public final class Library {
     public private(set) var savedPasswords: [SavedPasswordSnapshot] = []
     public private(set) var forwards: [ForwardSnapshot] = []
     public private(set) var routes: [NetworkRouteSnapshot] = []
+    /// Copies made in this run from a host with a saved password, which the copy does not get.
+    public private(set) var copiesWithoutPassword: Set<UUID> = []
     public private(set) var isLoaded = false
     public private(set) var loadFailed = false
     /// The value of `forwardMark` from before `forwards` was read.
@@ -50,6 +52,10 @@ public final class Library {
         savedPasswordRepository = savedPasswords
         forwardRepository = forwards
         routeRepository = routes
+    }
+
+    func markCopyWithoutPassword(_ id: UUID) {
+        copiesWithoutPassword.insert(id)
     }
 
     public func reload() async {

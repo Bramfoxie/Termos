@@ -9680,6 +9680,23 @@
         }
       }
     },
+    "hostEditor.passwordNotCopied" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This host is a copy, and its password was not copied. Type it here, or Termos asks for it when connecting."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот хост — копия, пароль не скопирован. Введите его здесь, или Termos спросит его при подключении."
+          }
+        }
+      }
+    },
     "hostEditor.passwordRemove" : {
       "extractionState" : "manual",
       "localizations" : {

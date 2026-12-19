@@ -46,6 +46,10 @@ public final class HostEditorModel: Identifiable {
     /// True while the host has a password in the Keychain that the draft keeps.
     public var hasSavedPassword: Bool { savedPassword && !removesSavedPassword }
     public var removesSavedPassword = false
+    /// True for a copy of a host whose saved password was not copied, until it gets one.
+    public var isCopyWithoutPassword: Bool {
+        !savedPassword && environment.library.copiesWithoutPassword.contains(hostID)
+    }
     /// True while the draft removes a password the host has in the Keychain; Save removes it.
     public var isRemovingSavedPassword: Bool { savedPassword && removesSavedPassword }
     /// nil follows the default palette from settings.

@@ -26,7 +26,8 @@ public final class LibraryActions {
         await perform { try await environment.hosts.delete(id) }
     }
 
-    /// Saves a copy of the host named `label` and returns it.
+    /// Saves a copy of the host named `label` and returns it. The copy keeps the user name, the
+    /// login method and the key, but not the saved password.
     @discardableResult
     public func duplicateHost(_ host: HostSnapshot, label: String) async -> HostSnapshot? {
         var created: HostSnapshot?
@@ -36,6 +37,7 @@ public final class LibraryActions {
         await perform {
             created = try await environment.hosts.create(input)
         }
+        if let created, host.hasPassword { library.markCopyWithoutPassword(created.id) }
         return created
     }
 

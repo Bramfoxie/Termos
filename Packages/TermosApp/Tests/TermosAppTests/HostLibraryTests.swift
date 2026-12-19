@@ -289,6 +289,32 @@ struct HostLibraryTests {
         #expect(environment.library.hosts.count == 2)
     }
 
+    @Test func aDuplicateKeepsTheLoginButNotThePassword() async throws {
+        let environment = try await makeEnvironment()
+        let key = try await addKey(environment, name: "deploy")
+        let keyHost = try await addHost(environment, label: "api", username: "deploy", key: key.id)
+        let passwordHost = try await addHost(environment, label: "db", username: "admin", authMethod: .password, password: "secret")
+        let actions = LibraryActions(environment: environment)
+
+        let keyCopy = try #require(await actions.duplicateHost(keyHost, label: "api copy"))
+        #expect(keyCopy.username == "deploy")
+        #expect(keyCopy.authMethod == .key)
+        #expect(keyCopy.keyID == key.id)
+        #expect(!HostEditorModel(editing: keyCopy, environment: environment).isCopyWithoutPassword)
+
+        let passwordCopy = try #require(await actions.duplicateHost(passwordHost, label: "db copy"))
+        #expect(passwordCopy.username == "admin")
+        #expect(passwordCopy.authMethod == .password)
+        #expect(!passwordCopy.hasPassword)
+        #expect(try await environment.hosts.password(for: passwordCopy.id) == nil)
+        let editor = HostEditorModel(editing: passwordCopy, environment: environment)
+        #expect(editor.isCopyWithoutPassword)
+        editor.newPassword = "typed"
+        let saved = try #require(await editor.save())
+        #expect(!HostEditorModel(editing: saved, environment: environment).isCopyWithoutPassword)
+        #expect(!HostEditorModel(editing: passwordHost, environment: environment).isCopyWithoutPassword)
+    }
+
     @Test func deleteRemovesAPinnedHost() async throws {
         let environment = try await makeEnvironment()
         let host = try await addHost(environment, label: "old")

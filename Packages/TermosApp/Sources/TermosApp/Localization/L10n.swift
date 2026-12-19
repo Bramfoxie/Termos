@@ -528,6 +528,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case hostEditorPalette = "hostEditor.palette"
     case hostEditorPassword = "hostEditor.password"
     case hostEditorPasswordNone = "hostEditor.passwordNone"
+    case hostEditorPasswordNotCopied = "hostEditor.passwordNotCopied"
     case hostEditorPasswordRemove = "hostEditor.passwordRemove"
     case hostEditorPasswordRemoved = "hostEditor.passwordRemoved"
     case hostEditorPasswordRemoveUndo = "hostEditor.passwordRemoveUndo"
