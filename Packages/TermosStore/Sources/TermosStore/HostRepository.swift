@@ -134,6 +134,32 @@ public struct HostEdit: Sendable, Equatable {
             aiTab: host.aiTab
         )
     }
+
+    /// Takes every field that differs between `original` and `draft`, and keeps the rest.
+    public mutating func apply(_ draft: HostEdit, changedSince original: HostEdit) {
+        take(\.label, of: draft, changedSince: original)
+        take(\.hostname, of: draft, changedSince: original)
+        take(\.port, of: draft, changedSince: original)
+        take(\.folderID, of: draft, changedSince: original)
+        take(\.identityID, of: draft, changedSince: original)
+        take(\.usernameOverride, of: draft, changedSince: original)
+        take(\.jumpHostID, of: draft, changedSince: original)
+        take(\.symbol, of: draft, changedSince: original)
+        take(\.tint, of: draft, changedSince: original)
+        take(\.paletteID, of: draft, changedSince: original)
+        take(\.fontFamily, of: draft, changedSince: original)
+        take(\.fontSize, of: draft, changedSince: original)
+        take(\.startupCommand, of: draft, changedSince: original)
+        take(\.aiVisible, of: draft, changedSince: original)
+        take(\.aiConfirmation, of: draft, changedSince: original)
+        take(\.aiTab, of: draft, changedSince: original)
+    }
+
+    private mutating func take<Value: Equatable>(
+        _ field: WritableKeyPath<HostEdit, Value>, of draft: HostEdit, changedSince original: HostEdit
+    ) {
+        if draft[keyPath: field] != original[keyPath: field] { self[keyPath: field] = draft[keyPath: field] }
+    }
 }
 
 extension NewHost {

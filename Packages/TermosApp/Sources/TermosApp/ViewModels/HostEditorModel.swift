@@ -180,22 +180,7 @@ public final class HostEditorModel: Identifiable {
                     // Merged field by field, a login picked for one address could be sent to another.
                     let stored = Endpoint(current), loaded = Endpoint(original), drafted = Endpoint(draft)
                     if stored != loaded, drafted != loaded, drafted != stored { throw EndpointConflict(stored: stored) }
-                    current.label = draft.label != original.label ? draft.label : current.label
-                    current.hostname = draft.hostname != original.hostname ? draft.hostname : current.hostname
-                    current.port = draft.port != original.port ? draft.port : current.port
-                    current.folderID = draft.folderID != original.folderID ? draft.folderID : current.folderID
-                    current.identityID = draft.identityID != original.identityID ? draft.identityID : current.identityID
-                    current.usernameOverride = draft.usernameOverride != original.usernameOverride ? draft.usernameOverride : current.usernameOverride
-                    current.jumpHostID = draft.jumpHostID != original.jumpHostID ? draft.jumpHostID : current.jumpHostID
-                    current.symbol = draft.symbol != original.symbol ? draft.symbol : current.symbol
-                    current.tint = draft.tint != original.tint ? draft.tint : current.tint
-                    current.paletteID = draft.paletteID != original.paletteID ? draft.paletteID : current.paletteID
-                    current.fontFamily = draft.fontFamily != original.fontFamily ? draft.fontFamily : current.fontFamily
-                    current.fontSize = draft.fontSize != original.fontSize ? draft.fontSize : current.fontSize
-                    current.startupCommand = draft.startupCommand != original.startupCommand ? draft.startupCommand : current.startupCommand
-                    current.aiVisible = draft.aiVisible != original.aiVisible ? draft.aiVisible : current.aiVisible
-                    current.aiConfirmation = draft.aiConfirmation != original.aiConfirmation ? draft.aiConfirmation : current.aiConfirmation
-                    current.aiTab = draft.aiTab != original.aiTab ? draft.aiTab : current.aiTab
+                    current.apply(draft, changedSince: original)
                 }
                 self.original = draft
             }

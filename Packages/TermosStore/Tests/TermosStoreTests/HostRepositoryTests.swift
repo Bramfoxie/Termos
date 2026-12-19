@@ -271,3 +271,25 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
         try await fixture.hosts.setLastConnectedAt(past, for: UUID())
     }
 }
+
+@Test func hostDraftMergeTakesEveryField() {
+    let original = HostEdit(label: "a", hostname: "a.example.com")
+    let draft = HostEdit(
+        label: "b", hostname: "b.example.com", port: 2222, folderID: UUID(), identityID: UUID(),
+        usernameOverride: "root", jumpHostID: UUID(), symbol: "os:debian", tint: .pink, paletteID: "night",
+        fontFamily: "Menlo", fontSize: 17, startupCommand: "uptime", aiVisible: true,
+        aiConfirmation: .neverConfirm, aiTab: .off)
+    for (before, after) in zip(Mirror(reflecting: original).children, Mirror(reflecting: draft).children) {
+        #expect(
+            String(describing: before.value) != String(describing: after.value),
+            "\(before.label ?? "") is not changed by the draft")
+    }
+
+    var changed = original
+    changed.apply(draft, changedSince: original)
+    #expect(changed == draft)
+
+    var kept = draft
+    kept.apply(original, changedSince: original)
+    #expect(kept == draft)
+}
