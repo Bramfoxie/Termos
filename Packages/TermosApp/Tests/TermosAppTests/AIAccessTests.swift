@@ -690,7 +690,12 @@ struct AIAccessTests {
         #expect(rig.approvals.pending.isEmpty)
         #expect(rig.transport.sftp.data("/home/tester/up.txt") == Data("from the mac".utf8))
         #expect(try Data(contentsOf: destination) == Data("from the host".utf8))
-        let resolved = { (url: URL) in url.resolvingSymlinksInPath().path }
+        // The log keeps the /private prefix of a resolved path, which Foundation drops.
+        let resolved = { (url: URL) -> String in
+            guard let path = realpath(url.path, nil) else { return url.path }
+            defer { free(path) }
+            return String(cString: path)
+        }
         let entries = rig.center.activity.entries
         #expect(await eventually {
             rig.center.activity.entries.contains {
