@@ -61,6 +61,7 @@ private struct AppRootModifier: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: NSColor.systemColorsDidChangeNotification)) { _ in
                 systemAccent = Self.readSystemAccent()
             }
+            .onChange(of: systemAccent, initial: true) { environment.sessions.systemAccent = systemAccent }
             .task { await environment.start() }
     }
 

@@ -74,7 +74,8 @@ public final class AIAccessCenter {
             engine: sessionCenter.engine, hosts: hosts, defaults: defaults, recorder: recorder
         ) { [weak sessionCenter, weak settings] host, feed in
             let appearance = settings.map {
-                TerminalStyle.appearance(settings: $0, host: host, isDark: sessionCenter?.isDark ?? false)
+                TerminalStyle.appearance(
+                    settings: $0, host: host, isDark: sessionCenter?.isDark ?? false, systemAccent: sessionCenter?.systemAccent)
             } ?? TerminalAppearance()
             return TerminalSession(
                 io: feed, appearance: appearance, policy: AIAccessCenter.watchPolicy,

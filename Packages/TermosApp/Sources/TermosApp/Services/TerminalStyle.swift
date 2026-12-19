@@ -27,12 +27,16 @@ enum TerminalStyle {
             cursor: hex(prism.magenta), selection: selection)
     }
 
-    static func palette(for choice: TerminalPaletteChoice, isDark: Bool) -> TermosTerminal.TerminalAnsiPalette {
-        switch choice {
-        case .automatic: isDark ? night : day
-        case .night: night
-        case .day: day
+    static func palette(
+        for choice: TerminalPaletteChoice, isDark: Bool, accent: PrismAccent = .violet, systemAccent: PrismRGBA? = nil
+    ) -> TermosTerminal.TerminalAnsiPalette {
+        let dark = switch choice {
+        case .automatic: isDark
+        case .night: true
+        case .day: false
         }
+        let appearance = PrismAppearance(colorScheme: dark ? .dark : .light, accent: accent, systemAccent: systemAccent)
+        return palette(.resolved(for: appearance), isDark: dark)
     }
 
     static let night = palette(.night, isDark: true)
@@ -41,13 +45,15 @@ enum TerminalStyle {
     /// Settings with the overrides of `host` applied. The default background is clear:
     /// the tab paints the palette background with the host glow behind the grid.
     @MainActor
-    static func appearance(settings: AppSettings, host: HostSnapshot?, isDark: Bool) -> TerminalAppearance {
+    static func appearance(
+        settings: AppSettings, host: HostSnapshot?, isDark: Bool, systemAccent: PrismRGBA? = nil
+    ) -> TerminalAppearance {
         let choice = host?.paletteID.flatMap(TerminalPaletteChoice.init(identifier:)) ?? settings.defaultPalette
         let family = host?.fontFamily.flatMap { $0.isEmpty ? nil : $0 } ?? settings.fontFamily
         return TerminalAppearance(
             fontName: family == AppSettings.defaultFontFamily ? "" : family,
             fontSize: host?.fontSize ?? settings.fontSize,
-            palette: palette(for: choice, isDark: isDark),
+            palette: palette(for: choice, isDark: isDark, accent: settings.accent, systemAccent: systemAccent),
             cursor: settings.cursorBlink ? .blinkingBlock : .steadyBlock,
             padding: 0,
             backgroundOpacity: 0)

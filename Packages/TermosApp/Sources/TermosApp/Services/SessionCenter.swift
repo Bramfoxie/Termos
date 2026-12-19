@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import TermosDesign
 import TermosSession
 import TermosSSH
 import TermosStore
@@ -84,6 +85,10 @@ public final class SessionCenter {
     public var isDark = false {
         didSet { if isDark != oldValue { applyStyle() } }
     }
+    /// The macOS accent color, which the system accent setting draws terminal selections with.
+    public var systemAccent: PrismRGBA? {
+        didSet { if systemAccent != oldValue { applyStyle() } }
+    }
 
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private let library: Library
@@ -127,7 +132,7 @@ public final class SessionCenter {
         let host = target.hostID.flatMap { library.host($0) }
         let terminal = TerminalSession(
             io: session.io,
-            appearance: TerminalStyle.appearance(settings: settings, host: host, isDark: isDark),
+            appearance: TerminalStyle.appearance(settings: settings, host: host, isDark: isDark, systemAccent: systemAccent),
             policy: TerminalStyle.policy(settings: settings),
             securityDelegate: security,
             scrollbackLimit: settings.scrollbackLines)
@@ -253,14 +258,15 @@ public final class SessionCenter {
     func applyStyle() {
         for handle in handles { apply(to: handle) }
         for (hostID, terminal) in styledTerminals() {
-            let appearance = TerminalStyle.appearance(settings: settings, host: library.host(hostID), isDark: isDark)
+            let appearance = TerminalStyle.appearance(
+                settings: settings, host: library.host(hostID), isDark: isDark, systemAccent: systemAccent)
             if terminal.appearance != appearance { terminal.appearance = appearance }
         }
     }
 
     private func apply(to handle: SessionHandle) {
         let host = handle.hostID.flatMap { library.host($0) }
-        let base = TerminalStyle.appearance(settings: settings, host: host, isDark: isDark)
+        let base = TerminalStyle.appearance(settings: settings, host: host, isDark: isDark, systemAccent: systemAccent)
         var appearance = base
         let range = TerminalAppearance.fontSizeRange
         appearance.fontSize = min(max(base.fontSize + CGFloat(handle.zoom), range.lowerBound), range.upperBound)
@@ -279,6 +285,7 @@ public final class SessionCenter {
         guard !observing else { return }
         observing = true
         withObservationTracking {
+            _ = settings.accent
             _ = settings.defaultPalette
             _ = settings.fontFamily
             _ = settings.fontSize

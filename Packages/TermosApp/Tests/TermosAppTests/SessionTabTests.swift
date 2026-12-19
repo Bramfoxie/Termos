@@ -173,6 +173,36 @@ struct SessionTabTests {
         #expect(palette.searchMatch != palette.background)
     }
 
+    @Test(arguments: PrismAccent.allCases)
+    func terminalSelectionStaysReadableUnderEveryAccent(accent: PrismAccent) {
+        for dark in [false, true] {
+            let palette = TerminalStyle.palette(for: .automatic, isDark: dark, accent: accent)
+            let violet = TerminalStyle.palette(for: .automatic, isDark: dark)
+            func luminance(_ color: UInt32) -> Double {
+                PrismRGBA(hex: color).relativeLuminance
+            }
+            let (text, fill) = (luminance(palette.selectionText), luminance(palette.selection))
+            #expect((max(text, fill) + 0.05) / (min(text, fill) + 0.05) >= 4.5)
+            #expect(palette.background == violet.background)
+            #expect((palette.selection == violet.selection) == (accent == .violet))
+        }
+    }
+
+    @Test func openTerminalsFollowTheAccent() async throws {
+        let environment = try await makeEnvironment(transport: HangingTransport())
+        let host = try await addHost(environment, label: "a")
+        let window = WindowModel(environment: environment)
+        let handle = window.openSession(.host(host.id))
+        environment.sessions.isDark = false
+        let violet = handle.terminal.appearance.palette.selection
+        environment.settings.accent = .green
+        #expect(await eventually { handle.terminal.appearance.palette.selection != violet })
+        let green = handle.terminal.appearance.palette.selection
+        environment.settings.accent = .system
+        environment.sessions.systemAccent = PrismRGBA(hex: 0xFF3B30)
+        #expect(await eventually { ![violet, green].contains(handle.terminal.appearance.palette.selection) })
+    }
+
     @Test func settingsAndHostOverridesStyleTerminals() async throws {
         let environment = try await makeEnvironment(transport: HangingTransport())
         let host = try await addHost(environment, label: "a")
