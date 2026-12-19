@@ -30,8 +30,11 @@ public final class LibraryActions {
     @discardableResult
     public func duplicateHost(_ host: HostSnapshot, label: String) async -> HostSnapshot? {
         var created: HostSnapshot?
+        var copy = HostEdit(host)
+        copy.label = label
+        let input = NewHost(copy)
         await perform {
-            created = try await environment.hosts.create(NewHost(copying: host, label: label))
+            created = try await environment.hosts.create(input)
         }
         return created
     }

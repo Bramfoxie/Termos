@@ -9,52 +9,6 @@ extension HostEdit {
         try change(&edit)
         return try hosts.update(id, edit)
     }
-
-    /// An edit that writes `host` back unchanged; callers then change single fields.
-    init(_ host: HostSnapshot) {
-        self.init(
-            label: host.label,
-            hostname: host.hostname,
-            port: host.port,
-            folderID: host.folderID,
-            identityID: host.identityID,
-            usernameOverride: host.usernameOverride,
-            jumpHostID: host.jumpHostID,
-            symbol: host.symbol,
-            tint: host.tint,
-            paletteID: host.paletteID,
-            fontFamily: host.fontFamily,
-            fontSize: host.fontSize,
-            startupCommand: host.startupCommand,
-            aiVisible: host.aiVisible,
-            aiConfirmation: host.aiConfirmation,
-            aiTab: host.aiTab
-        )
-    }
-}
-
-extension NewHost {
-    /// A copy of `host` under a new id and `label`.
-    init(copying host: HostSnapshot, label: String) {
-        self.init(
-            label: label,
-            hostname: host.hostname,
-            port: host.port,
-            folderID: host.folderID,
-            identityID: host.identityID,
-            usernameOverride: host.usernameOverride,
-            jumpHostID: host.jumpHostID,
-            symbol: host.symbol,
-            tint: host.tint,
-            paletteID: host.paletteID,
-            fontFamily: host.fontFamily,
-            fontSize: host.fontSize,
-            startupCommand: host.startupCommand,
-            aiVisible: host.aiVisible,
-            aiConfirmation: host.aiConfirmation,
-            aiTab: host.aiTab
-        )
-    }
 }
 
 extension ForwardEdit {

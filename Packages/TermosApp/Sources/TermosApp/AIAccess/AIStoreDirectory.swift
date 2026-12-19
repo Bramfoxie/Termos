@@ -154,13 +154,13 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         // the user attaches one again in the app.
         let detaches = edit.changesEndpoint(of: current)
         if detaches, try hasHiddenDependent(of: id) { return .hostNotFound }
-        let username = edit.username ?? (detaches ? current.username : host.usernameOverride)
-        let update = HostEdit(
-            label: edit.label ?? host.label, hostname: edit.hostname ?? host.hostname, port: edit.port ?? host.port,
-            folderID: folderID, identityID: detaches ? nil : host.identityID, usernameOverride: username,
-            jumpHostID: host.jumpHostID, symbol: host.symbol, tint: host.tint, paletteID: host.paletteID,
-            fontFamily: host.fontFamily, fontSize: host.fontSize, startupCommand: host.startupCommand,
-            aiVisible: host.aiVisible, aiConfirmation: host.aiConfirmation, aiTab: host.aiTab)
+        var update = HostEdit(host)
+        update.label = edit.label ?? host.label
+        update.hostname = edit.hostname ?? host.hostname
+        update.port = edit.port ?? host.port
+        update.folderID = folderID
+        update.identityID = detaches ? nil : host.identityID
+        update.usernameOverride = edit.username ?? (detaches ? current.username : host.usernameOverride)
         var updated = try Self.store { try hosts.update(id, update) }
         if let os = edit.operatingSystem, os != updated.detectedOS {
             updated = try Self.store { try hosts.recordDetectedOS(os, for: id) }
@@ -270,7 +270,9 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         guard try isAssignable(id), let folder = try? folders.get(id) else { return nil }
         let members = try Self.store { try hosts.list(folderID: id) }
         for host in members where host.aiVisible {
-            _ = try Self.store { try hosts.update(host.id, Self.edit(host, folderID: nil)) }
+            var ungrouped = HostEdit(host)
+            ungrouped.folderID = nil
+            _ = try Self.store { try hosts.update(host.id, ungrouped) }
         }
         if members.allSatisfy(\.aiVisible) {
             try Self.store { try folders.delete(id) }
@@ -305,15 +307,6 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
             groupID: host.folderID, groupName: host.folderName, operatingSystem: host.detectedOS,
             commandPolicy: AIPolicy.commandPolicy(host, defaults: defaults),
             platform: AIRemotePlatform(platforms?.platform(forHost: host.id)) ?? AIRemotePlatform(os: host.detectedOS))
-    }
-
-    static func edit(_ host: HostSnapshot, folderID: UUID?) -> HostEdit {
-        HostEdit(
-            label: host.label, hostname: host.hostname, port: host.port, folderID: folderID,
-            identityID: host.identityID, usernameOverride: host.usernameOverride, jumpHostID: host.jumpHostID,
-            symbol: host.symbol, tint: host.tint, paletteID: host.paletteID, fontFamily: host.fontFamily,
-            fontSize: host.fontSize, startupCommand: host.startupCommand, aiVisible: host.aiVisible,
-            aiConfirmation: host.aiConfirmation, aiTab: host.aiTab)
     }
 
     static func address(_ host: AIHost) -> String {

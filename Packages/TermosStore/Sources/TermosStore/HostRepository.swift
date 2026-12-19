@@ -59,7 +59,7 @@ public struct NewHost: Sendable {
     }
 }
 
-public struct HostEdit: Sendable {
+public struct HostEdit: Sendable, Equatable {
     public var label: String
     public var hostname: String
     public var port: Int
@@ -111,6 +111,52 @@ public struct HostEdit: Sendable {
         self.aiVisible = aiVisible
         self.aiConfirmation = aiConfirmation
         self.aiTab = aiTab
+    }
+
+    /// An edit that writes `host` back unchanged; callers then change single fields.
+    public init(_ host: HostSnapshot) {
+        self.init(
+            label: host.label,
+            hostname: host.hostname,
+            port: host.port,
+            folderID: host.folderID,
+            identityID: host.identityID,
+            usernameOverride: host.usernameOverride,
+            jumpHostID: host.jumpHostID,
+            symbol: host.symbol,
+            tint: host.tint,
+            paletteID: host.paletteID,
+            fontFamily: host.fontFamily,
+            fontSize: host.fontSize,
+            startupCommand: host.startupCommand,
+            aiVisible: host.aiVisible,
+            aiConfirmation: host.aiConfirmation,
+            aiTab: host.aiTab
+        )
+    }
+}
+
+extension NewHost {
+    public init(id: UUID = UUID(), _ edit: HostEdit) {
+        self.init(
+            id: id,
+            label: edit.label,
+            hostname: edit.hostname,
+            port: edit.port,
+            folderID: edit.folderID,
+            identityID: edit.identityID,
+            usernameOverride: edit.usernameOverride,
+            jumpHostID: edit.jumpHostID,
+            symbol: edit.symbol,
+            tint: edit.tint,
+            paletteID: edit.paletteID,
+            fontFamily: edit.fontFamily,
+            fontSize: edit.fontSize,
+            startupCommand: edit.startupCommand,
+            aiVisible: edit.aiVisible,
+            aiConfirmation: edit.aiConfirmation,
+            aiTab: edit.aiTab
+        )
     }
 }
 

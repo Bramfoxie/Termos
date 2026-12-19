@@ -169,24 +169,12 @@ public final class HostEditorModel: Identifiable {
         endpointChangedElsewhere = false
         let tint = Presentation.tint(for: color)
         let storedSymbol = symbol == Presentation.defaultHostSymbol ? nil : HostSymbolCoding.encode(symbol)
+        let draft = draft(port: port, fontSize: fontSize, tint: tint, symbol: storedSymbol)
         do {
             let saved: HostSnapshot
             if isNew {
-                saved = try await environment.hosts.create(NewHost(
-                    id: hostID, label: label, hostname: hostname, port: port, folderID: folderID,
-                    identityID: identityID, usernameOverride: usernameOverride, jumpHostID: jumpHostID,
-                    symbol: storedSymbol, tint: tint, paletteID: palette?.identifier, fontFamily: fontFamily,
-                    fontSize: fontSize, startupCommand: startupCommand, aiVisible: aiVisible,
-                    aiConfirmation: aiConfirmation, aiTab: aiTab
-                ))
+                saved = try await environment.hosts.create(NewHost(id: hostID, draft))
             } else {
-                let draft = HostEdit(
-                    label: label, hostname: hostname, port: port, folderID: folderID,
-                    identityID: identityID, usernameOverride: usernameOverride, jumpHostID: jumpHostID,
-                    symbol: storedSymbol, tint: tint, paletteID: palette?.identifier, fontFamily: fontFamily,
-                    fontSize: fontSize, startupCommand: startupCommand, aiVisible: aiVisible,
-                    aiConfirmation: aiConfirmation, aiTab: aiTab
-                )
                 let original = self.original ?? draft
                 saved = try await HostEdit.modify(hostID, in: environment.hosts) { current in
                     // Merged field by field, a login picked for one address could be sent to another.
@@ -224,6 +212,28 @@ public final class HostEditorModel: Identifiable {
             errors = [.general: StoreError.saveFailed]
             return nil
         }
+    }
+
+    /// The loaded host with the form written over it, so a field without a control keeps its value.
+    private func draft(port: Int, fontSize: Double?, tint: TintName?, symbol: String?) -> HostEdit {
+        var draft = original ?? HostEdit(label: label, hostname: hostname)
+        draft.label = label
+        draft.hostname = hostname
+        draft.port = port
+        draft.folderID = folderID
+        draft.identityID = identityID
+        draft.usernameOverride = usernameOverride
+        draft.jumpHostID = jumpHostID
+        draft.symbol = symbol
+        draft.tint = tint
+        draft.paletteID = palette?.identifier
+        draft.fontFamily = fontFamily
+        draft.fontSize = fontSize
+        draft.startupCommand = startupCommand
+        draft.aiVisible = aiVisible
+        draft.aiConfirmation = aiConfirmation
+        draft.aiTab = aiTab
+        return draft
     }
 
     /// Takes the stored value of every endpoint field the user has not changed.
