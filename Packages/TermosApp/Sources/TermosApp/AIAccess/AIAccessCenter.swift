@@ -55,7 +55,7 @@ public final class AIAccessCenter {
 
     init(
         settings: AppSettings, library: Library, sessionCenter: SessionCenter, hosts: any HostRepository,
-        identities: any IdentityRepository, folders: any FolderRepository, forwardRepository: any ForwardRepository,
+        folders: any FolderRepository, forwardRepository: any ForwardRepository,
         tokens: AITokenStore, sleeper: any Sleeper, approvalTimeout: TimeInterval = 180
     ) {
         self.settings = settings
@@ -66,7 +66,7 @@ public final class AIAccessCenter {
         let recorder = AIActivityRecorder(log: activity)
         approvals = AIApprovalCenter(sleeper: sleeper, forwardTimeout: approvalTimeout)
         directory = AIStoreDirectory(
-            hosts: hosts, identities: identities, folders: folders, forwards: forwardRepository, defaults: defaults,
+            hosts: hosts, folders: folders, forwards: forwardRepository, defaults: defaults,
             recorder: recorder, platforms: sessionCenter.engine.pool.platforms,
             approveDeletion: { [weak approvals] approval in await approvals?.approveHostDeletion(approval) ?? false },
             changed: { [weak library] in Task { await library?.reload() } })

@@ -1,6 +1,19 @@
 import Foundation
 import SwiftData
 
+/// How a host logs in.
+public enum HostAuthMethod: Int, Codable, Sendable, CaseIterable {
+    /// Nothing is saved: keys of the SSH agent are offered when an agent runs, then the user is
+    /// asked for a password.
+    case ask = 0
+    /// The host's own password from the Keychain; the user is asked when none is saved.
+    case password = 1
+    /// A shared key.
+    case key = 2
+    /// The keys of the SSH agent.
+    case agent = 3
+}
+
 @Model
 public final class Host {
     @Attribute(.unique) public var id: UUID = UUID()
@@ -9,9 +22,16 @@ public final class Host {
     public var port: Int = 22
 
     public var folder: Folder? = nil
+    /// The shared key of a host that logs in with a key. Until `CredentialMigration` has handled
+    /// the host it may also be a password or agent identity of schema version 3.
     public var identity: Identity? = nil
 
-    public var usernameOverride: String = ""
+    /// The login user. Until the host is migrated it overrides the user of its identity.
+    @Attribute(originalName: "usernameOverride") public var username: String = ""
+    /// Nil until `CredentialMigration` has moved the host's login from its identity.
+    public var authMethodRaw: Int? = nil
+    /// The Keychain item of the host's own password.
+    public var passwordRef: UUID? = nil
 
     public var jumpHost: Host? = nil
     @Relationship(deleteRule: .nullify, inverse: \Host.jumpHost)
@@ -49,7 +69,9 @@ public final class Host {
         port: Int = 22,
         folder: Folder? = nil,
         identity: Identity? = nil,
-        usernameOverride: String = "",
+        username: String = "",
+        authMethod: HostAuthMethod? = .ask,
+        passwordRef: UUID? = nil,
         jumpHost: Host? = nil,
         symbol: String? = nil,
         tint: TintName? = nil,
@@ -73,7 +95,9 @@ public final class Host {
         self.port = port
         self.folder = folder
         self.identity = identity
-        self.usernameOverride = usernameOverride
+        self.username = username
+        self.authMethodRaw = authMethod?.rawValue
+        self.passwordRef = passwordRef
         self.jumpHost = jumpHost
         self.symbol = symbol
         self.tintName = tint?.rawValue
@@ -97,6 +121,38 @@ public final class Host {
         set { tintName = newValue?.rawValue }
     }
 
+    var isCredentialMigrated: Bool { authMethodRaw != nil }
+
+    /// The stored method, or for a host not yet migrated the one its identity implies.
+    public var authMethod: HostAuthMethod {
+        if let authMethodRaw { return HostAuthMethod(rawValue: authMethodRaw) ?? .ask }
+        switch identity?.kind {
+        case .password: return .password
+        case .key: return .key
+        case .agent: return .agent
+        case nil: return .ask
+        }
+    }
+
+    /// The login user, for a host not yet migrated taken from its identity unless overridden.
+    public var effectiveUsername: String {
+        if isCredentialMigrated { return username }
+        let override = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        return override.isEmpty ? (identity?.username ?? "") : username
+    }
+
+    /// The shared key the host logs in with.
+    public var key: Identity? {
+        authMethod == .key ? identity : nil
+    }
+
+    /// The Keychain item of the host's password, for a host not yet migrated its identity's.
+    var effectivePasswordRef: UUID? {
+        if isCredentialMigrated { return authMethod == .password ? passwordRef : nil }
+        guard identity?.kind == .password, case .password(let ref) = identity?.secret else { return nil }
+        return ref
+    }
+
     public var aiConfirmation: HostCommandConfirmation {
         get { HostCommandConfirmation(rawValue: aiConfirmationRaw) ?? .followDefault }
         set { aiConfirmationRaw = newValue.rawValue }
@@ -115,9 +171,13 @@ public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
     public let port: Int
     public let folderID: UUID?
     public let folderName: String?
-    public let identityID: UUID?
-    public let identityName: String?
-    public let usernameOverride: String
+    public let username: String
+    public let authMethod: HostAuthMethod
+    /// The shared key of a host with method `.key`.
+    public let keyID: UUID?
+    public let keyName: String?
+    /// True when the host has a saved password of its own.
+    public let hasPassword: Bool
     public let jumpHostID: UUID?
     public let jumpHostLabel: String?
     public let symbol: String?
@@ -143,9 +203,11 @@ public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
         port: Int,
         folderID: UUID?,
         folderName: String?,
-        identityID: UUID?,
-        identityName: String?,
-        usernameOverride: String,
+        username: String = "",
+        authMethod: HostAuthMethod = .ask,
+        keyID: UUID? = nil,
+        keyName: String? = nil,
+        hasPassword: Bool = false,
         jumpHostID: UUID?,
         jumpHostLabel: String?,
         symbol: String? = nil,
@@ -170,9 +232,11 @@ public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.port = port
         self.folderID = folderID
         self.folderName = folderName
-        self.identityID = identityID
-        self.identityName = identityName
-        self.usernameOverride = usernameOverride
+        self.username = username
+        self.authMethod = authMethod
+        self.keyID = keyID
+        self.keyName = keyName
+        self.hasPassword = hasPassword
         self.jumpHostID = jumpHostID
         self.jumpHostLabel = jumpHostLabel
         self.symbol = symbol
@@ -200,9 +264,11 @@ public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
             port: host.port,
             folderID: host.folder?.id,
             folderName: host.folder?.name,
-            identityID: host.identity?.id,
-            identityName: host.identity?.name,
-            usernameOverride: host.usernameOverride,
+            username: host.effectiveUsername,
+            authMethod: host.authMethod,
+            keyID: host.key?.id,
+            keyName: host.key?.name,
+            hasPassword: host.effectivePasswordRef != nil,
             jumpHostID: host.jumpHost?.id,
             jumpHostLabel: host.jumpHost?.label,
             symbol: host.symbol,
@@ -226,6 +292,7 @@ public struct HostSnapshot: Codable, Sendable, Equatable, Identifiable {
 
 public struct HostConnectionSecrets: Sendable, Equatable {
     public let host: HostSnapshot
+    /// The login user of `host`.
     public let username: String
     public let password: String?
     public let privateKey: String?

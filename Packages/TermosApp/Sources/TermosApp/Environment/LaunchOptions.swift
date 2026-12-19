@@ -11,12 +11,13 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
     case transfers
     case aiAccess = "ai"
     case hostEditor = "host-editor"
+    case hostEditorLogin = "host-editor-login"
     case hostEditorTerminal = "host-editor-terminal"
     case hostEditorAI = "host-editor-ai"
     case hostEditorAdvanced = "host-editor-advanced"
     case newHost = "new-host"
     case folderEditor = "folder-editor"
-    case identityEditor = "identity-editor"
+    case keyEditor = "key-editor"
     case forwardEditor = "forward-editor"
     case routes
     case routeEditor = "route-editor"
@@ -34,6 +35,7 @@ public enum LaunchScreen: String, Sendable, CaseIterable {
     var hostEditorTab: HostEditorModel.Tab? {
         switch self {
         case .hostEditor: .general
+        case .hostEditorLogin: .login
         case .hostEditorTerminal: .terminal
         case .hostEditorAI: .ai
         case .hostEditorAdvanced: .advanced

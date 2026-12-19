@@ -205,8 +205,8 @@ struct BackupSettingsPane: View {
                     icon: flow.mode == .replaceMatching ? "arrow.trianglehead.clockwise" : "checkmark.circle"
                 )
             }
-            if !preview.identitiesWithoutSecrets.isEmpty {
-                recordList(preview.identitiesWithoutSecrets, title: l(.backupMissingSecrets), icon: "key.slash")
+            if !preview.recordsWithoutSecrets.isEmpty {
+                recordList(preview.recordsWithoutSecrets, title: l(.backupMissingSecrets), icon: "key.slash")
             }
         }
     }
@@ -299,8 +299,8 @@ struct BackupSettingsPane: View {
             if environment.library.loadFailed {
                 message(l(.backupReloadFailed), icon: "exclamationmark.circle", color: .statusWarnText)
             }
-            if !result.identitiesWithoutSecrets.isEmpty {
-                recordList(result.identitiesWithoutSecrets, title: l(.backupMissingSecrets), icon: "key.slash")
+            if !result.recordsWithoutSecrets.isEmpty {
+                recordList(result.recordsWithoutSecrets, title: l(.backupMissingSecrets), icon: "key.slash")
             }
         }
     }

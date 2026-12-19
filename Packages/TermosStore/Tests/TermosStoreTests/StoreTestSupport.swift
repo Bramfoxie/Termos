@@ -8,7 +8,8 @@ struct StoreFixture {
     let container: ModelContainer
     let secrets: any SecretStore
     let folders: LiveFolderRepository
-    let identities: LiveIdentityRepository
+    let keys: LiveKeyRepository
+    let savedPasswords: LiveSavedPasswordRepository
     let hosts: LiveHostRepository
     let forwards: LiveForwardRepository
     let routes: LiveNetworkRouteRepository
@@ -21,7 +22,8 @@ struct StoreFixture {
         self.container = container
         self.secrets = secrets
         self.folders = LiveFolderRepository(container: container)
-        self.identities = LiveIdentityRepository(container: container, secretStore: secrets)
+        self.keys = LiveKeyRepository(container: container, secretStore: secrets)
+        self.savedPasswords = LiveSavedPasswordRepository(container: container, secretStore: secrets)
         self.hosts = LiveHostRepository(container: container, secretStore: secrets)
         self.forwards = LiveForwardRepository(container: container)
         self.routes = LiveNetworkRouteRepository(container: container)
@@ -157,6 +159,11 @@ final class DeleteFailingSecretStore: SecretStore, @unchecked Sendable {
         defer { lock.unlock() }
         return dates[ref]
     }
+}
+
+func testKey(_ text: String = "-----BEGIN OPENSSH PRIVATE KEY-----\nkey-material\n-----END OPENSSH PRIVATE KEY-----\n",
+             fingerprint: String = "SHA256:abc") -> PrivateKeyInput {
+    PrivateKeyInput(text: text, keyInfo: ImportedKey(isEncrypted: false, keyType: "ED25519", fingerprint: fingerprint))
 }
 
 func workspaceTempDirectory() throws -> URL {

@@ -2,35 +2,48 @@ import SwiftUI
 import TermosDesign
 import TermosStore
 
+/// The saved secrets of a key or a password, each with show and copy.
 struct SecretRows: View {
-    let identity: IdentitySnapshot
+    enum Content {
+        case key(KeySnapshot)
+        /// The password of a host or of a saved password, named for the authentication prompt.
+        case password(name: String)
+    }
+
+    let content: Content
     @Bindable var reveal: SecretRevealModel
     @Environment(\.localizer) private var l
 
     var body: some View {
-        if identity.kind == .password, identity.hasSecret {
+        switch content {
+        case .key(let key):
+            if key.hasPrivateKey {
+                row(.privateKey, title: keyTitle(key), systemImage: "key", concealed: key.publicKeyFingerprint ?? l(.secretKeySaved))
+            }
+            if key.hasPassphrase {
+                row(.passphrase, title: l(.secretPassphrase), systemImage: "lock", concealed: nil)
+            }
+        case .password:
             row(.password, title: l(.secretPassword), systemImage: "lock", concealed: nil)
-        }
-        if identity.kind == .key, identity.hasSecret {
-            row(.privateKey, title: keyTitle, systemImage: "key", concealed: identity.publicKeyFingerprint ?? l(.secretKeySaved))
-        }
-        if identity.kind == .key, identity.hasPassphrase {
-            row(.passphrase, title: l(.secretPassphrase), systemImage: "lock", concealed: nil)
-        }
-        if identity.kind == .agent {
-            KeyValueRow(l(.secretAgent), value: l(.secretAgentDetail))
         }
     }
 
-    private var keyTitle: String {
-        identity.keyType.map { l(.secretKeyTitle, $0) } ?? l(.secretPrivateKey)
+    private var name: String {
+        switch content {
+        case .key(let key): key.name
+        case .password(let name): name
+        }
+    }
+
+    private func keyTitle(_ key: KeySnapshot) -> String {
+        key.keyType.map { l(.secretKeyTitle, $0) } ?? l(.secretPrivateKey)
     }
 
     @ViewBuilder
     private func row(_ secret: SecretRevealModel.Secret, title: String, systemImage: String, concealed: String?) -> some View {
         field(secret, title: title, systemImage: systemImage, concealed: concealed)
         if reveal.state(secret) == .failed(.accessDenied) {
-            Button { Task { await reveal.reveal(secret, reason: l(.secretRevealReason, identity.name)) } } label: { Text(verbatim: l(.commonTryAgain)) }
+            Button { Task { await reveal.reveal(secret, reason: l(.secretRevealReason, name)) } } label: { Text(verbatim: l(.commonTryAgain)) }
                 .buttonStyle(.prismLink)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
@@ -46,8 +59,8 @@ struct SecretRows: View {
             concealedText: concealed,
             footnote: footnote(secret),
             labels: SecretField.Labels(reveal: l(.secretReveal), hide: l(.secretHide), copy: l(.secretCopy)),
-            onToggleReveal: { Task { await reveal.toggle(secret, reason: l(.secretRevealReason, identity.name)) } },
-            onCopy: { Task { await reveal.copy(secret, reason: l(.secretCopyReason, identity.name)) } }
+            onToggleReveal: { Task { await reveal.toggle(secret, reason: l(.secretRevealReason, name)) } },
+            onCopy: { Task { await reveal.copy(secret, reason: l(.secretCopyReason, name)) } }
         )
         .disabled(reveal.state(secret) == .authenticating)
     }

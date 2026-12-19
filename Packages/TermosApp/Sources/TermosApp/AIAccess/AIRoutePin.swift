@@ -10,8 +10,9 @@ struct AIRoutePin: Equatable, Sendable {
         var id: UUID
         var hostname: String
         var port: Int
-        var usernameOverride: String
-        var identityID: UUID?
+        var username: String
+        var authMethod: HostAuthMethod
+        var keyID: UUID?
         var jumpHostID: UUID?
     }
 
@@ -28,8 +29,8 @@ struct AIRoutePin: Equatable, Sendable {
             guard seen.insert(id).inserted, seen.count <= StoreRouteResolver.maximumJumps + 1,
                   let host = lookup(id), host.aiVisible else { return nil }
             hops.append(Hop(
-                id: host.id, hostname: host.hostname, port: host.port, usernameOverride: host.usernameOverride,
-                identityID: host.identityID, jumpHostID: host.jumpHostID))
+                id: host.id, hostname: host.hostname, port: host.port, username: host.username,
+                authMethod: host.authMethod, keyID: host.keyID, jumpHostID: host.jumpHostID))
             next = host.jumpHostID
         }
         return AIRoutePin(hops: hops)
@@ -61,7 +62,7 @@ struct AIRoutePin: Equatable, Sendable {
         guard resolved.count == hops.count else { return false }
         return zip(resolved, hops).allSatisfy { hop, pinned in
             hop.hostID == pinned.id && hop.endpoint.host == pinned.hostname && hop.endpoint.port == pinned.port
-                && hop.identityID == pinned.identityID
+                && hop.authMethod == pinned.authMethod && hop.keyID == pinned.keyID
         }
     }
 

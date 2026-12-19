@@ -3738,13 +3738,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Save hosts, folders, identities, forwards, routes and settings to a file."
+            "value" : "Save hosts, folders, keys, forwards, routes and settings to a file."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сохранение хостов, папок, учётных данных, пробросов, маршрутов и настроек в файл."
+            "value" : "Сохранение хостов, папок, ключей, пробросов, маршрутов и настроек в файл."
           }
         }
       }
@@ -3891,13 +3891,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The backup contains credentials without a matching identity."
+            "value" : "The backup contains a password or key without a matching record."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "В копии есть данные входа без соответствующей учётной записи."
+            "value" : "В копии есть пароль или ключ без соответствующей записи."
           }
         }
       }
@@ -4038,19 +4038,19 @@
         }
       }
     },
-    "backup.kindIdentity" : {
+    "backup.kindKey" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Identity"
+            "value" : "Key"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Учётная запись"
+            "value" : "Ключ"
           }
         }
       }
@@ -4072,13 +4072,30 @@
         }
       }
     },
+    "backup.kindSavedPassword" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved password"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранённый пароль"
+          }
+        }
+      }
+    },
     "backup.missingSecrets" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Identities that need a secret"
+            "value" : "Records that need a password or key"
           }
         },
         "ru" : {
@@ -4469,13 +4486,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Without them, new identities are restored and need their secrets entered again."
+            "value" : "Without them, new hosts and keys are restored and need their passwords and keys entered again."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Без паролей и ключей новые учётные записи восстановятся, а секреты нужно будет добавить заново."
+            "value" : "Без паролей и ключей новые хосты и ключи восстановятся, а пароли и ключи нужно будет добавить заново."
           }
         }
       }
@@ -5119,13 +5136,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The host and its settings are removed. Identities stay."
+            "value" : "The host, its settings and its saved password are removed. Keys stay."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Хост и его настройки будут удалены. Учётные записи останутся."
+            "value" : "Хост, его настройки и сохранённый пароль будут удалены. Ключи останутся."
           }
         }
       }
@@ -5253,24 +5270,24 @@
         }
       }
     },
-    "delete.identityMessage" : {
+    "delete.keyMessage" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its saved password or key is removed from the Keychain."
+            "value" : "The key and its passphrase are removed from the Keychain."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сохранённый пароль или ключ будет удалён из связки ключей."
+            "value" : "Ключ и его фраза-пароль будут удалены из связки ключей."
           }
         }
       }
     },
-    "delete.identityMessageHosts" : {
+    "delete.keyMessageHosts" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -5279,13 +5296,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld host logs in with it and will have no login:"
+                  "value" : "%lld host logs in with it and will ask how to log in:"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld hosts log in with it and will have no login:"
+                  "value" : "%lld hosts log in with it and will ask how to log in:"
                 }
               }
             }
@@ -5297,25 +5314,25 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld хост входит с ней и останется без способа входа:"
+                  "value" : "%lld хост входит с ним и будет спрашивать, как войти:"
                 }
               },
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld хоста входят с ней и останутся без способа входа:"
+                  "value" : "%lld хоста входят с ним и будут спрашивать, как войти:"
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld хостов входят с ней и останутся без способа входа:"
+                  "value" : "%lld хостов входят с ним и будут спрашивать, как войти:"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld хоста входят с ней и останутся без способа входа:"
+                  "value" : "%lld хоста входят с ним и будут спрашивать, как войти:"
                 }
               }
             }
@@ -5323,19 +5340,19 @@
         }
       }
     },
-    "delete.identityTitle" : {
+    "delete.keyTitle" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete the identity “%@”?"
+            "value" : "Delete the key “%@”?"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Удалить учётную запись «%@»?"
+            "value" : "Удалить ключ «%@»?"
           }
         }
       }
@@ -9017,40 +9034,6 @@
         }
       }
     },
-    "hostEditor.changeIdentity" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Change"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Изменить"
-          }
-        }
-      }
-    },
-    "hostEditor.chooseIdentity" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выбрать"
-          }
-        }
-      }
-    },
     "hostEditor.color" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9289,6 +9272,74 @@
         }
       }
     },
+    "hostEditor.key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ"
+          }
+        }
+      }
+    },
+    "hostEditor.keyManage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage keys…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управление ключами…"
+          }
+        }
+      }
+    },
+    "hostEditor.keyNew" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New key…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новый ключ…"
+          }
+        }
+      }
+    },
+    "hostEditor.keyNone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a key"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите ключ"
+          }
+        }
+      }
+    },
     "hostEditor.lastConnected" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9323,6 +9374,142 @@
         }
       }
     },
+    "hostEditor.method" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Log in with"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Способ входа"
+          }
+        }
+      }
+    },
+    "hostEditor.methodAgent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH agent"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH-агент"
+          }
+        }
+      }
+    },
+    "hostEditor.methodAsk" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask every time"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спрашивать каждый раз"
+          }
+        }
+      }
+    },
+    "hostEditor.methodAskNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keys of the SSH agent are tried first when it runs, then Termos asks for a password."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала пробуются ключи SSH-агента, если он запущен, затем Termos спрашивает пароль."
+          }
+        }
+      }
+    },
+    "hostEditor.methodKey" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH key"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH-ключ"
+          }
+        }
+      }
+    },
+    "hostEditor.methodKeyNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A saved key that other hosts can use too."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранённый ключ, который могут использовать и другие хосты."
+          }
+        }
+      }
+    },
+    "hostEditor.methodPassword" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль"
+          }
+        }
+      }
+    },
+    "hostEditor.methodPasswordNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The password belongs to this host only."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль принадлежит только этому хосту."
+          }
+        }
+      }
+    },
     "hostEditor.name" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9353,40 +9540,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Новый хост"
-          }
-        }
-      }
-    },
-    "hostEditor.noIdentity" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No identity"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нет учётной записи"
-          }
-        }
-      }
-    },
-    "hostEditor.noIdentityDetail" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Termos will ask how to log in"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Termos спросит, как войти"
           }
         }
       }
@@ -9442,6 +9595,91 @@
         }
       }
     },
+    "hostEditor.password" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль"
+          }
+        }
+      }
+    },
+    "hostEditor.passwordNone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No password is saved. Termos asks for it when connecting and can save it."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль не сохранён. Termos спросит его при подключении и может сохранить."
+          }
+        }
+      }
+    },
+    "hostEditor.passwordRemove" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove the saved password"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить сохранённый пароль"
+          }
+        }
+      }
+    },
+    "hostEditor.passwordRemoved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The saved password is removed when you save."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранённый пароль будет удалён при сохранении."
+          }
+        }
+      }
+    },
+    "hostEditor.passwordSaved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранён"
+          }
+        }
+      }
+    },
     "hostEditor.port" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9489,23 +9727,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Цвет окрашивает вкладку, подсветку над терминалом и курсор."
-          }
-        }
-      }
-    },
-    "hostEditor.removeIdentity" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove identity"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Убрать учётную запись"
           }
         }
       }
@@ -9680,36 +9901,19 @@
         }
       }
     },
-    "hostEditor.userOverride" : {
+    "hostEditor.userNote" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "User name"
+            "value" : "Leave empty to use the user name of this Mac."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Имя пользователя"
-          }
-        }
-      }
-    },
-    "hostEditor.userOverrideNote" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Overrides the user name of the identity for this host only."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Заменяет имя пользователя из учётной записи только для этого хоста."
+            "value" : "Пусто: имя пользователя этого Mac."
           }
         }
       }
@@ -10073,24 +10277,24 @@
         }
       }
     },
-    "identity.delete" : {
+    "key.delete" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Delete identity…"
+            "value" : "Delete key…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Удалить учётную запись…"
+            "value" : "Удалить ключ…"
           }
         }
       }
     },
-    "identity.deleteNamed" : {
+    "key.deleteNamed" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10107,24 +10311,24 @@
         }
       }
     },
-    "identity.edit" : {
+    "key.edit" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Edit identity…"
+            "value" : "Edit key…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Изменить учётную запись…"
+            "value" : "Изменить ключ…"
           }
         }
       }
     },
-    "identity.editNamed" : {
+    "key.editNamed" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10141,7 +10345,7 @@
         }
       }
     },
-    "identity.hostsCount" : {
+    "key.hostsCount" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10194,75 +10398,24 @@
         }
       }
     },
-    "identity.kindAgent" : {
+    "key.new" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SSH agent"
+            "value" : "New key…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SSH-агент"
+            "value" : "Новый ключ…"
           }
         }
       }
     },
-    "identity.kindKey" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Key"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ключ"
-          }
-        }
-      }
-    },
-    "identity.kindPassword" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Password"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пароль"
-          }
-        }
-      }
-    },
-    "identity.new" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "New identity…"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Новая учётная запись…"
-          }
-        }
-      }
-    },
-    "identityEditor.agentNote" : {
+    "hostEditor.methodAgentNote" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10279,75 +10432,41 @@
         }
       }
     },
-    "identityEditor.askEveryTime" : {
+    "keyEditor.details" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ask for the password every time"
+            "value" : "Key"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Спрашивать пароль при каждом подключении"
+            "value" : "Ключ"
           }
         }
       }
     },
-    "identityEditor.askEveryTimeNote" : {
+    "keyEditor.editTitle" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termos keeps no password for this identity. Each connection asks for it, and the prompt can save it."
+            "value" : "Edit key"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termos не хранит пароль этой учётной записи. Он спрашивается при каждом подключении, и его можно сохранить из запроса."
+            "value" : "Изменить ключ"
           }
         }
       }
     },
-    "identityEditor.details" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Identity"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Учётная запись"
-          }
-        }
-      }
-    },
-    "identityEditor.editTitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edit identity"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Изменить учётную запись"
-          }
-        }
-      }
-    },
-    "identityEditor.keyCheck" : {
+    "keyEditor.keyCheck" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10364,7 +10483,7 @@
         }
       }
     },
-    "identityEditor.keyChecking" : {
+    "keyEditor.keyChecking" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10381,7 +10500,7 @@
         }
       }
     },
-    "identityEditor.keyChoose" : {
+    "keyEditor.keyChoose" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10398,7 +10517,7 @@
         }
       }
     },
-    "identityEditor.keyKeep" : {
+    "keyEditor.keyKeep" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10415,7 +10534,7 @@
         }
       }
     },
-    "identityEditor.keyPaste" : {
+    "keyEditor.keyPaste" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10432,7 +10551,7 @@
         }
       }
     },
-    "identityEditor.keyPrompt" : {
+    "keyEditor.keyPrompt" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10449,7 +10568,7 @@
         }
       }
     },
-    "identityEditor.keyReady" : {
+    "keyEditor.keyReady" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10466,7 +10585,7 @@
         }
       }
     },
-    "identityEditor.keyReplace" : {
+    "keyEditor.keyReplace" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10483,7 +10602,7 @@
         }
       }
     },
-    "identityEditor.keyTypes" : {
+    "keyEditor.keyTypes" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10500,24 +10619,7 @@
         }
       }
     },
-    "identityEditor.method" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Log in with"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Способ входа"
-          }
-        }
-      }
-    },
-    "identityEditor.name" : {
+    "keyEditor.name" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10534,7 +10636,7 @@
         }
       }
     },
-    "identityEditor.namePrompt" : {
+    "keyEditor.namePrompt" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10551,24 +10653,24 @@
         }
       }
     },
-    "identityEditor.newTitle" : {
+    "keyEditor.newTitle" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New identity"
+            "value" : "New key"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Новая учётная запись"
+            "value" : "Новый ключ"
           }
         }
       }
     },
-    "identityEditor.passphraseKeep" : {
+    "keyEditor.passphraseKeep" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10585,7 +10687,7 @@
         }
       }
     },
-    "identityEditor.passphraseNote" : {
+    "keyEditor.passphraseNote" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10602,7 +10704,7 @@
         }
       }
     },
-    "identityEditor.passphrasePrompt" : {
+    "keyEditor.passphrasePrompt" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10619,7 +10721,7 @@
         }
       }
     },
-    "identityEditor.passphraseRemove" : {
+    "keyEditor.passphraseRemove" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10636,7 +10738,7 @@
         }
       }
     },
-    "identityEditor.passwordKeep" : {
+    "hostEditor.passwordKeep" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10653,7 +10755,7 @@
         }
       }
     },
-    "identityEditor.passwordPrompt" : {
+    "hostEditor.passwordPrompt" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10670,7 +10772,7 @@
         }
       }
     },
-    "identityEditor.saved" : {
+    "keyEditor.saved" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10687,7 +10789,7 @@
         }
       }
     },
-    "identityEditor.storageKeychain" : {
+    "secret.storageKeychain" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10704,7 +10806,7 @@
         }
       }
     },
-    "identityEditor.storageLoginKeychain" : {
+    "secret.storageLoginKeychain" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10721,7 +10823,7 @@
         }
       }
     },
-    "identityEditor.storageMemory" : {
+    "secret.storageMemory" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -10738,36 +10840,19 @@
         }
       }
     },
-    "identityEditor.subtitle" : {
+    "keyEditor.subtitle" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A user name and a way to log in, shared by hosts"
+            "value" : "A private key that several hosts can log in with"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Имя пользователя и способ входа, общие для хостов"
-          }
-        }
-      }
-    },
-    "identityEditor.user" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "User"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пользователь"
+            "value" : "Закрытый ключ, с которым могут входить несколько хостов"
           }
         }
       }
@@ -11628,13 +11713,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Save the passphrase in the identity"
+            "value" : "Save the passphrase with the key"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сохранить фразу-пароль в учётной записи"
+            "value" : "Сохранить фразу-пароль вместе с ключом"
           }
         }
       }
@@ -11645,13 +11730,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Save the password in the identity"
+            "value" : "Save the password for this host"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сохранить пароль в учётной записи"
+            "value" : "Сохранить пароль для этого хоста"
           }
         }
       }
@@ -13971,7 +14056,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "скопировать секрет учётной записи %@"
+            "value" : "скопировать секрет для %@"
           }
         }
       }
@@ -14141,7 +14226,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "показать секрет учётной записи %@"
+            "value" : "показать секрет для %@"
           }
         }
       }
@@ -14163,19 +14248,19 @@
         }
       }
     },
-    "security.addIdentity" : {
+    "security.addKey" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New identity…"
+            "value" : "New key…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Добавить…"
+            "value" : "Новый ключ…"
           }
         }
       }
@@ -14452,24 +14537,24 @@
         }
       }
     },
-    "security.identities" : {
+    "security.keys" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Identities"
+            "value" : "Keys"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Учётные записи"
+            "value" : "Ключи"
           }
         }
       }
     },
-    "security.identitiesFigure" : {
+    "security.keysFigure" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -14478,13 +14563,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld identity"
+                  "value" : "%lld key"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld identities"
+                  "value" : "%lld keys"
                 }
               }
             }
@@ -14496,25 +14581,25 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld учётная запись"
+                  "value" : "%lld ключ"
                 }
               },
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld учётные записи"
+                  "value" : "%lld ключа"
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld учётных записей"
+                  "value" : "%lld ключей"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld учётной записи"
+                  "value" : "%lld ключа"
                 }
               }
             }
@@ -14522,19 +14607,19 @@
         }
       }
     },
-    "security.identitiesNote" : {
+    "security.keysNote" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "An identity is a user name with a password, a key or the SSH agent. Hosts that share it update together."
+            "value" : "Several hosts can log in with one key. The user name and the password belong to each host."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Учётная запись — это имя пользователя с паролем, ключом или SSH-агентом. Хосты, которые её используют, обновляются вместе."
+            "value" : "С одним ключом могут входить несколько хостов. Имя пользователя и пароль принадлежат каждому хосту."
           }
         }
       }
@@ -14590,36 +14675,36 @@
         }
       }
     },
-    "security.noIdentitiesMessage" : {
+    "security.noKeysMessage" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Create one here or from the host editor."
+            "value" : "Add one here or from the host editor."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Создайте её здесь или в редакторе хоста."
+            "value" : "Добавьте его здесь или в редакторе хоста."
           }
         }
       }
     },
-    "security.noIdentitiesTitle" : {
+    "security.noKeysTitle" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No identities yet"
+            "value" : "No keys yet"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Учётных записей пока нет"
+            "value" : "Ключей пока нет"
           }
         }
       }
@@ -16714,13 +16799,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "identities keychain password key passphrase host keys"
+            "value" : "keys keychain password passphrase host keys saved passwords"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "учётные записи связка ключей пароль ключ фраза ключи хостов"
+            "value" : "ключи связка ключей пароль фраза-пароль ключи хостов сохранённые пароли"
           }
         }
       }
@@ -17632,13 +17717,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The server does not accept the sign-in method of this identity."
+            "value" : "The server does not accept the login method of this host."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сервер не принимает способ входа этой учётной записи."
+            "value" : "Сервер не принимает способ входа этого хоста."
           }
         }
       }
@@ -17649,13 +17734,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The server does not accept the sign-in method of this identity. It accepts: %@."
+            "value" : "The server does not accept the login method of this host. It accepts: %@."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сервер не принимает способ входа этой учётной записи. Он принимает: %@."
+            "value" : "Сервер не принимает способ входа этого хоста. Он принимает: %@."
           }
         }
       }
@@ -18040,13 +18125,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The private key could not be read. Check the identity."
+            "value" : "The private key could not be read. Check the key in Settings."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не удалось прочитать закрытый ключ. Проверьте учётную запись."
+            "value" : "Не удалось прочитать закрытый ключ. Проверьте ключ в настройках."
           }
         }
       }
@@ -18176,13 +18261,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The server disconnected after too many sign-in attempts. The SSH agent may offer too many keys: choose one key in the identity."
+            "value" : "The server disconnected after too many sign-in attempts. The SSH agent may offer too many keys: choose one key for the host."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сервер разорвал соединение после слишком многих попыток входа. Возможно, SSH-агент предлагает слишком много ключей: выберите один ключ в учётной записи."
+            "value" : "Сервер разорвал соединение после слишком многих попыток входа. Возможно, SSH-агент предлагает слишком много ключей: выберите для хоста один ключ."
           }
         }
       }
@@ -19105,19 +19190,19 @@
         }
       }
     },
-    "store.error.unknownIdentity" : {
+    "store.error.unknownKey" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The identity no longer exists."
+            "value" : "Choose a saved key."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Учётная запись больше не существует."
+            "value" : "Выберите сохранённый ключ."
           }
         }
       }
@@ -21475,13 +21560,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New identity"
+            "value" : "New key"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Новая учётная запись"
+            "value" : "Новый ключ"
           }
         }
       }

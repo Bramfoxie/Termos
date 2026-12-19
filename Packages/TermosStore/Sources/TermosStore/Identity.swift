@@ -1,6 +1,8 @@
 import Foundation
 import SwiftData
 
+/// What an `Identity` row holds. Since schema version 4 every row is a key; password and agent
+/// rows exist only until `CredentialMigration` has moved them to their hosts.
 public enum IdentityKind: Int, Codable, Sendable, CaseIterable {
     case password = 0
     case key = 1
@@ -42,6 +44,8 @@ public enum SecretReference: Sendable, Equatable, Hashable {
     }
 }
 
+/// A shared SSH key. The entity keeps the name of schema version 3, whose identities could also
+/// hold a password or stand for the SSH agent; `username` is read only by the migration.
 @Model
 public final class Identity {
     @Attribute(.unique) public var id: UUID = UUID()
@@ -93,12 +97,11 @@ public final class Identity {
     }
 }
 
-public struct IdentitySnapshot: Codable, Sendable, Equatable, Identifiable {
+public struct KeySnapshot: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public let name: String
-    public let username: String
-    public let kind: IdentityKind
-    public let hasSecret: Bool
+    /// False for a key restored from a backup without secrets.
+    public let hasPrivateKey: Bool
     public let hasPassphrase: Bool
     public let publicKeyFingerprint: String?
     public let keyType: String?
@@ -108,9 +111,7 @@ public struct IdentitySnapshot: Codable, Sendable, Equatable, Identifiable {
     public init(
         id: UUID,
         name: String,
-        username: String,
-        kind: IdentityKind,
-        hasSecret: Bool,
+        hasPrivateKey: Bool,
         hasPassphrase: Bool,
         publicKeyFingerprint: String?,
         keyType: String?,
@@ -119,9 +120,7 @@ public struct IdentitySnapshot: Codable, Sendable, Equatable, Identifiable {
     ) {
         self.id = id
         self.name = name
-        self.username = username
-        self.kind = kind
-        self.hasSecret = hasSecret
+        self.hasPrivateKey = hasPrivateKey
         self.hasPassphrase = hasPassphrase
         self.publicKeyFingerprint = publicKeyFingerprint
         self.keyType = keyType
@@ -129,39 +128,34 @@ public struct IdentitySnapshot: Codable, Sendable, Equatable, Identifiable {
         self.createdAt = createdAt
     }
 
-    public init(_ identity: Identity) {
+    public init(_ key: Identity) {
         self.init(
-            id: identity.id,
-            name: identity.name,
-            username: identity.username,
-            kind: identity.kind,
-            hasSecret: identity.secret != nil,
-            hasPassphrase: identity.passphraseRef != nil,
-            publicKeyFingerprint: identity.publicKeyFingerprint,
-            keyType: identity.keyType,
-            sortIndex: identity.sortIndex,
-            createdAt: identity.createdAt
+            id: key.id,
+            name: key.name,
+            hasPrivateKey: key.secret != nil,
+            hasPassphrase: key.passphraseRef != nil,
+            publicKeyFingerprint: key.publicKeyFingerprint,
+            keyType: key.keyType,
+            sortIndex: key.sortIndex,
+            createdAt: key.createdAt
         )
     }
 }
 
-public struct IdentityCredentials: Codable, Sendable, Equatable {
-    public let username: String
-    public let password: String?
-    public let privateKey: String?
+/// The private key text and passphrase of a key.
+public struct KeySecrets: Codable, Sendable, Equatable {
+    public let privateKey: String
     public let passphrase: String?
 
-    public init(username: String, password: String?, privateKey: String?, passphrase: String?) {
-        self.username = username
-        self.password = password
+    public init(privateKey: String, passphrase: String?) {
         self.privateKey = privateKey
         self.passphrase = passphrase
     }
 }
 
-extension IdentityCredentials: CustomStringConvertible, CustomDebugStringConvertible {
+extension KeySecrets: CustomStringConvertible, CustomDebugStringConvertible {
     public var description: String {
-        "IdentityCredentials(username: \(username), password: \(password == nil ? "nil" : "<redacted>"), privateKey: \(privateKey == nil ? "nil" : "<redacted>"), passphrase: \(passphrase == nil ? "nil" : "<redacted>"))"
+        "KeySecrets(privateKey: <redacted>, passphrase: \(passphrase == nil ? "nil" : "<redacted>"))"
     }
 
     public var debugDescription: String { description }

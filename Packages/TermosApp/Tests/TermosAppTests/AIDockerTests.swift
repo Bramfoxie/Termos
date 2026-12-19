@@ -106,10 +106,10 @@ struct AIDockerTests {
             port: port, head: "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nOrigin: https://example.com\r\n" + common, body: body)
         #expect(foreignOrigin == 403)
 
-        let identity = try await addPasswordIdentity(environment, name: "fixture", username: "tester", password: "fixture-pass")
         let fixturePort = try #require(Int(try Self.variable("TERMOS_DOCKER_PORT_PASSWORD")))
         let created = try await environment.hosts.create(NewHost(
-            label: "fixture", hostname: "127.0.0.1", port: fixturePort, folderID: nil, identityID: identity.id, jumpHostID: nil))
+            label: "fixture", hostname: "127.0.0.1", port: fixturePort, folderID: nil, username: "tester",
+            authMethod: .password, password: "fixture-pass", jumpHostID: nil))
         var edit = HostEdit(created)
         edit.aiVisible = true
         edit.aiConfirmation = .alwaysConfirm

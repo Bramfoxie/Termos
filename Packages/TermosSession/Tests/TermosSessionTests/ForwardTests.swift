@@ -276,17 +276,17 @@ struct PolicyTests {
     @Test("Credentials keep saved secrets first and fall back to prompts")
     func credentials() {
         let host = HostSnapshot(
-            id: UUID(), label: "a", hostname: "a", port: 22, folderID: nil, folderName: nil, identityID: UUID(),
-            identityName: nil, usernameOverride: "", jumpHostID: nil, jumpHostLabel: nil, tint: nil, paletteID: nil,
+            id: UUID(), label: "a", hostname: "a", port: 22, folderID: nil, folderName: nil,
+            jumpHostID: nil, jumpHostLabel: nil, tint: nil, paletteID: nil,
             fontFamily: nil, fontSize: nil, startupCommand: "", aiVisible: false, detectedOS: "", sortIndex: 0,
             createdAt: Date(), lastConnectedAt: nil)
         let saved = HostConnectionSecrets(host: host, username: "u", password: "p", privateKey: nil, passphrase: nil)
-        let password = StoreRouteResolver.credentials(kind: .password, secrets: saved, agentAvailable: false)
+        let password = StoreRouteResolver.credentials(method: .password, secrets: saved, agentAvailable: false)
         #expect(password.count == 2)
         if case .password("p") = password[0] {} else { Issue.record("saved password first") }
         if case .none = password[1] {} else { Issue.record("prompt after saved password") }
         let bare = HostConnectionSecrets(host: host, username: "u", password: nil, privateKey: nil, passphrase: nil)
-        let none = StoreRouteResolver.credentials(kind: nil, secrets: bare, agentAvailable: true)
+        let none = StoreRouteResolver.credentials(method: .ask, secrets: bare, agentAvailable: true)
         if case .agent = none[0], case .none = none[1] {} else { Issue.record("agent then prompt") }
     }
 }

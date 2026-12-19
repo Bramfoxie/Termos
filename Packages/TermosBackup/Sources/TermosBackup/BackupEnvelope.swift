@@ -9,10 +9,12 @@ enum BackupEnvelope {
     static let overhead = headerSize + 16 + SHA256.byteCount
 
     private static let magic = Data("TERMOSBK".utf8)
-    private static let version: UInt16 = 1
+    static let currentVersion: UInt16 = 2
+    /// Version 1 files carry the payload of `LegacyBackupPayload`.
+    static let supportedVersions: ClosedRange<UInt16> = 1...2
     private static let rounds: UInt32 = 600_000
 
-    static func seal(_ plaintext: Data, password: String) throws -> Data {
+    static func seal(_ plaintext: Data, password: String, version: UInt16 = currentVersion) throws -> Data {
         guard plaintext.count <= maximumPayloadSize else { throw BackupError.sizeLimit }
         var salt = Data(count: 16)
         let status = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
@@ -37,11 +39,11 @@ enum BackupEnvelope {
         return file
     }
 
-    static func open(_ file: Data, password: String) throws -> Data {
+    static func open(_ file: Data, password: String) throws -> (version: UInt16, plaintext: Data) {
         guard file.count <= maximumPayloadSize + overhead else { throw BackupError.sizeLimit }
         guard file.count >= 10, file.prefix(8) == magic else { throw BackupError.damagedFile }
         let fileVersion = UInt16(integer(file, at: 8, count: 2))
-        guard fileVersion == version else { throw BackupError.unsupportedVersion(fileVersion) }
+        guard supportedVersions.contains(fileVersion) else { throw BackupError.unsupportedVersion(fileVersion) }
         guard file.count >= overhead else { throw BackupError.damagedFile }
         let length = integer(file, at: 16, count: 8)
         guard length <= maximumPayloadSize else { throw BackupError.sizeLimit }
@@ -63,7 +65,7 @@ enum BackupEnvelope {
         do {
             let nonce = try AES.GCM.Nonce(data: header.suffix(12))
             let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: encrypted.dropLast(16), tag: encrypted.suffix(16))
-            return try AES.GCM.open(box, using: key, authenticating: header)
+            return (fileVersion, try AES.GCM.open(box, using: key, authenticating: header))
         } catch {
             throw BackupError.authenticationFailed
         }

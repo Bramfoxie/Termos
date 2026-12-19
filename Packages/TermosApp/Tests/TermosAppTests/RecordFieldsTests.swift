@@ -280,4 +280,5 @@ private struct PinFailingHosts: HostRepository {
     @StoreActor func connectionSecrets(for id: UUID) throws -> HostConnectionSecrets {
         try base.connectionSecrets(for: id)
     }
+    @StoreActor func password(for id: UUID) throws -> String? { try base.password(for: id) }
 }

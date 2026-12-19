@@ -42,9 +42,8 @@ struct QuickConnectParsingTests {
 struct QuickConnectModelTests {
     @Test func searchesByNameAddressAndUser() async throws {
         let environment = try await makeEnvironment()
-        let ops = try await addPasswordIdentity(environment, name: "ops", username: "ops")
         let api = try await addHost(environment, label: "api-eu-1", hostname: "10.0.4.12")
-        let grafana = try await addHost(environment, label: "grafana", hostname: "metrics.example.com", identity: ops.id)
+        let grafana = try await addHost(environment, label: "grafana", hostname: "metrics.example.com", username: "ops")
         let model = QuickConnectModel(environment: environment)
 
         model.text = "api"
@@ -87,15 +86,13 @@ struct QuickConnectModelTests {
 
     @Test func savingAnAddressPrefillsTheEditor() async throws {
         let environment = try await makeEnvironment()
-        let deploy = try await addPasswordIdentity(environment, name: "deploy key", username: "deploy")
         let known = HostEditorModel(newIn: nil, address: QuickConnectAddress(user: "deploy", host: "10.1.1.1", port: 2200), environment: environment)
         #expect(known.hostname == "10.1.1.1")
         #expect(known.portText == "2200")
-        #expect(known.identityID == deploy.id)
-        #expect(known.usernameOverride.isEmpty)
-        let unknown = HostEditorModel(newIn: nil, address: QuickConnectAddress(user: "guest", host: "10.1.1.2", port: nil), environment: environment)
-        #expect(unknown.identityID == nil)
-        #expect(unknown.usernameOverride == "guest")
+        #expect(known.username == "deploy")
+        #expect(known.authMethod == .ask)
+        let unknown = HostEditorModel(newIn: nil, address: QuickConnectAddress(user: nil, host: "10.1.1.2", port: nil), environment: environment)
+        #expect(unknown.username.isEmpty)
         #expect(unknown.portText == "22")
     }
 }

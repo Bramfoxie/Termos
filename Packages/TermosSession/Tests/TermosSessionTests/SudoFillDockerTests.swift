@@ -93,15 +93,13 @@ struct SudoFillDockerTests {
         let container = try makeStoreContainer(inMemory: true)
         let secrets = SwitchableSecrets()
         let hosts = LiveHostRepository(container: container, secretStore: secrets)
-        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
-        let identity = try await identities.create(
-            NewIdentity(name: "Login", username: user, kind: .password, secret: .password("fixture-pass")))
         let host = try await hosts.create(NewHost(
-            label: server, hostname: endpoint.host, port: endpoint.port, identityID: identity.id))
+            label: server, hostname: endpoint.host, port: endpoint.port, username: user, authMethod: .password,
+            password: "fixture-pass"))
         let transport = OpenSSHTransport(configuration: OpenSSHConfiguration(
             stateDirectory: state + "/ssh", askpassPath: DockerEnvironment.askpass, promptTimeout: 60))
         let engine = SessionEngine(
-            transport: transport, resolver: StoreRouteResolver(hosts: hosts, identities: identities), hosts: hosts,
+            transport: transport, resolver: StoreRouteResolver(hosts: hosts), hosts: hosts,
             sessionPolicy: DockerTests.fast, forwardPolicy: DockerTests.fast)
         let session = engine.open(.host(host.id))
         #expect(await docker.connect(session, DockerTests.trustAll) == .connected)

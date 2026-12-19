@@ -60,7 +60,7 @@ struct MainWindow: View {
             switch sheet {
             case .host(let editor): HostEditorSheet(editor: editor, window: model)
             case .folder(let editor): FolderEditorSheet(editor: editor, window: model)
-            case .identity(let editor): IdentityEditorSheet(editor: editor, onDone: { _ in model.sheet = nil })
+            case .key(let editor): KeyEditorSheet(editor: editor, onDone: { _ in model.sheet = nil })
             }
         }
         .deletionConfirmation(model: model)
@@ -229,18 +229,18 @@ struct MainWindow: View {
         case .forwards: model.selection = .forwards
         case .transfers: model.selection = .transfers
         case .aiAccess: model.selection = .aiAccess
-        case .hostEditor, .hostEditorTerminal, .hostEditorAI, .hostEditorAdvanced:
+        case .hostEditor, .hostEditorLogin, .hostEditorTerminal, .hostEditorAI, .hostEditorAdvanced:
             model.selection = library.hostFolders.first.map { .folder($0.id) } ?? .home
             if let sample { model.editHost(sample.id) }
             if case .host(let editor) = model.sheet, let tab = screen.hostEditorTab { editor.tab = tab }
         case .newHost: model.newHost()
         case .folderEditor:
             if let folder = library.hostFolders.first { model.editFolder(folder.id) } else { model.newFolder() }
-        case .identityEditor:
-            if let identity = library.identities.first {
-                model.sheet = .identity(IdentityEditorModel(editing: identity, environment: environment))
+        case .keyEditor:
+            if let key = library.keys.first {
+                model.sheet = .key(KeyEditorModel(editing: key, environment: environment))
             } else {
-                model.newIdentity()
+                model.newKey()
             }
         case .forwardEditor:
             model.selection = .forwards
@@ -286,7 +286,7 @@ extension View {
         modifier(TabCloseConfirmation(model: model))
     }
 
-    /// Asks before a host, folder, forward or identity is deleted.
+    /// Asks before a host, folder, forward, route or key is deleted.
     func deletionConfirmation(model: WindowModel) -> some View {
         modifier(DeletionConfirmation(model: model))
     }
@@ -341,8 +341,8 @@ private struct DeletionConfirmation: ViewModifier {
     }
 
     private var details: [String] {
-        guard case .identity(let identity) = model.pendingDeletion else { return [] }
-        return model.environment.library.hosts(using: identity.id).map(\.label)
+        guard case .key(let key) = model.pendingDeletion else { return [] }
+        return model.environment.library.hosts(using: key.id).map(\.label)
     }
 
     private var title: String {
@@ -351,7 +351,7 @@ private struct DeletionConfirmation: ViewModifier {
         case .folder(let folder): l(.deleteFolderTitle, folder.name)
         case .forward(let forward): l(.deleteForwardTitle, forward.name)
         case .route(let route): l(.deleteRouteTitle, RoutePresentation.title(route))
-        case .identity(let identity): l(.deleteIdentityTitle, identity.name)
+        case .key(let key): l(.deleteKeyTitle, key.name)
         case nil: ""
         }
     }
@@ -374,10 +374,10 @@ private struct DeletionConfirmation: ViewModifier {
             return l(.deleteForwardMessage)
         case .route:
             return l(.deleteRouteMessage)
-        case .identity(let identity):
-            let hosts = library.hosts(using: identity.id)
-            if hosts.isEmpty { return l(.deleteIdentityMessage) }
-            return l(.deleteIdentityMessageHosts, hosts.count)
+        case .key(let key):
+            let hosts = library.hosts(using: key.id)
+            if hosts.isEmpty { return l(.deleteKeyMessage) }
+            return l(.deleteKeyMessageHosts, hosts.count)
         case nil:
             return ""
         }

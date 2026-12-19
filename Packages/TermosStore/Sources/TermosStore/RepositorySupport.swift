@@ -21,12 +21,12 @@ enum StoreSupport {
     }
 
     @StoreActor
-    static func identity(in context: ModelContext, id: UUID) throws -> Identity {
-        let identities = try context.fetch(FetchDescriptor<Identity>())
-        guard let identity = identities.first(where: { $0.id == id }) else {
+    static func key(in context: ModelContext, id: UUID) throws -> Identity {
+        let keys = try context.fetch(FetchDescriptor<Identity>())
+        guard let key = keys.first(where: { $0.id == id && $0.kind == .key }) else {
             throw StoreError.recordNotFound
         }
-        return identity
+        return key
     }
 
     @StoreActor
@@ -100,37 +100,73 @@ enum StoreSupport {
         }
     }
 
-    static func credentials(for identity: Identity, store: any SecretStore) throws -> IdentityCredentials {
-        switch identity.secret {
-        case .password(let ref):
-            guard let password = try store.load(ref) else {
-                throw StoreError.secretMissing
-            }
-            return IdentityCredentials(username: identity.username, password: password, privateKey: nil, passphrase: nil)
-        case .privateKey(let ref):
-            guard let privateKey = try store.load(ref) else {
-                throw StoreError.secretMissing
-            }
-            let passphrase: String?
-            if let passphraseRef = identity.passphraseRef {
-                guard let loaded = try store.load(passphraseRef) else {
-                    throw StoreError.secretMissing
-                }
-                passphrase = loaded
-            } else {
-                passphrase = nil
-            }
-            return IdentityCredentials(
-                username: identity.username,
-                password: nil,
-                privateKey: privateKey,
-                passphrase: passphrase
-            )
-        case nil:
-            guard identity.kind == .agent || identity.kind == .password else {
-                throw StoreError.secretMissing
-            }
-            return IdentityCredentials(username: identity.username, password: nil, privateKey: nil, passphrase: nil)
+    /// The private key and passphrase of `key`. Throws `secretMissing` when a referenced item is gone.
+    static func keySecrets(for key: Identity, store: any SecretStore) throws -> KeySecrets? {
+        guard case .privateKey(let ref) = key.secret else { return nil }
+        guard let privateKey = try store.load(ref) else { throw StoreError.secretMissing }
+        var passphrase: String?
+        if let passphraseRef = key.passphraseRef {
+            guard let loaded = try store.load(passphraseRef) else { throw StoreError.secretMissing }
+            passphrase = loaded
         }
+        return KeySecrets(privateKey: privateKey, passphrase: passphrase)
+    }
+
+    /// Writes `value` under a new reference recorded as staged in the ledger, so a crash before
+    /// the record that refers to it is saved leaves an item that orphan reconciliation removes.
+    /// The caller removes the ledger row in the save that stores the reference.
+    @StoreActor
+    static func stageSecret(_ value: String, store: any SecretStore, in context: ModelContext) throws -> UUID {
+        let ref = UUID()
+        insertLedger([ref], state: .staged, in: context)
+        try save(context)
+        do {
+            try store.save(value, ref: ref)
+        } catch {
+            discardStaged([ref], store: store, in: context)
+            if let error = error as? StoreError { throw error }
+            throw StoreError.secretWriteFailed
+        }
+        return ref
+    }
+
+    @StoreActor
+    static func discardStaged(_ refs: [UUID], store: any SecretStore, in context: ModelContext) {
+        for ref in refs { try? store.delete(ref) }
+        try? removeLedger(refs, in: context)
+        try? save(context)
+    }
+
+    /// Deletes Keychain items whose records were saved as retired, then their ledger rows. A failed
+    /// delete leaves the row, and orphan reconciliation tries again.
+    @StoreActor
+    static func deleteRetired(_ refs: [UUID], store: any SecretStore, in context: ModelContext) throws {
+        guard !refs.isEmpty else { return }
+        do {
+            for ref in refs { try store.delete(ref) }
+        } catch {
+            if let error = error as? StoreError { throw error }
+            throw StoreError.secretDeleteFailed
+        }
+        try removeLedger(refs, in: context)
+        try save(context)
+    }
+
+    /// Every Keychain reference a record holds: keys and passphrases, identities not yet migrated,
+    /// host passwords and saved passwords.
+    @StoreActor
+    static func referencedSecrets(in context: ModelContext) throws -> Set<UUID> {
+        var refs = Set<UUID>()
+        for identity in try context.fetch(FetchDescriptor<Identity>()) {
+            if let secret = identity.secret { refs.insert(secret.ref) }
+            if let ref = identity.passphraseRef { refs.insert(ref) }
+        }
+        for host in try context.fetch(FetchDescriptor<Host>()) {
+            if let ref = host.passwordRef { refs.insert(ref) }
+        }
+        for saved in try context.fetch(FetchDescriptor<SavedPassword>()) {
+            if let ref = saved.secretRef { refs.insert(ref) }
+        }
+        return refs
     }
 }

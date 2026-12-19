@@ -199,11 +199,18 @@ public final class SecretRevealModel {
     /// The secret copied last, while its clipboard entry is still pending.
     public private(set) var lastCopied: Secret?
 
-    @ObservationIgnored private let reveals: [Secret: AuthenticatedReveal]
-    public let identityID: UUID
+    /// The record whose secrets the model reads.
+    public enum Owner: Hashable, Sendable {
+        case host(UUID)
+        case key(UUID)
+        case savedPassword(UUID)
+    }
 
-    public init(identity: UUID, environment: AppEnvironment) {
-        identityID = identity
+    @ObservationIgnored private let reveals: [Secret: AuthenticatedReveal]
+    public let owner: Owner
+
+    public init(owner: Owner, environment: AppEnvironment) {
+        self.owner = owner
         func reveal(_ load: @escaping @MainActor () async throws -> String?) -> AuthenticatedReveal {
             AuthenticatedReveal(
                 authenticator: environment.authenticator,
@@ -212,11 +219,17 @@ public final class SecretRevealModel {
                 load: load,
                 failure: Self.secretFailure)
         }
-        reveals = [
-            .password: reveal { try await environment.identities.password(for: identity) },
-            .privateKey: reveal { try await environment.identities.privateKey(for: identity) },
-            .passphrase: reveal { try await environment.identities.passphrase(for: identity) },
-        ]
+        switch owner {
+        case .host(let id):
+            reveals = [.password: reveal { try await environment.hosts.password(for: id) }]
+        case .key(let id):
+            reveals = [
+                .privateKey: reveal { try await environment.keys.privateKey(for: id) },
+                .passphrase: reveal { try await environment.keys.passphrase(for: id) },
+            ]
+        case .savedPassword(let id):
+            reveals = [.password: reveal { try await environment.savedPasswords.password(for: id) }]
+        }
     }
 
     public func state(_ secret: Secret) -> State {

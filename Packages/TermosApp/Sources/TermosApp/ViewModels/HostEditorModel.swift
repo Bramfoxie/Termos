@@ -8,12 +8,12 @@ import TermosStore
 @Observable
 public final class HostEditorModel: Identifiable {
     public enum Field: Hashable, Sendable {
-        case name, address, port, folder, jumpHost, identity, username, fontSize, general
+        case name, address, port, folder, jumpHost, username, key, password, fontSize, general
     }
 
-    /// The tabs of the editor sheet, in the order they are shown.
+    /// The panes of the editor sheet, in the order they are shown.
     public enum Tab: String, Hashable, Sendable, CaseIterable {
-        case general, terminal, ai, advanced
+        case general, login, terminal, ai, advanced
     }
 
     public let id = UUID()
@@ -28,8 +28,24 @@ public final class HostEditorModel: Identifiable {
     public var color: HostColor
     public var symbol: HostSymbol = Presentation.defaultHostSymbol
     public var jumpHostID: UUID? { didSet { clearError(.jumpHost) } }
-    public var identityID: UUID? { didSet { clearError(.identity) } }
-    public var usernameOverride = "" { didSet { clearError(.username) } }
+    public var username = "" { didSet { clearError(.username) } }
+    public var authMethod: HostAuthMethod = .ask {
+        didSet {
+            clearError(.key)
+            clearError(.password)
+        }
+    }
+    public var keyID: UUID? { didSet { clearError(.key) } }
+    /// A new password typed by the user. Empty keeps the saved one.
+    public var newPassword = "" {
+        didSet {
+            clearError(.password)
+            if !newPassword.isEmpty { removesSavedPassword = false }
+        }
+    }
+    /// True while the host has a password in the Keychain that the draft keeps.
+    public var hasSavedPassword: Bool { savedPassword && !removesSavedPassword }
+    public var removesSavedPassword = false
     /// nil follows the default palette from settings.
     public var palette: TerminalPaletteChoice?
     /// nil follows the default font from settings.
@@ -50,6 +66,7 @@ public final class HostEditorModel: Identifiable {
 
     @ObservationIgnored private let environment: AppEnvironment
     @ObservationIgnored private var original: HostEdit?
+    private var savedPassword = false
 
     /// A draft for a new host, optionally in `folder` and filled from a quick connect address.
     public init(newIn folder: UUID?, address: QuickConnectAddress? = nil, environment: AppEnvironment) {
@@ -62,13 +79,7 @@ public final class HostEditorModel: Identifiable {
             hostname = address.host
             label = address.host
             portText = String(address.port ?? StoreValidation.defaultSSHPort)
-            if let user = address.user {
-                if let identity = environment.library.identities.first(where: { $0.username == user }) {
-                    identityID = identity.id
-                } else {
-                    usernameOverride = user
-                }
-            }
+            if let user = address.user { username = user }
         }
     }
 
@@ -83,8 +94,10 @@ public final class HostEditorModel: Identifiable {
         color = Presentation.color(tint: host.tint, id: host.id)
         symbol = host.symbol.map(HostSymbolCoding.decode) ?? Presentation.defaultHostSymbol
         jumpHostID = host.jumpHostID
-        identityID = host.identityID
-        usernameOverride = host.usernameOverride
+        username = host.username
+        authMethod = host.authMethod
+        keyID = host.keyID
+        savedPassword = host.hasPassword
         palette = host.paletteID.flatMap(TerminalPaletteChoice.init(identifier:))
         fontFamily = host.fontFamily
         fontSizeText = host.fontSize.map { Self.format(size: $0) } ?? ""
@@ -106,21 +119,14 @@ public final class HostEditorModel: Identifiable {
         }
     }
 
-    /// The user name shown under the host name: the override, else the identity's.
-    public var effectiveUsername: String {
-        let trimmed = usernameOverride.trimmingCharacters(in: .whitespaces)
-        if !trimmed.isEmpty { return trimmed }
-        return library.identity(identityID)?.username ?? ""
-    }
-
     public func error(_ field: Field) -> StoreError? { errors[field] }
 
     /// The tab that shows the field, or nil for an error shown under the tabs.
     public static func tab(for field: Field) -> Tab? {
         switch field {
-        case .name, .address, .port, .folder, .jumpHost, .identity: .general
+        case .name, .address, .port, .folder, .jumpHost: .general
+        case .username, .key, .password: .login
         case .fontSize: .terminal
-        case .username: .advanced
         case .general: nil
         }
     }
@@ -145,7 +151,8 @@ public final class HostEditorModel: Identifiable {
         if Int(portText.trimmingCharacters(in: .whitespaces)).flatMap({ try? StoreValidation.port($0) }) == nil {
             found[.port] = StoreError.invalidPort
         }
-        do { try StoreValidation.username(usernameOverride) } catch { found[.username] = StoreError.invalidUsername }
+        do { try StoreValidation.username(username) } catch { found[.username] = StoreError.invalidUsername }
+        if authMethod == .key, library.key(keyID) == nil { found[.key] = StoreError.unknownKey }
         if parsedFontSize == nil { found[.fontSize] = StoreError.invalidFontSize }
         let links = library.hosts.filter { $0.id != hostID }.map { (id: $0.id, jumpHostID: $0.jumpHostID) }
             + [(id: hostID, jumpHostID: jumpHostID)]
@@ -179,11 +186,16 @@ public final class HostEditorModel: Identifiable {
                 saved = try await HostEdit.modify(hostID, in: environment.hosts) { current in
                     // Merged field by field, a login picked for one address could be sent to another.
                     let stored = Endpoint(current), loaded = Endpoint(original), drafted = Endpoint(draft)
-                    if stored != loaded, drafted != loaded, drafted != stored { throw EndpointConflict(stored: stored) }
+                    let changesLogin = drafted != loaded || draft.password != .keep
+                    if stored != loaded, changesLogin, drafted != stored { throw EndpointConflict(stored: stored) }
                     current.apply(draft, changedSince: original)
                 }
                 self.original = draft
+                self.original?.password = .keep
             }
+            savedPassword = saved.hasPassword
+            removesSavedPassword = false
+            newPassword = ""
             await library.reload()
             return saved
         } catch let conflict as EndpointConflict {
@@ -206,8 +218,10 @@ public final class HostEditorModel: Identifiable {
         draft.hostname = hostname
         draft.port = port
         draft.folderID = folderID
-        draft.identityID = identityID
-        draft.usernameOverride = usernameOverride
+        draft.username = username
+        draft.authMethod = authMethod
+        draft.keyID = authMethod == .key ? keyID : nil
+        draft.password = passwordChange
         draft.jumpHostID = jumpHostID
         draft.symbol = symbol
         draft.tint = tint
@@ -221,17 +235,25 @@ public final class HostEditorModel: Identifiable {
         return draft
     }
 
+    private var passwordChange: HostPasswordChange {
+        guard authMethod == .password else { return .keep }
+        if !newPassword.isEmpty { return .set(newPassword) }
+        return removesSavedPassword ? .remove : .keep
+    }
+
     /// Takes the stored value of every endpoint field the user has not changed.
     private func adopt(_ stored: Endpoint) {
         guard var loaded = original else { return }
         if hostname == loaded.hostname { hostname = stored.hostname }
         if Int(portText.trimmingCharacters(in: .whitespaces)) == loaded.port { portText = String(stored.port) }
-        if usernameOverride == loaded.usernameOverride { usernameOverride = stored.usernameOverride }
-        if identityID == loaded.identityID { identityID = stored.identityID }
+        if username == loaded.username { username = stored.username }
+        if authMethod == loaded.authMethod { authMethod = stored.authMethod }
+        if keyID == loaded.keyID { keyID = stored.keyID }
         loaded.hostname = stored.hostname
         loaded.port = stored.port
-        loaded.usernameOverride = stored.usernameOverride
-        loaded.identityID = stored.identityID
+        loaded.username = stored.username
+        loaded.authMethod = stored.authMethod
+        loaded.keyID = stored.keyID
         original = loaded
         endpointChangedElsewhere = true
         tab = .general
@@ -260,7 +282,8 @@ public final class HostEditorModel: Identifiable {
         case .invalidUsername: .username
         case .jumpHostCycle, .unknownHost: .jumpHost
         case .unknownFolder, .folderKindMismatch: .folder
-        case .unknownIdentity: .identity
+        case .unknownKey: .key
+        case .secretRequired, .secretNotAllowed: .password
         case .invalidFontSize: .fontSize
         default: .general
         }
@@ -271,14 +294,16 @@ public final class HostEditorModel: Identifiable {
 private struct Endpoint: Equatable, Sendable {
     let hostname: String
     let port: Int
-    let usernameOverride: String
-    let identityID: UUID?
+    let username: String
+    let authMethod: HostAuthMethod
+    let keyID: UUID?
 
     init(_ edit: HostEdit) {
         hostname = edit.hostname
         port = edit.port
-        usernameOverride = edit.usernameOverride
-        identityID = edit.identityID
+        username = edit.username
+        authMethod = edit.authMethod
+        keyID = edit.keyID
     }
 }
 

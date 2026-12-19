@@ -105,7 +105,7 @@ public final class HostsViewModel {
 
     public var visibleHosts: [HostSnapshot] {
         let library = environment.library
-        let matched = HostSearch.matches(searchText, in: members, username: library.username(for:))
+        let matched = HostSearch.matches(searchText, in: members, username: \.username)
         let searching = !searchText.trimmingCharacters(in: .whitespaces).isEmpty
         switch sortOrder {
         case .manual:
@@ -181,25 +181,26 @@ public final class ForwardsViewModel {
     public var enabledCount: Int { environment.library.forwards.filter(\.enabled).count }
 }
 
-/// The identity list in security settings.
+/// The keys and the saved passwords without a host in security settings.
 @MainActor
 @Observable
-public final class IdentitiesViewModel {
+public final class KeysViewModel {
     @ObservationIgnored let environment: AppEnvironment
 
     public init(environment: AppEnvironment) {
         self.environment = environment
     }
 
-    public var identities: [IdentitySnapshot] { environment.library.identities }
+    public var keys: [KeySnapshot] { environment.library.keys }
+    public var savedPasswords: [SavedPasswordSnapshot] { environment.library.savedPasswords }
 
-    public func hosts(using identity: UUID) -> [HostSnapshot] {
-        environment.library.hosts(using: identity)
+    public func hosts(using key: UUID) -> [HostSnapshot] {
+        environment.library.hosts(using: key)
     }
 
     public var secretStatus: SecretStorageStatus { environment.secretStatus }
 
-    public var passwordCount: Int { identities.filter { $0.kind == .password && $0.hasSecret }.count }
-    public var keyCount: Int { identities.filter { $0.kind == .key && $0.hasSecret }.count }
-    public var passphraseCount: Int { identities.filter(\.hasPassphrase).count }
+    public var passwordCount: Int { environment.library.hosts.filter(\.hasPassword).count }
+    public var keyCount: Int { keys.filter(\.hasPrivateKey).count }
+    public var passphraseCount: Int { keys.filter(\.hasPassphrase).count }
 }

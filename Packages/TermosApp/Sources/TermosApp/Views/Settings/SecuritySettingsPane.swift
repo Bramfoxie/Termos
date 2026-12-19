@@ -4,15 +4,15 @@ import TermosStore
 
 struct SecuritySettingsPane: View {
     let environment: AppEnvironment
-    @State private var model: IdentitiesViewModel
+    @State private var model: KeysViewModel
     @State private var actions: LibraryActions
-    @State private var editor: IdentityEditorModel?
-    @State private var pendingDeletion: IdentitySnapshot?
+    @State private var editor: KeyEditorModel?
+    @State private var pendingDeletion: KeySnapshot?
     @Environment(\.localizer) private var l
 
     init(environment: AppEnvironment) {
         self.environment = environment
-        _model = State(initialValue: IdentitiesViewModel(environment: environment))
+        _model = State(initialValue: KeysViewModel(environment: environment))
         _actions = State(initialValue: LibraryActions(environment: environment))
     }
 
@@ -26,7 +26,7 @@ struct SecuritySettingsPane: View {
             }
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 0) {
-                    identitiesSection
+                    keysSection
                 }
                 .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 0) {
@@ -47,15 +47,15 @@ struct SecuritySettingsPane: View {
             }
         }
         .sheet(item: $editor) { editor in
-            IdentityEditorSheet(editor: editor) { _ in self.editor = nil }
+            KeyEditorSheet(editor: editor) { _ in self.editor = nil }
         }
         .prismConfirmation(
             isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
-            title: pendingDeletion.map { l(.deleteIdentityTitle, $0.name) } ?? "",
+            title: pendingDeletion.map { l(.deleteKeyTitle, $0.name) } ?? "",
             message: pendingDeletion.map { deletionMessage($0) } ?? "",
             details: pendingDeletion.map { model.hosts(using: $0.id).map(\.label) } ?? [],
             actions: [.init(l(.commonDelete), role: .destructive) {
-                if let pendingDeletion { Task { await actions.deleteIdentity(pendingDeletion.id) } }
+                if let pendingDeletion { Task { await actions.deleteKey(pendingDeletion.id) } }
             }],
             cancelTitle: l(.commonCancel)
         ) { pendingDeletion = nil }
@@ -73,7 +73,7 @@ struct SecuritySettingsPane: View {
             message: heroMessage(status),
             figures: [
                 l(.securitySecretsFigure, secrets),
-                l(.securityIdentitiesFigure, model.identities.count),
+                l(.securityKeysFigure, model.keys.count),
             ]
         )
     }
@@ -102,13 +102,13 @@ struct SecuritySettingsPane: View {
         }
     }
 
-    private var identitiesSection: some View {
+    private var keysSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                GroupLabel(l(.securityIdentities))
+                GroupLabel(l(.securityKeys))
                 Spacer()
-                Button { editor = IdentityEditorModel(new: environment) } label: {
-                    Label { Text(verbatim: l(.securityAddIdentity)) } icon: { Image(systemName: "plus") }
+                Button { editor = KeyEditorModel(new: environment) } label: {
+                    Label { Text(verbatim: l(.securityAddKey)) } icon: { Image(systemName: "plus") }
                 }
                 .buttonStyle(.prismLink)
             }
@@ -121,15 +121,15 @@ struct SecuritySettingsPane: View {
                     color: .slate,
                     horizontalPadding: PrismSpacing.s12
                 ) { EmptyView() }
-                if model.identities.isEmpty {
-                    PanelEmptyState(systemImage: "person.badge.key", title: l(.securityNoIdentitiesTitle), message: l(.securityNoIdentitiesMessage))
+                if model.keys.isEmpty {
+                    PanelEmptyState(systemImage: "person.badge.key", title: l(.securityNoKeysTitle), message: l(.securityNoKeysMessage))
                         .padding(12)
                 }
-                ForEach(model.identities) { identity in
-                    identityRow(identity)
+                ForEach(model.keys) { key in
+                    keyRow(key)
                 }
             }
-            Text(verbatim: l(.securityIdentitiesNote))
+            Text(verbatim: l(.securityKeysNote))
                 .font(.system(size: 11.5))
                 .foregroundStyle(PrismColorToken.inkTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -139,15 +139,15 @@ struct SecuritySettingsPane: View {
         .padding(.bottom, 22)
     }
 
-    private func identityRow(_ identity: IdentitySnapshot) -> some View {
-        let hosts = model.hosts(using: identity.id)
-        let detail = [identity.username.isEmpty ? nil : identity.username, l.identityKindName(identity.kind), l(.identityHostsCount, hosts.count)]
+    private func keyRow(_ key: KeySnapshot) -> some View {
+        let hosts = model.hosts(using: key.id)
+        let detail = [key.keyType, l(.keyHostsCount, hosts.count)]
             .compactMap { $0 }
             .joined(separator: " \u{00B7} ")
         return HStack(spacing: 12) {
-            HostTile(symbol: identity.kind == .agent ? .system("person.badge.key") : identity.kind == .key ? .system("key") : .system("lock"), color: identity.kind == .key ? .indigo : identity.kind == .password ? .blue : .teal, size: 28)
+            HostTile(symbol: .system("key"), color: .indigo, size: 28)
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: identity.name)
+                Text(verbatim: key.name)
                     .font(PrismTextStyle.bodyEmphasis.font)
                     .foregroundStyle(PrismColorToken.inkPrimary)
                     .lineLimit(1)
@@ -158,21 +158,21 @@ struct SecuritySettingsPane: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
-            PrismIconButton(systemImage: "pencil", accessibilityLabel: l(.identityEditNamed, identity.name), diameter: 26) {
-                editor = IdentityEditorModel(editing: identity, environment: environment)
+            PrismIconButton(systemImage: "pencil", accessibilityLabel: l(.keyEditNamed, key.name), diameter: 26) {
+                editor = KeyEditorModel(editing: key, environment: environment)
             }
-            PrismIconButton(systemImage: "trash", accessibilityLabel: l(.identityDeleteNamed, identity.name), diameter: 26) {
-                pendingDeletion = identity
+            PrismIconButton(systemImage: "trash", accessibilityLabel: l(.keyDeleteNamed, key.name), diameter: 26) {
+                pendingDeletion = key
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { editor = IdentityEditorModel(editing: identity, environment: environment) }
+        .onTapGesture(count: 2) { editor = KeyEditorModel(editing: key, environment: environment) }
         .contextMenu {
-            Button { editor = IdentityEditorModel(editing: identity, environment: environment) } label: { Text(verbatim: l(.identityEdit)) }
+            Button { editor = KeyEditorModel(editing: key, environment: environment) } label: { Text(verbatim: l(.keyEdit)) }
             Divider()
-            Button(role: .destructive) { pendingDeletion = identity } label: { Text(verbatim: l(.identityDelete)) }
+            Button(role: .destructive) { pendingDeletion = key } label: { Text(verbatim: l(.keyDelete)) }
         }
         .accessibilityElement(children: .contain)
     }
@@ -184,9 +184,9 @@ struct SecuritySettingsPane: View {
             .fixedSize()
     }
 
-    private func deletionMessage(_ identity: IdentitySnapshot) -> String {
-        let hosts = model.hosts(using: identity.id)
-        if hosts.isEmpty { return l(.deleteIdentityMessage) }
-        return l(.deleteIdentityMessageHosts, hosts.count)
+    private func deletionMessage(_ key: KeySnapshot) -> String {
+        let hosts = model.hosts(using: key.id)
+        if hosts.isEmpty { return l(.deleteKeyMessage) }
+        return l(.deleteKeyMessageHosts, hosts.count)
     }
 }

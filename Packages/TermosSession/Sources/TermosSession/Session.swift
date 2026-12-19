@@ -91,7 +91,7 @@ public final class Session: Identifiable {
     /// The `user@host` whose saved password `savedPassword()` reads, or nil when this tab's
     /// login has no saved password: a key login, a quick connect, or no connection yet.
     public var passwordLogin: String? {
-        guard let hop = route?.target, hop.identityKind == .password, hop.hostID != nil else { return nil }
+        guard let hop = route?.target, hop.authMethod == .password, hop.hostID != nil else { return nil }
         return hop.address
     }
 
@@ -100,11 +100,12 @@ public final class Session: Identifiable {
     /// commands. Nil when the host or its login changed since the connection was made, so a
     /// password is never sent to a machine it was not saved for. Throws what the store throws.
     public func savedPassword() async throws -> String? {
-        guard let hop = route?.target, hop.identityKind == .password, let hostID = hop.hostID,
+        guard let hop = route?.target, hop.authMethod == .password, let hostID = hop.hostID,
             let hosts = context.hosts
         else { return nil }
         let secrets = try await hosts.connectionSecrets(for: hostID)
-        guard secrets.host.identityID == hop.identityID, secrets.host.hostname == hop.endpoint.host,
+        guard secrets.host.authMethod == .password, secrets.username == hop.endpoint.username,
+            secrets.host.hostname == hop.endpoint.host,
             secrets.host.port == hop.endpoint.port, let password = secrets.password, !password.isEmpty
         else { return nil }
         return password

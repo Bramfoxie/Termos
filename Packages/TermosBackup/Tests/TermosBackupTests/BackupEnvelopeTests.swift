@@ -8,7 +8,10 @@ func authenticatesEnvelopeAndDetectsDamage() throws {
     let plaintext = Data("round-trip fixture".utf8)
     let password = "s\u{00e9}cret\u{0000}text"
     let sealed = try BackupEnvelope.seal(plaintext, password: password)
-    #expect(try BackupEnvelope.open(sealed, password: password) == plaintext)
+    let opened = try BackupEnvelope.open(sealed, password: password)
+    #expect(opened.version == 2)
+    #expect(opened.plaintext == plaintext)
+    #expect(try BackupEnvelope.open(BackupEnvelope.seal(plaintext, password: password, version: 1), password: password).version == 1)
     #expect(try BackupEnvelope.seal(plaintext, password: password) != sealed)
     #expect(throws: BackupError.authenticationFailed) { try BackupEnvelope.open(sealed, password: "incorrect") }
     #expect(throws: BackupError.damagedFile) { try BackupEnvelope.open(sealed.dropLast(), password: password) }
@@ -26,8 +29,8 @@ func authenticatesEnvelopeAndDetectsDamage() throws {
     #expect(throws: BackupError.authenticationFailed) { try BackupEnvelope.open(forged, password: password) }
 
     var future = sealed
-    future[9] = 2
-    #expect(throws: BackupError.unsupportedVersion(2)) { try BackupEnvelope.open(future, password: password) }
+    future[9] = 3
+    #expect(throws: BackupError.unsupportedVersion(3)) { try BackupEnvelope.open(future, password: password) }
 
     var oversized = sealed
     oversized[16] = .max

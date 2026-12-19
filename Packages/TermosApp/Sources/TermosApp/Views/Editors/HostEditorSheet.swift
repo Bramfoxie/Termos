@@ -5,11 +5,12 @@ import TermosStore
 struct HostEditorSheet: View {
     @Bindable var editor: HostEditorModel
     @Bindable var window: WindowModel
-    @State private var identitySheet: IdentityEditorModel?
+    @State private var keySheet: KeyEditorModel?
     @State private var reveal: SecretRevealModel?
     @Environment(\.localizer) private var l
     @Environment(\.prismAppearance) private var appearance
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
 
     private var environment: AppEnvironment { window.environment }
     private var library: Library { environment.library }
@@ -30,15 +31,14 @@ struct HostEditorSheet: View {
             footer
         }
         .frame(width: 920, height: 680)
-        .sheet(item: $identitySheet) { model in
-            IdentityEditorSheet(editor: model) { saved in
-                if let saved { editor.identityID = saved.id }
-                identitySheet = nil
+        .sheet(item: $keySheet) { model in
+            KeyEditorSheet(editor: model) { saved in
+                if let saved { editor.keyID = saved.id }
+                keySheet = nil
             }
         }
-        .onChange(of: editor.identityID, initial: true) { _, identity in
-            reveal?.hideAll()
-            reveal = identity.map { SecretRevealModel(identity: $0, environment: environment) }
+        .onAppear {
+            if !editor.isNew { reveal = SecretRevealModel(owner: .host(editor.hostID), environment: environment) }
         }
         .onDisappear { reveal?.hideAll() }
     }
@@ -47,7 +47,7 @@ struct HostEditorSheet: View {
         HostSummary(
             id: editor.hostID.uuidString,
             name: editor.label.isEmpty ? l(.hostEditorUntitled) : editor.label,
-            address: Presentation.address(host: editor.hostname.isEmpty ? "host" : editor.hostname, port: Int(editor.portText) ?? 22, user: editor.effectiveUsername),
+            address: Presentation.address(host: editor.hostname.isEmpty ? "host" : editor.hostname, port: Int(editor.portText) ?? 22, user: editor.username),
             symbol: editor.symbol,
             color: editor.color
         )
@@ -79,7 +79,7 @@ struct HostEditorSheet: View {
 
     private var previewLines: [AttributedString] {
         let palette = TerminalPalette.resolved(for: previewAppearance)
-        let user = editor.effectiveUsername.isEmpty ? "user" : editor.effectiveUsername
+        let user = editor.username.isEmpty ? "user" : editor.username
         let name = editor.label.isEmpty ? "host" : editor.label
         let command = editor.startupCommand.isEmpty ? "uptime" : editor.startupCommand
         return [
@@ -99,6 +99,7 @@ struct HostEditorSheet: View {
         VStack(spacing: 0) {
             PrismSegmentedControl(selection: $editor.tab, segments: [
                 PrismSegment(HostEditorModel.Tab.general, title: l(.hostEditorTabGeneral)),
+                PrismSegment(HostEditorModel.Tab.login, title: l(.hostEditorLogin)),
                 PrismSegment(HostEditorModel.Tab.terminal, title: l(.hostEditorTabTerminal)),
                 PrismSegment(HostEditorModel.Tab.ai, title: l(.hostEditorTabAI)),
                 PrismSegment(HostEditorModel.Tab.advanced, title: l(.hostEditorTabAdvanced)),
@@ -112,6 +113,7 @@ struct HostEditorSheet: View {
                 Group {
                     switch editor.tab {
                     case .general: generalTab
+                    case .login: loginTab
                     case .terminal: terminalTab
                     case .ai: aiTab
                     case .advanced: advancedTab
@@ -186,8 +188,6 @@ struct HostEditorSheet: View {
                     folderMenu
                 }
             }
-            GroupLabel(l(.hostEditorLogin)).padding(.top, 22).padding(.bottom, 8)
-            loginGroup
         }
     }
 
@@ -253,57 +253,87 @@ struct HostEditorSheet: View {
         }
     }
 
-    private var loginGroup: some View {
-        let identity = library.identity(editor.identityID)
-        return PrismGroup {
-            HStack(spacing: 12) {
-                HostTile(symbol: identity?.kind == .agent ? .system("person.badge.key") : .person, color: identity == nil ? .slate : .indigo, size: 32)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: identity?.name ?? l(.hostEditorNoIdentity))
-                        .font(PrismTextStyle.bodyEmphasis.font)
-                        .foregroundStyle(PrismColorToken.inkPrimary)
-                    Text(verbatim: identity.map(identityDetail) ?? l(.hostEditorNoIdentityDetail))
-                        .font(PrismTextStyle.caption.font)
-                        .foregroundStyle(PrismColorToken.inkTertiary)
+    private var loginTab: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GroupLabel(l(.hostEditorLogin)).padding(.bottom, 8)
+            PrismGroup {
+                FormRow(l(.hostEditorUser), labelWidth: labelWidth) {
+                    PrismTextField(nil, text: $editor.username, prompt: "root", error: editor.error(.username).map { l($0) }, monospaced: true, labelWidth: nil)
+                        .accessibilityLabel(Text(verbatim: l(.hostEditorUser)))
                 }
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Menu {
-                    ForEach(library.identities) { item in
-                        Button { editor.identityID = item.id } label: {
-                            Text(verbatim: item.username.isEmpty ? item.name : "\(item.name) (\(item.username))")
-                        }
-                    }
-                    if !library.identities.isEmpty { Divider() }
-                    Button { identitySheet = IdentityEditorModel(new: environment, suggestedName: editor.effectiveUsername) } label: {
-                        Text(verbatim: l(.identityNew))
-                    }
-                    if let identity {
-                        Button { identitySheet = IdentityEditorModel(editing: identity, environment: environment) } label: {
-                            Text(verbatim: l(.identityEditNamed, identity.name))
-                        }
-                        Divider()
-                        Button { editor.identityID = nil } label: { Text(verbatim: l(.hostEditorRemoveIdentity)) }
-                    }
-                } label: {
-                    Text(verbatim: identity == nil ? l(.hostEditorChooseIdentity) : l(.hostEditorChangeIdentity))
+            }
+            GroupLabel(l(.hostEditorMethod)).padding(.top, 22).padding(.bottom, 8)
+            PrismSegmentedControl(selection: $editor.authMethod, segments: HostAuthMethod.allCases.map {
+                PrismSegment($0, title: l.authMethodName($0))
+            }, fillsWidth: true)
+            Group {
+                switch editor.authMethod {
+                case .ask: note(l(.hostEditorMethodAskNote))
+                case .password: passwordGroup
+                case .key: keyGroup
+                case .agent: note(l(.hostEditorMethodAgentNote))
                 }
-                .menuStyle(.button)
-                .buttonStyle(.prism(.secondary, size: .small))
-                .fixedSize()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            if let identity, let reveal {
-                SecretRows(identity: identity, reveal: reveal)
-            }
+            .padding(.top, 14)
         }
     }
 
-    private func identityDetail(_ identity: IdentitySnapshot) -> String {
-        let count = library.hosts(using: identity.id).count
-        return l(.identityHostsCount, count) + " \u{00B7} " + l.identityKindName(identity.kind)
+    private var passwordGroup: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PrismGroup {
+                FormRow(l(.hostEditorPassword), labelWidth: labelWidth) {
+                    PrismTextField(
+                        nil, text: $editor.newPassword,
+                        prompt: editor.hasSavedPassword ? l(.hostEditorPasswordKeep) : l(.hostEditorPasswordPrompt),
+                        error: editor.error(.password).map { l($0) },
+                        monospaced: true, isSecure: true
+                    )
+                    .accessibilityLabel(Text(verbatim: l(.hostEditorPassword)))
+                }
+                if editor.hasSavedPassword, let reveal {
+                    SecretRows(content: .password(name: editor.label), reveal: reveal)
+                    ToggleRow(l(.hostEditorPasswordRemove), isOn: $editor.removesSavedPassword)
+                } else if editor.removesSavedPassword {
+                    ToggleRow(l(.hostEditorPasswordRemove), subtitle: l(.hostEditorPasswordRemoved), isOn: $editor.removesSavedPassword)
+                }
+            }
+            note(editor.hasSavedPassword || !editor.newPassword.isEmpty ? l(.hostEditorMethodPasswordNote) : l(.hostEditorPasswordNone))
+        }
+    }
+
+    private var keyGroup: some View {
+        let key = library.key(editor.keyID)
+        return VStack(alignment: .leading, spacing: 8) {
+            PrismGroup {
+                FormRow(l(.hostEditorKey), labelWidth: labelWidth) {
+                    PrismMenuField(accessibilityLabel: l(.hostEditorKey)) {
+                        ForEach(library.keys) { item in
+                            Button { editor.keyID = item.id } label: { Text(verbatim: item.name) }
+                        }
+                        if !library.keys.isEmpty { Divider() }
+                        Button { keySheet = KeyEditorModel(new: environment, suggestedName: editor.label) } label: {
+                            Text(verbatim: l(.hostEditorKeyNew))
+                        }
+                        Button { environment.settingsNavigation.open(.security) { openSettings() } } label: {
+                            Text(verbatim: l(.hostEditorKeyManage))
+                        }
+                    } label: {
+                        Text(verbatim: key?.name ?? l(.hostEditorKeyNone))
+                            .lineLimit(1)
+                            .foregroundStyle(key == nil ? PrismColorToken.inkSecondary : PrismColorToken.inkPrimary)
+                    }
+                }
+                if let error = editor.error(.key) {
+                    inlineError(l(error))
+                }
+            }
+            note(key.map { keyDetail($0) } ?? l(.hostEditorMethodKeyNote))
+        }
+    }
+
+    private func keyDetail(_ key: KeySnapshot) -> String {
+        let count = library.hosts(using: key.id).count
+        return [key.keyType, key.publicKeyFingerprint, l(.keyHostsCount, count)].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     private var terminalGroup: some View {
@@ -420,20 +450,7 @@ struct HostEditorSheet: View {
 
     private var advancedTab: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GroupLabel(l(.hostEditorUserOverride)).padding(.bottom, 8)
-            PrismGroup {
-                FormRow(l(.hostEditorUser), labelWidth: labelWidth) {
-                    PrismTextField(nil, text: $editor.usernameOverride, prompt: library.identity(editor.identityID)?.username ?? "root", error: editor.error(.username).map { l($0) }, monospaced: true, labelWidth: nil)
-                        .accessibilityLabel(Text(verbatim: l(.hostEditorUser)))
-                }
-            }
-            Text(verbatim: l(.hostEditorUserOverrideNote))
-                .font(.system(size: 12))
-                .foregroundStyle(PrismColorToken.inkTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-                .padding(.horizontal, 4)
-            GroupLabel(l(.hostEditorDetails)).padding(.top, 22).padding(.bottom, 8)
+            GroupLabel(l(.hostEditorDetails)).padding(.bottom, 8)
             PrismGroup {
                 if let host = library.host(editor.hostID) {
                     KeyValueRow(l(.hostEditorDetectedOS), value: host.detectedOS.isEmpty ? l(.hostEditorNotDetected) : host.detectedOS, keyWidth: 160)

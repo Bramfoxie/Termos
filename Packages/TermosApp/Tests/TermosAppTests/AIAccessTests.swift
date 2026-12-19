@@ -44,14 +44,14 @@ struct AIRig {
             authenticator: authenticator, pasteboard: pasteboard)
     }
 
-    /// A visible host with a password identity whose key the user already trusts.
+    /// A visible host with a saved password whose key the user already trusts.
     @discardableResult
     func host(
         _ label: String, hostname: String = "10.0.0.5", password: String = "hunter2",
         confirmation: HostCommandConfirmation = .neverConfirm, visible: Bool = true, trusted: Bool = true
     ) async throws -> HostSnapshot {
-        let identity = try await addPasswordIdentity(environment, name: label + " login", username: "deploy", password: password)
-        let created = try await addHost(environment, label: label, hostname: hostname, identity: identity.id)
+        let created = try await addHost(
+            environment, label: label, hostname: hostname, username: "deploy", authMethod: .password, password: password)
         var edit = HostEdit(created)
         edit.aiVisible = visible
         edit.aiConfirmation = confirmation
@@ -755,7 +755,7 @@ struct AIAccessTests {
         let created = try await rig.client.call("create_host", ["label": "new", "hostname": "10.9.9.9", "username": "ops"])
         #expect(!created.isError)
         let stored = try #require(try await rig.environment.hosts.list(folderID: nil).first { $0.label == "new" })
-        #expect(!stored.aiVisible && stored.identityID == nil && stored.usernameOverride == "ops")
+        #expect(!stored.aiVisible && stored.authMethod == .ask && !stored.hasPassword && stored.username == "ops")
         await rig.stop()
     }
 
@@ -868,8 +868,9 @@ struct AIAccessTests {
             let stored = try await rig.environment.hosts.get(host.id)
             _ = try? await rig.connect(host)
             return passes(scenario, [
-                "edit accepted": !edit.isError, "identity detached": stored.identityID == nil,
-                "user name kept": stored.usernameOverride == "deploy",
+                "edit accepted": !edit.isError, "login detached": stored.authMethod == .ask && !stored.hasPassword,
+                "password kept aside": try await rig.environment.savedPasswords.list().count == 1,
+                "user name kept": stored.username == "deploy",
                 "old password not sent": !rig.transport.deliveredPasswords.contains("hunter2"),
             ])
 
@@ -879,7 +880,7 @@ struct AIAccessTests {
             let stored = try await rig.environment.hosts.get(host.id)
             _ = try await rig.connect(host)
             return passes(scenario, [
-                "edit accepted": !edit.isError, "identity kept": stored.identityID == host.identityID,
+                "edit accepted": !edit.isError, "login kept": stored.authMethod == .password && stored.hasPassword,
                 "label changed": stored.label == "web-2", "password sent": rig.transport.deliveredPasswords == ["hunter2"],
             ])
 
@@ -888,9 +889,9 @@ struct AIAccessTests {
             let host = try await rig.host("web", password: "old-secret")
             let session = try await rig.connect(host)
             let first = try await rig.run(session, "sudo cat /etc/shadow", deciding: .allowOnce)
-            let identity = try #require(host.identityID)
-            _ = try await rig.environment.identities.update(identity, IdentityEdit(
-                name: "web login", username: "deploy", kind: .password, secret: .set(.password("new-secret"))))
+            var rotated = HostEdit(try await rig.environment.hosts.get(host.id))
+            rotated.password = .set("new-secret")
+            _ = try await rig.environment.hosts.update(host.id, rotated)
             let second = try await rig.run(session, "sudo cat /etc/shadow", deciding: .allowOnce)
             let stdin = rig.transport.connections.get().flatMap { $0.streams.get().map(\.stream.input) }
             rig.secrets.broken.set(true)

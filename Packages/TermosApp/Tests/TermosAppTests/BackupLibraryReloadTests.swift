@@ -38,7 +38,7 @@ struct BackupLibraryReloadTests {
             return BackupApplyResult(restored: [
                 BackupRecord(kind: .forward, id: forward.id, name: forward.name),
                 BackupRecord(kind: .host, id: host.id, name: host.label),
-            ], identitiesWithoutSecrets: [], settings: nil)
+            ], recordsWithoutSecrets: [], settings: nil)
         }
 
         #expect(stopped == [forward.id])

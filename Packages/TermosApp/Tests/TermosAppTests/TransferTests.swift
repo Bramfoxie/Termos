@@ -80,8 +80,8 @@ struct TransferTests {
     static func promiseRig() async throws -> (AppEnvironment, FakeAITransport, SessionTarget, URL) {
         let transport = FakeAITransport()
         let environment = try await makeEnvironment(transport: transport)
-        let identity = try await addPasswordIdentity(environment, name: "login", username: "deploy", password: "pw")
-        let host = try await addHost(environment, label: "files", hostname: "10.0.0.7", identity: identity.id)
+        let host = try await addHost(
+            environment, label: "files", hostname: "10.0.0.7", username: "deploy", authMethod: .password, password: "pw")
         transport.trust("10.0.0.7")
         transport.sftp.setDirectory("/srv")
         transport.sftp.setFile("/srv/report.pdf", Data("remote".utf8))

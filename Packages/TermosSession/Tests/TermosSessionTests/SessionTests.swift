@@ -205,7 +205,7 @@ struct SessionTests {
         #expect(await eventually { session.state == .connected })
         #expect(await eventually { self.saver.saved.get().count == 1 })
         #expect(saver.saved.get().first?.0 == .password("right"))
-        #expect(saver.saved.get().first?.1 == Fixture.identityID)
+        #expect(saver.saved.get().first?.1 == .host(Fixture.hostID))
     }
 
     @Test("A repeated password prompt carries its attempt")
@@ -225,9 +225,27 @@ struct SessionTests {
         let second = SSHPrompt.keyPassphrase(endpoint: endpoint, hop: 0, credential: 1, fingerprint: "SHA256:k")
         transport.enqueue(.prompts([first, second], expected: "pp"))
         let session = engine().open(.host(Fixture.hostID))
-        #expect(await eventually { session.prompt == .passphrase(hop: Fixture.hop, keyDescription: "", canSave: true, fingerprint: "SHA256:k") })
+        // The hop logs in with a password, so it has no key that could keep the passphrase.
+        #expect(await eventually { session.prompt == .passphrase(hop: Fixture.hop, keyDescription: "", canSave: false, fingerprint: "SHA256:k") })
         session.answer(.secret("pp", save: false))
         #expect(await eventually { session.state == .connected })
+    }
+
+    @Test("A passphrase saved from the prompt goes to the hop's key")
+    func savesPassphraseToTheKey() async throws {
+        let keyID = UUID()
+        var hop = Fixture.hop
+        hop.authMethod = .key
+        hop.keyID = keyID
+        let prompt = SSHPrompt.keyPassphrase(endpoint: hop.endpoint, hop: 0, credential: 0, fingerprint: "SHA256:k")
+        transport.enqueue(.prompt(prompt, expected: "pp"))
+        let session = engine(resolver: FakeResolver([.host(Fixture.hostID): ConnectionRoute(hops: [hop])])).open(.host(Fixture.hostID))
+        #expect(await eventually { session.prompt == .passphrase(hop: hop, keyDescription: "", canSave: true, fingerprint: "SHA256:k") })
+        session.answer(.secret("pp", save: true))
+        #expect(await eventually { session.state == .connected })
+        #expect(await eventually { self.saver.saved.get().count == 1 })
+        #expect(saver.saved.get().first?.0 == .passphrase("pp"))
+        #expect(saver.saved.get().first?.1 == .key(keyID))
     }
 
     @Test("A credential that asks for its passphrase again is asked the user")
@@ -613,33 +631,59 @@ struct SessionTests {
 
 @MainActor
 struct HostRecordTests {
-    @Test func credentialsRejectAnEditedEndpointOrIdentity() async throws {
+    @Test func credentialsRejectAnEditedEndpointOrLogin() async throws {
         let container = try makeStoreContainer(inMemory: true)
         let secrets = InMemorySecretStore()
         let hosts = LiveHostRepository(container: container, secretStore: secrets)
-        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
-        let first = try await identities.create(NewIdentity(name: "First", username: "deploy", kind: .password, secret: .password("one")))
-        let second = try await identities.create(NewIdentity(name: "Second", username: "deploy", kind: .password, secret: .password("two")))
-        let host = try await hosts.create(NewHost(label: "host", hostname: "10.0.0.1", identityID: first.id))
-        let resolver = StoreRouteResolver(hosts: hosts, identities: identities)
+        let keys = LiveKeyRepository(container: container, secretStore: secrets)
+        let host = try await hosts.create(NewHost(
+            label: "host", hostname: "10.0.0.1", username: "deploy", authMethod: .password, password: "one"))
+        let resolver = StoreRouteResolver(hosts: hosts)
         let route = try await resolver.route(for: .host(host.id))
-        let edit = HostEdit(label: host.label, hostname: "10.0.0.2", identityID: second.id)
+        #expect(route.target.authMethod == .password)
+        var edit = HostEdit(host)
+        edit.hostname = "10.0.0.2"
         _ = try await hosts.update(host.id, edit)
-
         await #expect(throws: SessionFailure.secretsUnavailable) {
             _ = try await resolver.credentials(for: route.target)
         }
+
+        let key = try await keys.create(NewKey(name: "k", privateKey: PrivateKeyInput(
+            text: "pem", keyInfo: ImportedKey(isEncrypted: false, keyType: "ED25519", fingerprint: "SHA256:k"))))
+        let keyed = try await resolver.route(for: .host(host.id))
+        edit = HostEdit(try await hosts.get(host.id))
+        edit.authMethod = .key
+        edit.keyID = key.id
+        _ = try await hosts.update(host.id, edit)
+        await #expect(throws: SessionFailure.secretsUnavailable) {
+            _ = try await resolver.credentials(for: keyed.target)
+        }
+        let current = try await resolver.route(for: .host(host.id))
+        #expect(current.target.keyID == key.id)
+        #expect(current.key != keyed.key)
+    }
+
+    @Test func twoHostsWithTheirOwnPasswordsNeverShareAConnection() async throws {
+        let container = try makeStoreContainer(inMemory: true)
+        let hosts = LiveHostRepository(container: container, secretStore: InMemorySecretStore())
+        let first = try await hosts.create(NewHost(
+            label: "a", hostname: "10.0.0.1", username: "root", authMethod: .password, password: "one"))
+        let second = try await hosts.create(NewHost(
+            label: "b", hostname: "10.0.0.1", username: "root", authMethod: .password, password: "two"))
+        let resolver = StoreRouteResolver(hosts: hosts, agentSocket: nil, localUser: "tester")
+        let routes = try await [resolver.route(for: .host(first.id)), resolver.route(for: .host(second.id))]
+        #expect(routes[0].key != routes[1].key)
+        let credentials = try await resolver.credentials(for: routes[1].target)
+        if case .password("two") = credentials.first {} else { Issue.record("own password first") }
     }
 
     @Test func deniedSecretReadIsToldApartFromAnUnreadableOne() async throws {
         let container = try makeStoreContainer(inMemory: true)
         let secrets = DenyingSecretStore()
         let hosts = LiveHostRepository(container: container, secretStore: secrets)
-        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
-        let identity = try await identities.create(
-            NewIdentity(name: "Login", username: "deploy", kind: .password, secret: .password("one")))
-        let host = try await hosts.create(NewHost(label: "host", hostname: "10.0.0.1", identityID: identity.id))
-        let resolver = StoreRouteResolver(hosts: hosts, identities: identities)
+        let host = try await hosts.create(NewHost(
+            label: "host", hostname: "10.0.0.1", username: "deploy", authMethod: .password, password: "one"))
+        let resolver = StoreRouteResolver(hosts: hosts)
         let route = try await resolver.route(for: .host(host.id))
         secrets.denies.set(true)
 
@@ -648,36 +692,34 @@ struct HostRecordTests {
         }
     }
 
-    @Test func routeReportsAnUnreadableIdentity() async throws {
+    @Test func theStoreSaverWritesAPasswordToItsHostAndAPassphraseToItsKey() async throws {
         let container = try makeStoreContainer(inMemory: true)
         let secrets = InMemorySecretStore()
         let hosts = LiveHostRepository(container: container, secretStore: secrets)
-        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
-        let identity = try await identities.create(
-            NewIdentity(name: "Login", username: "deploy", kind: .password, secret: .password("one")))
-        let host = try await hosts.create(NewHost(label: "host", hostname: "10.0.0.1", identityID: identity.id))
-        let failing = FailingIdentityRepository(base: identities, error: .saveFailed)
-        let resolver = StoreRouteResolver(hosts: hosts, identities: failing, agentSocket: nil, localUser: "tester")
-
-        await #expect(throws: SessionFailure.secretsUnavailable) {
-            _ = try await resolver.route(for: .host(host.id))
-        }
+        let keys = LiveKeyRepository(container: container, secretStore: secrets)
+        let saver = StoreSecretSaver(hosts: hosts, keys: keys)
+        let host = try await hosts.create(NewHost(label: "a", hostname: "10.0.0.1", username: "root", authMethod: .password))
+        let agent = try await hosts.create(NewHost(label: "b", hostname: "10.0.0.2", authMethod: .agent))
+        let key = try await keys.create(NewKey(name: "k", privateKey: PrivateKeyInput(
+            text: "pem", keyInfo: ImportedKey(isEncrypted: true, keyType: "ED25519", fingerprint: "SHA256:k"))))
+        try await saver.save(.password("typed"), to: .host(host.id))
+        try await saver.save(.password("ignored"), to: .host(agent.id))
+        try await saver.save(.passphrase("phrase"), to: .key(key.id))
+        #expect(try await hosts.password(for: host.id) == "typed")
+        #expect(try await hosts.get(agent.id).hasPassword == false)
+        #expect(try await keys.passphrase(for: key.id) == "phrase")
+        #expect(try secrets.listReferences().count == 3)
     }
 
-    @Test func routeTreatsAMissingIdentityAsNoIdentity() async throws {
+    @Test func aHostWithoutAUserLogsInAsTheLocalUser() async throws {
         let container = try makeStoreContainer(inMemory: true)
-        let secrets = InMemorySecretStore()
-        let hosts = LiveHostRepository(container: container, secretStore: secrets)
-        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
-        let identity = try await identities.create(
-            NewIdentity(name: "Login", username: "deploy", kind: .password, secret: .password("one")))
-        let host = try await hosts.create(NewHost(label: "host", hostname: "10.0.0.1", identityID: identity.id))
-        let missing = FailingIdentityRepository(base: identities, error: .recordNotFound)
-        let resolver = StoreRouteResolver(hosts: hosts, identities: missing, agentSocket: nil, localUser: "tester")
+        let hosts = LiveHostRepository(container: container, secretStore: InMemorySecretStore())
+        let host = try await hosts.create(NewHost(label: "host", hostname: "10.0.0.1"))
+        let resolver = StoreRouteResolver(hosts: hosts, agentSocket: nil, localUser: "tester")
 
         let route = try await resolver.route(for: .host(host.id))
-        #expect(route.target.identityID == nil)
-        #expect(route.target.identityKind == nil)
+        #expect(route.target.authMethod == .ask)
+        #expect(route.target.keyID == nil)
         #expect(route.target.endpoint.username == "tester")
     }
 
@@ -717,25 +759,3 @@ final class DenyingSecretStore: SecretStore, @unchecked Sendable {
     func creationDate(of ref: UUID) throws -> Date? { try base.creationDate(of: ref) }
 }
 
-/// An identity repository whose reads fail with `error`, for the errors a route must not hide.
-struct FailingIdentityRepository: IdentityRepository {
-    let base: any IdentityRepository
-    let error: StoreError
-
-    @StoreActor func list() throws -> [IdentitySnapshot] { try base.list() }
-    @StoreActor func get(_ id: UUID) throws -> IdentitySnapshot { throw error }
-    @StoreActor func create(_ input: NewIdentity) throws -> IdentitySnapshot { try base.create(input) }
-    @StoreActor func update(_ id: UUID, _ edit: IdentityEdit) throws -> IdentitySnapshot {
-        try base.update(id, edit)
-    }
-    @StoreActor func delete(_ id: UUID) throws { try base.delete(id) }
-    @StoreActor func reorder(_ ids: [UUID]) throws -> [IdentitySnapshot] { try base.reorder(ids) }
-    @StoreActor func credentials(for id: UUID) throws -> IdentityCredentials { try base.credentials(for: id) }
-    @StoreActor func password(for id: UUID) throws -> String? { try base.password(for: id) }
-    @StoreActor func privateKey(for id: UUID) throws -> String? { try base.privateKey(for: id) }
-    @StoreActor func passphrase(for id: UUID) throws -> String? { try base.passphrase(for: id) }
-    @StoreActor func reconcileOrphanSecrets() throws -> Int { try base.reconcileOrphanSecrets() }
-    @StoreActor func reconcileOrphanSecrets(gracePeriod: TimeInterval) throws -> Int {
-        try base.reconcileOrphanSecrets(gracePeriod: gracePeriod)
-    }
-}

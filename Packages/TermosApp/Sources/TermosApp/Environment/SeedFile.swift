@@ -7,27 +7,26 @@ import TermosStore
 ///
 /// ```json
 /// {"folders": [{"name": "Docker", "color": "teal"}],
-///  "identities": [{"name": "tester", "username": "tester", "kind": "password", "secret": "pass"}],
-///  "hosts": [{"label": "api-eu-1", "hostname": "127.0.0.1", "port": 2201, "identity": "tester",
-///             "folder": "Docker", "color": "coral", "symbol": "bolt", "jump": null, "pinned": true}],
+///  "keys": [{"name": "ci", "secret": "-----BEGIN OPENSSH PRIVATE KEY-----...", "passphrase": null}],
+///  "hosts": [{"label": "api-eu-1", "hostname": "127.0.0.1", "port": 2201, "user": "tester",
+///             "auth": "password", "password": "pass", "folder": "Docker", "color": "coral",
+///             "symbol": "bolt", "jump": null, "pinned": true}],
 ///  "forwards": [{"name": "Web", "host": "api-eu-1", "kind": "local", "bind": "127.0.0.1",
 ///                "listenPort": 18080, "destinationHost": "127.0.0.1", "destinationPort": 80, "enabled": true}]}
 /// ```
-/// `kind` of an identity is `password` (a secret is required), `key` (`secret` holds the key
-/// text, `passphrase` is optional) or `agent`. `symbol` is an SF Symbol name as the store keeps
-/// it. A host without an identity takes its user name from `user`. `ai: true` makes a host
-/// visible to agents; `aiConfirmation` is `always`, `never` or `default`.
+/// `auth` of a host is `ask` (the default), `password` (`password` is optional), `key` (`key`
+/// names an entry of `keys`) or `agent`. `secret` of a key holds the key text. `symbol` is an SF
+/// Symbol name as the store keeps it. `ai: true` makes a host visible to agents; `aiConfirmation`
+/// is `always`, `never` or `default`.
 struct SeedFile: Decodable {
     struct Folder: Decodable {
         var name: String
         var color: String?
     }
 
-    struct Identity: Decodable {
+    struct Key: Decodable {
         var name: String
-        var username: String
-        var kind: String
-        var secret: String?
+        var secret: String
         var passphrase: String?
     }
 
@@ -35,9 +34,10 @@ struct SeedFile: Decodable {
         var label: String
         var hostname: String
         var port: Int?
-        var identity: String?
-        /// The user name of a host without an identity.
         var user: String?
+        var auth: String?
+        var password: String?
+        var key: String?
         var folder: String?
         var color: String?
         var symbol: String?
@@ -61,7 +61,7 @@ struct SeedFile: Decodable {
     }
 
     var folders: [Folder]?
-    var identities: [Identity]?
+    var keys: [Key]?
     var hosts: [Host]?
     var forwards: [Forward]?
 
@@ -83,36 +83,28 @@ struct SeedFile: Decodable {
             folderIDs[folder.name] = try await environment.folders.create(NewFolder(
                 name: folder.name, symbol: Presentation.defaultFolderSymbol, color: tint(folder.color), kind: .hosts)).id
         }
-        var identityIDs: [String: UUID] = [:]
-        for identity in identities ?? [] {
-            let kind: IdentityKind = switch identity.kind {
-            case "key": .key
-            case "agent": .agent
-            default: .password
-            }
-            var secret: SecretInput?
-            switch kind {
-            case .password:
-                secret = identity.secret.map(SecretInput.password)
-            case .key:
-                if let text = identity.secret {
-                    secret = .privateKey(text: text, keyInfo: try await KeyImport.importKey(Data(text.utf8)))
-                }
-            case .agent:
-                secret = nil
-            }
-            identityIDs[identity.name] = try await environment.identities.create(NewIdentity(
-                name: identity.name, username: identity.username, kind: kind, secret: secret, passphrase: identity.passphrase)).id
+        var keyIDs: [String: UUID] = [:]
+        for key in keys ?? [] {
+            keyIDs[key.name] = try await environment.keys.create(NewKey(
+                name: key.name, privateKey: try await .imported(key.secret), passphrase: key.passphrase)).id
         }
         var hostIDs: [String: UUID] = [:]
         for host in hosts ?? [] {
+            let method: HostAuthMethod = switch host.auth {
+            case "password": .password
+            case "key": .key
+            case "agent": .agent
+            default: .ask
+            }
             let created = try await environment.hosts.create(NewHost(
                 label: host.label,
                 hostname: host.hostname,
                 port: host.port ?? StoreValidation.defaultSSHPort,
                 folderID: host.folder.flatMap { folderIDs[$0] },
-                identityID: host.identity.flatMap { identityIDs[$0] },
-                usernameOverride: host.user ?? "",
+                username: host.user ?? "",
+                authMethod: method,
+                keyID: host.key.flatMap { keyIDs[$0] },
+                password: method == .password ? host.password : nil,
                 symbol: host.symbol,
                 tint: tint(host.color),
                 startupCommand: host.startupCommand ?? ""))

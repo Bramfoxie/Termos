@@ -19,37 +19,48 @@ public struct LiveLibraryArchiveRepository: LibraryArchiveRepository {
         return try LibraryArchive(
             folders: context.fetch(FetchDescriptor<Folder>()).map(FolderSnapshot.init),
             hosts: context.fetch(FetchDescriptor<Host>()).map(HostSnapshot.init),
-            identities: context.fetch(FetchDescriptor<Identity>()).map(IdentitySnapshot.init),
+            keys: LiveKeyRepository.keys(in: context).map(KeySnapshot.init),
+            savedPasswords: context.fetch(FetchDescriptor<SavedPassword>()).map(SavedPasswordSnapshot.init),
             forwards: context.fetch(FetchDescriptor<Forward>()).map(LiveForwardRepository.snapshot),
             routes: context.fetch(FetchDescriptor<NetworkRoute>()).map { ArchivedRoute(NetworkRouteSnapshot($0)) }
         )
     }
 
-    public func credentials(for id: UUID, in secrets: any SecretStore) throws -> IdentityCredentials {
-        try LiveIdentityRepository(container: container, secretStore: secrets).credentials(for: id)
+    public func secrets(of archive: LibraryArchive, in secrets: any SecretStore) throws -> ArchiveSecrets {
+        var result = ArchiveSecrets()
+        let hosts = LiveHostRepository(container: container, secretStore: secrets)
+        for host in archive.hosts where host.hasPassword {
+            try Task.checkCancellation()
+            result.hostPasswords[host.id] = try hosts.password(for: host.id)
+        }
+        let keys = LiveKeyRepository(container: container, secretStore: secrets)
+        for key in archive.keys where key.hasPrivateKey {
+            try Task.checkCancellation()
+            result.keys[key.id] = try keys.secrets(for: key.id)
+        }
+        let saved = LiveSavedPasswordRepository(container: container, secretStore: secrets)
+        for entry in archive.savedPasswords where entry.hasSecret {
+            try Task.checkCancellation()
+            result.savedPasswords[entry.id] = try saved.password(for: entry.id)
+        }
+        return result
     }
 
-    public func restore(
-        _ archive: LibraryArchive, credentials: [UUID: IdentityCredentials], in secrets: any SecretStore
-    ) throws {
+    public func restore(_ archive: LibraryArchive, secrets: ArchiveSecrets, in store: any SecretStore) throws {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         var staged: [UUID] = []
         var retired = Set<UUID>()
         do {
-            try update(archive, credentials: credentials, in: context, secrets: secrets, staged: &staged, retired: &retired)
-            let identities = try context.fetch(FetchDescriptor<Identity>())
-            for identity in identities {
-                if let ref = identity.secret?.ref { retired.remove(ref) }
-                if let ref = identity.passphraseRef { retired.remove(ref) }
-            }
+            try update(archive, secrets: secrets, in: context, store: store, staged: &staged, retired: &retired)
+            retired.subtract(try StoreSupport.referencedSecrets(in: context))
             StoreSupport.insertLedger(Array(retired), state: .retired, in: context)
             try commit(context)
         } catch {
             context.rollback()
             var rollbackFailed = false
             for ref in staged.reversed() {
-                do { try secrets.delete(ref) }
+                do { try store.delete(ref) }
                 catch { rollbackFailed = true }
             }
             if rollbackFailed { throw LibraryRestoreError.secretRollback }
@@ -59,15 +70,16 @@ public struct LiveLibraryArchiveRepository: LibraryArchiveRepository {
 
     private func update(
         _ archive: LibraryArchive,
-        credentials: [UUID: IdentityCredentials],
+        secrets: ArchiveSecrets,
         in context: ModelContext,
-        secrets: any SecretStore,
+        store: any SecretStore,
         staged: inout [UUID],
         retired: inout Set<UUID>
     ) throws {
         var folders = try index(Folder.self, in: context)
-        var identities = try index(Identity.self, in: context)
+        var keys = Dictionary(try LiveKeyRepository.keys(in: context).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var hosts = try index(Host.self, in: context)
+        let saved = try index(SavedPassword.self, in: context)
         let forwards = try index(Forward.self, in: context)
         let routes = try index(NetworkRoute.self, in: context)
 
@@ -82,46 +94,67 @@ public struct LiveLibraryArchiveRepository: LibraryArchiveRepository {
             folders[record.id] = folder
         }
 
-        for record in archive.identities {
-            let identity = identities[record.id] ?? insert(Identity(id: record.id), in: context)
-            identity.name = record.name
-            identity.username = record.username
-            if credentials[record.id] != nil || identity.kind != record.kind || identity.secret?.kind != .key {
-                identity.publicKeyFingerprint = record.publicKeyFingerprint
-                identity.keyType = record.keyType
+        for record in archive.keys {
+            let key = keys[record.id] ?? insert(Identity(id: record.id, kind: .key), in: context)
+            key.name = record.name
+            key.kind = .key
+            key.sortIndex = record.sortIndex
+            key.createdAt = record.createdAt
+            if let value = secrets.keys[record.id] {
+                if let ref = key.secret?.ref { retired.insert(ref) }
+                if let ref = key.passphraseRef { retired.insert(ref) }
+                key.secret = .privateKey(try write(value.privateKey, in: store, staged: &staged))
+                key.passphraseRef = try value.passphrase.map { try write($0, in: store, staged: &staged) }
+                key.publicKeyFingerprint = record.publicKeyFingerprint
+                key.keyType = record.keyType
+            } else if key.secret == nil {
+                key.publicKeyFingerprint = record.publicKeyFingerprint
+                key.keyType = record.keyType
             }
-            identity.sortIndex = record.sortIndex
-            identity.createdAt = record.createdAt
-            if let value = credentials[record.id] {
-                retire(identity, into: &retired)
-                identity.secret = nil
-                identity.passphraseRef = nil
-                if let password = value.password {
-                    identity.secret = .password(try write(password, in: secrets, staged: &staged))
-                }
-                if let privateKey = value.privateKey {
-                    identity.secret = .privateKey(try write(privateKey, in: secrets, staged: &staged))
-                }
-                if let passphrase = value.passphrase {
-                    identity.passphraseRef = try write(passphrase, in: secrets, staged: &staged)
-                }
-            } else if identity.kind != record.kind {
-                retire(identity, into: &retired)
-                identity.secret = nil
-                identity.passphraseRef = nil
+            keys[record.id] = key
+        }
+
+        for record in archive.savedPasswords {
+            let entry = saved[record.id] ?? insert(SavedPassword(id: record.id), in: context)
+            entry.name = record.name
+            entry.username = record.username
+            entry.createdAt = record.createdAt
+            if let value = secrets.savedPasswords[record.id] {
+                if let ref = entry.secretRef { retired.insert(ref) }
+                entry.secretRef = try write(value, in: store, staged: &staged)
             }
-            identity.kind = record.kind
-            identities[record.id] = identity
         }
 
         for record in archive.hosts {
-            let host = hosts[record.id] ?? insert(Host(id: record.id), in: context)
+            let host: Host
+            if let existing = hosts[record.id] {
+                host = existing
+                if !host.isCredentialMigrated {
+                    do {
+                        try CredentialMigration.migrateForEdit(host, store: store, in: context)
+                    } catch {
+                        throw LibraryRestoreError.secretStore
+                    }
+                }
+            } else {
+                host = insert(Host(id: record.id), in: context)
+            }
             host.label = record.label
             host.hostname = record.hostname
             host.port = record.port
             host.folder = try resolve(record.folderID, in: folders)
-            host.identity = try resolve(record.identityID, in: identities)
-            host.usernameOverride = record.usernameOverride
+            host.username = record.username
+            host.authMethodRaw = record.authMethod.rawValue
+            let key = record.authMethod == .key ? try resolve(record.keyID, in: keys) : nil
+            if record.authMethod == .key, key == nil { throw LibraryRestoreError.store }
+            if key != nil || host.identity?.kind == .key { host.identity = key }
+            if let value = secrets.hostPasswords[record.id] {
+                if let ref = host.passwordRef { retired.insert(ref) }
+                host.passwordRef = try write(value, in: store, staged: &staged)
+            } else if record.authMethod != .password, let ref = host.passwordRef {
+                retired.insert(ref)
+                host.passwordRef = nil
+            }
             host.symbol = record.symbol
             host.tint = record.tint
             host.paletteID = record.paletteID
@@ -191,11 +224,6 @@ public struct LiveLibraryArchiveRepository: LibraryArchiveRepository {
         guard let id else { return nil }
         guard let record = records[id] else { throw LibraryRestoreError.store }
         return record
-    }
-
-    private func retire(_ identity: Identity, into refs: inout Set<UUID>) {
-        if let ref = identity.secret?.ref { refs.insert(ref) }
-        if let ref = identity.passphraseRef { refs.insert(ref) }
     }
 
     private func write(_ secret: String, in secrets: any SecretStore, staged: inout [UUID]) throws -> UUID {

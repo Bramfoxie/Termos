@@ -10,7 +10,6 @@ import TermosStore
 /// actor, so no edit by the user can fall between the check and the change.
 public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
     private let hosts: any HostRepository
-    private let identities: any IdentityRepository
     private let folders: any FolderRepository
     private let forwards: any ForwardRepository
     private let defaults: AIPolicyDefaults
@@ -25,7 +24,7 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
     /// write, so the app can reload what it shows. `platforms` gives the platform a connection
     /// last found for a host.
     public init(
-        hosts: any HostRepository, identities: any IdentityRepository, folders: any FolderRepository,
+        hosts: any HostRepository, folders: any FolderRepository,
         forwards: any ForwardRepository, defaults: AIPolicyDefaults, recorder: AIActivityRecorder,
         platforms: RemotePlatformBook? = nil,
         approveDeletion: @escaping @Sendable (AIHostDeletionApproval) async -> Bool,
@@ -33,7 +32,6 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
     ) {
         self.platforms = platforms
         self.hosts = hosts
-        self.identities = identities
         self.folders = folders
         self.forwards = forwards
         self.defaults = defaults
@@ -134,7 +132,7 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         let label = draft.label.trimmingCharacters(in: .whitespacesAndNewlines)
         let input = NewHost(
             label: label.isEmpty ? draft.hostname : label, hostname: draft.hostname, port: draft.port,
-            folderID: draft.groupID, identityID: nil, usernameOverride: draft.username, aiVisible: false)
+            folderID: draft.groupID, username: draft.username, authMethod: .ask, aiVisible: false)
         let created = try Self.store { try hosts.create(input) }
         return .created(AICreatedHost(host: aiHost(created), exposedToAI: created.aiVisible))
     }
@@ -150,8 +148,9 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
             folderID = group
         }
         let current = aiHost(host)
-        // A credential never follows a host to a new endpoint: the identity is detached and
-        // the user attaches one again in the app.
+        // A credential never follows a host to a new endpoint: the key is dropped, a saved
+        // password moves to the saved passwords without a host, and the user picks a login
+        // again in the app.
         let detaches = edit.changesEndpoint(of: current)
         if detaches, try hasHiddenDependent(of: id) { return .hostNotFound }
         var update = HostEdit(host)
@@ -159,8 +158,12 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         update.hostname = edit.hostname ?? host.hostname
         update.port = edit.port ?? host.port
         update.folderID = folderID
-        update.identityID = detaches ? nil : host.identityID
-        update.usernameOverride = edit.username ?? (detaches ? current.username : host.usernameOverride)
+        update.username = edit.username ?? host.username
+        if detaches {
+            update.authMethod = .ask
+            update.keyID = nil
+            update.password = host.hasPassword ? .detach : .keep
+        }
         var updated = try Self.store { try hosts.update(id, update) }
         if let os = edit.operatingSystem, os != updated.detectedOS {
             updated = try Self.store { try hosts.recordDetectedOS(os, for: id) }
@@ -300,10 +303,8 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
     }
 
     @StoreActor private func aiHost(_ host: HostSnapshot) -> AIHost {
-        let override = host.usernameOverride.trimmingCharacters(in: .whitespacesAndNewlines)
-        let username = override.isEmpty ? (host.identityID.flatMap { try? identities.get($0) }?.username ?? "") : override
-        return AIHost(
-            id: host.id, label: host.label, hostname: host.hostname, port: host.port, username: username,
+        AIHost(
+            id: host.id, label: host.label, hostname: host.hostname, port: host.port, username: host.username,
             groupID: host.folderID, groupName: host.folderName, operatingSystem: host.detectedOS,
             commandPolicy: AIPolicy.commandPolicy(host, defaults: defaults),
             platform: AIRemotePlatform(platforms?.platform(forHost: host.id)) ?? AIRemotePlatform(os: host.detectedOS))

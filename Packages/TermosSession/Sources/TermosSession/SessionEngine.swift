@@ -53,7 +53,7 @@ public final class SessionEngine {
         stateDirectory: URL,
         askpassPath: String,
         hosts: any HostRepository,
-        identities: any IdentityRepository,
+        keys: any KeyRepository,
         forwardRepository: any ForwardRepository,
         messages: SessionMessages
     ) {
@@ -62,8 +62,8 @@ public final class SessionEngine {
             systemAgentSocket: StoreRouteResolver.systemAgentSocket())
         self.init(
             transport: OpenSSHTransport(configuration: configuration),
-            resolver: StoreRouteResolver(hosts: hosts, identities: identities),
-            saver: StoreSecretSaver(identities: identities),
+            resolver: StoreRouteResolver(hosts: hosts),
+            saver: StoreSecretSaver(hosts: hosts, keys: keys),
             hosts: hosts,
             forwardRepository: forwardRepository,
             messages: messages)

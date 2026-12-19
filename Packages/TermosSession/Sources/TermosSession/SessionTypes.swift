@@ -16,18 +16,31 @@ public struct RouteHop: Sendable, Equatable, Hashable {
     public var name: String
     public var endpoint: SSHEndpoint
     public var hostID: UUID?
-    public var identityID: UUID?
-    public var identityKind: IdentityKind?
+    /// Nil for a quick connect target.
+    public var authMethod: HostAuthMethod?
+    /// The shared key of a hop with method `.key`.
+    public var keyID: UUID?
 
     public init(
-        name: String, endpoint: SSHEndpoint, hostID: UUID? = nil, identityID: UUID? = nil,
-        identityKind: IdentityKind? = nil
+        name: String, endpoint: SSHEndpoint, hostID: UUID? = nil, authMethod: HostAuthMethod? = nil,
+        keyID: UUID? = nil
     ) {
         self.name = name
         self.endpoint = endpoint
         self.hostID = hostID
-        self.identityID = identityID
-        self.identityKind = identityKind
+        self.authMethod = authMethod
+        self.keyID = keyID
+    }
+
+    /// Where a password or passphrase typed for this hop is saved, or nil when it is not.
+    public var passwordOwner: SecretOwner? {
+        guard authMethod == .password, let hostID else { return nil }
+        return .host(hostID)
+    }
+
+    public var passphraseOwner: SecretOwner? {
+        guard authMethod == .key, let keyID else { return nil }
+        return .key(keyID)
     }
 
     /// `user@host`, with the port when it is not 22.
@@ -52,16 +65,23 @@ public struct ConnectionRoute: Sendable, Equatable {
     public var jumps: ArraySlice<RouteHop> { hops.dropLast() }
 
     public var key: RouteKey {
-        RouteKey(parts: hops.map { RouteKey.Part(endpoint: $0.endpoint, identityID: $0.identityID) })
+        RouteKey(parts: hops.map {
+            RouteKey.Part(
+                endpoint: $0.endpoint, authMethod: $0.authMethod, keyID: $0.keyID,
+                passwordHost: $0.authMethod == .password ? $0.hostID : nil)
+        })
     }
 }
 
-/// The endpoints and identities of every hop. Sessions and forwards whose routes have the
-/// same key use the same connection.
+/// The endpoints and logins of every hop. Sessions and forwards whose routes have the
+/// same key use the same connection. A hop with a password names its host, because every host
+/// has its own password.
 public struct RouteKey: Sendable, Hashable {
     public struct Part: Sendable, Hashable {
         public var endpoint: SSHEndpoint
-        public var identityID: UUID?
+        public var authMethod: HostAuthMethod?
+        public var keyID: UUID?
+        public var passwordHost: UUID?
     }
 
     public var parts: [Part]
@@ -91,10 +111,10 @@ public struct ConnectProgress: Sendable, Equatable {
 public enum SessionPrompt: Sendable, Equatable {
     case hostKeyUnknown(hop: RouteHop, keyType: String, fingerprint: String)
     case hostKeyChanged(hop: RouteHop, keyType: String, oldFingerprint: String?, newFingerprint: String)
-    /// `canSave` is true when the hop's identity can keep the answer. `attempt` counts
+    /// `canSave` is true when the hop's host can keep the answer. `attempt` counts
     /// from 1; above 1 the server rejected the previous password.
     case password(hop: RouteHop, canSave: Bool, attempt: Int = 1)
-    /// An empty `keyDescription` means the key of the hop's identity. `fingerprint` is
+    /// An empty `keyDescription` means the key of the hop. `fingerprint` is
     /// the key's SHA256 fingerprint when the key file shows it without the passphrase.
     case passphrase(hop: RouteHop?, keyDescription: String, canSave: Bool, fingerprint: String? = nil)
     /// `challenge` counts from 1 within one authentication attempt.
@@ -115,7 +135,7 @@ public enum PromptAnswer: Sendable, Equatable {
     /// Declines a host key or a secret prompt.
     case reject
     /// A password, passphrase or challenge reply. With `save`, a password or passphrase is
-    /// written to the hop's identity once the connection succeeds.
+    /// written to the hop's host or key once the connection succeeds.
     case secret(String, save: Bool)
 }
 

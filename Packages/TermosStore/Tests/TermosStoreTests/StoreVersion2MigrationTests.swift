@@ -30,14 +30,15 @@ private func fixture(in directory: URL) throws -> StoreFixture {
     let hosts = try await store.hosts.list(folderID: nil)
     #expect(hosts.map(\.label) == (0..<6).map { "host-\($0)" })
     let tints: [TintName?] = [.blue, nil, .green, .violet, .amber, nil]
-    let identities: [UUID?] = [uuid("1", 1), uuid("1", 2), uuid("1", 3), nil, uuid("1", 1), nil]
+    let methods: [HostAuthMethod] = [.key, .password, .agent, .ask, .key, .ask]
+    let keys: [UUID?] = [uuid("1", 1), nil, nil, nil, uuid("1", 1), nil]
     for (index, host) in hosts.enumerated() {
         #expect(host.id == uuid("3", index))
         #expect(host.hostname == (index == 5 ? "nas.example.net" : "192.0.2.\(index + 10)"))
         #expect(host.port == 22 + index)
         #expect(host.folderID == (index < 3 ? uuid("F", 1) : (index < 5 ? uuid("F", 2) : nil)))
-        #expect(host.identityID == identities[index])
-        #expect(host.usernameOverride == (index == 3 ? "root" : ""))
+        #expect(host.authMethod == methods[index])
+        #expect(host.keyID == keys[index])
         #expect(host.jumpHostID == (index == 1 ? uuid("3", 0) : nil))
         #expect(host.symbol == (index == 0 ? "bolt" : nil))
         #expect(host.tint == tints[index])
@@ -68,14 +69,15 @@ private func fixture(in directory: URL) throws -> StoreFixture {
     #expect(folders.map(\.color) == [.coral, nil, .teal])
     #expect(folders.map(\.kind) == [.hosts, .hosts, .forwards])
 
-    let identities = try await store.identities.list()
-    #expect(identities.map(\.name) == ["deploy", "admin", "agent"])
-    #expect(identities.map(\.kind) == [.key, .password, .agent])
-    #expect(identities.map(\.hasSecret) == [true, true, false])
-    #expect(identities.map(\.hasPassphrase) == [true, false, false])
-    #expect(identities[0].publicKeyFingerprint == "SHA256:fixture")
-    #expect(identities[0].keyType == "ED25519")
-    #expect(identities[2].username == "ops")
+    let keys = try await store.keys.list()
+    #expect(keys.map(\.name) == ["deploy"])
+    #expect(keys.map(\.hasPrivateKey) == [true])
+    #expect(keys.map(\.hasPassphrase) == [true])
+    #expect(keys[0].publicKeyFingerprint == "SHA256:fixture")
+    #expect(keys[0].keyType == "ED25519")
+    let hosts = try await store.hosts.list(folderID: nil)
+    #expect(hosts[2].username == "ops")
+    #expect(hosts[3].username == "root")
 
     let forwards = try await store.forwards.list(folderID: nil)
     #expect(forwards.map(\.name) == ["Postgres", "SOCKS", "Webhook"])

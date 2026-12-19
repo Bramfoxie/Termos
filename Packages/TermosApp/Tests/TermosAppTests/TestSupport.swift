@@ -160,11 +160,15 @@ func addHost(
     label: String,
     hostname: String = "10.0.0.1",
     folder: UUID? = nil,
-    identity: UUID? = nil,
+    username: String = "",
+    authMethod: HostAuthMethod = .ask,
+    password: String? = nil,
+    key: UUID? = nil,
     jumpHost: UUID? = nil
 ) async throws -> HostSnapshot {
     let host = try await environment.hosts.create(NewHost(
-        label: label, hostname: hostname, port: 22, folderID: folder, identityID: identity, jumpHostID: jumpHost
+        label: label, hostname: hostname, port: 22, folderID: folder, username: username,
+        authMethod: key == nil ? authMethod : .key, keyID: key, password: password, jumpHostID: jumpHost
     ))
     await environment.library.reload()
     return host
@@ -180,12 +184,16 @@ func addFolder(_ environment: AppEnvironment, name: String, kind: FolderKind = .
 
 @MainActor
 @discardableResult
-func addPasswordIdentity(_ environment: AppEnvironment, name: String, username: String, password: String = "hunter2") async throws -> IdentitySnapshot {
-    let identity = try await environment.identities.create(NewIdentity(
-        name: name, username: username, kind: .password, secret: .password(password), passphrase: nil
+func addKey(_ environment: AppEnvironment, name: String, passphrase: String? = nil) async throws -> KeySnapshot {
+    let key = try await environment.keys.create(NewKey(
+        name: name,
+        privateKey: PrivateKeyInput(
+            text: "-----BEGIN OPENSSH PRIVATE KEY-----\ntest-\(name)\n-----END OPENSSH PRIVATE KEY-----\n",
+            keyInfo: ImportedKey(isEncrypted: passphrase != nil, keyType: "ED25519", fingerprint: "SHA256:test-\(name)")),
+        passphrase: passphrase
     ))
     await environment.library.reload()
-    return identity
+    return key
 }
 
 /// A directory under .agents/temp for files the tests create.

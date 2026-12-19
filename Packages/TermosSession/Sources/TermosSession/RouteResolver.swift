@@ -14,19 +14,16 @@ public struct StoreRouteResolver: RouteResolving {
     public static let maximumJumps = 8
 
     let hosts: any HostRepository
-    let identities: any IdentityRepository
-    /// The system agent socket, when one exists. Hosts without an identity try it first.
+    /// The system agent socket, when one exists. Hosts with method `.ask` try it first.
     let agentSocket: String?
     let localUser: String
 
     public init(
         hosts: any HostRepository,
-        identities: any IdentityRepository,
         agentSocket: String? = StoreRouteResolver.systemAgentSocket(),
         localUser: String = NSUserName()
     ) {
         self.hosts = hosts
-        self.identities = identities
         self.agentSocket = agentSocket
         self.localUser = localUser
     }
@@ -62,34 +59,21 @@ public struct StoreRouteResolver: RouteResolving {
                 } catch {
                     throw SessionFailure.secretsUnavailable
                 }
-                hops.insert(try hop(for: snapshot), at: 0)
+                hops.insert(hop(for: snapshot), at: 0)
                 next = snapshot.jumpHostID
             }
             return ConnectionRoute(hops: hops)
         }
     }
 
-    @StoreActor private func hop(for host: HostSnapshot) throws -> RouteHop {
-        var identity: IdentitySnapshot?
-        if let identityID = host.identityID {
-            do {
-                identity = try identities.get(identityID)
-            } catch StoreError.recordNotFound {
-                identity = nil
-            } catch StoreError.secretAccessDenied {
-                throw SessionFailure.secretAccessDenied
-            } catch {
-                throw SessionFailure.secretsUnavailable
-            }
-        }
-        let username = nonEmpty(host.usernameOverride.trimmingCharacters(in: .whitespacesAndNewlines))
-            ?? nonEmpty(identity?.username) ?? localUser
+    @StoreActor private func hop(for host: HostSnapshot) -> RouteHop {
+        let username = nonEmpty(host.username.trimmingCharacters(in: .whitespacesAndNewlines)) ?? localUser
         return RouteHop(
             name: host.label.isEmpty ? host.hostname : host.label,
             endpoint: SSHEndpoint(host: host.hostname, port: host.port, username: username),
             hostID: host.id,
-            identityID: identity?.id,
-            identityKind: identity?.kind)
+            authMethod: host.authMethod,
+            keyID: host.keyID)
     }
 
     @StoreActor public func credentials(for hop: RouteHop) throws -> [SSHCredential] {
@@ -99,10 +83,9 @@ public struct StoreRouteResolver: RouteResolving {
         }
         let secrets: HostConnectionSecrets
         do {
-            let current = try self.hop(for: try hosts.get(hostID))
-            guard current.endpoint == hop.endpoint, current.identityID == hop.identityID,
-                  current.identityKind == hop.identityKind else { throw SessionFailure.secretsUnavailable }
-            guard hop.identityID != nil else { return agent + [.none] }
+            let current = self.hop(for: try hosts.get(hostID))
+            guard current.endpoint == hop.endpoint, current.authMethod == hop.authMethod,
+                  current.keyID == hop.keyID else { throw SessionFailure.secretsUnavailable }
             secrets = try hosts.connectionSecrets(for: hostID)
         } catch StoreError.recordNotFound {
             throw SessionFailure.hostNotFound
@@ -113,15 +96,15 @@ public struct StoreRouteResolver: RouteResolving {
         } catch {
             throw SessionFailure.secretsUnavailable
         }
-        return Self.credentials(kind: hop.identityKind, secrets: secrets, agentAvailable: agentSocket != nil)
+        return Self.credentials(method: hop.authMethod ?? .ask, secrets: secrets, agentAvailable: agentSocket != nil)
     }
 
-    /// The credentials to try for an identity, in order. Saved secrets come first; when they
+    /// The credentials to try for a login method, in order. Saved secrets come first; when they
     /// are missing or rejected, the prompt handler is asked.
-    static func credentials(kind: IdentityKind?, secrets: HostConnectionSecrets, agentAvailable: Bool)
+    static func credentials(method: HostAuthMethod, secrets: HostConnectionSecrets, agentAvailable: Bool)
         -> [SSHCredential]
     {
-        switch kind {
+        switch method {
         case .password:
             if let password = secrets.password, !password.isEmpty {
                 return [.password(password), .none]
@@ -137,7 +120,7 @@ public struct StoreRouteResolver: RouteResolving {
             ]
         case .agent:
             return [.agentWithAdditionalAuthentication(.password(nil)), .agentWithAdditionalAuthentication(.keyboardInteractive)]
-        case nil:
+        case .ask:
             return (agentAvailable ? [.agent] : []) + [.none]
         }
     }

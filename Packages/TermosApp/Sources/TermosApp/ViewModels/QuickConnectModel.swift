@@ -45,7 +45,7 @@ public final class QuickConnectModel {
     public var matchingHosts: [HostSnapshot] {
         guard isActive else { return [] }
         let library = environment.library
-        return Array(HostSearch.matches(text, in: library.hosts, username: library.username(for:)).prefix(Self.hostLimit))
+        return Array(HostSearch.matches(text, in: library.hosts, username: \.username).prefix(Self.hostLimit))
     }
 
     /// Matching hosts first, then connect and save entries for a typed address that is not
@@ -58,7 +58,7 @@ public final class QuickConnectModel {
             let exact = hosts.contains { host in
                 host.hostname == address.host
                     && (address.port ?? StoreValidation.defaultSSHPort) == host.port
-                    && (address.user == nil || address.user == library.username(for: host))
+                    && (address.user == nil || address.user == host.username)
             }
             if !exact {
                 result.append(.connect(address))

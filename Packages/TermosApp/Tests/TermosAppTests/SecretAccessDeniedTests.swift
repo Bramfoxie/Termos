@@ -11,8 +11,8 @@ struct SecretAccessDeniedTests {
         let secrets = ScriptedSecretStore()
         let environment = try AppEnvironment.inMemory(defaults: makeDefaults(), secretStore: secrets, authenticator: FakeAuthenticator(), sleeper: GateSleeper())
         await environment.start()
-        let identity = try await addPasswordIdentity(environment, name: "ops", username: "ops", password: "pa55")
-        let model = SecretRevealModel(identity: identity.id, environment: environment)
+        let host = try await addHost(environment, label: "ops", username: "ops", authMethod: .password, password: "pa55")
+        let model = SecretRevealModel(owner: .host(host.id), environment: environment)
         secrets.failLoads(with: .secretAccessDenied)
         await model.reveal(.password, reason: "test")
         #expect(model.state(.password) == .failed(.accessDenied))
@@ -28,13 +28,13 @@ struct SecretAccessDeniedTests {
     @Test func missingAndDeniedSecretsAreToldApart() async throws {
         let secrets = ScriptedSecretStore()
         let environment = try AppEnvironment.inMemory(defaults: makeDefaults(), secretStore: secrets, authenticator: FakeAuthenticator(), sleeper: GateSleeper())
-        let identity = try await addPasswordIdentity(environment, name: "ops", username: "ops")
-        let model = SecretRevealModel(identity: identity.id, environment: environment)
+        let host = try await addHost(environment, label: "ops", username: "ops", authMethod: .password, password: "hunter2")
+        let model = SecretRevealModel(owner: .host(host.id), environment: environment)
         secrets.failLoads(with: .secretAccessDenied)
-        await #expect(throws: StoreError.secretAccessDenied) { try await environment.identities.credentials(for: identity.id) }
+        await #expect(throws: StoreError.secretAccessDenied) { try await environment.hosts.password(for: host.id) }
         secrets.failLoads(with: nil)
         for ref in try secrets.listReferences() { try secrets.delete(ref) }
-        await #expect(throws: StoreError.secretMissing) { try await environment.identities.credentials(for: identity.id) }
+        await #expect(throws: StoreError.secretMissing) { try await environment.hosts.password(for: host.id) }
         await model.reveal(.password, reason: "test")
         #expect(model.state(.password) == .failed(.missing))
     }

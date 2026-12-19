@@ -7,7 +7,7 @@ struct BackupValidation {
 
     static func checkLimits(_ payload: BackupPayload) throws {
         guard payload.archive.records.count <= 20_000,
-              payload.credentials.count <= 20_000, payload.hostKeys.count <= 20_000,
+              payload.secrets.count <= 60_000, payload.hostKeys.count <= 20_000,
               payload.archive.forwards.allSatisfy({ $0.rules.count <= 1_024 }) else {
             throw BackupError.sizeLimit
         }
@@ -17,16 +17,10 @@ struct BackupValidation {
         let archive = payload.archive
         let current = Set(destination.records.map(RecordID.init))
         let restored = archive.selected(for: mode, current: destination)
-        let existingIdentities = indexed(destination.identities)
-        let missingSecrets = restored.identities.filter { identity in
-            guard identity.kind != .agent, payload.credentials[identity.id] == nil else { return false }
-            let existing = existingIdentities[identity.id]
-            return existing?.kind != identity.kind || existing?.hasSecret != true
-        }
         return BackupPreview(
             newRecords: archive.records.filter { !current.contains(RecordID($0)) },
             existingRecords: archive.records.filter { current.contains(RecordID($0)) },
-            identitiesWithoutSecrets: missingSecrets.map { BackupRecord(kind: .identity, id: $0.id, name: $0.name) },
+            recordsWithoutSecrets: missingSecrets(after: restored),
             problems: fields() + relations(afterRestoring: restored),
             replacesSettings: mode == .replaceMatching
         )
@@ -52,33 +46,37 @@ struct BackupValidation {
                 try exact(host.label, StoreValidation.label, .emptyLabel)
                 try exact(host.hostname, StoreValidation.hostname, .invalidHostname)
                 try StoreValidation.port(host.port)
-                try exact(host.usernameOverride, StoreValidation.username, .invalidUsername)
+                try exact(host.username, StoreValidation.username, .invalidUsername)
+                guard (host.keyID != nil) == (host.authMethod == .key) else { throw StoreError.unknownKey }
+                if let password = payload.secrets.hostPasswords[host.id] {
+                    guard host.hasPassword, !password.isEmpty else { throw StoreError.secretNotAllowed }
+                }
+                guard !host.hasPassword || host.authMethod == .password else { throw StoreError.secretNotAllowed }
                 _ = try StoreValidation.symbol(host.symbol)
                 _ = try StoreValidation.paletteID(host.paletteID)
                 try exact(host.fontFamily, StoreValidation.fontFamily, .invalidFontSize)
                 _ = try StoreValidation.fontSize(host.fontSize)
             }
         }
-        for identity in archive.identities {
-            check(.identity, identity.id, order: identity.sortIndex, in: &problems) {
-                try exact(identity.name, StoreValidation.label, .emptyLabel)
-                try exact(identity.username, StoreValidation.username, .invalidUsername)
-                if let secret = payload.credentials[identity.id] {
-                    let secretKind: IdentityKind? = secret.password != nil ? .password : (secret.privateKey != nil ? .key : nil)
-                    guard secretKind != nil, secret.username == identity.username,
-                          secret.password == nil || secret.privateKey == nil,
-                          identity.hasSecret, identity.hasPassphrase == (secret.passphrase != nil) else {
+        for key in archive.keys {
+            check(.key, key.id, order: key.sortIndex, in: &problems) {
+                try exact(key.name, StoreValidation.label, .emptyLabel)
+                if let secret = payload.secrets.keys[key.id] {
+                    guard key.hasPrivateKey, key.hasPassphrase == (secret.passphrase != nil) else {
                         throw StoreError.secretNotAllowed
                     }
-                    try StoreValidation.identitySecrets(
-                        kind: identity.kind, secretKind: secretKind, hasPassphrase: secret.passphrase != nil
-                    )
-                    if let privateKey = secret.privateKey { try StoreValidation.privateKeyText(privateKey) }
+                    try StoreValidation.privateKeyText(secret.privateKey)
                 }
-                guard !identity.hasPassphrase || (identity.kind == .key && identity.hasSecret) else {
-                    throw StoreError.passphraseNotAllowed
+                guard !key.hasPassphrase || key.hasPrivateKey else { throw StoreError.passphraseNotAllowed }
+            }
+        }
+        for entry in archive.savedPasswords {
+            check(.savedPassword, entry.id, order: 0, in: &problems) {
+                try exact(entry.name, StoreValidation.label, .emptyLabel)
+                try exact(entry.username, StoreValidation.username, .invalidUsername)
+                if let password = payload.secrets.savedPasswords[entry.id] {
+                    guard entry.hasSecret, !password.isEmpty else { throw StoreError.secretNotAllowed }
                 }
-                guard identity.kind != .agent || !identity.hasSecret else { throw StoreError.secretNotAllowed }
             }
         }
         for forward in archive.forwards {
@@ -105,7 +103,10 @@ struct BackupValidation {
             }
         }
 
-        if !Set(payload.credentials.keys).isSubset(of: Set(archive.identities.map(\.id))) {
+        let secrets = payload.secrets
+        if !Set(secrets.hostPasswords.keys).isSubset(of: Set(archive.hosts.map(\.id)))
+            || !Set(secrets.keys.keys).isSubset(of: Set(archive.keys.map(\.id)))
+            || !Set(secrets.savedPasswords.keys).isSubset(of: Set(archive.savedPasswords.map(\.id))) {
             problems.append(.invalidCredentials)
         }
         if !validHostKeys() { problems.append(.invalidHostKeys) }
@@ -124,7 +125,7 @@ struct BackupValidation {
     private func relations(afterRestoring restored: LibraryArchive) -> [BackupProblem] {
         let folders = indexed(destination.folders + restored.folders)
         let hosts = indexed(destination.hosts + restored.hosts)
-        let identities = Set((destination.identities + restored.identities).map(\.id))
+        let keys = Set((destination.keys + restored.keys).map(\.id))
         let forwards = indexed(destination.forwards + restored.forwards)
         let cyclic = StoreValidation.cyclicJumpChains(from: hosts.keys, in: hosts.compactMapValues(\.jumpHostID))
         let restoredHosts = Set(restored.hosts.map(\.id))
@@ -136,8 +137,8 @@ struct BackupValidation {
             if let id = host.folderID, folders[id]?.kind != .hosts {
                 problems.append(.invalidRecord(.host, host.id, folders[id] == nil ? .unknownFolder : .folderKindMismatch))
             }
-            if let id = host.identityID, !identities.contains(id) {
-                problems.append(.invalidRecord(.host, host.id, .unknownIdentity))
+            if let id = host.keyID, !keys.contains(id) {
+                problems.append(.invalidRecord(.host, host.id, .unknownKey))
             }
             if let id = host.jumpHostID, hosts[id] == nil {
                 problems.append(.invalidRecord(.host, host.id, .unknownHost))
@@ -158,6 +159,23 @@ struct BackupValidation {
             problems.append(.invalidRecord(.route, route.id, .unknownHost))
         }
         return problems
+    }
+
+    private func missingSecrets(after restored: LibraryArchive) -> [BackupRecord] {
+        let secrets = payload.secrets
+        let hosts = indexed(destination.hosts)
+        let keys = indexed(destination.keys)
+        let saved = indexed(destination.savedPasswords)
+        let missingKeys = restored.keys.filter { secrets.keys[$0.id] == nil && keys[$0.id]?.hasPrivateKey != true }
+        let missingPasswords = restored.hosts.filter {
+            $0.hasPassword && secrets.hostPasswords[$0.id] == nil && hosts[$0.id]?.hasPassword != true
+        }
+        let missingSaved = restored.savedPasswords.filter {
+            $0.hasSecret && secrets.savedPasswords[$0.id] == nil && saved[$0.id]?.hasSecret != true
+        }
+        return missingKeys.map { BackupRecord(kind: .key, id: $0.id, name: $0.name) }
+            + missingPasswords.map { BackupRecord(kind: .host, id: $0.id, name: $0.label) }
+            + missingSaved.map { BackupRecord(kind: .savedPassword, id: $0.id, name: $0.name) }
     }
 
     private func check(
@@ -191,7 +209,8 @@ extension LibraryArchive {
     var records: [BackupRecord] {
         folders.map { BackupRecord(kind: .folder, id: $0.id, name: $0.name) }
             + hosts.map { BackupRecord(kind: .host, id: $0.id, name: $0.label) }
-            + identities.map { BackupRecord(kind: .identity, id: $0.id, name: $0.name) }
+            + keys.map { BackupRecord(kind: .key, id: $0.id, name: $0.name) }
+            + savedPasswords.map { BackupRecord(kind: .savedPassword, id: $0.id, name: $0.name) }
             + forwards.map { BackupRecord(kind: .forward, id: $0.id, name: $0.name) }
             + routes.map { BackupRecord(kind: .route, id: $0.id, name: $0.name.isEmpty ? destination(of: $0) : $0.name) }
     }
@@ -208,7 +227,8 @@ extension LibraryArchive {
         LibraryArchive(
             folders: folders.sorted { $0.id.uuidString < $1.id.uuidString },
             hosts: hosts.sorted { $0.id.uuidString < $1.id.uuidString },
-            identities: identities.sorted { $0.id.uuidString < $1.id.uuidString },
+            keys: keys.sorted { $0.id.uuidString < $1.id.uuidString },
+            savedPasswords: savedPasswords.sorted { $0.id.uuidString < $1.id.uuidString },
             forwards: forwards.sorted { $0.id.uuidString < $1.id.uuidString },
             routes: routes.sorted { $0.id.uuidString < $1.id.uuidString }
         )
@@ -219,7 +239,8 @@ extension LibraryArchive {
         return LibraryArchive(
             folders: missing(folders, from: current.folders),
             hosts: missing(hosts, from: current.hosts),
-            identities: missing(identities, from: current.identities),
+            keys: missing(keys, from: current.keys),
+            savedPasswords: missing(savedPasswords, from: current.savedPasswords),
             forwards: missing(forwards, from: current.forwards),
             routes: missing(routes, from: current.routes)
         )

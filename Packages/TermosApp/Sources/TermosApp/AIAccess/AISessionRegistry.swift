@@ -114,7 +114,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         synchronize(watch, policyRevision: revision)
         return AISessionAuthority(
             session: info(watch), policy: policy, revision: watch.authorityRevision,
-            offersSudoPriming: watch.command.route?.target.identityKind == .password,
+            offersSudoPriming: watch.command.route?.target.authMethod == .password,
             autoRunPrimesSudo: true, autoRunTransfersLocalFiles: true)
     }
 

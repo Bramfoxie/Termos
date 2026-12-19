@@ -63,7 +63,7 @@ enum Presentation {
         HostSummary(
             id: host.id.uuidString,
             name: host.label,
-            address: address(host: host.hostname, port: host.port, user: library.username(for: host)),
+            address: address(host: host.hostname, port: host.port, user: host.username),
             symbol: host.symbol.map(HostSymbolCoding.decode) ?? defaultHostSymbol,
             color: color(tint: host.tint, id: host.id),
             os: osGlyph(for: host.detectedOS),

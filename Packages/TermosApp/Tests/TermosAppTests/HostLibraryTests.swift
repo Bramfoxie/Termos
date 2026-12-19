@@ -11,7 +11,7 @@ struct HostLibraryTests {
     @Test func createsAHostWithEveryField() async throws {
         let environment = try await makeEnvironment()
         let folder = try await addFolder(environment, name: "Production")
-        let identity = try await addPasswordIdentity(environment, name: "deploy", username: "deploy")
+        let key = try await addKey(environment, name: "deploy")
         let jump = try await addHost(environment, label: "edge-proxy", hostname: "edge.example.com")
         let editor = HostEditorModel(newIn: folder.id, environment: environment)
         editor.label = "api-eu-1"
@@ -20,8 +20,9 @@ struct HostLibraryTests {
         editor.color = .teal
         editor.symbol = .bolt
         editor.jumpHostID = jump.id
-        editor.identityID = identity.id
-        editor.usernameOverride = "root"
+        editor.username = "root"
+        editor.authMethod = .key
+        editor.keyID = key.id
         editor.palette = .night
         editor.fontFamily = "Menlo"
         editor.fontSizeText = "14 pt"
@@ -35,8 +36,9 @@ struct HostLibraryTests {
         #expect(saved.port == 2222)
         #expect(saved.folderID == folder.id)
         #expect(saved.jumpHostID == jump.id)
-        #expect(saved.identityID == identity.id)
-        #expect(saved.usernameOverride == "root")
+        #expect(saved.authMethod == .key)
+        #expect(saved.keyID == key.id)
+        #expect(saved.username == "root")
         #expect(saved.paletteID == TerminalPaletteChoice.night.identifier)
         #expect(saved.fontFamily == "Menlo")
         #expect(saved.fontSize == 14)
@@ -64,25 +66,78 @@ struct HostLibraryTests {
         #expect(environment.library.hosts.count == 1)
     }
 
-    @Test func anIdentityPickedForTheOldAddressIsNotSavedWithANewOne() async throws {
+    @Test func aKeyPickedForTheOldAddressIsNotSavedWithANewOne() async throws {
         let environment = try await makeEnvironment()
         let host = try await addHost(environment, label: "app", hostname: "10.0.0.2")
-        let identity = try await addPasswordIdentity(environment, name: "deploy", username: "deploy")
+        let key = try await addKey(environment, name: "deploy")
         let editor = HostEditorModel(editing: host, environment: environment)
-        editor.identityID = identity.id
+        editor.authMethod = .key
+        editor.keyID = key.id
         var moved = HostEdit(host)
         moved.hostname = "203.0.113.9"
         _ = try await environment.hosts.update(host.id, moved)
 
         #expect(await editor.save() == nil)
-        #expect(try await environment.hosts.get(host.id).identityID == nil)
+        #expect(try await environment.hosts.get(host.id).keyID == nil)
         #expect(editor.hostname == "203.0.113.9")
-        #expect(editor.identityID == identity.id)
+        #expect(editor.keyID == key.id)
         #expect(editor.endpointChangedElsewhere)
 
         let saved = try #require(await editor.save())
         #expect(saved.hostname == "203.0.113.9")
-        #expect(saved.identityID == identity.id)
+        #expect(saved.keyID == key.id)
+    }
+
+    @Test func aPasswordTypedForTheOldAddressIsNotSavedWithANewOne() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "app", hostname: "10.0.0.2", authMethod: .password)
+        let editor = HostEditorModel(editing: host, environment: environment)
+        editor.newPassword = "typed for 10.0.0.2"
+        var moved = HostEdit(host)
+        moved.hostname = "203.0.113.9"
+        _ = try await environment.hosts.update(host.id, moved)
+
+        #expect(await editor.save() == nil)
+        #expect(try await environment.hosts.password(for: host.id) == nil)
+        #expect(editor.endpointChangedElsewhere)
+        #expect(editor.newPassword == "typed for 10.0.0.2")
+
+        _ = try #require(await editor.save())
+        #expect(try await environment.hosts.password(for: host.id) == "typed for 10.0.0.2")
+        #expect(editor.newPassword.isEmpty)
+        #expect(editor.hasSavedPassword)
+    }
+
+    @Test func thePasswordIsSetAndRemovedFromTheEditor() async throws {
+        let environment = try await makeEnvironment()
+        let editor = HostEditorModel(newIn: nil, environment: environment)
+        editor.label = "db"
+        editor.hostname = "10.0.0.5"
+        editor.authMethod = .password
+        editor.newPassword = "first"
+        let saved = try #require(await editor.save())
+        #expect(saved.hasPassword)
+        #expect(try await environment.hosts.password(for: saved.id) == "first")
+
+        let edit = HostEditorModel(editing: saved, environment: environment)
+        #expect(edit.hasSavedPassword)
+        edit.removesSavedPassword = true
+        let removed = try #require(await edit.save())
+        #expect(!removed.hasPassword)
+        #expect(removed.authMethod == .password)
+        #expect(try await environment.hosts.password(for: saved.id) == nil)
+    }
+
+    @Test func aKeyMethodWithoutAKeyIsRefused() async throws {
+        let environment = try await makeEnvironment()
+        let editor = HostEditorModel(newIn: nil, environment: environment)
+        editor.label = "db"
+        editor.hostname = "10.0.0.5"
+        editor.authMethod = .key
+        #expect(await editor.save() == nil)
+        #expect(editor.error(.key) == .unknownKey)
+        editor.showFirstError()
+        #expect(editor.tab == .login)
     }
 
     @Test func anEditThatLeavesTheLoginAloneKeepsAnAddressChangedElsewhere() async throws {
@@ -105,18 +160,18 @@ struct HostLibraryTests {
         editor.label = "api-eu-1"
         editor.hostname = "10.0.4.12"
         editor.tab = .ai
-        editor.usernameOverride = "a\u{7}b"
+        editor.username = "a\u{7}b"
         editor.fontSizeText = "200"
+        #expect(await editor.save() == nil)
+        editor.showFirstError()
+        #expect(editor.tab == .login)
+
+        editor.username = ""
         #expect(await editor.save() == nil)
         editor.showFirstError()
         #expect(editor.tab == .terminal)
 
         editor.fontSizeText = ""
-        #expect(await editor.save() == nil)
-        editor.showFirstError()
-        #expect(editor.tab == .advanced)
-
-        editor.usernameOverride = ""
         editor.hostname = ""
         editor.tab = .terminal
         #expect(await editor.save() == nil)
@@ -125,8 +180,8 @@ struct HostLibraryTests {
     }
 
     @Test func everyFieldErrorHasATab() {
-        let fields: [HostEditorModel.Field] = [.name, .address, .port, .folder, .jumpHost, .identity, .username, .fontSize]
-        #expect(fields.map(HostEditorModel.tab(for:)) == [.general, .general, .general, .general, .general, .general, .advanced, .terminal])
+        let fields: [HostEditorModel.Field] = [.name, .address, .port, .folder, .jumpHost, .username, .key, .password, .fontSize]
+        #expect(fields.map(HostEditorModel.tab(for:)) == [.general, .general, .general, .general, .general, .login, .login, .login, .terminal])
         #expect(HostEditorModel.tab(for: .general) == nil)
     }
 
@@ -134,7 +189,7 @@ struct HostLibraryTests {
         let screens = HostEditorModel.Tab.allCases.compactMap { tab in
             LaunchScreen.allCases.first { $0.hostEditorTab == tab }
         }
-        #expect(screens == [.hostEditor, .hostEditorTerminal, .hostEditorAI, .hostEditorAdvanced])
+        #expect(screens == [.hostEditor, .hostEditorLogin, .hostEditorTerminal, .hostEditorAI, .hostEditorAdvanced])
     }
 
     @Test func validationReportsEachField() async throws {
@@ -143,7 +198,7 @@ struct HostLibraryTests {
         editor.label = "  "
         editor.hostname = "bad host name"
         editor.portText = "99999"
-        editor.usernameOverride = "a\u{7}b"
+        editor.username = "a\u{7}b"
         editor.fontSizeText = "200"
         #expect(await editor.save() == nil)
         #expect(editor.error(.name) == .emptyLabel)
@@ -158,7 +213,7 @@ struct HostLibraryTests {
         #expect(editor.error(.address) == .invalidHostname)
         editor.hostname = "ok.example.com"
         editor.portText = "22"
-        editor.usernameOverride = ""
+        editor.username = ""
         editor.fontSizeText = "12,5"
         #expect(editor.validate())
         #expect(editor.parsedFontSize == .some(12.5))

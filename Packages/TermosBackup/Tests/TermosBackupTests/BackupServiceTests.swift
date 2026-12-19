@@ -19,7 +19,7 @@ func restoresEveryRecordKindAndPortableField(includeSecrets: Bool) async throws 
     let preview = inspected.preview(for: .replaceMatching)
     #expect(preview.newRecords == before.records)
     #expect(preview.existingRecords.isEmpty)
-    #expect(preview.identitiesWithoutSecrets.count == (includeSecrets ? 0 : 2))
+    #expect(preview.recordsWithoutSecrets.count == (includeSecrets ? 0 : 3))
     #expect(preview.problems.isEmpty)
     #expect(try destination.library.snapshot() == LibraryArchive())
     #expect(try destination.secrets.listReferences().isEmpty)
@@ -28,22 +28,18 @@ func restoresEveryRecordKindAndPortableField(includeSecrets: Bool) async throws 
     let restored = try destination.service.apply(inspected, mode: .replaceMatching)
     #expect(restored.restored == preview.newRecords)
     #expect(restored.settings == changedSettings)
-    #expect(restored.identitiesWithoutSecrets == preview.identitiesWithoutSecrets)
+    #expect(restored.recordsWithoutSecrets == preview.recordsWithoutSecrets)
     var expected = before
     if !includeSecrets {
-        expected.identities = before.identities.map {
-            IdentitySnapshot(
-                id: $0.id, name: $0.name, username: $0.username, kind: $0.kind, hasSecret: false,
-                hasPassphrase: false, publicKeyFingerprint: $0.publicKeyFingerprint, keyType: $0.keyType,
-                sortIndex: $0.sortIndex, createdAt: $0.createdAt
-            )
-        }
+        expected.keys = try before.keys.map { try changed($0, ["hasPrivateKey": false, "hasPassphrase": false]) }
+        expected.hosts = try before.hosts.map { try changed($0, ["hasPassword": false]) }
+        expected.savedPasswords = try before.savedPasswords.map { try changed($0, ["hasSecret": false]) }
     }
     #expect(try destination.library.snapshot().ordered == expected)
-    for identity in expected.identities where identity.hasSecret {
-        let original = try source.library.credentials(for: identity.id, in: source.secrets)
-        #expect(try destination.library.credentials(for: identity.id, in: destination.secrets) == original)
-    }
+    let original = try source.library.secrets(of: before, in: source.secrets)
+    #expect(original.count == 3)
+    let copied = try destination.library.secrets(of: expected, in: destination.secrets)
+    #expect(copied == (includeSecrets ? original : ArchiveSecrets()))
     let routes = LiveNetworkRouteRepository(container: destination.container)
     let route = try #require(try routes.list().first { $0.via == .interface })
     #expect(!route.enabled)
@@ -72,15 +68,18 @@ func bothApplyModesKeepUnrelatedRecordsAndUseThePreviewedIDs() async throws {
     let source = try LibraryFixture(populate: true)
     let archive = try source.library.snapshot()
     let replacement = try #require(archive.hosts.first { $0.label == "Main" })
-    let identity = try #require(archive.identities.first { $0.kind == .key })
+    let key = try #require(archive.keys.first)
     let destination = try LibraryFixture()
     let ref = UUID()
     try destination.secrets.save(LibraryFixture.keyText, ref: ref)
-    let localIdentity = Identity(
-        id: identity.id, name: "Local identity", username: "local", kind: .key, secret: .privateKey(ref),
+    let localKey = Identity(
+        id: key.id, name: "Local key", kind: .key, secret: .privateKey(ref),
         publicKeyFingerprint: "SHA256:local", keyType: "RSA"
     )
-    let localHost = Host(id: replacement.id, label: "Local host", hostname: "local.test", identity: localIdentity)
+    let localHost = Host(
+        id: replacement.id, label: "Local host", hostname: "local.test", identity: localKey,
+        username: "local", authMethod: .key
+    )
     let unrelated = Host(label: "Unrelated", hostname: "other.test", jumpHost: localHost)
     let context = ModelContext(destination.container)
     context.insert(localHost)
@@ -94,17 +93,17 @@ func bothApplyModesKeepUnrelatedRecordsAndUseThePreviewedIDs() async throws {
     let added = try destination.service.apply(inspection, mode: .addMissing)
     #expect(added.settings == nil)
     #expect(try destination.library.snapshot().hosts.first { $0.id == replacement.id }?.label == "Local host")
-    #expect(try destination.library.snapshot().identities.first { $0.id == identity.id }?.name == "Local identity")
+    #expect(try destination.library.snapshot().keys.first { $0.id == key.id }?.name == "Local key")
     #expect(throws: BackupError.stalePreview) { try destination.service.apply(inspection, mode: .replaceMatching) }
 
     let repeated = try await destination.service.inspect(file, password: "safe")
     let result = try destination.service.apply(repeated, mode: .replaceMatching)
     #expect(result.settings == changedSettings)
-    #expect(!result.identitiesWithoutSecrets.contains { $0.id == identity.id })
+    #expect(!result.recordsWithoutSecrets.contains { $0.id == key.id })
     let after = try destination.library.snapshot()
     #expect(after.hosts.first { $0.id == replacement.id } == replacement)
     #expect(after.hosts.first { $0.id == unrelated.id }?.jumpHostID == replacement.id)
-    #expect(after.identities.first { $0.id == identity.id }?.publicKeyFingerprint == "SHA256:local")
+    #expect(after.keys.first { $0.id == key.id }?.publicKeyFingerprint == "SHA256:local")
     #expect(try destination.secrets.listReferences() == [ref])
 }
 
@@ -116,10 +115,10 @@ func validatesRelationsAgainstTheDestinationAndSelectedMode() async throws {
     let main = try #require(archive.hosts.first { $0.label == "Main" })
     let jump = try #require(archive.hosts.first { $0.id == main.jumpHostID })
     archive.hosts = [main]
-    archive.identities = []
+    archive.keys = []
     archive.folders = []
     let file = try BackupEnvelope.seal(
-        JSONEncoder().encode(BackupPayload(archive: archive, credentials: [:], hostKeys: [], settings: .init())),
+        JSONEncoder().encode(BackupPayload(archive: archive, secrets: ArchiveSecrets(), hostKeys: [], settings: .init())),
         password: "safe"
     )
     let empty = try LibraryFixture()
@@ -128,7 +127,7 @@ func validatesRelationsAgainstTheDestinationAndSelectedMode() async throws {
         let problems = rejected.preview(for: mode).problems
         #expect(problems.contains(.invalidRecord(.host, main.id, .unknownHost)))
         #expect(problems.contains(.invalidRecord(.host, main.id, .unknownFolder)))
-        #expect(problems.contains(.invalidRecord(.host, main.id, .unknownIdentity)))
+        #expect(problems.contains(.invalidRecord(.host, main.id, .unknownKey)))
         #expect(throws: BackupError.invalidContents) { try empty.service.apply(rejected, mode: mode) }
     }
     #expect(try empty.library.snapshot() == LibraryArchive())
@@ -164,7 +163,7 @@ func invalidRecordsAreReportedWithoutChangingTheDestination() async throws {
     forward = try JSONDecoder().decode(ForwardSnapshot.self, from: JSONSerialization.data(withJSONObject: fields))
     archive.forwards = [forward, forward]
     let file = try BackupEnvelope.seal(
-        JSONEncoder().encode(BackupPayload(archive: archive, credentials: [:], hostKeys: [], settings: .init())),
+        JSONEncoder().encode(BackupPayload(archive: archive, secrets: ArchiveSecrets(), hostKeys: [], settings: .init())),
         password: "safe"
     )
     let destination = try LibraryFixture()
@@ -176,7 +175,13 @@ func invalidRecordsAreReportedWithoutChangingTheDestination() async throws {
     #expect(try destination.library.snapshot() == LibraryArchive())
 }
 
-private var changedSettings: BackupSettings {
+func changed<T: Codable>(_ value: T, _ fields: [String: Any]) throws -> T {
+    var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any])
+    object.merge(fields) { _, new in new }
+    return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: object))
+}
+
+var changedSettings: BackupSettings {
     var settings = BackupSettings()
     settings.language = "ru"
     settings.disconnectOnLock = true
@@ -199,7 +204,7 @@ private var changedSettings: BackupSettings {
 }
 
 @StoreActor
-private final class LibraryFixture {
+final class LibraryFixture {
     static let keyText = "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture\n-----END OPENSSH PRIVATE KEY-----\n"
     let container: ModelContainer
     let library: LiveLibraryArchiveRepository
@@ -226,20 +231,22 @@ private final class LibraryFixture {
         try secrets.save(Self.keyText, ref: keyRef)
         try secrets.save("test key passphrase", ref: passphraseRef)
         try secrets.save("test password", ref: passwordRef)
+        let spareRef = UUID()
+        try secrets.save("spare password", ref: spareRef)
         let key = Identity(
-            name: "Private key", username: "operator", kind: .key, secret: .privateKey(keyRef),
+            name: "Private key", kind: .key, secret: .privateKey(keyRef),
             passphraseRef: passphraseRef, publicKeyFingerprint: "SHA256:fixture", keyType: "ED25519",
             sortIndex: 9, createdAt: earlier
         )
-        let password = Identity(
-            name: "Password", username: "bridge", kind: .password, secret: .password(passwordRef),
-            sortIndex: 3, createdAt: later
+        let spare = SavedPassword(name: "Old login", username: "admin", secretRef: spareRef, createdAt: later)
+        let agent = Host(label: "Agent", hostname: "agent.test", username: "agent", authMethod: .agent, sortIndex: 2)
+        let jump = Host(
+            label: "Jump", hostname: "jump.test", username: "bridge", authMethod: .password,
+            passwordRef: passwordRef, sortIndex: 1, createdAt: later
         )
-        let agent = Identity(name: "Agent", username: "agent", kind: .agent, sortIndex: 2, createdAt: later)
-        let jump = Host(label: "Jump", hostname: "jump.test", identity: password, sortIndex: 1, createdAt: later)
         let main = Host(
             label: "Main", hostname: "server.test", port: 2227, folder: hosts, identity: key,
-            usernameOverride: "custom", jumpHost: jump, symbol: "os:ubuntu", tint: .coral,
+            username: "custom", authMethod: .key, jumpHost: jump, symbol: "os:ubuntu", tint: .coral,
             paletteID: "night", fontFamily: "Menlo", fontSize: 18.5, startupCommand: "printf hello",
             aiVisible: true, aiConfirmation: .alwaysConfirm, aiTab: .off, isPinned: true, pinOrder: 8,
             detectedOS: "linux", sortIndex: 14, createdAt: earlier, lastConnectedAt: later
@@ -264,6 +271,7 @@ private final class LibraryFixture {
             via: .direct, sortIndex: 3, createdAt: later
         )
         context.insert(agent)
+        context.insert(spare)
         context.insert(forward)
         context.insert(route)
         context.insert(direct)
@@ -273,7 +281,7 @@ private final class LibraryFixture {
 }
 
 @StoreActor
-private final class MemoryTrust: BackupHostKeyStore {
+final class MemoryTrust: BackupHostKeyStore {
     var pins: [BackupHostKey] = []
 
     func keys(for endpoints: Set<BackupEndpoint>) throws -> [BackupHostKey] {

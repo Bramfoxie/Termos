@@ -337,11 +337,12 @@ extension Localizer {
         }
     }
 
-    func identityKindName(_ kind: IdentityKind) -> String {
-        switch kind {
-        case .password: self(.identityKindPassword)
-        case .key: self(.identityKindKey)
-        case .agent: self(.identityKindAgent)
+    func authMethodName(_ method: HostAuthMethod) -> String {
+        switch method {
+        case .ask: self(.hostEditorMethodAsk)
+        case .password: self(.hostEditorMethodPassword)
+        case .key: self(.hostEditorMethodKey)
+        case .agent: self(.hostEditorMethodAgent)
         }
     }
 

@@ -11,7 +11,9 @@ public final class Library {
     public private(set) var hosts: [HostSnapshot] = []
     public private(set) var hostFolders: [FolderSnapshot] = []
     public private(set) var forwardFolders: [FolderSnapshot] = []
-    public private(set) var identities: [IdentitySnapshot] = []
+    public private(set) var keys: [KeySnapshot] = []
+    /// Passwords of former shared logins that no host used when they were converted.
+    public private(set) var savedPasswords: [SavedPasswordSnapshot] = []
     public private(set) var forwards: [ForwardSnapshot] = []
     public private(set) var routes: [NetworkRouteSnapshot] = []
     public private(set) var isLoaded = false
@@ -22,7 +24,8 @@ public final class Library {
 
     @ObservationIgnored private let folderRepository: any FolderRepository
     @ObservationIgnored private let hostRepository: any HostRepository
-    @ObservationIgnored private let identityRepository: any IdentityRepository
+    @ObservationIgnored private let keyRepository: any KeyRepository
+    @ObservationIgnored private let savedPasswordRepository: any SavedPasswordRepository
     @ObservationIgnored private let forwardRepository: any ForwardRepository
     @ObservationIgnored private let routeRepository: any NetworkRouteRepository
     /// Called after every load with the saved routes, which carry the current host addresses.
@@ -36,13 +39,15 @@ public final class Library {
     init(
         folders: any FolderRepository,
         hosts: any HostRepository,
-        identities: any IdentityRepository,
+        keys: any KeyRepository,
+        savedPasswords: any SavedPasswordRepository,
         forwards: any ForwardRepository,
         routes: any NetworkRouteRepository
     ) {
         folderRepository = folders
         hostRepository = hosts
-        identityRepository = identities
+        keyRepository = keys
+        savedPasswordRepository = savedPasswords
         forwardRepository = forwards
         routeRepository = routes
     }
@@ -70,7 +75,8 @@ public final class Library {
         do {
             let folders = try await folderRepository.list(kind: nil)
             let hosts = try await hostRepository.list(folderID: nil)
-            let identities = try await identityRepository.list()
+            let keys = try await keyRepository.list()
+            let savedPasswords = try await savedPasswordRepository.list()
             let mark = forwardMark()
             let forwards = try await forwardRepository.list(folderID: nil)
             let routes = try await routeRepository.list()
@@ -88,7 +94,8 @@ public final class Library {
             hostFolders = folders.filter { $0.kind == .hosts }
             forwardFolders = folders.filter { $0.kind == .forwards }
             self.hosts = hosts
-            self.identities = identities
+            self.keys = keys
+            self.savedPasswords = savedPasswords
             forwardsMark = mark
             self.forwards = forwards
             self.routes = routes
@@ -147,9 +154,9 @@ public final class Library {
         return hostFolders.first { $0.id == id } ?? forwardFolders.first { $0.id == id }
     }
 
-    public func identity(_ id: UUID?) -> IdentitySnapshot? {
+    public func key(_ id: UUID?) -> KeySnapshot? {
         guard let id else { return nil }
-        return identities.first { $0.id == id }
+        return keys.first { $0.id == id }
     }
 
     public func hosts(in folder: UUID?) -> [HostSnapshot] {
@@ -157,14 +164,7 @@ public final class Library {
         return hosts.filter { $0.folderID == folder }
     }
 
-    public func hosts(using identity: UUID) -> [HostSnapshot] {
-        hosts.filter { $0.identityID == identity }
-    }
-
-    /// The user name a session would log in with: the host override, else its identity's.
-    public func username(for host: HostSnapshot) -> String {
-        let override = host.usernameOverride.trimmingCharacters(in: .whitespaces)
-        if !override.isEmpty { return override }
-        return identity(host.identityID)?.username ?? ""
+    public func hosts(using key: UUID) -> [HostSnapshot] {
+        hosts.filter { $0.authMethod == .key && $0.keyID == key }
     }
 }

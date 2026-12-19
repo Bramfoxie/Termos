@@ -155,8 +155,13 @@ public final class LibraryActions {
     }
 
     @discardableResult
-    public func deleteIdentity(_ id: UUID) async -> Bool {
-        await perform { try await environment.identities.delete(id) }
+    public func deleteKey(_ id: UUID) async -> Bool {
+        await perform { try await environment.keys.delete(id) }
+    }
+
+    @discardableResult
+    public func deleteSavedPassword(_ id: UUID) async -> Bool {
+        await perform { try await environment.savedPasswords.delete(id) }
     }
 
     public func connect(_ target: SessionTarget) {

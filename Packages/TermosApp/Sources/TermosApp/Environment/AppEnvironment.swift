@@ -70,7 +70,8 @@ struct SecretStorageChoice {
 public final class AppEnvironment {
     public let folders: any FolderRepository
     public let hosts: any HostRepository
-    public let identities: any IdentityRepository
+    public let keys: any KeyRepository
+    public let savedPasswords: any SavedPasswordRepository
     public let forwards: any ForwardRepository
     public let routes: any NetworkRouteRepository
     /// Routes of this run. MCP clients have no access to it.
@@ -99,6 +100,7 @@ public final class AppEnvironment {
 
     private let defaults: UserDefaults
     private let secretMigrations: [SecretMigration]
+    private let credentialMigration: CredentialMigration
 
     public init(
         container: ModelContainer,
@@ -119,7 +121,9 @@ public final class AppEnvironment {
     ) {
         folders = LiveFolderRepository(container: container)
         hosts = LiveHostRepository(container: container, secretStore: secretStore)
-        identities = LiveIdentityRepository(container: container, secretStore: secretStore)
+        keys = LiveKeyRepository(container: container, secretStore: secretStore)
+        savedPasswords = LiveSavedPasswordRepository(container: container, secretStore: secretStore)
+        credentialMigration = CredentialMigration(container: container, secretStore: secretStore)
         forwards = LiveForwardRepository(container: container)
         routes = LiveNetworkRouteRepository(container: container)
         let routeController = routing ?? RouteSetup.inert()
@@ -129,15 +133,16 @@ public final class AppEnvironment {
         self.recordStatus = recordStatus
         settings = AppSettings(defaults: defaults)
         self.defaults = defaults
-        library = Library(folders: folders, hosts: hosts, identities: identities, forwards: forwards, routes: routes)
+        library = Library(
+            folders: folders, hosts: hosts, keys: keys, savedPasswords: savedPasswords, forwards: forwards, routes: routes)
         library.onRoutesLoaded = { [weak routeController] routes in
             routeController?.setRules(RouteRules.rules(from: routes))
         }
         if let language = launch.language { settings.language = language }
         let engine = SessionEngine(
             transport: transport,
-            resolver: StoreRouteResolver(hosts: hosts, identities: identities),
-            saver: StoreSecretSaver(identities: identities),
+            resolver: StoreRouteResolver(hosts: hosts),
+            saver: StoreSecretSaver(hosts: hosts, keys: keys),
             hosts: hosts,
             forwardRepository: forwards,
             messages: SessionMarkers.messages(settings.localizer))
@@ -153,7 +158,7 @@ public final class AppEnvironment {
         transfers = TransferCenter(engine: engine.transfers, library: library, settings: settings, notifier: notifier)
         aiTokens = AITokenStore(store: tokenStore)
         aiAccess = AIAccessCenter(
-            settings: settings, library: library, sessionCenter: sessions, hosts: hosts, identities: identities,
+            settings: settings, library: library, sessionCenter: sessions, hosts: hosts,
             folders: folders, forwardRepository: forwards, tokens: aiTokens, sleeper: sleeper)
         aiAccess.preferredWindow = { [weak sessions, weak quit] in
             Self.preferredWindow(sessions: sessions, quit: quit)
@@ -337,7 +342,12 @@ public final class AppEnvironment {
         }
         await moveLoginKeychainSecrets()
         if secretStatus.isPersistent, case .persistent = recordStatus {
-            _ = try? await identities.reconcileOrphanSecrets()
+            // Before reconciliation: an interrupted run leaves staged items that only the
+            // migration may finish or discard.
+            if (try? await credentialMigration.isNeeded()) == true {
+                _ = try? await credentialMigration.run()
+            }
+            _ = try? await keys.reconcileOrphanSecrets()
         }
         await LegacyDecorationsMigration.run(defaults: defaults, hosts: hosts, folders: folders)
         await library.reload()

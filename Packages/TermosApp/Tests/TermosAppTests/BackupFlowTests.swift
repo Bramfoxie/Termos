@@ -79,7 +79,7 @@ struct BackupFlowTests {
         #expect(fake.commits == [mode])
         #expect(settings.aiEnabled)
         #expect(settings.fontFamily == (mode == .replaceMatching ? "Menlo" : "SF Mono"))
-        #expect(flow.result?.identitiesWithoutSecrets == [fake.new])
+        #expect(flow.result?.recordsWithoutSecrets == [fake.new])
         #expect(flow.review == nil)
         flow.close()
         #expect(flow.result == nil)
@@ -201,7 +201,7 @@ struct BackupFlowTests {
 private final class FakeBackupOperations {
     let url = URL(fileURLWithPath: "/fixture.termosbackup")
     let file = Data([1, 2, 3])
-    let new = BackupRecord(kind: .identity, id: UUID(), name: "New identity")
+    let new = BackupRecord(kind: .key, id: UUID(), name: "New key")
     let existing = BackupRecord(kind: .host, id: UUID(), name: "Existing host")
     var exports: [Bool] = []
     var saved: Data?
@@ -233,7 +233,7 @@ private final class FakeBackupOperations {
                     var settings = BackupSettings()
                     settings.fontFamily = "Menlo"
                     return BackupApplyResult(
-                        restored: self.records, identitiesWithoutSecrets: [self.new],
+                        restored: self.records, recordsWithoutSecrets: [self.new],
                         settings: mode == .replaceMatching ? settings : nil
                     )
                 }
@@ -252,7 +252,7 @@ private final class FakeBackupOperations {
 
     private func preview(_ replacing: Bool) -> BackupPreview {
         BackupPreview(
-            newRecords: [new], existingRecords: [existing], identitiesWithoutSecrets: [new],
+            newRecords: [new], existingRecords: [existing], recordsWithoutSecrets: [new],
             problems: [], replacesSettings: replacing
         )
     }

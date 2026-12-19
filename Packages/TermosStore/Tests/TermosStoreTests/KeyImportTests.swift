@@ -190,16 +190,12 @@ struct KeyImportTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let text = try String(
             contentsOf: directory.appendingPathComponent("k_ed"), encoding: .utf8)
-        let input = try await SecretInput.importedPrivateKey(text)
-        guard case .privateKey(let value, let info) = input else {
-            Issue.record("Expected a private key input")
-            return
-        }
-        #expect(value == text)
+        let input = try await PrivateKeyInput.imported(text)
+        #expect(input.text == text)
         let direct = try await KeyImport.importKey(Data(text.utf8))
-        #expect(info == direct)
+        #expect(input.keyInfo == direct)
         await #expect(throws: StoreError.notPrivateKey) {
-            try await SecretInput.importedPrivateKey("nope")
+            try await PrivateKeyInput.imported("nope")
         }
     }
 }

@@ -10,17 +10,17 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
 @Test func hostCRUD() async throws {
     let fixture = try StoreFixture()
     let folder = try await fixture.folders.create(NewFolder(name: "prod", kind: .hosts))
-    let identity = try await fixture.identities.create(NewIdentity(
-        name: "ops", username: "deploy", kind: .password, secret: SecretInput.password("pw")))
     let created = try await fixture.hosts.create(NewHost(
         label: "web 1", hostname: "example.com", port: 2222,
-        folderID: folder.id, identityID: identity.id,
+        folderID: folder.id, username: "deploy", authMethod: .password, password: "pw",
         tint: .green, startupCommand: "uptime", aiVisible: true))
     #expect(created.label == "web 1")
     #expect(created.port == 2222)
     #expect(created.folderID == folder.id)
     #expect(created.folderName == "prod")
-    #expect(created.identityID == identity.id)
+    #expect(created.username == "deploy")
+    #expect(created.authMethod == .password)
+    #expect(created.hasPassword)
     #expect(created.tint == .green)
     #expect(try await fixture.hosts.list(folderID: nil).count == 1)
     #expect(try await fixture.hosts.list(folderID: folder.id).count == 1)
@@ -29,7 +29,9 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
         label: "web 2", hostname: "example.org", port: 22, tint: nil))
     #expect(updated.label == "web 2")
     #expect(updated.folderID == nil)
-    #expect(updated.identityID == nil)
+    #expect(updated.authMethod == .ask)
+    #expect(!updated.hasPassword)
+    #expect(try fixture.secrets.listReferences().isEmpty)
     #expect(updated.tint == nil)
     #expect(try await fixture.hosts.markConnected(created.id).lastConnectedAt != nil)
     #expect(try await fixture.hosts.recordDetectedOS("Ubuntu 24.04", for: created.id).detectedOS == "Ubuntu 24.04")
@@ -48,8 +50,17 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
     await #expect(throws: StoreError.invalidPort) {
         try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", port: 0))
     }
-    await #expect(throws: StoreError.unknownIdentity) {
-        try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", identityID: UUID()))
+    await #expect(throws: StoreError.unknownKey) {
+        try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", authMethod: .key, keyID: UUID()))
+    }
+    await #expect(throws: StoreError.unknownKey) {
+        try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", authMethod: .key))
+    }
+    await #expect(throws: StoreError.secretNotAllowed) {
+        try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", authMethod: .agent, password: "pw"))
+    }
+    await #expect(throws: StoreError.secretRequired) {
+        try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", authMethod: .password, password: ""))
     }
     await #expect(throws: StoreError.unknownHost) {
         try await fixture.hosts.create(NewHost(label: "x", hostname: "example.com", jumpHostID: UUID()))
@@ -81,10 +92,13 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
         try await fixture.hosts.update(host.id, edit { $0.port = 0 })
     }
     await #expect(throws: StoreError.invalidUsername) {
-        try await fixture.hosts.update(host.id, edit { $0.usernameOverride = "a\u{7}b" })
+        try await fixture.hosts.update(host.id, edit { $0.username = "a\u{7}b" })
     }
-    await #expect(throws: StoreError.unknownIdentity) {
-        try await fixture.hosts.update(host.id, edit { $0.identityID = UUID() })
+    await #expect(throws: StoreError.unknownKey) {
+        try await fixture.hosts.update(host.id, edit { $0.authMethod = .key; $0.keyID = UUID() })
+    }
+    await #expect(throws: StoreError.secretNotAllowed) {
+        try await fixture.hosts.update(host.id, edit { $0.password = .set("pw") })
     }
     await #expect(throws: StoreError.unknownHost) {
         try await fixture.hosts.update(host.id, edit { $0.jumpHostID = UUID() })
@@ -148,36 +162,80 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
     #expect(try await fixture.hosts.get(second.id).jumpHostID == nil)
 }
 
-@Test func deletingIdentityKeepsHostWithoutCredentials() async throws {
+@Test func hostPasswordIsOwnedByTheHost() async throws {
     let fixture = try StoreFixture()
-    let identity = try await fixture.identities.create(NewIdentity(
-        name: "ops", kind: .password, secret: SecretInput.password("pw")))
-    let host = try await fixture.hosts.create(NewHost(
-        label: "web", hostname: "example.com", identityID: identity.id))
-    try await fixture.identities.delete(identity.id)
-    let fetched = try await fixture.hosts.get(host.id)
-    #expect(fetched.identityID == nil)
-    let secrets = try await fixture.hosts.connectionSecrets(for: host.id)
-    #expect(secrets.password == nil)
-    #expect(secrets.username == "")
+    let first = try await fixture.hosts.create(NewHost(
+        label: "a", hostname: "a.example.com", username: "root", authMethod: .password, password: "one"))
+    let second = try await fixture.hosts.create(NewHost(
+        label: "b", hostname: "b.example.com", username: "root", authMethod: .password, password: "two"))
+    #expect(try await fixture.hosts.password(for: first.id) == "one")
+    #expect(try await fixture.hosts.connectionSecrets(for: second.id).password == "two")
+    #expect(try await fixture.hosts.connectionSecrets(for: second.id).username == "root")
+
+    var edit = HostEdit(first)
+    edit.password = .set("three")
+    _ = try await fixture.hosts.update(first.id, edit)
+    #expect(try await fixture.hosts.password(for: first.id) == "three")
+    #expect(try fixture.secrets.listReferences().count == 2)
+
+    edit = HostEdit(try await fixture.hosts.get(first.id))
+    edit.label = "renamed"
+    _ = try await fixture.hosts.update(first.id, edit)
+    #expect(try await fixture.hosts.password(for: first.id) == "three")
+
+    edit.password = .remove
+    let removed = try await fixture.hosts.update(first.id, edit)
+    #expect(removed.authMethod == .password)
+    #expect(!removed.hasPassword)
+    #expect(try await fixture.hosts.connectionSecrets(for: first.id).password == nil)
+
+    try await fixture.hosts.delete(second.id)
+    #expect(try fixture.secrets.listReferences().isEmpty)
 }
 
-@Test func connectionSecretsResolveUsernames() async throws {
+@Test func changingTheMethodDropsThePassword() async throws {
     let fixture = try StoreFixture()
-    let identity = try await fixture.identities.create(NewIdentity(
-        name: "ops", username: "deploy", kind: .password, secret: SecretInput.password("pw")))
-    let plain = try await fixture.hosts.create(NewHost(label: "plain", hostname: "h.example.com"))
-    #expect(try await fixture.hosts.connectionSecrets(for: plain.id).username == "")
-    let linked = try await fixture.hosts.create(NewHost(
-        label: "linked", hostname: "h.example.com", identityID: identity.id))
-    #expect(try await fixture.hosts.connectionSecrets(for: linked.id).username == "deploy")
-    #expect(try await fixture.hosts.connectionSecrets(for: linked.id).password == "pw")
-    let overridden = try await fixture.hosts.create(NewHost(
-        label: "over", hostname: "h.example.com",
-        identityID: identity.id, usernameOverride: "root"))
-    let resolved = try await fixture.hosts.connectionSecrets(for: overridden.id)
-    #expect(resolved.username == "root")
-    #expect(resolved.password == "pw")
+    let key = try await fixture.keys.create(NewKey(name: "laptop", privateKey: testKey(), passphrase: "phrase"))
+    let host = try await fixture.hosts.create(NewHost(
+        label: "a", hostname: "a.example.com", username: "root", authMethod: .password, password: "pw"))
+    var edit = HostEdit(host)
+    edit.authMethod = .key
+    edit.keyID = key.id
+    let keyed = try await fixture.hosts.update(host.id, edit)
+    #expect(keyed.keyID == key.id)
+    #expect(keyed.keyName == "laptop")
+    #expect(!keyed.hasPassword)
+    let secrets = try await fixture.hosts.connectionSecrets(for: host.id)
+    #expect(secrets.password == nil)
+    #expect(secrets.privateKey == testKey().text)
+    #expect(secrets.passphrase == "phrase")
+    #expect(try fixture.secrets.listReferences().count == 2)
+
+    edit = HostEdit(keyed)
+    edit.authMethod = .agent
+    edit.keyID = key.id
+    let agent = try await fixture.hosts.update(host.id, edit)
+    #expect(agent.keyID == nil)
+    #expect(try await fixture.hosts.connectionSecrets(for: host.id).privateKey == nil)
+}
+
+@Test func detachingMovesThePasswordToTheSavedPasswords() async throws {
+    let fixture = try StoreFixture()
+    let host = try await fixture.hosts.create(NewHost(
+        label: "db", hostname: "db.example.com", username: "admin", authMethod: .password, password: "pw"))
+    var edit = HostEdit(host)
+    edit.hostname = "other.example.com"
+    edit.username = "root"
+    edit.authMethod = .ask
+    edit.password = .detach
+    let moved = try await fixture.hosts.update(host.id, edit)
+    #expect(moved.authMethod == .ask)
+    #expect(!moved.hasPassword)
+    let saved = try await fixture.savedPasswords.list()
+    #expect(saved.map(\.name) == ["db"])
+    #expect(saved.map(\.username) == ["admin"])
+    #expect(try await fixture.savedPasswords.password(for: try #require(saved.first).id) == "pw")
+    #expect(try fixture.secrets.listReferences().count == 1)
 }
 
 @Test func hostReorder() async throws {
@@ -275,8 +333,8 @@ private func localRule(_ port: Int = 8080) -> ForwardRule {
 @Test func hostDraftMergeTakesEveryField() {
     let original = HostEdit(label: "a", hostname: "a.example.com")
     let draft = HostEdit(
-        label: "b", hostname: "b.example.com", port: 2222, folderID: UUID(), identityID: UUID(),
-        usernameOverride: "root", jumpHostID: UUID(), symbol: "os:debian", tint: .pink, paletteID: "night",
+        label: "b", hostname: "b.example.com", port: 2222, folderID: UUID(),
+        username: "root", authMethod: .key, keyID: UUID(), password: .set("pw"), jumpHostID: UUID(), symbol: "os:debian", tint: .pink, paletteID: "night",
         fontFamily: "Menlo", fontSize: 17, startupCommand: "uptime", aiVisible: true,
         aiConfirmation: .neverConfirm, aiTab: .off)
     for (before, after) in zip(Mirror(reflecting: original).children, Mirror(reflecting: draft).children) {

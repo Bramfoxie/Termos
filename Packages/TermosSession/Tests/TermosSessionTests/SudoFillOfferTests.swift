@@ -32,7 +32,6 @@ struct SudoFillOfferTests {
         let engine: SessionEngine
         let transport: FakeTransport
         let hosts: LiveHostRepository
-        let identities: LiveIdentityRepository
         let secrets: CountingSecretStore
         let host: HostSnapshot
         let session: Session
@@ -54,17 +53,16 @@ struct SudoFillOfferTests {
         }
     }
 
-    func rig(identity: NewIdentity? = NewIdentity(name: "Login", username: "deploy", kind: .password, secret: .password("hunter2"))) async throws -> Rig {
+    func rig(password: String? = "hunter2") async throws -> Rig {
         let container = try makeStoreContainer(inMemory: true)
         let secrets = CountingSecretStore()
         let hosts = LiveHostRepository(container: container, secretStore: secrets)
-        let identities = LiveIdentityRepository(container: container, secretStore: secrets)
-        var saved: IdentitySnapshot?
-        if let identity { saved = try await identities.create(identity) }
-        let host = try await hosts.create(NewHost(label: "web", hostname: "10.0.0.1", identityID: saved?.id))
+        let host = try await hosts.create(NewHost(
+            label: "web", hostname: "10.0.0.1", username: "deploy", authMethod: password == nil ? .ask : .password,
+            password: password))
         let transport = FakeTransport()
         let engine = SessionEngine(
-            transport: transport, resolver: StoreRouteResolver(hosts: hosts, identities: identities),
+            transport: transport, resolver: StoreRouteResolver(hosts: hosts),
             hosts: hosts, clock: TestClock())
         let session = engine.open(.host(host.id))
         #expect(await eventually { session.state == .connected })
@@ -72,7 +70,7 @@ struct SudoFillOfferTests {
         terminal.resizeProbe(cols: 80, rows: 10)
         let offer = SudoFillOffer(session: session, terminal: terminal)
         return Rig(
-            engine: engine, transport: transport, hosts: hosts, identities: identities, secrets: secrets,
+            engine: engine, transport: transport, hosts: hosts, secrets: secrets,
             host: host, session: session, terminal: terminal, offer: offer)
     }
 
@@ -121,7 +119,7 @@ struct SudoFillOfferTests {
 
     @Test("A login without a saved password is never offered", arguments: [false, true])
     func noPassword(unknownHost: Bool) async throws {
-        let rig = try await rig(identity: nil)
+        let rig = try await rig(password: nil)
         defer { finish(rig) }
         await rig.output(Self.classic)
         try await Task.sleep(for: .milliseconds(150))
@@ -318,10 +316,10 @@ struct SudoFillOfferTests {
     func editedHost() async throws {
         let rig = try await rig()
         defer { finish(rig) }
-        let other = try await rig.identities.create(
-            NewIdentity(name: "Other", username: "root", kind: .password, secret: .password("other-secret")))
-        _ = try await rig.hosts.update(
-            rig.host.id, HostEdit(label: rig.host.label, hostname: rig.host.hostname, identityID: other.id))
+        var edit = HostEdit(rig.host)
+        edit.username = "root"
+        edit.password = .set("other-secret")
+        _ = try await rig.hosts.update(rig.host.id, edit)
         await rig.output(Self.classic)
         #expect(await rig.offered())
         rig.offer.fill()

@@ -31,7 +31,7 @@ struct WelcomeView: View {
                         symbol: .system("key"), color: .teal,
                         title: l(.welcomeKeysTitle), message: l(.welcomeKeysMessage),
                         action: l(.welcomeKeysAction), primary: false
-                    ) { window.newIdentity() }
+                    ) { window.newKey() }
                     startCard(
                         symbol: .system("folder"), color: .violet,
                         title: l(.welcomeFoldersTitle), message: l(.welcomeFoldersMessage),

@@ -18,13 +18,13 @@ public enum SidebarItem: Hashable, Codable, Sendable {
 public enum WindowSheet: Identifiable {
     case host(HostEditorModel)
     case folder(FolderEditorModel)
-    case identity(IdentityEditorModel)
+    case key(KeyEditorModel)
 
     public var id: UUID {
         switch self {
         case .host(let model): model.id
         case .folder(let model): model.id
-        case .identity(let model): model.id
+        case .key(let model): model.id
         }
     }
 }
@@ -35,7 +35,7 @@ public enum PendingDeletion: Identifiable {
     case folder(FolderSnapshot)
     case forward(ForwardSnapshot)
     case route(NetworkRouteSnapshot)
-    case identity(IdentitySnapshot)
+    case key(KeySnapshot)
 
     public var id: UUID {
         switch self {
@@ -43,7 +43,7 @@ public enum PendingDeletion: Identifiable {
         case .folder(let folder): folder.id
         case .forward(let forward): forward.id
         case .route(let route): route.id
-        case .identity(let identity): identity.id
+        case .key(let key): key.id
         }
     }
 }
@@ -282,8 +282,8 @@ public final class WindowModel {
         sheet = .folder(FolderEditorModel(editing: folder, environment: environment))
     }
 
-    public func newIdentity() {
-        sheet = .identity(IdentityEditorModel(new: environment))
+    public func newKey() {
+        sheet = .key(KeyEditorModel(new: environment))
     }
 
     /// The forward editor is part of the library screen, so a terminal tab gives way to it.
@@ -336,8 +336,8 @@ public final class WindowModel {
         case .route(let route):
             await actions.deleteRoute(route.id)
             if routeEditor?.routeID == route.id { routeEditor = nil }
-        case .identity(let identity):
-            await actions.deleteIdentity(identity.id)
+        case .key(let key):
+            await actions.deleteKey(key.id)
         }
     }
 

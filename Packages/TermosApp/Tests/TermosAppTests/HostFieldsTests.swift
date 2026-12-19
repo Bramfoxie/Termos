@@ -29,10 +29,10 @@ struct HostFieldsTests {
         _ = try await environment.hosts.update(jump.id, jumpEdit)
         _ = try await environment.hosts.setPinned(true, for: jump.id)
         let folder = try await addFolder(environment, name: "Prod")
-        let identity = try await addPasswordIdentity(environment, name: "ops", username: "deploy")
+        let key = try await addKey(environment, name: "ops")
         let created = try await environment.hosts.create(NewHost(
-            label: "full", hostname: "10.0.0.3", port: 2222, folderID: folder.id, identityID: identity.id,
-            usernameOverride: "root", jumpHostID: jump.id, symbol: "os:debian", tint: .pink, paletteID: "night",
+            label: "full", hostname: "10.0.0.3", port: 2222, folderID: folder.id, username: "root",
+            authMethod: .key, keyID: key.id, jumpHostID: jump.id, symbol: "os:debian", tint: .pink, paletteID: "night",
             fontFamily: "Menlo", fontSize: 17, startupCommand: "tmux attach", aiVisible: true,
             aiConfirmation: .neverConfirm, aiTab: .off))
         _ = try await environment.hosts.setPinned(true, for: created.id)
@@ -44,7 +44,7 @@ struct HostFieldsTests {
 
     private static func directory(_ environment: AppEnvironment) -> AIStoreDirectory {
         AIStoreDirectory(
-            hosts: environment.hosts, identities: environment.identities, folders: environment.folders,
+            hosts: environment.hosts, folders: environment.folders,
             forwards: environment.forwards, defaults: AIPolicyDefaults(),
             recorder: AIActivityRecorder(log: AIActivityLog()), approveDeletion: { _ in false }, changed: {})
     }
@@ -54,7 +54,8 @@ struct HostFieldsTests {
         let plain = Dictionary(uniqueKeysWithValues: Mirror(reflecting: fixture.plain).children.map {
             ($0.label ?? "", Self.text($0.value))
         })
-        for child in Mirror(reflecting: fixture.host).children {
+        // A saved password needs method password, which excludes the key the fixture logs in with.
+        for child in Mirror(reflecting: fixture.host).children where child.label != "hasPassword" {
             let name = child.label ?? ""
             #expect(Self.text(child.value) != plain[name], "\(name) has its default value")
         }
@@ -69,6 +70,15 @@ struct HostFieldsTests {
         let fixture = try await Self.makeFixture()
         let editor = HostEditorModel(editing: fixture.host, environment: fixture.environment)
         #expect(await editor.save() == fixture.host)
+    }
+
+    @Test func savingAnUntouchedEditorKeepsTheSavedPassword() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "db", username: "admin", authMethod: .password, password: "pw")
+        let editor = HostEditorModel(editing: host, environment: environment)
+        let saved = try #require(await editor.save())
+        #expect(saved.authMethod == .password && saved.hasPassword && saved.username == "admin")
+        #expect(try await environment.hosts.password(for: host.id) == "pw")
     }
 
     @Test func agentEditsWithoutChangesKeepEveryField() async throws {

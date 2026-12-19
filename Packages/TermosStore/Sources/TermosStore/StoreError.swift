@@ -10,7 +10,7 @@ public enum StoreError: DomainError, Equatable {
     case duplicateListenPort
     case jumpHostCycle
     case unknownFolder
-    case unknownIdentity
+    case unknownKey
     case unknownHost
     case folderKindMismatch
     case recordNotFound
@@ -52,7 +52,7 @@ public enum StoreError: DomainError, Equatable {
         case .duplicateListenPort: return "store.duplicateListenPort"
         case .jumpHostCycle: return "store.jumpHostCycle"
         case .unknownFolder: return "store.unknownFolder"
-        case .unknownIdentity: return "store.unknownIdentity"
+        case .unknownKey: return "store.unknownKey"
         case .unknownHost: return "store.unknownHost"
         case .folderKindMismatch: return "store.folderKindMismatch"
         case .recordNotFound: return "store.recordNotFound"
@@ -96,7 +96,7 @@ public enum StoreError: DomainError, Equatable {
         case .duplicateListenPort: return "store.error.duplicateListenPort"
         case .jumpHostCycle: return "store.error.jumpHostCycle"
         case .unknownFolder: return "store.error.unknownFolder"
-        case .unknownIdentity: return "store.error.unknownIdentity"
+        case .unknownKey: return "store.error.unknownKey"
         case .unknownHost: return "store.error.unknownHost"
         case .folderKindMismatch: return "store.error.folderKindMismatch"
         case .recordNotFound: return "store.error.recordNotFound"

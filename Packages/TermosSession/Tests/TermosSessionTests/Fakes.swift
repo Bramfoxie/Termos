@@ -451,9 +451,9 @@ final class MutableResolver: RouteResolving, @unchecked Sendable {
 }
 
 final class FakeSaver: SecretSaving, @unchecked Sendable {
-    let saved = Locked<[(TypedSecret, UUID)]>([])
-    func save(_ secret: TypedSecret, identity: UUID) async throws {
-        saved.update { $0.append((secret, identity)) }
+    let saved = Locked<[(TypedSecret, SecretOwner)]>([])
+    func save(_ secret: TypedSecret, to owner: SecretOwner) async throws {
+        saved.update { $0.append((secret, owner)) }
     }
 }
 
@@ -483,11 +483,9 @@ final class FakeEvents: SystemEventSource {
 enum Fixture {
     static let hostID = UUID()
     static let otherHostID = UUID()
-    static let identityID = UUID()
-
     static let hop = RouteHop(
         name: "api-eu-1", endpoint: SSHEndpoint(host: "10.0.4.12", port: 22, username: "deploy"),
-        hostID: hostID, identityID: identityID, identityKind: .password)
+        hostID: hostID, authMethod: .password)
     static let route = ConnectionRoute(hops: [hop])
 
     static func resolver() -> FakeResolver {

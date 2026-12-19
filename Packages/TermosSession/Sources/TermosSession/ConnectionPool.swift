@@ -253,7 +253,7 @@ public final class ConnectionPool {
             Task { [log] in
                 for save in saves {
                     do {
-                        try await saver.save(save.secret, identity: save.identity)
+                        try await saver.save(save.secret, to: save.owner)
                     } catch {
                         log.logger.error("Saving a typed secret failed: \(String(describing: error), privacy: .public)")
                     }

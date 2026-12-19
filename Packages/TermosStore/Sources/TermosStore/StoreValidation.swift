@@ -179,14 +179,6 @@ public enum StoreValidation {
         }
     }
 
-    public static func identitySecrets(
-        kind: IdentityKind, secretKind: IdentityKind?, hasPassphrase: Bool, allowMissingKey: Bool = false
-    ) throws {
-        if let secretKind, secretKind != kind || kind == .agent { throw StoreError.secretNotAllowed }
-        if hasPassphrase, secretKind != .key { throw StoreError.passphraseNotAllowed }
-        if kind == .key, secretKind == nil, !allowMissingKey { throw StoreError.secretRequired }
-    }
-
     public static func containsControlCharacters(_ string: String) -> Bool {
         string.unicodeScalars.contains { scalar in
             scalar.value < 0x20 || scalar.value == 0x7F

@@ -33,7 +33,7 @@ public struct BackupExportOptions: Sendable {
 
 public struct BackupRecord: Sendable, Equatable {
     public enum Kind: String, Sendable {
-        case folder, host, identity, forward, route
+        case folder, host, key, savedPassword, forward, route
     }
 
     public let kind: Kind
@@ -59,17 +59,19 @@ public enum BackupProblem: Sendable, Equatable {
 public struct BackupPreview: Sendable, Equatable {
     public let newRecords: [BackupRecord]
     public let existingRecords: [BackupRecord]
-    public let identitiesWithoutSecrets: [BackupRecord]
+    /// Restored keys, host passwords and saved passwords whose secret is neither in the file nor
+    /// already in the destination.
+    public let recordsWithoutSecrets: [BackupRecord]
     public let problems: [BackupProblem]
     public let replacesSettings: Bool
 
     public init(
-        newRecords: [BackupRecord], existingRecords: [BackupRecord], identitiesWithoutSecrets: [BackupRecord],
+        newRecords: [BackupRecord], existingRecords: [BackupRecord], recordsWithoutSecrets: [BackupRecord],
         problems: [BackupProblem], replacesSettings: Bool
     ) {
         self.newRecords = newRecords
         self.existingRecords = existingRecords
-        self.identitiesWithoutSecrets = identitiesWithoutSecrets
+        self.recordsWithoutSecrets = recordsWithoutSecrets
         self.problems = problems
         self.replacesSettings = replacesSettings
     }
@@ -96,22 +98,49 @@ public struct BackupInspection: Sendable, CustomReflectable {
 
 public struct BackupApplyResult: Sendable, Equatable {
     public let restored: [BackupRecord]
-    public let identitiesWithoutSecrets: [BackupRecord]
+    public let recordsWithoutSecrets: [BackupRecord]
     /// The caller applies these AppSettings values after the library commit.
     public let settings: BackupSettings?
 
-    public init(restored: [BackupRecord], identitiesWithoutSecrets: [BackupRecord], settings: BackupSettings?) {
+    public init(restored: [BackupRecord], recordsWithoutSecrets: [BackupRecord], settings: BackupSettings?) {
         self.restored = restored
-        self.identitiesWithoutSecrets = identitiesWithoutSecrets
+        self.recordsWithoutSecrets = recordsWithoutSecrets
         self.settings = settings
     }
 }
 
 struct BackupPayload: Codable, Sendable {
+    static let currentFormat = 2
+
+    let format: Int
     let archive: LibraryArchive
-    let credentials: [UUID: IdentityCredentials]
+    let secrets: ArchiveSecrets
     let hostKeys: [BackupHostKey]
     let settings: BackupSettings
+
+    init(archive: LibraryArchive, secrets: ArchiveSecrets, hostKeys: [BackupHostKey], settings: BackupSettings) {
+        self.format = Self.currentFormat
+        self.archive = archive
+        self.secrets = secrets
+        self.hostKeys = hostKeys
+        self.settings = settings
+    }
+
+    static func decode(_ plaintext: Data, envelopeVersion: UInt16) throws -> BackupPayload {
+        let decoder = JSONDecoder()
+        do {
+            if envelopeVersion == 1 {
+                return try decoder.decode(LegacyBackupPayload.self, from: plaintext).converted()
+            }
+            let payload = try decoder.decode(BackupPayload.self, from: plaintext)
+            guard payload.format == currentFormat else { throw BackupError.invalidContents }
+            return payload
+        } catch let error as BackupError {
+            throw error
+        } catch {
+            throw BackupError.invalidContents
+        }
+    }
 }
 
 public struct BackupService: Sendable {
@@ -143,11 +172,9 @@ public struct BackupService: Sendable {
 
     @concurrent
     public func inspect(_ data: Data, password: String) async throws -> BackupInspection {
-        let plaintext = try BackupEnvelope.open(data, password: password)
+        let file = try BackupEnvelope.open(data, password: password)
         try Task.checkCancellation()
-        let payload: BackupPayload
-        do { payload = try JSONDecoder().decode(BackupPayload.self, from: plaintext) }
-        catch { throw BackupError.invalidContents }
+        let payload = try BackupPayload.decode(file.plaintext, envelopeVersion: file.version)
         try BackupValidation.checkLimits(payload)
         let destination = try await snapshot()
         let validation = BackupValidation(payload: payload, destination: destination)
@@ -169,14 +196,14 @@ public struct BackupService: Sendable {
         let archive = inspection.payload.archive.selected(for: mode, current: current)
         let endpoints = Set(archive.hosts.map(BackupEndpoint.init))
         let keys = inspection.payload.hostKeys.filter { endpoints.contains($0.endpoint) }
-        let credentials = inspection.payload.credentials
+        let archiveSecrets = inspection.payload.secrets
         try Task.checkCancellation()
         do {
             if keys.isEmpty {
-                try library.restore(archive, credentials: credentials, in: secrets)
+                try library.restore(archive, secrets: archiveSecrets, in: secrets)
             } else {
                 try hostKeys.restore(keys, mode: mode) {
-                    try library.restore(archive, credentials: credentials, in: secrets)
+                    try library.restore(archive, secrets: archiveSecrets, in: secrets)
                 }
             }
         } catch LibraryRestoreError.store {
@@ -193,7 +220,7 @@ public struct BackupService: Sendable {
 
         let restored = mode == .addMissing ? preview.newRecords : preview.newRecords + preview.existingRecords
         return BackupApplyResult(
-            restored: restored, identitiesWithoutSecrets: preview.identitiesWithoutSecrets,
+            restored: restored, recordsWithoutSecrets: preview.recordsWithoutSecrets,
             settings: preview.replacesSettings ? inspection.payload.settings : nil
         )
     }
@@ -207,13 +234,10 @@ public struct BackupService: Sendable {
     @StoreActor
     private func capture(settings: BackupSettings, includeSecrets: Bool) throws -> BackupPayload {
         let archive = try snapshot()
-        var credentials: [UUID: IdentityCredentials] = [:]
+        var archiveSecrets = ArchiveSecrets()
         if includeSecrets {
             do {
-                for identity in archive.identities where identity.hasSecret || identity.hasPassphrase {
-                    try Task.checkCancellation()
-                    credentials[identity.id] = try library.credentials(for: identity.id, in: secrets)
-                }
+                archiveSecrets = try library.secrets(of: archive, in: secrets)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -224,7 +248,7 @@ public struct BackupService: Sendable {
         do { keys = try hostKeys.keys(for: Set(archive.hosts.map(BackupEndpoint.init))) }
         catch let error as BackupError { throw error }
         catch { throw BackupError.hostKeyStoreUnavailable }
-        let payload = BackupPayload(archive: archive, credentials: credentials, hostKeys: keys, settings: settings)
+        let payload = BackupPayload(archive: archive, secrets: archiveSecrets, hostKeys: keys, settings: settings)
         try BackupValidation.checkLimits(payload)
         let validation = BackupValidation(payload: payload, destination: LibraryArchive())
         guard validation.preview(for: .replaceMatching).problems.isEmpty else { throw BackupError.invalidContents }

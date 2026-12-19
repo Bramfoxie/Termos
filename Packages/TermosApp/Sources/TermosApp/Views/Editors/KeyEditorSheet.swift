@@ -3,9 +3,9 @@ import TermosDesign
 import TermosStore
 import UniformTypeIdentifiers
 
-struct IdentityEditorSheet: View {
-    @Bindable var editor: IdentityEditorModel
-    let onDone: (IdentitySnapshot?) -> Void
+struct KeyEditorSheet: View {
+    @Bindable var editor: KeyEditorModel
+    let onDone: (KeySnapshot?) -> Void
 
     @State private var pastedKey = ""
     @State private var isImportingFile = false
@@ -15,48 +15,30 @@ struct IdentityEditorSheet: View {
 
     var body: some View {
         EditorLayout(
-            title: editor.isNew ? l(.identityEditorNewTitle) : l(.identityEditorEditTitle),
-            subtitle: l(.identityEditorSubtitle)
+            title: editor.isNew ? l(.keyEditorNewTitle) : l(.keyEditorEditTitle),
+            subtitle: l(.keyEditorSubtitle)
         ) {
-            HostTile(symbol: editor.kind == .agent ? .system("person.badge.key") : .person, color: .indigo, size: 40)
+            HostTile(symbol: .system("key"), color: .indigo, size: 40)
         } form: {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    GroupLabel(l(.identityEditorDetails)).padding(.bottom, 8)
+                    GroupLabel(l(.keyEditorDetails)).padding(.bottom, 8)
                     PrismGroup {
-                        FormRow(l(.identityEditorName), labelWidth: EditorMetrics.labelWidth) {
-                            PrismTextField(nil, text: $editor.name, prompt: l(.identityEditorNamePrompt), error: editor.error(.name).map { l($0) }, labelWidth: nil)
-                                .accessibilityLabel(Text(verbatim: l(.identityEditorName)))
-                        }
-                        FormRow(l(.identityEditorUser), labelWidth: EditorMetrics.labelWidth) {
-                            PrismTextField(nil, text: $editor.username, prompt: "deploy", error: editor.error(.username).map { l($0) }, monospaced: true, labelWidth: nil)
-                                .accessibilityLabel(Text(verbatim: l(.identityEditorUser)))
+                        FormRow(l(.keyEditorName), labelWidth: EditorMetrics.labelWidth) {
+                            PrismTextField(nil, text: $editor.name, prompt: l(.keyEditorNamePrompt), error: editor.error(.name).map { l($0) }, labelWidth: nil)
+                                .accessibilityLabel(Text(verbatim: l(.keyEditorName)))
                         }
                     }
-                    GroupLabel(l(.identityEditorMethod)).padding(.top, 20).padding(.bottom, 8)
-                    PrismSegmentedControl(selection: $editor.kind, segments: [
-                        PrismSegment(IdentityKind.key, title: l(.identityKindKey), systemImage: "key"),
-                        PrismSegment(IdentityKind.password, title: l(.identityKindPassword), systemImage: "lock"),
-                        PrismSegment(IdentityKind.agent, title: l(.identityKindAgent), systemImage: "person.badge.key"),
-                    ], fillsWidth: true)
-                    Group {
-                        switch editor.kind {
-                        case .password: passwordSection
-                        case .key: keySection
-                        case .agent: agentSection
-                        }
-                    }
-                    .padding(.top, 14)
-                    if editor.kind != .agent, !(editor.kind == .password && editor.asksEveryTime) {
-                        Text(verbatim: storageNote)
-                            .font(PrismTextStyle.caption.font)
-                            .foregroundStyle(PrismColorToken.inkTertiary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 8)
-                    }
-                    if let original = editor.original, let reveal, original.kind == editor.kind, original.hasSecret || original.hasPassphrase {
-                        GroupLabel(l(.identityEditorSaved)).padding(.top, 20).padding(.bottom, 8)
-                        PrismGroup { SecretRows(identity: original, reveal: reveal) }
+                    GroupLabel(l(.keyEditorKeyPaste)).padding(.top, 20).padding(.bottom, 8)
+                    keySection
+                    Text(verbatim: storageNote)
+                        .font(PrismTextStyle.caption.font)
+                        .foregroundStyle(PrismColorToken.inkTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                    if let original = editor.original, let reveal, original.hasPrivateKey {
+                        GroupLabel(l(.keyEditorSaved)).padding(.top, 20).padding(.bottom, 8)
+                        PrismGroup { SecretRows(content: .key(original), reveal: reveal) }
                     }
                     if !editor.isNew {
                         usage.padding(.top, 20)
@@ -81,7 +63,7 @@ struct IdentityEditorSheet: View {
         }
         .onAppear {
             if let original = editor.original, let environment {
-                reveal = SecretRevealModel(identity: original.id, environment: environment)
+                reveal = SecretRevealModel(owner: .key(original.id), environment: environment)
             }
         }
         .onDisappear { reveal?.hideAll() }
@@ -89,30 +71,9 @@ struct IdentityEditorSheet: View {
 
     private var storageNote: String {
         switch environment?.secretStatus ?? .keychain {
-        case .keychain: l(.identityEditorStorageKeychain)
-        case .loginKeychain: l(.identityEditorStorageLoginKeychain)
-        case .temporary: l(.identityEditorStorageMemory)
-        }
-    }
-
-    private var passwordSection: some View {
-        PrismGroup {
-            ToggleRow(
-                l(.identityEditorAskEveryTime),
-                subtitle: editor.asksEveryTime ? l(.identityEditorAskEveryTimeNote) : nil,
-                isOn: $editor.asksEveryTime
-            )
-            if !editor.asksEveryTime {
-                FormRow(l(.secretPassword), labelWidth: EditorMetrics.labelWidth) {
-                    PrismTextField(
-                        nil, text: $editor.password,
-                        prompt: editor.hasSavedSecret ? l(.identityEditorPasswordKeep) : l(.identityEditorPasswordPrompt),
-                        error: editor.error(.password).map { l($0) },
-                        monospaced: true, isSecure: true
-                    )
-                    .accessibilityLabel(Text(verbatim: l(.secretPassword)))
-                }
-            }
+        case .keychain: l(.secretStorageKeychain)
+        case .loginKeychain: l(.secretStorageLoginKeychain)
+        case .temporary: l(.secretStorageMemory)
         }
     }
 
@@ -122,13 +83,13 @@ struct IdentityEditorSheet: View {
             case .imported(let info):
                 PrismGroup {
                     SummaryRow(
-                        l(.identityEditorKeyReady, info.keyType),
+                        l(.keyEditorKeyReady, info.keyType),
                         detail: info.fingerprint,
                         systemImage: "key.fill",
                         color: .green,
                         horizontalPadding: PrismSpacing.s12
                     ) {
-                        Button { editor.clearImportedKey(); pastedKey = "" } label: { Text(verbatim: l(.identityEditorKeyReplace)) }
+                        Button { editor.clearImportedKey(); pastedKey = "" } label: { Text(verbatim: l(.keyEditorKeyReplace)) }
                             .buttonStyle(.prism(.secondary, size: .small))
                     }
                 }
@@ -139,7 +100,7 @@ struct IdentityEditorSheet: View {
                 PrismGroup {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
-                        Text(verbatim: l(.identityEditorKeyChecking)).foregroundStyle(PrismColorToken.inkSecondary)
+                        Text(verbatim: l(.keyEditorKeyChecking)).foregroundStyle(PrismColorToken.inkSecondary)
                         Spacer()
                     }
                     .padding(12)
@@ -148,8 +109,8 @@ struct IdentityEditorSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     PrismTextArea(
                         text: $pastedKey,
-                        prompt: editor.hasSavedSecret ? l(.identityEditorKeyKeep) : l(.identityEditorKeyPrompt),
-                        accessibilityLabel: l(.identityEditorKeyPaste),
+                        prompt: editor.hasSavedKey ? l(.keyEditorKeyKeep) : l(.keyEditorKeyPrompt),
+                        accessibilityLabel: l(.keyEditorKeyPaste),
                         error: editor.error(.key).map { l($0) },
                         monospaced: true
                     )
@@ -161,20 +122,20 @@ struct IdentityEditorSheet: View {
                         }
                     HStack(spacing: 8) {
                         Button { isImportingFile = true } label: {
-                            Label { Text(verbatim: l(.identityEditorKeyChoose)) } icon: { Image(systemName: "folder") }
+                            Label { Text(verbatim: l(.keyEditorKeyChoose)) } icon: { Image(systemName: "folder") }
                         }
                         .buttonStyle(.prism(.secondary, size: .small))
                         if !pastedKey.isEmpty {
-                            Button { Task { await editor.importKey(text: pastedKey) } } label: { Text(verbatim: l(.identityEditorKeyCheck)) }
+                            Button { Task { await editor.importKey(text: pastedKey) } } label: { Text(verbatim: l(.keyEditorKeyCheck)) }
                                 .buttonStyle(.prism(.secondary, size: .small))
                         }
                         Spacer()
-                        Text(verbatim: l(.identityEditorKeyTypes))
+                        Text(verbatim: l(.keyEditorKeyTypes))
                             .font(.system(size: 11.5))
                             .foregroundStyle(PrismColorToken.inkTertiary)
                     }
                 }
-                if editor.hasSavedSecret, editor.original?.hasPassphrase == true {
+                if editor.hasSavedKey, editor.original?.hasPassphrase == true {
                     passphraseField(required: false)
                 }
             }
@@ -187,32 +148,26 @@ struct IdentityEditorSheet: View {
                 FormRow(l(.secretPassphrase), labelWidth: EditorMetrics.labelWidth) {
                     PrismTextField(
                         nil, text: $editor.passphrase,
-                        prompt: editor.hasSavedPassphrase && !required ? l(.identityEditorPassphraseKeep) : l(.identityEditorPassphrasePrompt),
+                        prompt: editor.hasSavedPassphrase && !required ? l(.keyEditorPassphraseKeep) : l(.keyEditorPassphrasePrompt),
                         error: editor.error(.passphrase).map { l($0) },
                         monospaced: true, isSecure: true
                     )
                     .accessibilityLabel(Text(verbatim: l(.secretPassphrase)))
                 }
                 if !required, editor.original?.hasPassphrase == true {
-                    ToggleRow(l(.identityEditorPassphraseRemove), isOn: $editor.removePassphrase)
+                    ToggleRow(l(.keyEditorPassphraseRemove), isOn: $editor.removePassphrase)
                 }
             }
-            Text(verbatim: l(.identityEditorPassphraseNote))
+            Text(verbatim: l(.keyEditorPassphraseNote))
                 .font(.system(size: 11.5))
                 .foregroundStyle(PrismColorToken.inkTertiary)
         }
     }
 
-    private var agentSection: some View {
-        PrismGroup {
-            SummaryRow(l(.secretAgent), detail: l(.identityEditorAgentNote), systemImage: "person.badge.key", color: .teal, detailLineLimit: 2, horizontalPadding: PrismSpacing.s12) { EmptyView() }
-        }
-    }
-
     private var usage: some View {
-        let hosts = editor.hostsUsingIdentity
+        let hosts = editor.hostsUsingKey
         return VStack(alignment: .leading, spacing: 8) {
-            GroupLabel(l(.identityHostsCount, hosts.count))
+            GroupLabel(l(.keyHostsCount, hosts.count))
             if !hosts.isEmpty {
                 Text(verbatim: hosts.map(\.label).formatted(.list(type: .and).locale(l.locale)))
                     .font(PrismTextStyle.caption.font)

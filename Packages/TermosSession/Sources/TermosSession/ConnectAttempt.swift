@@ -13,7 +13,7 @@ final class ConnectAttempt {
     private var pending: (id: Int, continuation: CheckedContinuation<SSHPromptResponse, Never>, prompt: SessionPrompt)?
     private var nextPromptID = 0
     /// Secrets the user asked to keep, written once the attempt succeeds.
-    private(set) var saves: [(identity: UUID, secret: TypedSecret)] = []
+    private(set) var saves: [(owner: SecretOwner, secret: TypedSecret)] = []
     /// Passphrases typed in this attempt, reused when the next credential loads the same
     /// key. `used` holds the credentials that got the value; a credential that asks again
     /// was given a wrong passphrase.
@@ -108,15 +108,15 @@ final class ConnectAttempt {
     private func record(_ value: String, save: Bool, for prompt: SessionPrompt) {
         switch prompt {
         case .password(let hop, true, _) where save:
-            if let identity = hop.identityID {
-                saves.removeAll { $0.identity == identity }
-                saves.append((identity, .password(value)))
+            if let owner = hop.passwordOwner {
+                saves.removeAll { $0.owner == owner }
+                saves.append((owner, .password(value)))
             }
         case .passphrase(let hop, _, let canSave, _):
             if let key = Self.passphraseKey(prompt) { passphrases[key] = (value, Set([pendingCredential].compactMap { $0 })) }
-            if save, canSave, let identity = hop?.identityID {
-                saves.removeAll { $0.identity == identity }
-                saves.append((identity, .passphrase(value)))
+            if save, canSave, let owner = hop?.passphraseOwner {
+                saves.removeAll { $0.owner == owner }
+                saves.append((owner, .passphrase(value)))
             }
         default:
             break
@@ -160,10 +160,10 @@ final class ConnectAttempt {
             return .hostKeyChanged(hop: hop(for: endpoint), keyType: keyType, oldFingerprint: old, newFingerprint: new)
         case .passwordAttempt(let endpoint, let index, let attempt):
             let hop = route.hops.indices.contains(index) ? route.hops[index] : hop(for: endpoint)
-            return .password(hop: hop, canSave: hop.identityKind == .password && hop.identityID != nil, attempt: attempt)
+            return .password(hop: hop, canSave: hop.passwordOwner != nil, attempt: attempt)
         case .keyPassphrase(let endpoint, let index, _, let fingerprint):
             let hop = route.hops.indices.contains(index) ? route.hops[index] : hop(for: endpoint)
-            return .passphrase(hop: hop, keyDescription: "", canSave: hop.identityID != nil, fingerprint: fingerprint)
+            return .passphrase(hop: hop, keyDescription: "", canSave: hop.passphraseOwner != nil, fingerprint: fingerprint)
         case .keyboardInteractive(let endpoint, let index, let challenge, let text):
             let hop = route.hops.indices.contains(index) ? route.hops[index] : hop(for: endpoint)
             return .keyboardInteractive(hop: hop, challenge: challenge, text: text)

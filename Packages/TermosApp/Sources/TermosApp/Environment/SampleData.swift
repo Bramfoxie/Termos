@@ -3,7 +3,7 @@ import TermosCore
 import TermosDesign
 import TermosStore
 
-/// Hosts, folders, identities, forwards and routes for `--termos-sample-data`, matching the mockup.
+/// Hosts, folders, keys, forwards and routes for `--termos-sample-data`, matching the mockup.
 /// Seeded into an in-memory store only; the key texts are placeholders, not usable keys.
 @MainActor
 enum SampleData {
@@ -12,10 +12,17 @@ enum SampleData {
         var hostname: String
         var port = 22
         var folder: String?
-        var identity: String
+        var login: String
         var color: HostColor
         var symbol: HostSymbol
         var os: String
+    }
+
+    private struct Login {
+        var user: String
+        var method: HostAuthMethod
+        var key: String?
+        var password: String?
     }
 
     static func seed(into environment: AppEnvironment) async {
@@ -45,39 +52,43 @@ enum SampleData {
             name: "Monitoring", symbol: "chart.line.uptrend.xyaxis", color: .orange, kind: .forwards
         ))
 
-        var identityIDs: [String: UUID] = [:]
-        let key = { (type: String, fingerprint: String) -> SecretInput in
-            .privateKey(
+        let key = { (type: String, fingerprint: String) -> PrivateKeyInput in
+            PrivateKeyInput(
                 text: "-----BEGIN OPENSSH PRIVATE KEY-----\nsample-\(type)-key\n-----END OPENSSH PRIVATE KEY-----\n",
                 keyInfo: ImportedKey(isEncrypted: false, keyType: type, fingerprint: fingerprint)
             )
         }
-        let identities: [(String, String, IdentityKind, SecretInput?, String?)] = [
-            ("deploy", "deploy", .key, key("ED25519", "SHA256:9vQx3T1mLk0P2wYc8rAe4Zs7uNfH6bJd"), "correct horse"),
-            ("ops", "ops", .password, .password("Tq8#vR2!mW4p-Lz"), nil),
-            ("admin", "admin", .password, .password("nas-admin-2026"), nil),
-            ("root agent", "root", .agent, nil, nil),
-            ("ci", "ci", .key, key("ECDSA", "SHA256:Hc2Lw9Qp4Rt7Yx1Ze5Ab8Cd3Ef6Gh0Ij"), nil),
-            ("postgres", "postgres", .password, .password("pg-sample-pass"), nil),
-            ("core", "core", .agent, nil, nil),
-            ("builder", "builder", .key, key("RSA", "SHA256:Lm4Np7Qr0St3Uv6Wx9Yz2Ab5Cd8Ef1Gh"), nil),
+        let keys: [(String, PrivateKeyInput, String?)] = [
+            ("deploy", key("ED25519", "SHA256:9vQx3T1mLk0P2wYc8rAe4Zs7uNfH6bJd"), "correct horse"),
+            ("ci", key("ECDSA", "SHA256:Hc2Lw9Qp4Rt7Yx1Ze5Ab8Cd3Ef6Gh0Ij"), nil),
+            ("builder", key("RSA", "SHA256:Lm4Np7Qr0St3Uv6Wx9Yz2Ab5Cd8Ef1Gh"), nil),
         ]
-        for (name, username, kind, secret, passphrase) in identities {
-            let identity = try await environment.identities.create(NewIdentity(name: name, username: username, kind: kind, secret: secret, passphrase: passphrase))
-            identityIDs[name] = identity.id
+        var keyIDs: [String: UUID] = [:]
+        for (name, privateKey, passphrase) in keys {
+            keyIDs[name] = try await environment.keys.create(NewKey(name: name, privateKey: privateKey, passphrase: passphrase)).id
         }
+        let logins: [String: Login] = [
+            "deploy": Login(user: "deploy", method: .key, key: "deploy"),
+            "ops": Login(user: "ops", method: .password, password: "Tq8#vR2!mW4p-Lz"),
+            "admin": Login(user: "admin", method: .password, password: "nas-admin-2026"),
+            "root agent": Login(user: "root", method: .agent),
+            "ci": Login(user: "ci", method: .key, key: "ci"),
+            "postgres": Login(user: "postgres", method: .password, password: "pg-sample-pass"),
+            "core": Login(user: "core", method: .agent),
+            "builder": Login(user: "builder", method: .key, key: "builder"),
+        ]
 
         let hosts: [HostSeed] = [
-            HostSeed(label: "api-eu-1", hostname: "10.0.4.12", folder: "Production", identity: "deploy", color: .coral, symbol: .bolt, os: "Ubuntu 24.04"),
-            HostSeed(label: "edge-proxy", hostname: "edge.example.com", folder: "Production", identity: "root agent", color: .amber, symbol: .globe, os: "Alpine 3.20"),
-            HostSeed(label: "build-mac", hostname: "mac-mini.local", folder: "Homelab", identity: "builder", color: .indigo, symbol: .mini, os: "macOS 26.1"),
-            HostSeed(label: "nas", hostname: "192.168.1.40", folder: "Homelab", identity: "admin", color: .green, symbol: .drive, os: "Debian 12"),
-            HostSeed(label: "db-primary", hostname: "10.0.6.20", folder: "Databases", identity: "postgres", color: .teal, symbol: .database, os: "Ubuntu 22.04"),
-            HostSeed(label: "staging-web", hostname: "staging.example.com", folder: "Staging", identity: "deploy", color: .violet, symbol: .flask, os: "Ubuntu 24.04"),
-            HostSeed(label: "k8s-node-2", hostname: "10.0.5.22", folder: "Production", identity: "core", color: .blue, symbol: .rack, os: "Flatcar 4081"),
-            HostSeed(label: "acme-shop", hostname: "shop.example.com", port: 2222, folder: "Clients", identity: "deploy", color: .violet, symbol: .briefcase, os: "Ubuntu 22.04"),
-            HostSeed(label: "grafana", hostname: "metrics.example.com", folder: "Production", identity: "ops", color: .orange, symbol: .chart, os: "Debian 12"),
-            HostSeed(label: "ci-runner-03", hostname: "10.0.9.11", folder: "Staging", identity: "ci", color: .indigo, symbol: .hammer, os: "Linux 6.8"),
+            HostSeed(label: "api-eu-1", hostname: "10.0.4.12", folder: "Production", login: "deploy", color: .coral, symbol: .bolt, os: "Ubuntu 24.04"),
+            HostSeed(label: "edge-proxy", hostname: "edge.example.com", folder: "Production", login: "root agent", color: .amber, symbol: .globe, os: "Alpine 3.20"),
+            HostSeed(label: "build-mac", hostname: "mac-mini.local", folder: "Homelab", login: "builder", color: .indigo, symbol: .mini, os: "macOS 26.1"),
+            HostSeed(label: "nas", hostname: "192.168.1.40", folder: "Homelab", login: "admin", color: .green, symbol: .drive, os: "Debian 12"),
+            HostSeed(label: "db-primary", hostname: "10.0.6.20", folder: "Databases", login: "postgres", color: .teal, symbol: .database, os: "Ubuntu 22.04"),
+            HostSeed(label: "staging-web", hostname: "staging.example.com", folder: "Staging", login: "deploy", color: .violet, symbol: .flask, os: "Ubuntu 24.04"),
+            HostSeed(label: "k8s-node-2", hostname: "10.0.5.22", folder: "Production", login: "core", color: .blue, symbol: .rack, os: "Flatcar 4081"),
+            HostSeed(label: "acme-shop", hostname: "shop.example.com", port: 2222, folder: "Clients", login: "deploy", color: .violet, symbol: .briefcase, os: "Ubuntu 22.04"),
+            HostSeed(label: "grafana", hostname: "metrics.example.com", folder: "Production", login: "ops", color: .orange, symbol: .chart, os: "Debian 12"),
+            HostSeed(label: "ci-runner-03", hostname: "10.0.9.11", folder: "Staging", login: "ci", color: .indigo, symbol: .hammer, os: "Linux 6.8"),
         ]
         var hostIDs: [String: UUID] = [:]
         for seed in hosts {
@@ -86,7 +97,10 @@ enum SampleData {
                 hostname: seed.hostname,
                 port: seed.port,
                 folderID: seed.folder.flatMap { folderIDs[$0] },
-                identityID: identityIDs[seed.identity],
+                username: logins[seed.login]?.user ?? "",
+                authMethod: logins[seed.login]?.method ?? .ask,
+                keyID: logins[seed.login]?.key.flatMap { keyIDs[$0] },
+                password: logins[seed.login]?.password,
                 symbol: HostSymbolCoding.encode(seed.symbol),
                 tint: Presentation.tint(for: seed.color),
                 startupCommand: seed.label == "api-eu-1" ? "tmux new -A -s main" : "",
@@ -95,6 +109,16 @@ enum SampleData {
             _ = try await environment.hosts.recordDetectedOS(seed.os, for: host.id)
             hostIDs[seed.label] = host.id
         }
+        // A host whose login moved away leaves its password in the saved passwords without a host.
+        let retired = try await environment.hosts.create(NewHost(
+            label: "old-backup", hostname: "10.0.7.3", username: "backup", authMethod: .password, password: "bk-sample-2024"
+        ))
+        var detached = HostEdit(retired)
+        detached.authMethod = .ask
+        detached.password = .detach
+        _ = try await environment.hosts.update(retired.id, detached)
+        try await environment.hosts.delete(retired.id)
+
         if let api = hostIDs["api-eu-1"], let edge = hostIDs["edge-proxy"] {
             var edit = HostEdit(try await environment.hosts.get(api))
             edit.jumpHostID = edge

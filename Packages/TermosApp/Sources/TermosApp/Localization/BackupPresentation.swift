@@ -62,7 +62,8 @@ extension BackupRecord.Kind {
         switch self {
         case .folder: .backupKindFolder
         case .host: .backupKindHost
-        case .identity: .backupKindIdentity
+        case .key: .backupKindKey
+        case .savedPassword: .backupKindSavedPassword
         case .forward: .backupKindForward
         case .route: .backupKindRoute
         }
@@ -72,7 +73,8 @@ extension BackupRecord.Kind {
         switch self {
         case .folder: "folder"
         case .host: "server.rack"
-        case .identity: "person.badge.key"
+        case .key: "key"
+        case .savedPassword: "ellipsis.rectangle"
         case .forward: "arrow.left.arrow.right"
         case .route: "point.topleft.down.to.point.bottomright.curvepath"
         }
