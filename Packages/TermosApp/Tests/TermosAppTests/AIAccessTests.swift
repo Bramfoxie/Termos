@@ -407,7 +407,8 @@ struct AIAccessTests {
         let connection = try #require(rig.transport.connections.get().last)
         connection.scriptStatus.set(1)
         let running = Task { try await rig.run(session, "sleep 600") }
-        try #require(await eventually { watch.isRunning })
+        // The session counts a command as running before it reaches the server.
+        try #require(await eventually { connection.streams.get().contains { $0.stream.input.contains("sleep 600") } })
 
         rig.center.sessions.takeOver(session)
 
