@@ -118,7 +118,8 @@ struct AITransfers {
     ) async -> (AITransferOutcome, TrackedTransfer, TransferFailure?) {
         let handle = AICancelHandle()
         let tracked = registry.engine.transfers.track(description) { handle.cancel() }
-        let task = Task { await work(tracked) }
+        // The priority of user transfers, not of the server request that asked.
+        let task = Task(priority: .userInitiated) { await work(tracked) }
         handle.task = task
         if tracked.isCancelledByUser { task.cancel() }
         var (outcome, cause) = await withTaskCancellationHandler {
