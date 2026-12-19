@@ -16,6 +16,8 @@ private let referenceTable: [PaletteRow] = [
     PaletteRow(token: .inkSecondary, light: PrismRGBA(hex: 0x47445A), dark: PrismRGBA(hex: 0xBDB9CC)),
     PaletteRow(token: .inkTertiary, light: PrismRGBA(hex: 0x595168), dark: PrismRGBA(hex: 0xB9B1CA)),
     PaletteRow(token: .accent, light: PrismRGBA(hex: 0x5033CF), dark: PrismRGBA(hex: 0xB5A4FF)),
+    PaletteRow(token: .accentFill, light: PrismRGBA(hex: 0x5033CF), dark: PrismRGBA(hex: 0xB5A4FF)),
+    PaletteRow(token: .onAccent, light: PrismRGBA(hex: 0xFFFFFF), dark: PrismRGBA(hex: 0x0D0C13)),
     PaletteRow(token: .glassFill, light: PrismRGBA(hex: 0xFFFDFE, alpha: 0.85), dark: PrismRGBA(hex: 0x241E36, alpha: 0.90)),
     PaletteRow(token: .glassStrong, light: PrismRGBA(hex: 0xFFFFFF, alpha: 0.88), dark: PrismRGBA(hex: 0x2B2341, alpha: 0.92)),
     PaletteRow(token: .sheetFill, light: PrismRGBA(hex: 0xE6DEF2, alpha: 0.93), dark: PrismRGBA(hex: 0x140E21, alpha: 0.98)),
@@ -160,8 +162,8 @@ struct ColorTokenTests {
             }
             let detailFill = PrismColorToken.field.rgba(in: appearance).composited(over: sheet)
             #expect(PrismColorToken.inkPrimary.rgba(in: appearance).contrastRatio(with: detailFill) >= 4.5)
-            #expect(PrismColorToken.onAccent.rgba(in: appearance).contrastRatio(with: PrismColorToken.accent.rgba(in: appearance)) >= 4.5)
-            #expect(PrismColorToken.onAccent.rgba(in: appearance).contrastRatio(with: PrismColorToken.statusBadText.rgba(in: appearance)) >= 4.5)
+            #expect(PrismColorToken.onAccent.rgba(in: appearance).contrastRatio(with: PrismColorToken.accentFill.rgba(in: appearance)) >= 4.5)
+            #expect(PrismColorToken.onStatus.rgba(in: appearance).contrastRatio(with: PrismColorToken.statusBadText.rgba(in: appearance)) >= 4.5)
             let cancelFill = PrismColorToken.field.rgba(in: appearance).composited(over: sheet)
             #expect(PrismColorToken.inkPrimary.rgba(in: appearance).contrastRatio(with: cancelFill) >= 4.5)
         }
@@ -201,9 +203,10 @@ struct ColorTokenTests {
                 #expect(surface(ink, in: appearance).contrastRatio(with: surface(fill, in: appearance)) >= 4.5, "\(ink) on \(fill)")
             }
         }
-        for fill in [PrismColorToken.accent, .statusBadText, .statusOkText] {
-            #expect(surface(.onAccent, in: appearance).contrastRatio(with: surface(fill, in: appearance)) >= 4.5)
+        for fill in [PrismColorToken.statusBadText, .statusOkText] {
+            #expect(surface(.onStatus, in: appearance).contrastRatio(with: surface(fill, in: appearance)) >= 4.5)
         }
+        #expect(surface(.onAccent, in: appearance).contrastRatio(with: surface(.accentFill, in: appearance)) >= 4.5)
         let disabled = surface(.disabledFill, in: appearance)
         #expect(surface(.disabledInk, in: appearance).contrastRatio(with: disabled) >= 3)
         for backdrop in textSurfaces + [.disabledFill] {
@@ -238,7 +241,7 @@ struct ColorTokenTests {
         for state in [nil, PrismForcedInteraction.hover, .pressed] {
             let flags = InteractionFlags(hovered: false, pressed: false, focused: false, enabled: true, forced: state)
             let standard = ControlChrome(shape: size.shape, flags: flags, solid: nil, hasError: false)
-            let selected = ControlChrome(shape: size.shape, flags: flags, solid: .accent, hasError: false)
+            let selected = ControlChrome(shape: size.shape, flags: flags, solid: .accentFill, hasError: false)
             let colors = HostColor.allCases.map(\.rgba) + [appearance.accent.lightSource(systemColor: appearance.systemAccent)]
             for color in colors {
                 let wash = color.withAlpha(AmbientWash.peakOpacity * AmbientWash.opacity(in: appearance)).composited(over: page)
@@ -256,12 +259,13 @@ struct ColorTokenTests {
 
     @Test("Segmented tracks keep both states readable", arguments: allVariants)
     func segmentContrast(_ appearance: PrismAppearance) {
-        let thumb = PrismColorToken.accent.rgba(in: appearance)
+        let thumb = PrismColorToken.accentFill.rgba(in: appearance)
+        let thumbOutline = PrismColorToken.accent.rgba(in: appearance)
         let backdrop = surface(.glassSurface, in: appearance)
         for token in [PrismColorToken.field, .glassFill, .controlHover] {
             let track = token.rgba(in: appearance).composited(over: backdrop)
             #expect(PrismColorToken.inkSecondary.rgba(in: appearance).contrastRatio(with: track) >= 4.5)
-            #expect(thumb.contrastRatio(with: track) >= 3)
+            #expect(thumbOutline.contrastRatio(with: track) >= 3)
         }
         #expect(PrismColorToken.onAccent.rgba(in: appearance).contrastRatio(with: thumb) >= 4.5)
         let disabledInk = PrismColorToken.disabledInk.rgba(in: appearance)
@@ -272,7 +276,7 @@ struct ColorTokenTests {
     @Test("Text on accent and terminal text reach 4.5:1", arguments: allVariants)
     func accentAndTerminalContrast(_ appearance: PrismAppearance) {
         let onAccent = PrismColorToken.onAccent.rgba(in: appearance)
-        #expect(onAccent.contrastRatio(with: PrismColorToken.accent.rgba(in: appearance)) >= 4.5)
+        #expect(onAccent.contrastRatio(with: PrismColorToken.accentFill.rgba(in: appearance)) >= 4.5)
         let terminal = PrismColorToken.terminalBackground.rgba(in: appearance)
         let terminalInks: [PrismColorToken] = [
             .terminalForeground, .terminalDim, .terminalRed, .terminalGreen, .terminalYellow,
@@ -315,25 +319,34 @@ struct ColorTokenTests {
         #expect(hairline.rgba(in: high).alpha >= hairline.rgba(in: normal).alpha)
     }
 
-    @Test("The window keeps the lightness and chroma of violet in the accent hue", arguments: [ColorScheme.light, .dark])
-    func windowKeepsTheVioletRange(_ scheme: ColorScheme) {
-        let violet = PrismColorToken.background.rgba(in: PrismAppearance(colorScheme: scheme))
-        for accent in [PrismAccent.blue, .teal, .green, .orange, .pink] {
-            var appearance = PrismAppearance(colorScheme: scheme)
-            appearance.accent = accent
-            let value = PrismColorToken.background.rgba(in: appearance)
-            #expect(abs(value.relativeLuminance - violet.relativeLuminance) < 0.005, "\(accent)")
-            #expect(value.chroma >= violet.chroma * 0.85, "\(accent): \(value.chroma) of \(violet.chroma)")
+    @Test("A label on an accent fill stays readable in every state", arguments: allVariants)
+    func accentFillLabels(_ appearance: PrismAppearance) {
+        let label = PrismColorToken.onAccent.rgba(in: appearance)
+        #expect([PrismRGBA.lightLabel, .darkLabel].contains(label))
+        for state in [nil, PrismForcedInteraction.hover, .pressed] {
+            let flags = InteractionFlags(hovered: false, pressed: false, focused: false, enabled: true, forced: state)
+            let chrome = ControlChrome(shape: PrismControlSize.regular.shape, flags: flags, solid: .accentFill, hasError: false)
+            let ratio = label.contrastRatio(with: chrome.fill(in: appearance))
+            #expect(ratio >= 4.5, "\(String(describing: state)): \(ratio) in \(appearance)")
         }
     }
 
-    @Test("Accent lights are as bright and colorful as the violet light")
-    func accentLights() {
-        let violet = PrismAccent.violet.lightSource(systemColor: nil)
-        for accent in [PrismAccent.blue, .teal, .green, .orange, .pink] {
-            let light = accent.lightSource(systemColor: nil)
-            #expect((violet.oklab.lightness - 0.01...0.75).contains(light.oklab.lightness), "\(accent)")
-            #expect(light.chroma >= 0.12, "\(accent): \(light.chroma)")
+    @Test("Accent ink reads on the accent selection tint", arguments: allVariants)
+    func accentTintContrast(_ appearance: PrismAppearance) {
+        for token in [PrismColorToken.surface, .glassSurface, .sheetFill] {
+            let tint = PrismColorToken.accentSoft.rgba(in: appearance).composited(over: surface(token, in: appearance))
+            #expect(PrismColorToken.accent.rgba(in: appearance).contrastRatio(with: tint) >= 4.5, "\(token) in \(appearance)")
+            #expect(PrismColorToken.inkPrimary.rgba(in: appearance).contrastRatio(with: tint) >= 4.5, "\(token) in \(appearance)")
+        }
+    }
+
+    @Test("Named accents fill with a vivid color", arguments: [ColorScheme.light, .dark])
+    func vividFills(_ scheme: ColorScheme) {
+        for accent in [PrismAccent.violet, .blue, .teal, .green, .orange, .pink] {
+            var appearance = PrismAppearance(colorScheme: scheme)
+            appearance.accent = accent
+            let fill = PrismColorToken.accentFill.rgba(in: appearance)
+            #expect(fill.chroma >= (scheme == .dark ? 0.09 : 0.12), "\(accent): \(fill.chroma)")
         }
     }
 

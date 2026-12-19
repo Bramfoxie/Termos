@@ -59,7 +59,9 @@ private struct AccentSwatches: View {
     }
 
     private func swatch(_ accent: PrismAccent) -> some View {
-        let color = accent.swatch(in: appearance)
+        var sample = appearance
+        sample.accent = accent
+        let color = PrismColorToken.accentFill.rgba(in: sample)
         let isSelected = accent == selection
         let name = colorName(accent)
         return Button {
@@ -68,11 +70,12 @@ private struct AccentSwatches: View {
             Circle()
                 .fill(color.color)
                 .frame(width: 20, height: 20)
+                .overlay { Circle().strokeBorder(PrismColorToken.accent.color(in: sample), lineWidth: 1) }
                 .overlay {
                     if isSelected || accent == .system {
                         Image(systemName: isSelected ? "checkmark" : "desktopcomputer")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(PrismColorToken.onAccent)
+                            .foregroundStyle(PrismColorToken.onAccent.color(in: sample))
                     }
                 }
                 .padding(4)

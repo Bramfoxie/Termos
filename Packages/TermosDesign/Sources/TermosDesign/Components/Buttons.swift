@@ -79,7 +79,8 @@ extension PrismButtonStyle.Kind {
 
     var foreground: PrismColorToken {
         switch self {
-        case .primary, .destructiveProminent: .onAccent
+        case .primary: .onAccent
+        case .destructiveProminent: .onStatus
         case .destructive: .statusBadText
         case .secondary: .inkPrimary
         case .link: .accent
@@ -88,7 +89,7 @@ extension PrismButtonStyle.Kind {
 
     var solid: PrismColorToken? {
         switch self {
-        case .primary: .accent
+        case .primary: .accentFill
         case .destructiveProminent: .statusBadText
         default: nil
         }
@@ -177,7 +178,7 @@ struct PrismIconButtonBody: View {
             .font(.system(size: size.fontSize, weight: .semibold))
             .foregroundStyle(!isEnabled ? PrismColorToken.disabledInk : isActive ? .onAccent : .inkSecondary)
             .frame(width: width, height: size.height)
-            .modifier(IconButtonChrome(plain: style == .plain, size: size, flags: flags, solid: isActive ? .accent : nil))
+            .modifier(IconButtonChrome(plain: style == .plain, size: size, flags: flags, solid: isActive ? .accentFill : nil))
             .contentShape(shape)
             .onHover { isHovering = $0 }
             .focusEffectDisabled()

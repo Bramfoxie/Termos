@@ -102,7 +102,7 @@ private struct TerminalTitleBar: View {
                     }
                     .background {
                         if handle.showsFiles {
-                            Circle().fill(PrismColorToken.accent.opacity(0.16)).accessibilityHidden(true)
+                            Circle().fill(PrismColorToken.accentFill.opacity(0.16)).accessibilityHidden(true)
                         }
                     }
                     .help(Text(verbatim: l(.filesToggleHelp)))
@@ -133,10 +133,10 @@ private struct TransfersButton: View {
             if active > 0 {
                 Text(verbatim: active.formatted(.number.locale(l.locale)))
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(PrismColorToken.onAccent)
                     .padding(.horizontal, 4)
                     .frame(minWidth: 15, minHeight: 15)
-                    .background(Capsule().fill(PrismColorToken.accent))
+                    .background(Capsule().fill(PrismColorToken.accentFill))
                     .offset(x: 4, y: -3)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

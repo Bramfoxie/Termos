@@ -19,9 +19,13 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
     case inkPrimary
     case inkSecondary
     case inkTertiary
+    /// Accent text, icons, focus rings and outlines on the window and glass surfaces.
     case accent
-    /// Text and glyphs drawn on an `accent` fill.
+    case accentFill
+    /// Text and glyphs drawn on an `accentFill` fill.
     case onAccent
+    /// Text and glyphs drawn on a solid status color or a switch track.
+    case onStatus
     case accentSoft
     case accentMark
     case emojiTile
@@ -80,25 +84,9 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
             return PrismColorToken.surface.rgba(in: appearance)
         }
 
-        let entry = PrismColorTable.entry(for: self)
-        var value: PrismRGBA
-        switch (appearance.isDark, appearance.increasedContrast) {
-        case (false, false): value = entry.light
-        case (true, false): value = entry.dark
-        case (false, true): value = entry.lightContrast ?? entry.light
-        case (true, true): value = entry.darkContrast ?? entry.dark
-        }
+        var value = PrismColorTable.entry(for: self).value(in: appearance)
         if appearance.accent != .violet {
-            let tint = appearance.accent.lightSource(systemColor: appearance.systemAccent)
-            switch self {
-            case .accent, .accentSoft, .accentMark, .terminalSelection:
-                value = value.tinted(with: tint)
-            case .background, .surface, .surfaceOutline, .field, .controlHover, .controlPressed, .controlOutline,
-                 .disabledFill, .disabledInk, .disabledOutline, .glassSurface, .glassFill, .glassStrong,
-                 .glassBright, .sheetFill, .rimHighlight, .scrim:
-                value = value.rotatingHue(to: tint)
-            default: break
-            }
+            value = accented(value, in: appearance)
         }
         if appearance.reduceTransparency || appearance.increasedContrast {
             switch self {
@@ -116,6 +104,30 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
         return value
     }
 
+    /// The violet `value` of this token under another accent.
+    private func accented(_ value: PrismRGBA, in appearance: PrismAppearance) -> PrismRGBA {
+        let accent = appearance.accent
+        let fill = accent.fill(isDark: appearance.isDark, systemColor: appearance.systemAccent)
+        let source = accent.lightSource(systemColor: appearance.systemAccent)
+        switch self {
+        case .accent:
+            guard let ink = accent.ink else {
+                // A bright macOS color brightens the selection tint under the text in dark appearance.
+                let matched = value.tinted(with: source)
+                return appearance.isDark ? matched.mixed(with: .lightLabel, amount: 0.15) : matched
+            }
+            return ink.value(in: appearance)
+        case .accentFill, .accentMark: return fill
+        case .onAccent: return fill.label
+        case .accentSoft, .terminalSelection: return fill.withAlpha(value.alpha)
+        case .background, .surface, .surfaceOutline, .field, .controlHover, .controlPressed, .controlOutline,
+             .disabledFill, .disabledInk, .disabledOutline, .glassSurface, .glassFill, .glassStrong,
+             .glassBright, .sheetFill, .rimHighlight, .scrim:
+            return value.rotatingHue(to: source)
+        default: return value
+        }
+    }
+
     public func color(in appearance: PrismAppearance) -> Color {
         rgba(in: appearance).color
     }
@@ -130,6 +142,15 @@ struct PrismColorEntry {
     var dark: PrismRGBA
     var lightContrast: PrismRGBA?
     var darkContrast: PrismRGBA?
+
+    func value(in appearance: PrismAppearance) -> PrismRGBA {
+        switch (appearance.isDark, appearance.increasedContrast) {
+        case (false, false): light
+        case (true, false): dark
+        case (false, true): lightContrast ?? light
+        case (true, true): darkContrast ?? dark
+        }
+    }
 }
 
 enum PrismColorTable {
@@ -167,9 +188,9 @@ enum PrismColorTable {
             PrismColorEntry(light: c(0x47445A), dark: c(0xBDB9CC), lightContrast: c(0x2C2939), darkContrast: c(0xDCD9E8))
         case .inkTertiary:
             PrismColorEntry(light: c(0x595168), dark: c(0xB9B1CA), lightContrast: c(0x433F52), darkContrast: c(0xBDB9CC))
-        case .accent:
+        case .accent, .accentFill:
             PrismColorEntry(light: c(0x5033CF), dark: c(0xB5A4FF), lightContrast: c(0x4425CD), darkContrast: c(0xBDADFF))
-        case .onAccent:
+        case .onAccent, .onStatus:
             PrismColorEntry(light: c(0xFFFFFF), dark: c(0x0D0C13))
         case .accentSoft:
             PrismColorEntry(light: c(0x5033CF, 0.12), dark: c(0xB5A4FF, 0.18), lightContrast: c(0x4425CD, 0.16), darkContrast: c(0xBDADFF, 0.24))

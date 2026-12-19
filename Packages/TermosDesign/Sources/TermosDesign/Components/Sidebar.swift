@@ -148,7 +148,7 @@ struct SidebarRowBody: View {
 
 struct PrismSelectionStroke: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
-        PrismColorToken.accent.rgba(in: environment.prismAppearance).withAlpha(0.25).resolved
+        PrismColorToken.accentFill.rgba(in: environment.prismAppearance).withAlpha(0.25).resolved
     }
 }
 

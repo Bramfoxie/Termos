@@ -375,9 +375,9 @@ public struct HostKeyCard: View {
         let isChanged = variant == .changed
         return Image(systemName: isChanged ? "exclamationmark.shield" : "touchid")
             .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(PrismColorToken.onAccent)
+            .foregroundStyle(isChanged ? PrismColorToken.onStatus : .onAccent)
             .frame(width: PrismControlSize.regular.height, height: PrismControlSize.regular.height)
-            .background(Circle().fill(isChanged ? PrismColorToken.statusBadText : .accent))
+            .background(Circle().fill(isChanged ? PrismColorToken.statusBadText : .accentFill))
             .overlay(Circle().strokeBorder(PrismColorToken.sheetFill, lineWidth: PrismStroke.outline))
             .accessibilityHidden(true)
     }

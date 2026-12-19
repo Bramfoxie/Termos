@@ -87,7 +87,7 @@ struct FailureBadge: View {
     var body: some View {
         Text(verbatim: "!")
             .font(.system(size: diameter * 0.6, weight: .heavy))
-            .foregroundStyle(PrismColorToken.onAccent)
+            .foregroundStyle(PrismColorToken.onStatus)
             .frame(width: diameter, height: diameter)
             .background(Circle().fill(PrismColorToken.statusBadText))
     }

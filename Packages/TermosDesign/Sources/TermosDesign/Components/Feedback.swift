@@ -142,7 +142,7 @@ public struct PrismProgressBar: View {
     }
 
     private var fill: AnyShapeStyle {
-        if let tint { AnyShapeStyle(tint.color) } else { AnyShapeStyle(PrismColorToken.accent) }
+        if let tint { AnyShapeStyle(tint.color) } else { AnyShapeStyle(PrismColorToken.accentFill) }
     }
 }
 

@@ -111,7 +111,10 @@ public struct PrismSegmentedControl<Value: Hashable>: View {
         .frame(maxWidth: fillsWidth ? .infinity : nil)
         .background {
             if isSelected {
-                shape.fill(isEnabled ? PrismColorToken.accent : .surface)
+                shape.fill(isEnabled ? PrismColorToken.accentFill : .surface)
+                    .overlay {
+                        if isEnabled { shape.strokeBorder(PrismColorToken.accent, lineWidth: PrismStroke.outline) }
+                    }
                     .matchedGeometryEffect(id: "thumb", in: thumb)
             } else if isEnabled && isHovered {
                 shape.fill(PrismColorToken.controlHover)
@@ -197,7 +200,7 @@ public struct ColorSwatchPicker: View {
             }
             .padding(PrismSpacing.s4)
             .frame(width: size.height, height: size.height)
-            .controlChrome(size: size, flags: flags, solid: isSelected ? .accent : nil)
+            .controlChrome(size: size, flags: flags, solid: isSelected ? .accentFill : nil)
             .onTapGesture { if isEnabled { selection = color } }
         .onHover { hovered = $0 ? color : (hovered == color ? nil : hovered) }
             .accessibilityElement(children: .ignore)
@@ -263,7 +266,7 @@ public struct SymbolPickerGrid: View {
             }
         }
         .frame(width: size.height, height: size.height)
-        .controlChrome(size: size, flags: flags, solid: isSelected ? .accent : nil)
+        .controlChrome(size: size, flags: flags, solid: isSelected ? .accentFill : nil)
         .onTapGesture { if isEnabled { selection = symbol } }
         .onHover { hovered = $0 ? symbol : (hovered == symbol ? nil : hovered) }
             .accessibilityElement(children: .ignore)
