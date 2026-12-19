@@ -34,13 +34,27 @@ private func isClose(_ a: PrismRGBA, _ b: PrismRGBA, tolerance: Double = 0.002) 
 
 private let appearances: [PrismAppearance] = [.light, .dark]
 
-private let allVariants: [PrismAppearance] = [ColorScheme.light, .dark].flatMap { scheme in
+private let accessibilityVariants: [PrismAppearance] = [ColorScheme.light, .dark].flatMap { scheme in
     [
         PrismAppearance(colorScheme: scheme),
         PrismAppearance(colorScheme: scheme, increasedContrast: true),
         PrismAppearance(colorScheme: scheme, reduceTransparency: true),
         PrismAppearance(colorScheme: scheme, increasedContrast: true, reduceTransparency: true),
     ]
+}
+
+private let allVariants: [PrismAppearance] = accessibilityVariants.flatMap { appearance in
+    PrismAccent.allCases.flatMap { accent in
+        let systemColors: [PrismRGBA?] = accent == .system
+            ? [0x007AFF, 0xFF3B30, 0xFFCC00, 0x808080].map { PrismRGBA(hex: $0) }
+            : [nil]
+        return systemColors.map { systemColor in
+            var variant = appearance
+            variant.accent = accent
+            variant.systemAccent = systemColor
+            return variant
+        }
+    }
 }
 
 private let bodyInks: [PrismColorToken] = [
@@ -225,8 +239,9 @@ struct ColorTokenTests {
             let flags = InteractionFlags(hovered: false, pressed: false, focused: false, enabled: true, forced: state)
             let standard = ControlChrome(shape: size.shape, flags: flags, solid: nil, hasError: false)
             let selected = ControlChrome(shape: size.shape, flags: flags, solid: .accent, hasError: false)
-            for color in HostColor.allCases {
-                let wash = color.rgba.withAlpha(AmbientWash.peakOpacity * AmbientWash.opacity(in: appearance)).composited(over: page)
+            let colors = HostColor.allCases.map(\.rgba) + [appearance.accent.base(systemColor: appearance.systemAccent)]
+            for color in colors {
+                let wash = color.withAlpha(AmbientWash.peakOpacity * AmbientWash.opacity(in: appearance)).composited(over: page)
                 let backdrop = glass.composited(over: wash)
                 let standardFill = standard.fill(in: appearance).composited(over: backdrop)
                 let selectedFill = selected.fill(in: appearance).composited(over: backdrop)

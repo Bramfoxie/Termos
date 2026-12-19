@@ -6,17 +6,23 @@ public struct PrismAppearance: Hashable, Sendable {
     public var increasedContrast: Bool
     public var reduceTransparency: Bool
     public var reduceMotion: Bool
+    public var accent: PrismAccent
+    public var systemAccent: PrismRGBA?
 
     public init(
         colorScheme: ColorScheme,
         increasedContrast: Bool = false,
         reduceTransparency: Bool = false,
-        reduceMotion: Bool = false
+        reduceMotion: Bool = false,
+        accent: PrismAccent = .violet,
+        systemAccent: PrismRGBA? = nil
     ) {
         self.colorScheme = colorScheme
         self.increasedContrast = increasedContrast
         self.reduceTransparency = reduceTransparency
         self.reduceMotion = reduceMotion
+        self.accent = accent
+        self.systemAccent = systemAccent
     }
 
     public static let light = PrismAppearance(colorScheme: .light)
@@ -26,6 +32,9 @@ public struct PrismAppearance: Hashable, Sendable {
 }
 
 extension EnvironmentValues {
+    @Entry public var prismAccent: PrismAccent = .violet
+    @Entry public var prismSystemAccent: PrismRGBA? = nil
+
     /// Replaces the system Increase Contrast setting for Prism tokens below this point.
     /// The system values are read-only; previews, galleries and tests set this instead.
     @Entry public var prismIncreasedContrastOverride: Bool? = nil
@@ -39,7 +48,9 @@ extension EnvironmentValues {
             colorScheme: colorScheme,
             increasedContrast: prismIncreasedContrastOverride ?? (colorSchemeContrast == .increased),
             reduceTransparency: prismReduceTransparencyOverride ?? accessibilityReduceTransparency,
-            reduceMotion: accessibilityReduceMotion
+            reduceMotion: accessibilityReduceMotion,
+            accent: prismAccent,
+            systemAccent: prismSystemAccent
         )
     }
 }

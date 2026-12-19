@@ -47,13 +47,20 @@ enum LibraryItemReference: Transferable, Hashable, Sendable {
 struct WindowBackdrop: View {
     var colors: [HostColor]
     var intensity: Double = 1
+    @Environment(\.prismAccent) private var accent
 
     var body: some View {
         ZStack(alignment: .top) {
             Rectangle().fill(PrismColorToken.background)
-            AmbientWash(colors: colors, intensity: intensity)
-                .frame(height: 520)
-                .frame(maxHeight: .infinity, alignment: .top)
+            Group {
+                if accent == .violet {
+                    AmbientWash(colors: colors, intensity: intensity)
+                } else {
+                    AmbientWash(intensity: intensity)
+                }
+            }
+            .frame(height: 520)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
@@ -263,6 +270,19 @@ extension View {
 
 /// Localized names of colors, symbols and enum values used by pickers and VoiceOver.
 extension Localizer {
+    func accentName(_ accent: PrismAccent) -> String {
+        switch accent {
+        case .violet: self(.colorViolet)
+        case .blue: self(.colorBlue)
+        case .teal: self(.colorTeal)
+        case .green: self(.colorGreen)
+        case .orange: self(.colorOrange)
+        case .pink: self(.colorPink)
+        case .graphite: self(.colorGraphite)
+        case .system: self(.settingsLanguageSystem)
+        }
+    }
+
     func colorName(_ color: HostColor) -> String {
         switch color {
         case .coral: self(.colorCoral)

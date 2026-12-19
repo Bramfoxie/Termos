@@ -23,6 +23,7 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
     /// Text and glyphs drawn on an `accent` fill.
     case onAccent
     case accentSoft
+    case accentMark
     case glassSurface
     case glassFill
     case glassStrong
@@ -85,6 +86,18 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
         case (true, false): value = entry.dark
         case (false, true): value = entry.lightContrast ?? entry.light
         case (true, true): value = entry.darkContrast ?? entry.dark
+        }
+        if appearance.accent != .violet {
+            let tint = appearance.accent.base(systemColor: appearance.systemAccent)
+            switch self {
+            case .accent, .accentSoft, .accentMark, .terminalSelection:
+                value = value.tinted(with: tint)
+            case .background, .surface, .surfaceOutline, .field, .controlHover, .controlPressed, .controlOutline,
+                 .disabledFill, .disabledInk, .disabledOutline, .glassSurface, .glassFill, .glassStrong,
+                 .glassBright, .sheetFill, .rimHighlight, .scrim:
+                value = value.harmonized(with: tint)
+            default: break
+            }
         }
         if appearance.reduceTransparency || appearance.increasedContrast {
             switch self {
@@ -159,6 +172,8 @@ enum PrismColorTable {
             PrismColorEntry(light: c(0xFFFFFF), dark: c(0x0D0C13))
         case .accentSoft:
             PrismColorEntry(light: c(0x5033CF, 0.12), dark: c(0xB5A4FF, 0.18), lightContrast: c(0x4425CD, 0.16), darkContrast: c(0xBDADFF, 0.24))
+        case .accentMark:
+            PrismColorEntry(light: c(0xB59BFF), dark: c(0xB59BFF))
         case .glassSurface:
             PrismColorEntry(light: c(0xFFFFFF, 0.845), dark: c(0x272139, 0.91))
         case .glassFill:

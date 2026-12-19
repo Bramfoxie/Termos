@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import TermosDesign
 import TermosStore
 
 /// User preferences, stored in a UserDefaults suite.
@@ -19,6 +20,7 @@ public final class AppSettings {
 
     enum Key {
         static let language = "termos.language"
+        static let accent = "termos.appearance.accent"
         static let disconnectOnLock = "termos.lifecycle.disconnectOnLock"
         static let defaultPalette = "termos.terminal.defaultPalette"
         static let fontFamily = "termos.terminal.fontFamily"
@@ -40,6 +42,7 @@ public final class AppSettings {
     @ObservationIgnored private let defaults: UserDefaults
 
     public var language: AppLanguage { didSet { defaults.set(language.rawValue, forKey: Key.language) } }
+    public var accent: PrismAccent { didSet { defaults.set(accent.rawValue, forKey: Key.accent) } }
     public var disconnectOnLock: Bool { didSet { defaults.set(disconnectOnLock, forKey: Key.disconnectOnLock) } }
     public var defaultPalette: TerminalPaletteChoice { didSet { defaults.set(defaultPalette.rawValue, forKey: Key.defaultPalette) } }
     public var fontFamily: String { didSet { defaults.set(fontFamily, forKey: Key.fontFamily) } }
@@ -82,6 +85,7 @@ public final class AppSettings {
     public init(defaults: UserDefaults) {
         self.defaults = defaults
         language = defaults.string(forKey: Key.language).flatMap(AppLanguage.init(rawValue:)) ?? .system
+        accent = defaults.string(forKey: Key.accent).flatMap(PrismAccent.init(rawValue:)) ?? .violet
         disconnectOnLock = defaults.object(forKey: Key.disconnectOnLock) as? Bool ?? false
         defaultPalette = (defaults.object(forKey: Key.defaultPalette) as? Int).flatMap(TerminalPaletteChoice.init(rawValue:)) ?? .automatic
         let family = defaults.string(forKey: Key.fontFamily)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

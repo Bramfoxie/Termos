@@ -1,10 +1,12 @@
 import TermosBackup
+import TermosDesign
 import TermosStore
 
 extension AppSettings {
     var backupSettings: BackupSettings {
         var backup = BackupSettings()
         backup.language = language.rawValue
+        backup.accent = accent.rawValue
         backup.disconnectOnLock = disconnectOnLock
         backup.defaultPalette = defaultPalette.rawValue
         backup.fontFamily = fontFamily
@@ -26,6 +28,7 @@ extension AppSettings {
 
     func restoreBackupSettings(_ backup: BackupSettings) {
         language = AppLanguage(rawValue: backup.language) ?? language
+        accent = PrismAccent(rawValue: backup.accent) ?? accent
         disconnectOnLock = backup.disconnectOnLock
         defaultPalette = TerminalPaletteChoice(rawValue: backup.defaultPalette) ?? defaultPalette
         fontFamily = backup.fontFamily

@@ -20,6 +20,11 @@ struct GeneralSettingsPane: View {
                     .fixedSize()
                 }
             }
+            SettingsSection(title: l(.settingsAppearance)) {
+                SettingsRow(title: l(.settingsAccent), subtitle: l(.settingsAccentNote), systemImage: "paintpalette") {
+                    AccentSwatches(selection: $settings.accent, title: l(.settingsAccent), colorName: l.accentName)
+                }
+            }
             SettingsSection(title: l(.settingsLock)) {
                 ToggleRow(l(.settingsDisconnectOnLock), subtitle: l(.settingsDisconnectOnLockNote), systemImage: "lock.display", isOn: $settings.disconnectOnLock)
             }
@@ -33,6 +38,57 @@ struct GeneralSettingsPane: View {
                 }
             }
         }
+    }
+}
+
+private struct AccentSwatches: View {
+    @Binding var selection: PrismAccent
+    let title: String
+    let colorName: (PrismAccent) -> String
+    @Environment(\.prismAppearance) private var appearance
+    @FocusState private var focused: PrismAccent?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(PrismAccent.allCases) { accent in
+                swatch(accent)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private func swatch(_ accent: PrismAccent) -> some View {
+        let color = accent.swatch(in: appearance)
+        let isSelected = accent == selection
+        let name = colorName(accent)
+        return Button {
+            selection = accent
+        } label: {
+            Circle()
+                .fill(color.color)
+                .frame(width: 20, height: 20)
+                .overlay {
+                    if isSelected || accent == .system {
+                        Image(systemName: isSelected ? "checkmark" : "desktopcomputer")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(PrismColorToken.onAccent)
+                    }
+                }
+                .padding(4)
+                .background {
+                    if isSelected { Circle().strokeBorder(PrismColorToken.accent, lineWidth: 1) }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .focusable()
+        .focused($focused, equals: accent)
+        .focusEffectDisabled()
+        .prismFocusRing(focused == accent, in: Circle())
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

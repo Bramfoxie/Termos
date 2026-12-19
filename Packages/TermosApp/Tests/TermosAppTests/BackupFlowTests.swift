@@ -151,6 +151,7 @@ struct BackupFlowTests {
     @Test func mappingCoversEveryStoredPreferenceInBothDirections() {
         let source = AppSettings(defaults: makeDefaults())
         source.language = .russian
+        source.accent = .orange
         source.disconnectOnLock = true
         source.defaultPalette = .day
         source.fontFamily = "Menlo"

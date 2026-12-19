@@ -6,6 +6,7 @@ import TermosStore
 struct SidebarView: View {
     @Bindable var model: WindowModel
     @Environment(\.localizer) private var l
+    @Environment(\.prismAppearance) private var appearance
     @Environment(\.openSettings) private var openSettings
     @FocusState private var listFocused: Bool
     /// The list takes focus at launch without any key press. The ring shows only
@@ -149,7 +150,7 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             PrismHairline()
             HStack(spacing: 10) {
-                BrandMark(size: 28, tileColor: PrismRGBA(hex: 0xB59BFF))
+                BrandMark(size: 28, tileColor: PrismColorToken.accentMark.rgba(in: appearance))
                     .accessibilityHidden(true)
                 Text(verbatim: "Termos")
                     .font(.system(size: 14, weight: .bold))

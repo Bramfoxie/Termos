@@ -47,14 +47,26 @@ private struct AppRootModifier: ViewModifier {
     let environment: AppEnvironment
     let localizer: Localizer
 
+    @State private var systemAccent = readSystemAccent()
+
     func body(content: Content) -> some View {
         content
             .environment(\.appEnvironment, environment)
             .environment(\.localizer, localizer)
             .environment(\.locale, localizer.locale)
+            .environment(\.prismAccent, environment.settings.accent)
+            .environment(\.prismSystemAccent, systemAccent)
             .preferredColorScheme(colorScheme)
             .tint(PrismColorToken.accent)
+            .onReceive(NotificationCenter.default.publisher(for: NSColor.systemColorsDidChangeNotification)) { _ in
+                systemAccent = Self.readSystemAccent()
+            }
             .task { await environment.start() }
+    }
+
+    private static func readSystemAccent() -> PrismRGBA? {
+        guard let color = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return nil }
+        return PrismRGBA(red: color.redComponent, green: color.greenComponent, blue: color.blueComponent)
     }
 
     private var colorScheme: ColorScheme? {

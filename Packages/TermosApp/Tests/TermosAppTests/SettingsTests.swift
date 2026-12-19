@@ -10,6 +10,7 @@ struct SettingsTests {
     @Test func defaultsOnFirstLaunch() {
         let settings = AppSettings(defaults: makeDefaults())
         #expect(settings.language == .system)
+        #expect(settings.accent == .violet)
         #expect(settings.fontFamily == "SF Mono")
         #expect(settings.fontSize == 13)
         #expect(settings.scrollbackLines == 10_000)
@@ -23,6 +24,7 @@ struct SettingsTests {
         let defaults = makeDefaults()
         let settings = AppSettings(defaults: defaults)
         settings.language = .russian
+        settings.accent = .system
         settings.disconnectOnLock = true
         settings.defaultPalette = .day
         settings.fontFamily = "Menlo"
@@ -41,6 +43,7 @@ struct SettingsTests {
 
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.language == .russian)
+        #expect(reloaded.accent == .system)
         #expect(reloaded.disconnectOnLock)
         #expect(reloaded.defaultPalette == .day)
         #expect(reloaded.fontFamily == "Menlo")
@@ -80,11 +83,13 @@ struct SettingsTests {
         defaults.set(7, forKey: "termos.terminal.scrollbackLines")
         defaults.set(99.0, forKey: "termos.terminal.fontSize")
         defaults.set("klingon", forKey: "termos.language")
+        defaults.set("unknown", forKey: AppSettings.Key.accent)
         defaults.set(12, forKey: "termos.ai.port")
         let settings = AppSettings(defaults: defaults)
         #expect(settings.scrollbackLines == 1_000)
         #expect(settings.fontSize == 32)
         #expect(settings.language == .system)
+        #expect(settings.accent == .violet)
         #expect(settings.aiPort == 1_024)
     }
 
