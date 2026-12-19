@@ -256,8 +256,8 @@ public struct PinnedHostCard: View {
     }
 }
 
-/// A host in a list: tile, name, address, OS, then the status, or the last use of a host
-/// without one.
+/// A host in a list: tile, name, address, the status or the last use of a host without one,
+/// and the OS at the trailing end.
 public struct HostListRow: View {
     var host: HostSummary
     var status: ConnectionStatus
@@ -280,7 +280,7 @@ public struct HostListRow: View {
 
     public var body: some View {
         Button(action: action) {
-            ColumnsLayout([.fixed(28), .flexible(1.3), .fixed(164), .flexible(1), .fixed(110)]) {
+            ColumnsLayout([.fixed(28), .flexible(1.3), .fixed(164), .flexible(0.8), .fixed(132)]) {
                 HostTile(symbol: host.symbol, color: host.color, size: 28)
                 Text(verbatim: host.name)
                     .font(.system(size: 13, weight: .semibold))
@@ -294,12 +294,6 @@ public struct HostListRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .anchorPreference(key: AddressCellBounds.self, value: .bounds) { $0 }
                 Group {
-                    if let os = host.os, let osName = host.osName {
-                        OSLabel(osName, glyph: os)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Group {
                     if let statusText {
                         StatusLabel(statusText, status: status)
                     } else {
@@ -309,6 +303,12 @@ public struct HostListRow: View {
                     }
                 }
                 .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                Group {
+                    if let os = host.os, let osName = host.osName {
+                        OSLabel(osName, glyph: os)
+                    }
+                }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(9)
