@@ -135,10 +135,27 @@ public enum StoreUsage {
 /// A copy of a store file taken before a migration changes it, so a bad migration can be undone
 /// by replacing the store files with the copy.
 public enum StoreBackup {
-    /// The copy of a store of schema version `major`: `Termos-backup-v2.store` next to `storeURL`.
-    /// It is a single file without `-wal` or `-shm`.
-    public static func backupURL(for storeURL: URL, major: Int) -> URL {
-        storeURL.deletingLastPathComponent().appendingPathComponent("Termos-backup-v\(major).store")
+    /// The copy of a store of schema version `major` taken on `date`, next to `storeURL`:
+    /// `Termos-backup-v3-2026-12-19.store`. It is a single file without `-wal` or `-shm`.
+    public static func backupURL(for storeURL: URL, major: Int, date: Date = Date()) -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return storeURL.deletingLastPathComponent()
+            .appendingPathComponent("Termos-backup-v\(major)-\(formatter.string(from: date)).store")
+    }
+
+    /// A finished copy of version `major` next to `storeURL`, dated or of the undated form
+    /// `Termos-backup-v2.store` that earlier builds wrote.
+    public static func existingBackup(for storeURL: URL, major: Int) -> URL? {
+        let directory = storeURL.deletingLastPathComponent()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let undated = "Termos-backup-v\(major).store"
+        let datedPrefix = "Termos-backup-v\(major)-"
+        let name = names.sorted().first { name in
+            name == undated || (name.hasPrefix(datedPrefix) && name.hasSuffix(".store"))
+        }
+        return name.map { directory.appendingPathComponent($0) }
     }
 
     /// The schema major version of a store file that needs a migration, or nil for a missing,
@@ -162,10 +179,10 @@ public enum StoreBackup {
     @discardableResult
     public static func preserveBeforeMigration(of storeURL: URL) throws -> URL? {
         guard let major = versionNeedingMigration(of: storeURL) else { return nil }
+        guard existingBackup(for: storeURL, major: major) == nil else { return nil }
         let backup = backupURL(for: storeURL, major: major)
         let files = FileManager.default
-        guard !files.fileExists(atPath: backup.path) else { return nil }
-        removeLeftovers(of: backup)
+        removeLeftovers(major: major, in: backup.deletingLastPathComponent())
         let staging = backup.deletingLastPathComponent()
             .appendingPathComponent(".\(backup.lastPathComponent).partial-\(UUID().uuidString)")
         do {
@@ -178,16 +195,16 @@ public enum StoreBackup {
         return backup
     }
 
-    /// Removes partial copies and the `-wal` and `-shm` files of a copy that does not exist.
-    private static func removeLeftovers(of backup: URL) {
+    /// Removes partial copies of version `major` from any day, and the `-wal` and `-shm` files of
+    /// copies that do not exist. Only called while no finished copy of the version exists.
+    private static func removeLeftovers(major: Int, in directory: URL) {
         let files = FileManager.default
-        let directory = backup.deletingLastPathComponent()
-        let partialPrefix = ".\(backup.lastPathComponent).partial"
-        for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? [] where name.hasPrefix(partialPrefix) {
-            try? files.removeItem(at: directory.appendingPathComponent(name))
-        }
-        for suffix in ["-wal", "-shm"] {
-            try? files.removeItem(atPath: backup.path + suffix)
+        let partialPrefix = ".Termos-backup-v\(major)"
+        let copyPrefix = "Termos-backup-v\(major)"
+        for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? [] {
+            let partial = name.hasPrefix(partialPrefix) && name.contains(".store.partial")
+            let journal = name.hasPrefix(copyPrefix) && (name.hasSuffix(".store-wal") || name.hasSuffix(".store-shm"))
+            if partial || journal { try? files.removeItem(at: directory.appendingPathComponent(name)) }
         }
     }
 
