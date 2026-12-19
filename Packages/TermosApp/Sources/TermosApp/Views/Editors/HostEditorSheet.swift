@@ -8,6 +8,7 @@ struct HostEditorSheet: View {
     @State private var keySheet: KeyEditorModel?
     @State private var reveal: SecretRevealModel?
     @State private var showsTypedPassword = false
+    @FocusState private var menuFocused: Bool
     @Environment(\.localizer) private var l
     @Environment(\.prismAppearance) private var appearance
     @Environment(\.dismiss) private var dismiss
@@ -81,14 +82,28 @@ struct HostEditorSheet: View {
             }
             .padding(.horizontal, 6)
             .padding(.bottom, 14)
-            ForEach(Array(HostEditorModel.Tab.allCases.enumerated()), id: \.element) { index, tab in
-                SidebarRow(
-                    title(of: tab), icon: .symbol(symbol(of: tab)),
-                    trailing: editor.hasErrors(on: tab) ? .attention("!") : .none,
-                    isSelected: editor.tab == tab
-                ) { editor.tab = tab }
-                .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(HostEditorModel.Tab.allCases, id: \.self) { tab in
+                    SidebarRow(
+                        title(of: tab), icon: .symbol(symbol(of: tab)),
+                        trailing: editor.hasErrors(on: tab) ? .attention("!") : .none,
+                        isSelected: editor.tab == tab
+                    ) { editor.tab = tab }
+                    .focusable(false)
+                    .prismFocusRing(menuFocused && editor.tab == tab, in: RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous))
+                }
             }
+            // One focus stop behind the rows: rows inside a focused view would all read
+            // isFocused as true and each draw a focus ring.
+            .background {
+                Color.clear
+                    .focusable()
+                    .focused($menuFocused)
+                    .focusEffectDisabled()
+                    .onKeyPress(.upArrow) { editor.moveTab(by: -1); return .handled }
+                    .onKeyPress(.downArrow) { editor.moveTab(by: 1); return .handled }
+            }
+            .accessibilityElement(children: .contain)
             Spacer()
         }
         .padding(.horizontal, 10)

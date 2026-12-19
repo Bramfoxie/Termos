@@ -123,6 +123,13 @@ public final class HostEditorModel: Identifiable {
 
     public func error(_ field: Field) -> StoreError? { errors[field] }
 
+    /// Moves to the tab `offset` places away in tab order, stopping at the first and last.
+    public func moveTab(by offset: Int) {
+        let tabs = Tab.allCases
+        guard let index = tabs.firstIndex(of: tab) else { return }
+        tab = tabs[min(max(index + offset, 0), tabs.count - 1)]
+    }
+
     public func hasErrors(on tab: Tab) -> Bool {
         errors.keys.contains { Self.tab(for: $0) == tab }
     }

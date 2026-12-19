@@ -206,6 +206,18 @@ struct HostLibraryTests {
         #expect(HostEditorModel.tab(for: .general) == nil)
     }
 
+    @Test func arrowsStepThroughTheEditorTabsAndStopAtTheEnds() async throws {
+        let environment = try await makeEnvironment()
+        let editor = HostEditorModel(newIn: nil, environment: environment)
+        #expect(editor.tab == .general)
+        editor.moveTab(by: -1)
+        #expect(editor.tab == .general)
+        editor.moveTab(by: 1)
+        #expect(editor.tab == .login)
+        for _ in 0..<10 { editor.moveTab(by: 1) }
+        #expect(editor.tab == .advanced)
+    }
+
     @Test func launchScreensOpenEveryEditorTab() {
         let screens = HostEditorModel.Tab.allCases.compactMap { tab in
             LaunchScreen.allCases.first { $0.hostEditorTab == tab }
