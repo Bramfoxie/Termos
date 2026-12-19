@@ -322,13 +322,14 @@ struct HomeView: View {
 
 struct LayoutPicker: View {
     @Binding var layout: CollectionLayout
+    var size: PrismControlSize = .regular
     @Environment(\.localizer) private var l
 
     var body: some View {
         PrismSegmentedControl(selection: $layout, segments: [
             PrismSegment(.grid, systemImage: "square.grid.2x2", accessibilityLabel: l(.layoutGrid)),
             PrismSegment(.list, systemImage: "list.bullet", accessibilityLabel: l(.layoutList)),
-        ])
+        ], size: size)
         .accessibilityLabel(Text(verbatim: l(.layoutLabel)))
         .help(Text(verbatim: l(.layoutLabel)))
     }

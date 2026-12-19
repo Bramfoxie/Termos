@@ -25,47 +25,54 @@ struct HostsView: View {
     var body: some View {
         let hosts = model.visibleHosts
         let scope = model.canReorder ? hosts.map(\.id) : nil
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header.padding(.bottom, 20)
-                StorageWarningBanner().padding(.bottom, 16)
-                if model.members.isEmpty && !model.showsSections {
-                    emptyFolder
-                    if model.folderID != nil {
-                        NewSectionButton(model: model, window: window).padding(.top, PrismSpacing.s16)
-                    }
-                } else if hosts.isEmpty && (model.isSearching || !model.showsSections) {
-                    ServiceEmptyCard(systemImage: "magnifyingglass", title: l(.hostsNoMatchTitle), message: l(.hostsNoMatchMessage, model.searchText)) {
-                        EmptyView()
-                    }
-                } else if model.showsSections, let folderID = model.folderID {
-                    TimelineView(.everyMinute) { context in
-                        sectioned(folderID: folderID, now: context.date)
-                    }
-                } else {
-                    TimelineView(.everyMinute) { context in
-                        if environment.settings.homeLayout == .grid {
-                            HostTileGrid(minimumColumnWidth: 190) {
-                                ForEach(hosts) { host in
-                                    HostCard(host: host, window: window, reorderScope: scope, now: context.date)
-                                }
+        ScreenScaffold {
+            topBar
+        } content: {
+            ScrollView {
+                content(hosts: hosts, scope: scope)
+            }
+        }
+        .background(WindowBackdrop(colors: folderColor.map { [$0] } ?? [.violet, .teal], intensity: 0.8))
+    }
+
+    private func content(hosts: [HostSnapshot], scope: [UUID]?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            StorageWarningBanner().padding(.bottom, 16)
+            if model.members.isEmpty && !model.showsSections {
+                emptyFolder
+                if model.folderID != nil {
+                    NewSectionButton(model: model, window: window).padding(.top, PrismSpacing.s16)
+                }
+            } else if hosts.isEmpty && (model.isSearching || !model.showsSections) {
+                ServiceEmptyCard(systemImage: "magnifyingglass", title: l(.hostsNoMatchTitle), message: l(.hostsNoMatchMessage, model.searchText)) {
+                    EmptyView()
+                }
+            } else if model.showsSections, let folderID = model.folderID {
+                TimelineView(.everyMinute) { context in
+                    sectioned(folderID: folderID, now: context.date)
+                }
+            } else {
+                TimelineView(.everyMinute) { context in
+                    if environment.settings.homeLayout == .grid {
+                        HostTileGrid(minimumColumnWidth: 190) {
+                            ForEach(hosts) { host in
+                                HostCard(host: host, window: window, reorderScope: scope, now: context.date)
                             }
-                        } else {
-                            GlassList {
-                                ForEach(hosts) { host in
-                                    HostRow(host: host, window: window, reorderScope: scope, now: context.date)
-                                }
+                        }
+                    } else {
+                        GlassList {
+                            ForEach(hosts) { host in
+                                HostRow(host: host, window: window, reorderScope: scope, now: context.date)
                             }
                         }
                     }
-                    if model.folderID != nil && !model.isSearching {
-                        NewSectionButton(model: model, window: window).padding(.top, PrismSpacing.s16)
-                    }
+                }
+                if model.folderID != nil && !model.isSearching {
+                    NewSectionButton(model: model, window: window).padding(.top, PrismSpacing.s16)
                 }
             }
-            .pageInsets()
         }
-        .background(WindowBackdrop(colors: folderColor.map { [$0] } ?? [.violet, .teal], intensity: 0.8))
+        .screenContentInsets()
     }
 
     private func sectioned(folderID: UUID, now: Date) -> some View {
@@ -110,26 +117,27 @@ struct HostsView: View {
         model.folder.map { Presentation.folderColor($0) }
     }
 
-    private var header: some View {
-        ScreenHeader(
-            overline: l(.hostsCount, model.members.count),
-            title: model.folder?.name ?? l(.sidebarAllHosts),
-            folderBadge: folderBadge
-        ) { presentation in
-            HStack(spacing: 8) {
-                if presentation == .expanded {
-                    PrismSearchField(text: $model.searchText, prompt: l(.hostsSearchShortPrompt), clearLabel: l(.commonClear), focus: $searchFocused)
-                        .frame(width: 140)
-                        .help(Text(verbatim: l(.hostsSearchPrompt)))
-                        .onChange(of: window.searchFocusRequest) { _, _ in searchFocused = true }
-                } else {
-                    CompactHostSearch(text: $model.searchText, focusRequest: window.searchFocusRequest)
-                }
+    /// Search at the leading end; sort, layout, the folder menu and New host at the trailing end.
+    private var topBar: some View {
+        TopBar { presentation in
+            if presentation == .expanded {
+                PrismSearchField(
+                    text: $model.searchText, prompt: l(.hostsSearchShortPrompt), clearLabel: l(.commonClear),
+                    focus: $searchFocused, size: PrismWindowLayout.barControl
+                )
+                .frame(minWidth: 180, idealWidth: 260, maxWidth: 300)
+                .help(Text(verbatim: l(.hostsSearchPrompt)))
+                .onChange(of: window.searchFocusRequest) { _, _ in searchFocused = true }
+            } else {
+                CompactHostSearch(text: $model.searchText, focusRequest: window.searchFocusRequest)
+            }
+        } trailing: { presentation in
+            HStack(spacing: PrismSpacing.s8) {
                 sortMenu
-                LayoutPicker(layout: Bindable(environment.settings).homeLayout)
+                LayoutPicker(layout: Bindable(environment.settings).homeLayout, size: PrismWindowLayout.barControl)
                     .fixedSize()
                 if let folder = model.folder {
-                    ToolbarMenuButton(accessibilityLabel: l(.folderActions, folder.name), systemImage: "ellipsis") {
+                    ToolbarMenuButton(accessibilityLabel: l(.folderActions, folder.name), systemImage: "ellipsis", size: PrismWindowLayout.barControl) {
                         Button { window.editFolder(folder.id) } label: { Text(verbatim: l(.folderEdit)) }
                         Button {
                             Task { await model.newSection(title: l(.sectionNew), actions: window.actions) }
@@ -142,15 +150,10 @@ struct HostsView: View {
         }
     }
 
-    private var folderBadge: FolderBadge? {
-        guard let folder = model.folder, let color = folderColor else { return nil }
-        return FolderBadge(symbol: .system(folder.symbol), color: color, size: 30)
-    }
-
     private var sortMenu: some View {
         ToolbarMenuButton(
             accessibilityLabel: l(.hostsSortAccessibility, sortName(model.sortOrder)),
-            systemImage: "arrow.up.arrow.down"
+            systemImage: "arrow.up.arrow.down", size: PrismWindowLayout.barControl
         ) {
             Picker(selection: $model.sortOrder) {
                 ForEach(HostSortOrder.allCases) { order in
@@ -191,7 +194,7 @@ private struct CompactHostSearch: View {
     @Environment(\.localizer) private var l
 
     var body: some View {
-        PrismIconButton(systemImage: "magnifyingglass", accessibilityLabel: l(.hostsSearchShortPrompt), isActive: !text.isEmpty) {
+        TopBarIconButton(systemImage: "magnifyingglass", title: l(.hostsSearchShortPrompt), isActive: !text.isEmpty) {
             isPresented = true
         }
         .help(Text(verbatim: l(.hostsSearchPrompt)))
