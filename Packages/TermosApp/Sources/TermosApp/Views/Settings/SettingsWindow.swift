@@ -143,23 +143,33 @@ struct SettingsSection<Content: View>: View {
 
 struct SettingsHero<Trailing: View>: View {
     var systemImage: String
-    var colors: [HostColor]
+    /// Nil follows the accent.
+    var colors: [HostColor]?
     var title: String
     var message: String
     /// Each figure is a counted phrase such as "20 secrets"; its first word is drawn large.
     var figures: [String] = []
     @ViewBuilder var trailing: Trailing
+    @Environment(\.prismAppearance) private var appearance
+
+    private var tile: (fill: [Color], glyph: Color) {
+        if let colors { return (colors.map(\.color), .white) }
+        // Violet keeps its two color gradient.
+        if appearance.accent == .violet { return ([HostColor.violet.color, HostColor.blue.color], .white) }
+        let accent = appearance.accent.lightSource(systemColor: appearance.systemAccent)
+        return ([accent.color, accent.color], accent.contrastingInk.color)
+    }
 
     var body: some View {
         GlassCard(padding: 22) {
             HStack(spacing: 20) {
                 Image(systemName: systemImage)
                     .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(tile.glyph)
                     .frame(width: 64, height: 64)
                     .background {
                         RoundedRectangle(cornerRadius: PrismRadius.panel, style: .continuous)
-                            .fill(LinearGradient(colors: colors.map(\.color), startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .fill(LinearGradient(colors: tile.fill, startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
@@ -200,7 +210,7 @@ struct SettingsHero<Trailing: View>: View {
 }
 
 extension SettingsHero where Trailing == EmptyView {
-    init(systemImage: String, colors: [HostColor], title: String, message: String, figures: [String]) {
+    init(systemImage: String, colors: [HostColor]?, title: String, message: String, figures: [String]) {
         self.init(systemImage: systemImage, colors: colors, title: title, message: message, figures: figures) { EmptyView() }
     }
 }

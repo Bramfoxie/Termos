@@ -168,7 +168,7 @@ private struct RouteCard: View {
         )
         ServiceRowCard(
             symbol: .system(RoutePresentation.symbol(route)),
-            tint: .violet,
+            tint: nil,
             title: RoutePresentation.title(route),
             subtitle: subtitle,
             isSelected: isSelected

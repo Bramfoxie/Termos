@@ -71,7 +71,8 @@ public struct PrismRGBA: Hashable, Sendable {
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
-    var contrastingInk: PrismRGBA {
+    /// Black or white, whichever reads better on this color.
+    public var contrastingInk: PrismRGBA {
         let black = PrismRGBA(hex: 0x000000)
         let white = PrismRGBA(hex: 0xFFFFFF)
         return contrastRatio(with: black) >= contrastRatio(with: white) ? black : white

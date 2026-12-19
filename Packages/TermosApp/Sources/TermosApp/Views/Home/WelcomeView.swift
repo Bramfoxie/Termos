@@ -33,7 +33,7 @@ struct WelcomeView: View {
                         action: l(.welcomeKeysAction), primary: false
                     ) { window.newKey() }
                     startCard(
-                        symbol: .system("folder"), color: .violet,
+                        symbol: .system("folder"), color: nil,
                         title: l(.welcomeFoldersTitle), message: l(.welcomeFoldersMessage),
                         action: l(.sidebarNewFolder), primary: false
                     ) { window.newFolder() }
@@ -46,7 +46,7 @@ struct WelcomeView: View {
         }
     }
 
-    private func startCard(symbol: HostSymbol, color: HostColor, title: String, message: String, action: String, primary: Bool, perform: @escaping () -> Void) -> some View {
+    private func startCard(symbol: HostSymbol, color: HostColor?, title: String, message: String, action: String, primary: Bool, perform: @escaping () -> Void) -> some View {
         GlassCard(padding: 18) {
             VStack(alignment: .leading, spacing: 0) {
                 HostTile(symbol: symbol, color: color, size: 36)

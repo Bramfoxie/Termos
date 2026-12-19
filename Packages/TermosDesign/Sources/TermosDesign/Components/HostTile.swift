@@ -1,16 +1,18 @@
 import SwiftUI
 
+/// A nil `color` takes the accent, for things that have no color of their own.
+///
 /// `size` is clamped to 20...96 points. Without `accessibilityLabel` the tile is decorative and
 /// hidden from VoiceOver, because the host name is next to it in every layout.
 public struct HostTile: View {
     public static let sizeRange: ClosedRange<CGFloat> = 20...96
 
     var symbol: HostSymbol
-    var color: HostColor
+    var color: HostColor?
     var size: CGFloat
     var accessibilityLabel: String?
 
-    public init(symbol: HostSymbol, color: HostColor, size: CGFloat = 44, accessibilityLabel: String? = nil) {
+    public init(symbol: HostSymbol, color: HostColor?, size: CGFloat = 44, accessibilityLabel: String? = nil) {
         self.symbol = symbol
         self.color = color
         self.size = min(max(size, Self.sizeRange.lowerBound), Self.sizeRange.upperBound)
@@ -29,15 +31,17 @@ public struct HostTile: View {
 
 struct SymbolTile: View {
     var symbol: HostSymbol
-    var color: HostColor
+    var color: HostColor?
     var size: CGFloat
+    @Environment(\.prismAppearance) private var appearance
 
     var body: some View {
+        let tile = color?.rgba ?? appearance.accent.lightSource(systemColor: appearance.systemAccent)
         let shape = RoundedRectangle(cornerRadius: PrismRadius.tile(size), style: .continuous)
         ZStack {
-            shape.fill(color.color)
+            shape.fill(tile.color)
             HostSymbolImage(symbol, size: size * 0.52, weight: size < PrismControlSize.regular.height ? .bold : .semibold)
-                .foregroundStyle(color.rgba.contrastingInk.color)
+                .foregroundStyle(tile.contrastingInk.color)
         }
         .frame(width: size, height: size)
     }

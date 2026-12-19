@@ -81,7 +81,7 @@ struct BackupSettingsPane: View {
         switch flow.stage {
         case .idle, .openPanel:
             SettingsHero(
-                systemImage: "externaldrive.badge.timemachine", colors: [.violet, .blue],
+                systemImage: "externaldrive.badge.timemachine", colors: nil,
                 title: l(.backupHeroTitle), message: l(.backupHeroMessage), figures: []
             )
             PrismGroup {
@@ -120,7 +120,7 @@ struct BackupSettingsPane: View {
         @Bindable var flow = flow
         return VStack(alignment: .leading, spacing: 18) {
             SettingsHero(
-                systemImage: "lock.shield", colors: [.violet, .blue],
+                systemImage: "lock.shield", colors: nil,
                 title: l(.backupExport), message: l(.backupPasswordLoss), figures: []
             )
             PrismGroup {

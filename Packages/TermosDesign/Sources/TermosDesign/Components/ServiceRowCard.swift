@@ -2,7 +2,7 @@ import SwiftUI
 
 public struct ServiceRowCard<Details: View, Actions: View>: View {
     private let symbol: HostSymbol
-    private let tint: HostColor
+    private let tint: HostColor?
     private let title: String
     private let subtitle: String
     private let isSelected: Bool
@@ -11,7 +11,7 @@ public struct ServiceRowCard<Details: View, Actions: View>: View {
 
     public init(
         symbol: HostSymbol,
-        tint: HostColor,
+        tint: HostColor?,
         title: String,
         subtitle: String,
         isSelected: Bool = false,
