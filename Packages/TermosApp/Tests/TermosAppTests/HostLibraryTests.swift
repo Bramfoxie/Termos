@@ -128,6 +128,27 @@ struct HostLibraryTests {
         #expect(try await environment.hosts.password(for: saved.id) == nil)
     }
 
+    @Test func aRemovalUndoneBeforeSaveKeepsThePassword() async throws {
+        let environment = try await makeEnvironment()
+        let host = try await addHost(environment, label: "db", authMethod: .password, password: "kept")
+        let edit = HostEditorModel(editing: host, environment: environment)
+        edit.removesSavedPassword = true
+        #expect(edit.isRemovingSavedPassword)
+        #expect(!edit.hasSavedPassword)
+        edit.removesSavedPassword = false
+        #expect(!edit.isRemovingSavedPassword)
+        let saved = try #require(await edit.save())
+        #expect(saved.hasPassword)
+        #expect(try await environment.hosts.password(for: host.id) == "kept")
+
+        let replace = HostEditorModel(editing: saved, environment: environment)
+        replace.removesSavedPassword = true
+        replace.newPassword = "typed"
+        #expect(!replace.isRemovingSavedPassword)
+        _ = try #require(await replace.save())
+        #expect(try await environment.hosts.password(for: host.id) == "typed")
+    }
+
     @Test func aKeyMethodWithoutAKeyIsRefused() async throws {
         let environment = try await makeEnvironment()
         let editor = HostEditorModel(newIn: nil, environment: environment)

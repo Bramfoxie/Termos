@@ -66,9 +66,16 @@ struct SecretRows: View {
     }
 
     private func footnote(_ secret: SecretRevealModel.Secret) -> String? {
-        switch reveal.state(secret) {
+        reveal.note(for: secret, localizer: l)
+    }
+}
+
+extension SecretRevealModel {
+    /// The line under a secret field: copied, shown, or why the secret could not be read.
+    func note(for secret: Secret, localizer l: Localizer) -> String? {
+        switch state(secret) {
         case .hidden, .authenticating:
-            return reveal.lastCopied == secret ? l(.secretCopiedNote) : nil
+            return lastCopied == secret ? l(.secretCopiedNote) : nil
         case .revealed:
             return l(.secretRevealedNote)
         case .failed(let failure):

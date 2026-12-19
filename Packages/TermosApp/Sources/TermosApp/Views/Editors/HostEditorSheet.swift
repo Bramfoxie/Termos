@@ -7,6 +7,7 @@ struct HostEditorSheet: View {
     @Bindable var window: WindowModel
     @State private var keySheet: KeyEditorModel?
     @State private var reveal: SecretRevealModel?
+    @State private var showsTypedPassword = false
     @Environment(\.localizer) private var l
     @Environment(\.prismAppearance) private var appearance
     @Environment(\.dismiss) private var dismiss
@@ -305,31 +306,98 @@ struct HostEditorSheet: View {
 
     private var passwordSection: some View {
         SettingsSection(title: l(.hostEditorPassword), note: storageNote) {
-            SettingsRow(
-                title: l(.hostEditorPassword),
-                subtitle: editor.hasSavedPassword ? l(.hostEditorPasswordKeep) : l(.hostEditorPasswordNone)
-            ) {
-                field(
-                    l(.hostEditorPassword), text: $editor.newPassword,
-                    prompt: editor.hasSavedPassword ? l(.hostEditorPasswordNew) : l(.hostEditorPasswordPrompt),
-                    error: editor.error(.password), monospaced: true, isSecure: true
-                )
+            SettingsRow(title: l(.hostEditorPassword), subtitle: passwordNote) {
+                passwordControl.frame(width: fieldWidth)
             }
-            if editor.hasSavedPassword, let reveal {
-                SecretRows(content: .password(name: editor.label), reveal: reveal)
+            if let error = editor.error(.password) {
+                inlineError(l(error))
             }
-            if editor.hasSavedPassword || editor.removesSavedPassword {
-                SettingsRow(
-                    title: l(.hostEditorPasswordRemove),
-                    subtitle: editor.removesSavedPassword ? l(.hostEditorPasswordRemoved) : nil
-                ) {
-                    Toggle("", isOn: $editor.removesSavedPassword)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .accessibilityLabel(Text(verbatim: l(.hostEditorPasswordRemove)))
+            if editor.hasSavedPassword || editor.isRemovingSavedPassword || passwordFootnote != nil {
+                HStack(spacing: PrismSpacing.s12) {
+                    if let passwordFootnote {
+                        Text(verbatim: passwordFootnote)
+                            .font(PrismTextStyle.caption.font)
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if reveal?.state(.password) == .failed(.accessDenied) {
+                        Button { Task { await reveal?.reveal(.password, reason: l(.secretRevealReason, editor.label)) } } label: {
+                            Text(verbatim: l(.commonTryAgain))
+                        }
+                        .buttonStyle(.prismLink)
+                    }
+                    Spacer(minLength: 0)
+                    if editor.isRemovingSavedPassword {
+                        Button { editor.removesSavedPassword = false } label: { Text(verbatim: l(.hostEditorPasswordRemoveUndo)) }
+                            .buttonStyle(.prismSecondary)
+                    } else if editor.hasSavedPassword {
+                        Button {
+                            reveal?.hideAll()
+                            showsTypedPassword = false
+                            editor.newPassword = ""
+                            editor.removesSavedPassword = true
+                        } label: { Text(verbatim: l(.hostEditorPasswordRemove)) }
+                            .buttonStyle(.prismDestructive)
+                    }
                 }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
             }
         }
+    }
+
+    private var passwordNote: String {
+        if editor.isRemovingSavedPassword { return l(.hostEditorPasswordRemoved) }
+        return editor.hasSavedPassword ? l(.hostEditorPasswordReplaceNote) : l(.hostEditorPasswordNone)
+    }
+
+    private var revealedPassword: String? { reveal?.revealedValue(.password) }
+
+    /// The saved password while it is revealed and nothing is typed, otherwise the typed one.
+    private var passwordText: Binding<String> {
+        Binding(
+            get: { editor.newPassword.isEmpty ? (revealedPassword ?? "") : editor.newPassword },
+            set: { editor.newPassword = $0 == revealedPassword ? "" : $0 }
+        )
+    }
+
+    private var passwordControl: some View {
+        let typed = !editor.newPassword.isEmpty
+        let shown = typed ? showsTypedPassword : revealedPassword != nil
+        return HStack(spacing: PrismSpacing.s8) {
+            PrismTextField(
+                nil, text: passwordText,
+                prompt: editor.hasSavedPassword ? String(repeating: "\u{2022}", count: 10) : l(.hostEditorPasswordPrompt),
+                error: editor.error(.password).map { l($0) }, monospaced: true, labelWidth: nil,
+                isSecure: !shown, showsErrorText: false
+            )
+            .accessibilityLabel(Text(verbatim: l(.hostEditorPassword)))
+            if typed || editor.hasSavedPassword {
+                PrismIconButton(
+                    systemImage: shown ? "eye.slash" : "eye",
+                    accessibilityLabel: shown ? l(.secretHide) : l(.secretReveal),
+                    isActive: shown
+                ) {
+                    if typed {
+                        showsTypedPassword.toggle()
+                    } else {
+                        Task { await reveal?.toggle(.password, reason: l(.secretRevealReason, editor.label)) }
+                    }
+                }
+                .disabled(reveal?.state(.password) == .authenticating)
+            }
+            if editor.hasSavedPassword, !typed {
+                PrismIconButton(systemImage: "doc.on.doc", accessibilityLabel: l(.secretCopy)) {
+                    Task { await reveal?.copy(.password, reason: l(.secretCopyReason, editor.label)) }
+                }
+                .disabled(reveal?.state(.password) == .authenticating)
+            }
+        }
+    }
+
+    private var passwordFootnote: String? {
+        guard editor.hasSavedPassword, editor.newPassword.isEmpty, let reveal else { return nil }
+        return reveal.note(for: .password, localizer: l)
     }
 
     private var keySection: some View {

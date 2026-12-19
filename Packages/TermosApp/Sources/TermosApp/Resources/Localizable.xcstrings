@@ -9663,23 +9663,6 @@
         }
       }
     },
-    "hostEditor.passwordNew" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "New password"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Новый пароль"
-          }
-        }
-      }
-    },
     "hostEditor.passwordNone" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9727,6 +9710,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Сохранённый пароль будет удалён при сохранении."
+          }
+        }
+      }
+    },
+    "hostEditor.passwordRemoveUndo" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep the saved password"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оставить сохранённый пароль"
+          }
+        }
+      }
+    },
+    "hostEditor.passwordReplaceNote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A password typed here replaces the saved one when you save."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введённый пароль заменит сохранённый при сохранении."
           }
         }
       }
@@ -10768,23 +10785,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Удалить сохранённую фразу-пароль"
-          }
-        }
-      }
-    },
-    "hostEditor.passwordKeep" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Leave empty to keep the saved password"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пусто: сохранить текущий пароль"
           }
         }
       }
