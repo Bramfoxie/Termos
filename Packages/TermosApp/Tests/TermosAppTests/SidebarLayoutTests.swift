@@ -80,8 +80,8 @@ struct SidebarLayoutTests {
 
         let axis = PrismWindowLayout.gap + SidebarRail.width / 2
         let items = frames.items
-        // Six screens, all hosts, two folders, settings and expand.
-        #expect(items.count == 11)
+        // Six screens, all hosts, two folders, new folder, settings and expand.
+        #expect(items.count == 12)
         for item in items {
             #expect(item.kind == .railButton, "\(item.title) is a rail button")
             #expect(item.frame.midX == axis, "\(item.title) is centered at \(item.frame.midX), not \(axis)")

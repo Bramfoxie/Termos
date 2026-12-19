@@ -46,7 +46,11 @@ struct SidebarView: View {
                     ForEach(library.hostFolders) { folder in
                         folderItem(folder)
                     }
-                    if !isCollapsed {
+                    if isCollapsed {
+                        SidebarRailButton(l(.sidebarNewFolder), icon: .symbol("plus"), side: SidebarRail.tile) {
+                            model.newFolder(.hosts)
+                        }
+                    } else {
                         newFolderRow
                     }
                 }
