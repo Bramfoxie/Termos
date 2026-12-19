@@ -135,6 +135,10 @@ struct AITransfers {
         return (outcome, tracked, cause)
     }
 
+    private func permit(_ watch: AIWatchSession, revision: UInt64) -> AITransferPermit {
+        AITransferPermit { [registry] in registry.isCurrent(watch, revision: revision) }
+    }
+
     private func requester(_ watch: AIWatchSession) -> TransferRequester {
         TransferRequester(sessionName: watch.hostLabel, sessionStarted: watch.startedAt)
     }
@@ -181,6 +185,9 @@ struct AITransfers {
         }
         defer { Task { await client.close() } }
         let counter = tracked.counter
+        let permit = permit(watch, revision: request.revision)
+        let pieces = AIReadAhead(source)
+        tracked.started()
         do {
             let uploaded = try await client.upload(
                 to: SFTPPath(request.remotePath),
@@ -189,19 +196,10 @@ struct AITransfers {
                     guard self.registry.isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
                 },
                 didWrite: { counter.advance($0) },
-                from: { @MainActor maximumLength in
-                    try Task.checkCancellation()
-                    guard self.registry.isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
-                    tracked.started()
-                    let chunk: Data
-                    do throws(AIServiceFailure) {
-                        chunk = try await source.read(maxLength: maximumLength)
-                    } catch {
-                        throw AITransferStop.failed(error)
-                    }
-                    guard chunk.isEmpty || self.registry.isCurrent(watch, revision: request.revision) else {
-                        throw AITransferStop.stale
-                    }
+                from: { maximumLength in
+                    try await permit.check()
+                    let chunk = try await pieces.read(maxLength: maximumLength)
+                    if !chunk.isEmpty { try await permit.check() }
                     return chunk
                 })
             await watch.feed.push(AITerminalLines.noticeLine("\u{2191} \(shown)"))
@@ -228,6 +226,9 @@ struct AITransfers {
             return (.failed(AISessionRegistry.category(error)), Self.cause(error))
         }
         defer { Task { await client.close() } }
+        let counter = tracked.counter
+        let permit = permit(watch, revision: request.revision)
+        let pieces = AIWriteBehind(sink)
         do {
             let bytes = try await client.download(
                 remotePath: SFTPPath(request.remotePath),
@@ -235,22 +236,17 @@ struct AITransfers {
                     if let limit = sink.maximumByteCount, let size, size > UInt64(max(limit, 0)) {
                         throw AITransferStop.failed(.limitExceeded)
                     }
-                    if let size { tracked.counter.setTotal(size) }
+                    if let size { counter.setTotal(size) }
                     tracked.started()
                 },
-                willRead: { @MainActor in
-                    try Task.checkCancellation()
-                    guard self.registry.isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
-                },
-                into: { @MainActor chunk in
-                    guard self.registry.isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
-                    do {
-                        try await sink.write(chunk)
-                    } catch {
-                        throw AITransferStop.failed(.limitExceeded)
-                    }
-                    tracked.counter.advance(chunk.count)
+                willRead: { try await permit.check() },
+                into: { chunk in
+                    try await permit.check()
+                    try await pieces.write(chunk)
+                    counter.advance(chunk.count)
                 })
+            try await permit.check()
+            try await pieces.flush()
             guard registry.isCurrent(watch, revision: request.revision) else { return (.stale, nil) }
             await watch.feed.push(AITerminalLines.noticeLine("\u{2193} \(shown)"))
             return (.completed(bytes: Int64(bytes)), nil)
@@ -349,9 +345,4 @@ private final class AICancelHandle {
     var task: Task<(AITransferOutcome, TransferFailure?), Never>?
 
     func cancel() { task?.cancel() }
-}
-
-private enum AITransferStop: Error {
-    case stale
-    case failed(AIServiceFailure)
 }

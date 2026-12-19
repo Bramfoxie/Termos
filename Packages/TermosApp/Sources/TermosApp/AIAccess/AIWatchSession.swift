@@ -54,8 +54,8 @@ public final class AIWatchSession: Identifiable {
     @ObservationIgnored let feed: AIWatchFeed
     @ObservationIgnored let gate = AISerialGate()
     @ObservationIgnored var operations: [UUID: () -> Void] = [:]
-    @ObservationIgnored var policyRevision: UInt64?
-    @ObservationIgnored var authorityRevision: UInt64 = 0
+    var policyRevision: UInt64?
+    var authorityRevision: UInt64 = 0
     /// The route the agent was admitted to. Set before the connection starts.
     @ObservationIgnored var pin: AIRoutePin?
     /// Order in which sessions lost their connection, for dropping the oldest ended ones.

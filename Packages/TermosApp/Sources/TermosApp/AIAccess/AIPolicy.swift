@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Synchronization
 import TermosAI
 import TermosStore
@@ -45,6 +46,7 @@ enum AIPolicy {
 /// Counts changes of each host's agent visibility and command policy. A session authority
 /// carries the count, so an approval or a command checked under old settings is refused.
 @MainActor
+@Observable
 final class AIHostLedger {
     private struct Entry {
         var visible: Bool
@@ -53,7 +55,7 @@ final class AIHostLedger {
     }
 
     private var entries: [UUID: Entry] = [:]
-    private var counter: UInt64 = 0
+    @ObservationIgnored private var counter: UInt64 = 0
 
     /// The revision for the host's current settings, advancing it when they changed since
     /// the last call. Returns whether they changed.
