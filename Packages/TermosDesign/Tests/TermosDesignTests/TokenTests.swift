@@ -415,10 +415,12 @@ struct MetricTests {
         #expect(PrismWindowLayout.barControl.height == PrismWindowLayout.barHeight)
     }
 
-    @Test func theRailIsAsWideAsItsLogoWithEqualInsets() {
+    @Test func theRailKeepsTheIconsOfTheExpandedSidebarInPlace() {
         let layout = PrismWindowLayout.self
-        #expect((layout.railWidth - layout.railLogo) / 2 == layout.railLogoInset)
-        #expect(layout.railItem <= layout.railWidth - 2 * PrismSpacing.s8)
-        #expect(layout.railItem > layout.railLogo)
+        #expect(layout.railWidth / 2 == layout.sidebarIconAxis)
+        #expect(layout.railItem == layout.sidebarRow)
+        #expect(layout.railItem < layout.railWidth)
+        #expect(layout.railLogo + 2 * layout.railLogoInset == layout.barHeight)
+        #expect(layout.railLogo <= layout.railItem)
     }
 }

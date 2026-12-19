@@ -193,11 +193,11 @@ struct TitleBarHitTests {
         #expect(window.buttonsHidden() == [true, true, true])
         #expect(window.region(WindowButtonsBoxView.regionIdentifier) == nil)
 
-        // The logo tile is centered on the rail, as far from its top as from its sides.
+        // The logo tile is centered on the rail and in a row of the bar height.
         let logo = window.frame(of: try #require(window.region(SidebarRail.logoRegionIdentifier), "No pointer region over the logo"))
         let inset = PrismWindowLayout.railLogoInset
         #expect(logo.size == CGSize(width: PrismWindowLayout.railLogo, height: PrismWindowLayout.railLogo))
-        #expect(logo.minX - PrismWindowLayout.gap == inset && logo.minY - PrismWindowLayout.gap == inset)
+        #expect(logo.minY - PrismWindowLayout.gap == inset)
         #expect(logo.midX == PrismWindowLayout.gap + SidebarRail.width / 2)
 
         let logoRegion = try #require(window.region(SidebarRail.logoRegionIdentifier))

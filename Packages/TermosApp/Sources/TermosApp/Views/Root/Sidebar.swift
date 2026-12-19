@@ -33,7 +33,7 @@ struct SidebarView: View {
                 item(.transfers, title: l(.sidebarTransfers), icon: .symbol("arrow.up.arrow.down"), trailing: transfersTrailing)
                 item(.aiAccess, title: l(.sidebarAgents), icon: .symbol("sparkles"), trailing: aiTrailing)
             }
-            .padding(.horizontal, isCollapsed ? 0 : 10)
+            .padding(.horizontal, isCollapsed ? 0 : PrismWindowLayout.sidebarRowInset)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: isCollapsed ? .center : .leading)
             SidebarDivider()
@@ -50,7 +50,7 @@ struct SidebarView: View {
                         newFolderRow
                     }
                 }
-                .padding(.horizontal, isCollapsed ? 0 : 10)
+                .padding(.horizontal, isCollapsed ? 0 : PrismWindowLayout.sidebarRowInset)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: isCollapsed ? .center : .leading)
             }
@@ -292,7 +292,7 @@ struct SidebarFooter: View {
                 item(l(.sidebarCollapse), symbol: "sidebar.leading") { model.showsSidebar = false }
             }
         }
-        .padding(.horizontal, isCollapsed ? 0 : 10)
+        .padding(.horizontal, isCollapsed ? 0 : PrismWindowLayout.sidebarRowInset)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: isCollapsed ? .center : .leading)
     }
@@ -339,7 +339,7 @@ struct SidebarRail: View {
         .onDisappear { buttonsBox.send(.reset) }
     }
 
-    /// The logo tile has the same inset from the top of the rail as from its sides. The box
+    /// The logo row has the height of the expanded header, so collapsing moves no item. The box
     /// with the window buttons covers it while shown, so it fades out under the box.
     private var logo: some View {
         let shape = RoundedRectangle(cornerRadius: PrismRadius.tile(PrismWindowLayout.railLogo), style: .continuous)
@@ -362,8 +362,8 @@ struct SidebarRail: View {
                     if inside { send(.pointerEnteredLogo) }
                 }
             }
-            .padding(PrismWindowLayout.railLogoInset)
             .frame(maxWidth: .infinity)
+            .frame(height: PrismWindowLayout.barHeight)
             .background(BarDragArea())
     }
 

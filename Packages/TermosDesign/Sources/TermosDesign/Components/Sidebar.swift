@@ -54,7 +54,7 @@ public struct SidebarRow: View {
     }
 
     private var iconView: some View {
-        SidebarIcon(icon: icon, size: 22)
+        SidebarIcon(icon: icon, size: PrismWindowLayout.sidebarIcon)
     }
 
     @Environment(\.prismAppearance) private var appearance
@@ -113,7 +113,7 @@ struct SidebarIcon: View {
     }
 }
 
-/// An icon button of the collapsed sidebar, with the height and fills of a sidebar row. The title
+/// A square icon button of the collapsed sidebar, with the height and fills of a sidebar row. The title
 /// is its tooltip and accessibility label; `badge` draws a live dot or a waiting count on the
 /// corner, and a plain count only reaches VoiceOver.
 public struct SidebarRailButton: View {
@@ -140,7 +140,7 @@ public struct SidebarRailButton: View {
 
     public var body: some View {
         Button(action: action) {
-            SidebarIcon(icon: icon, size: 22)
+            SidebarIcon(icon: icon, size: PrismWindowLayout.sidebarIcon)
                 .frame(width: side, height: PrismWindowLayout.sidebarRow)
                 .overlay(alignment: .topTrailing) { badgeView }
         }
@@ -160,7 +160,7 @@ public struct SidebarRailButton: View {
             Circle()
                 .fill(PrismColorToken.statusOkText)
                 .frame(width: 7, height: 7)
-                .padding(6)
+                .padding(3)
                 .accessibilityHidden(true)
         case .attention(let text):
             Text(verbatim: text)
@@ -224,7 +224,7 @@ extension View {
 
 struct SidebarRowStyle: ButtonStyle {
     var isSelected: Bool
-    /// The width of a rail button; rows are as wide as their content. Both have the row height.
+    /// The side of a square rail button; rows have the same height and are as wide as their content.
     var side: CGFloat? = nil
 
     func makeBody(configuration: Configuration) -> some View {
@@ -246,7 +246,7 @@ struct SidebarRowBody: View {
         let flags = InteractionFlags(hovered: isHovering && isEnabled, pressed: configuration.isPressed, focused: isFocused, enabled: isEnabled, forced: forced)
         let shape = RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous)
         configuration.label
-            .padding(.horizontal, side == nil ? 10 : 0)
+            .padding(.horizontal, side == nil ? PrismWindowLayout.sidebarRowPadding : 0)
             .frame(width: side, height: PrismWindowLayout.sidebarRow)
             .background {
                 if isSelected {

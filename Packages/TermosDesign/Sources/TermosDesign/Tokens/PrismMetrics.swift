@@ -51,15 +51,23 @@ public enum PrismWindowLayout {
     public static let sidebarRow: CGFloat = 32
     /// The space between two sidebar items, the same in the expanded and the collapsed sidebar.
     public static let sidebarRowSpacing: CGFloat = 2
-    /// The width of a collapsed sidebar item and its selection.
-    public static let railItem: CGFloat = 44
+    /// The inset of a sidebar row from the sides of the expanded sidebar.
+    public static let sidebarRowInset: CGFloat = 10
+    /// The inset of the icon from the leading edge of a sidebar row.
+    public static let sidebarRowPadding: CGFloat = 10
+    /// The side of the icon of a sidebar item.
+    public static let sidebarIcon: CGFloat = 22
+    /// The distance from the leading edge of the sidebar to the middle of its icons.
+    public static let sidebarIconAxis: CGFloat = sidebarRowInset + sidebarRowPadding + sidebarIcon / 2
+    /// A collapsed sidebar item and its selection are a square of the row height.
+    public static let railItem: CGFloat = sidebarRow
     /// The side of the logo tile on top of the collapsed sidebar.
-    public static let railLogo: CGFloat = 40
-    /// The inset of the logo tile from the top and both sides of the collapsed sidebar.
-    public static let railLogoInset: CGFloat = PrismSpacing.s12
-    /// The collapsed sidebar is as wide as its logo tile with its insets; every item is
-    /// centered on its middle.
-    public static let railWidth: CGFloat = railLogo + 2 * railLogoInset
+    public static let railLogo: CGFloat = 28
+    /// The inset of the logo tile from the top and the bottom of its row, which has the bar height.
+    public static let railLogoInset: CGFloat = (barHeight - railLogo) / 2
+    /// The collapsed sidebar keeps the icons where the expanded sidebar has them and is
+    /// symmetric around them.
+    public static let railWidth: CGFloat = 2 * sidebarIconAxis
 }
 
 /// The spacing scale. Layouts use only these values.
