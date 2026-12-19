@@ -108,12 +108,17 @@ struct RemoteFileTable: NSViewRepresentable {
             table.sortDescriptors = [descriptor]
             coordinator.applyingSort = false
         }
+        // The folder glyphs are AppKit images, so SwiftUI does not repaint them.
+        let repaints = coordinator.appliedAppearance != appearance
+        coordinator.appliedAppearance = appearance
         if coordinator.rows != model.visible {
             let pathChanged = coordinator.shownPath != model.path
             coordinator.rows = model.visible
             coordinator.shownPath = model.path
             table.reloadData()
             if pathChanged { table.scrollRowToVisible(0) }
+        } else if repaints {
+            table.reloadData()
         }
         coordinator.syncSelection()
     }
@@ -156,6 +161,7 @@ struct RemoteFileTable: NSViewRepresentable {
         var rows: [RemoteEntry] = []
         var shownPath: SFTPPath?
         var appliedText: RemoteFileTableText?
+        var appliedAppearance: PrismAppearance?
         private var modifiedWidthLocale: Locale?
         var applyingSort = false
         private var syncingSelection = false
