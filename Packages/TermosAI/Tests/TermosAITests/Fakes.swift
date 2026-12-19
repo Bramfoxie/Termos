@@ -220,10 +220,10 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
     @discardableResult
     func addHost(
         label: String = "web", policy: AICommandPolicy = .confirmEach, exposed: Bool = true,
-        group: UUID? = nil, os: String = "", platform: AIRemotePlatform? = nil
+        group: UUID? = nil, os: String = "", platform: AIRemotePlatform? = nil, authMethod: AIAuthMethod = .ask
     ) -> AIHost {
         let host = AIHost(
-            label: label, hostname: "example.com", groupID: group,
+            label: label, hostname: "example.com", authMethod: authMethod, groupID: group,
             groupName: group.flatMap { groupEntries[$0]?.group.name }, operatingSystem: os, commandPolicy: policy,
             platform: platform)
         hostEntries[host.id] = HostEntry(host: host, exposed: exposed)
@@ -305,7 +305,7 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         if let group = draft.groupID, !isVisible(group: group) { return .groupNotFound }
         let host = AIHost(
             label: draft.label, hostname: draft.hostname, port: draft.port, username: draft.username,
-            groupID: draft.groupID, groupName: draft.groupID.flatMap { groupEntries[$0]?.group.name })
+            authMethod: draft.authMethod, groupID: draft.groupID, groupName: draft.groupID.flatMap { groupEntries[$0]?.group.name })
         hostEntries[host.id] = HostEntry(host: host, exposed: createdHostsExposed)
         return .created(AICreatedHost(host: host, exposedToAI: createdHostsExposed))
     }
@@ -329,7 +329,17 @@ final actor FakeApp: AIHostDirectory, AIGroupDirectory, AIForwardDirectory, AISe
         log.append("updateHost")
         guard var entry = visible(id) else { return .hostNotFound }
         guard apply(group: edit.group, to: &entry.host) else { return .groupNotFound }
-        if edit.changesEndpoint(of: entry.host) { entry.credentialsDetached = true }
+        let detaches = edit.changesEndpoint(of: entry.host)
+        if let method = edit.authMethod, !detaches, method != entry.host.authMethod,
+           [.password, .key].contains(entry.host.authMethod) {
+            return .loginLocked
+        }
+        if detaches {
+            entry.credentialsDetached = true
+            entry.host.authMethod = edit.authMethod ?? .ask
+        } else if let method = edit.authMethod {
+            entry.host.authMethod = method
+        }
         if let label = edit.label { entry.host.label = label }
         if let hostname = edit.hostname { entry.host.hostname = hostname }
         if let port = edit.port { entry.host.port = port }

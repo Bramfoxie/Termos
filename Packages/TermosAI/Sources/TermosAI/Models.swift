@@ -40,12 +40,24 @@ public struct AIRemotePlatform: Sendable, Equatable {
 }
 
 /// A host as the AI sees it. It carries no credential field of any kind.
+/// How a host logs in. Agents never see or set a password or a key.
+public enum AIAuthMethod: String, Sendable, Equatable, CaseIterable {
+    case ask
+    case password
+    case key
+    case agent
+
+    /// The methods an agent may set: both need no secret.
+    public static let settable: [AIAuthMethod] = [.ask, .agent]
+}
+
 public struct AIHost: Sendable, Equatable, Identifiable {
     public let id: UUID
     public var label: String
     public var hostname: String
     public var port: Int
     public var username: String
+    public var authMethod: AIAuthMethod
     public var groupID: UUID?
     public var groupName: String?
     public var operatingSystem: String
@@ -59,6 +71,7 @@ public struct AIHost: Sendable, Equatable, Identifiable {
         hostname: String = "",
         port: Int = 22,
         username: String = "",
+        authMethod: AIAuthMethod = .ask,
         groupID: UUID? = nil,
         groupName: String? = nil,
         operatingSystem: String = "",
@@ -70,6 +83,7 @@ public struct AIHost: Sendable, Equatable, Identifiable {
         self.hostname = hostname
         self.port = port
         self.username = username
+        self.authMethod = authMethod
         self.groupID = groupID
         self.groupName = groupName
         self.operatingSystem = operatingSystem
@@ -83,6 +97,8 @@ public struct AINewHost: Sendable, Equatable {
     public var hostname: String
     public var port: Int
     public var username: String
+    /// `.ask` or `.agent`.
+    public var authMethod: AIAuthMethod
     public var groupID: UUID?
 
     public init(
@@ -90,12 +106,14 @@ public struct AINewHost: Sendable, Equatable {
         hostname: String,
         port: Int = 22,
         username: String = "",
+        authMethod: AIAuthMethod = .ask,
         groupID: UUID? = nil
     ) {
         self.label = label
         self.hostname = hostname
         self.port = port
         self.username = username
+        self.authMethod = authMethod
         self.groupID = groupID
     }
 }
@@ -127,6 +145,8 @@ public struct AIHostEdit: Sendable, Equatable {
     public var hostname: String?
     public var port: Int?
     public var username: String?
+    /// `.ask` or `.agent`; nil keeps the method.
+    public var authMethod: AIAuthMethod?
     public var group: AIGroupChange
     public var operatingSystem: String?
 
@@ -135,6 +155,7 @@ public struct AIHostEdit: Sendable, Equatable {
         hostname: String? = nil,
         port: Int? = nil,
         username: String? = nil,
+        authMethod: AIAuthMethod? = nil,
         group: AIGroupChange = .unchanged,
         operatingSystem: String? = nil
     ) {
@@ -142,6 +163,7 @@ public struct AIHostEdit: Sendable, Equatable {
         self.hostname = hostname
         self.port = port
         self.username = username
+        self.authMethod = authMethod
         self.group = group
         self.operatingSystem = operatingSystem
     }
@@ -159,6 +181,8 @@ public enum AIHostEditOutcome: Sendable, Equatable {
     case updated(AIHost)
     case hostNotFound
     case groupNotFound
+    /// The edit would change the method of a host that logs in with a saved password or key.
+    case loginLocked
 }
 
 public struct AIGroup: Sendable, Equatable, Identifiable {

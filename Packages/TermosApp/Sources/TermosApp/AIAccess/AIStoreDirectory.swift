@@ -107,6 +107,8 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
                 changed()
             case .groupNotFound:
                 recorder.record(action, from: mark, hostID: id, hostLabel: "", result: .notFound)
+            case .loginLocked:
+                recorder.record(action, from: mark, hostID: id, hostLabel: "", result: .rejected)
             case .hostNotFound:
                 break
             }
@@ -132,7 +134,9 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         let label = draft.label.trimmingCharacters(in: .whitespacesAndNewlines)
         let input = NewHost(
             label: label.isEmpty ? draft.hostname : label, hostname: draft.hostname, port: draft.port,
-            folderID: draft.groupID, username: draft.username, authMethod: .ask, aiVisible: false)
+            folderID: draft.groupID, username: draft.username,
+            authMethod: AIAuthMethod.settable.contains(draft.authMethod) ? Self.method(draft.authMethod) : .ask,
+            aiVisible: false)
         let created = try Self.store { try hosts.create(input) }
         return .created(AICreatedHost(host: aiHost(created), exposedToAI: created.aiVisible))
     }
@@ -152,6 +156,12 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         // password moves to the saved passwords without a host, and the user picks a login
         // again in the app.
         let detaches = edit.changesEndpoint(of: current)
+        if let method = edit.authMethod {
+            guard AIAuthMethod.settable.contains(method) else { return .loginLocked }
+            if !detaches, method != current.authMethod, host.authMethod == .password || host.authMethod == .key {
+                return .loginLocked
+            }
+        }
         if detaches, try hasHiddenDependent(of: id) { return .hostNotFound }
         var update = HostEdit(host)
         update.label = edit.label ?? host.label
@@ -160,9 +170,11 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
         update.folderID = folderID
         update.username = edit.username ?? host.username
         if detaches {
-            update.authMethod = .ask
+            update.authMethod = edit.authMethod.map(Self.method) ?? .ask
             update.keyID = nil
             update.password = host.hasPassword ? .detach : .keep
+        } else if let method = edit.authMethod {
+            update.authMethod = Self.method(method)
         }
         var updated = try Self.store { try hosts.update(id, update) }
         if let os = edit.operatingSystem, os != updated.detectedOS {
@@ -305,9 +317,28 @@ public final class AIStoreDirectory: AIHostDirectory, AIGroupDirectory {
     @StoreActor private func aiHost(_ host: HostSnapshot) -> AIHost {
         AIHost(
             id: host.id, label: host.label, hostname: host.hostname, port: host.port, username: host.username,
+            authMethod: Self.method(host.authMethod),
             groupID: host.folderID, groupName: host.folderName, operatingSystem: host.detectedOS,
             commandPolicy: AIPolicy.commandPolicy(host, defaults: defaults),
             platform: AIRemotePlatform(platforms?.platform(forHost: host.id)) ?? AIRemotePlatform(os: host.detectedOS))
+    }
+
+    static func method(_ method: HostAuthMethod) -> AIAuthMethod {
+        switch method {
+        case .ask: .ask
+        case .password: .password
+        case .key: .key
+        case .agent: .agent
+        }
+    }
+
+    static func method(_ method: AIAuthMethod) -> HostAuthMethod {
+        switch method {
+        case .ask: .ask
+        case .password: .password
+        case .key: .key
+        case .agent: .agent
+        }
     }
 
     static func address(_ host: AIHost) -> String {

@@ -23,9 +23,10 @@ import Testing
     #expect(fields["platform"] as? String == "unknown")
     #expect(fields["shell"] as? String == "unknown")
     #expect(Set(fields.keys) == [
-        "id", "label", "hostname", "port", "username", "group_id", "group", "os", "command_policy", "platform",
-        "shell",
+        "id", "label", "hostname", "port", "username", "auth_method", "group_id", "group", "os", "command_policy",
+        "platform", "shell",
     ])
+    #expect(fields["auth_method"] as? String == "ask")
 }
 
 @Test func hostsNameTheirPlatformAndShell() async throws {
@@ -124,6 +125,33 @@ import Testing
     #expect(fields["label"] as? String == "renamed")
     #expect(fields["port"] as? Int == 2222)
     #expect(fields["os"] as? String == "Ubuntu")
+}
+
+@Test func createHostTakesAMethodWithoutASecret() async throws {
+    let harness = Harness.make()
+    let created = try object(try await call(harness, "create_host", ["hostname": "h", "auth_method": "agent"]))
+    #expect(created["auth_method"] as? String == "agent")
+    for method in ["password", "key"] {
+        let outcome = try await callOutcome(harness, "create_host", ["hostname": "h", "auth_method": method])
+        guard case .invalidParams = outcome else { Issue.record("\(method) was accepted"); continue }
+    }
+    #expect(await harness.app.snapshot().hosts.count == 1)
+}
+
+@Test func updateHostLeavesASavedLoginToTheUser() async throws {
+    let harness = Harness.make()
+    let host = await harness.app.addHost(authMethod: .password)
+    let refused = try await call(harness, "update_host", ["host_id": host.id.uuidString, "auth_method": "agent"])
+    #expect(refused.isError)
+    #expect(refused.text.contains("in the app"))
+
+    let moved = try object(try await call(harness, "update_host", [
+        "host_id": host.id.uuidString, "hostname": "other.example.com", "auth_method": "agent"]))
+    #expect(moved["auth_method"] as? String == "agent")
+
+    let plain = await harness.app.addHost(label: "plain")
+    let changed = try object(try await call(harness, "update_host", ["host_id": plain.id.uuidString, "auth_method": "agent"]))
+    #expect(changed["auth_method"] as? String == "agent")
 }
 
 @Test func updateHostRejectsBadPortWithoutCallingTheApp() async throws {

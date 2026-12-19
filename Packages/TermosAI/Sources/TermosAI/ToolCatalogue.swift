@@ -27,6 +27,10 @@ enum AIToolCatalogue {
         AIProperty(name: "limit", description: "Maximum items (default 100)", kind: .integer(1...100)),
     ]
 
+    private static let authMethod = AIProperty(
+        name: "auth_method", description: "How the host logs in: ask or agent",
+        kind: .choice(AIAuthMethod.settable.map(\.rawValue)))
+
     static let schemas: [AIToolSchema] = [
         AIToolSchema(
             name: "list_hosts",
@@ -38,23 +42,25 @@ enum AIToolCatalogue {
             properties: [uuid("host_id", "Host UUID")]),
         AIToolSchema(
             name: "create_host",
-            description: "Create a host without credentials. The user adds credentials in the app and decides whether the host is exposed to AI.",
+            description: "Create a host without stored credentials. 'auth_method' is ask (default: the SSH agent is tried, then the user is asked) or agent. The user adds stored credentials in the app and decides whether the host is exposed to AI.",
             properties: [
                 text("label", "Display name"),
                 AIProperty(name: "hostname", description: "Hostname or IP", kind: .string(.hostname), required: true),
                 AIProperty(name: "port", description: "SSH port (default 22)", kind: .integer(port)),
                 AIProperty(name: "username", description: "SSH username", kind: .string(.username)),
+                authMethod,
                 AIProperty(name: "group_id", description: "Optional group UUID, or empty for none", kind: .optionalUUID),
             ]),
         AIToolSchema(
             name: "update_host",
-            description: "Update a host's label, hostname, port, username, os or group. Changing hostname, port or username detaches stored credentials.",
+            description: "Update a host's label, hostname, port, username, auth_method, os or group. Changing hostname, port or username detaches stored credentials and sets auth_method to ask unless the call sets it. auth_method can be set to ask or agent, and only on a host without stored credentials (auth_method ask or agent).",
             properties: [
                 uuid("host_id", "Host UUID"),
                 text("label", "Display name"),
                 AIProperty(name: "hostname", description: "Hostname or IP", kind: .string(.hostname)),
                 AIProperty(name: "port", description: "SSH port", kind: .integer(port)),
                 AIProperty(name: "username", description: "SSH username", kind: .string(.username)),
+                authMethod,
                 text("os", "Operating system label"),
                 AIProperty(name: "group_id", description: "Group UUID, or empty string to ungroup", kind: .optionalUUID),
             ]),

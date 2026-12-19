@@ -193,6 +193,7 @@ public final class AIToolExecutor: Sendable {
             "hostname": .string(host.hostname),
             "port": .integer(Int64(host.port)),
             "username": .string(host.username),
+            "auth_method": .string(host.authMethod.rawValue),
             "group_id": host.groupID.map { .string($0.uuidString) } ?? .null,
             "group": host.groupName.map { .string($0) } ?? .null,
             "os": .string(host.operatingSystem.isEmpty ? "unknown" : host.operatingSystem),
@@ -232,7 +233,8 @@ public final class AIToolExecutor: Sendable {
         if case .group(let id) = Self.groupChange(a) { groupID = id }
         let draft = AINewHost(
             label: a.string("label") ?? "", hostname: hostname, port: a.integer("port") ?? 22,
-            username: a.string("username") ?? "", groupID: groupID)
+            username: a.string("username") ?? "",
+            authMethod: a.string("auth_method").flatMap(AIAuthMethod.init(rawValue:)) ?? .ask, groupID: groupID)
         do throws(AIServiceFailure) {
             switch try await dependencies.hosts.createHost(draft) {
             case .groupNotFound: return Self.notFound("group")
@@ -251,6 +253,8 @@ public final class AIToolExecutor: Sendable {
         case .updated(let host): return Self.ok(Self.encode(host))
         case .hostNotFound: return Self.notFound("host")
         case .groupNotFound: return Self.notFound("group")
+        case .loginLocked:
+            return .failure("This host logs in with stored credentials. The user changes its login in the app.")
         }
     }
 
@@ -258,7 +262,8 @@ public final class AIToolExecutor: Sendable {
         guard let id = a.uuid("host_id") else { return .failure("host_id is required") }
         let edit = AIHostEdit(
             label: a.string("label"), hostname: a.string("hostname"), port: a.integer("port"),
-            username: a.string("username"), group: Self.groupChange(a),
+            username: a.string("username"),
+            authMethod: a.string("auth_method").flatMap(AIAuthMethod.init(rawValue:)), group: Self.groupChange(a),
             operatingSystem: a.string("os"))
         do throws(AIServiceFailure) {
             return self.edit(try await dependencies.hosts.updateHost(id: id, edit: edit))

@@ -759,6 +759,22 @@ struct AIAccessTests {
         await rig.stop()
     }
 
+    @Test func agentsSetOnlyAMethodWithoutASecret() async throws {
+        let rig = try await AIRig.make()
+        let created = try await rig.client.call("create_host", ["hostname": "10.9.9.8", "auth_method": "agent"])
+        #expect(!created.isError)
+        let stored = try #require(try await rig.environment.hosts.list(folderID: nil).first { $0.hostname == "10.9.9.8" })
+        #expect(stored.authMethod == .agent)
+
+        let host = try await rig.host("db")
+        let refused = try await rig.client.call("update_host", ["host_id": host.id.uuidString, "auth_method": "ask"])
+        #expect(refused.isError)
+        let kept = try await rig.environment.hosts.get(host.id)
+        #expect(kept.authMethod == .password && kept.hasPassword)
+        #expect(try await rig.environment.hosts.password(for: host.id) == "hunter2")
+        await rig.stop()
+    }
+
     @Test func forwardsAskFirstOnConfirmingHosts() async throws {
         let rig = try await AIRig.make()
         let host = try await rig.host("web", confirmation: .alwaysConfirm)
