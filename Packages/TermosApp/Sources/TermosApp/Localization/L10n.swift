@@ -1030,6 +1030,8 @@ public enum L10n: String, CaseIterable, Sendable {
     case sidebarAccessibilityLabel = "sidebar.accessibilityLabel"
     case sidebarAgents = "sidebar.agents"
     case sidebarAllHosts = "sidebar.allHosts"
+    case sidebarCollapse = "sidebar.collapse"
+    case sidebarExpand = "sidebar.expand"
     case sidebarFolders = "sidebar.folders"
     case sidebarForwards = "sidebar.forwards"
     case sidebarHome = "sidebar.home"

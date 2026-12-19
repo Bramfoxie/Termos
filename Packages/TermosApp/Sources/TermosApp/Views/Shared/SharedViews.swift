@@ -96,12 +96,6 @@ struct PanelRows<Content: View>: View {
 
 typealias PanelEmptyState = PrismEmptyState<EmptyView>
 
-enum HeaderActionsPresentation: Sendable {
-    case expanded
-    case compactSearch
-    case icons
-}
-
 struct ScreenHeader<Trailing: View>: View {
     var overline: String?
     var title: String
@@ -206,40 +200,6 @@ extension View {
     func pageInsets(bottom: CGFloat = 32) -> some View {
         padding([.leading, .top, .trailing], PrismRadius.windowPanelInset)
             .padding(.bottom, bottom)
-    }
-}
-
-struct HeaderActionButton: View {
-    var title: String
-    var systemImage: String
-    var presentation: HeaderActionsPresentation
-    var tooltip: String?
-    var action: () -> Void
-
-    var body: some View {
-        Group {
-            if presentation == .icons {
-                PrismIconButton(systemImage: systemImage, accessibilityLabel: title, action: action)
-            } else {
-                ToolbarTextButton(title, systemImage: systemImage, action: action)
-            }
-        }
-        .fixedSize()
-        .help(Text(verbatim: tooltip ?? title))
-    }
-}
-
-struct NewHostButton: View {
-    let window: WindowModel
-    var presentation: HeaderActionsPresentation
-    @Environment(\.localizer) private var l
-
-    var body: some View {
-        HeaderActionButton(
-            title: l(.toolbarNewHost), systemImage: "plus", presentation: presentation, tooltip: l(.toolbarNewHostHelp)
-        ) {
-            window.newHost()
-        }
     }
 }
 

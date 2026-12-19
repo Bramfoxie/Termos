@@ -11,6 +11,9 @@ struct MainWindow: View {
     @State private var libraryWidth: CGFloat = 0
     @State private var isFullScreen = false
     @State private var hostWindow = HostWindow()
+    @State private var windowButtons = WindowButtonsVisibility()
+    @State private var railRevealsWindowButtons = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.localizer) private var l
     @Environment(\.openSettings) private var openSettings
     @Environment(\.controlActiveState) private var controlActiveState
@@ -36,13 +39,7 @@ struct MainWindow: View {
     }
 
     private var window: some View {
-        Group {
-            if model.showsTerminal {
-                TerminalScreen(window: model)
-            } else {
-                library
-            }
-        }
+        library
         .overlay {
             if showsTransferQuestions {
                 TransferAttentionOverlay(center: environment.transfers, shownPrompt: tabPrompt)
@@ -70,6 +67,10 @@ struct MainWindow: View {
         .frame(minWidth: 900, minHeight: 600)
         .background(LaunchWindowSize(size: environment.launch.windowSize))
         .background(HostWindowReader(host: hostWindow))
+        .background(WindowButtonsReader(visibility: windowButtons))
+        .onChange(of: model.showsSidebar || railRevealsWindowButtons, initial: true) { _, shown in
+            windowButtons.setShown(shown, animated: !reduceMotion)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { notification in
             if notification.object as? NSWindow === hostWindow.window { isFullScreen = true }
         }
@@ -106,15 +107,19 @@ struct MainWindow: View {
         return last == model.id
     }
 
+    /// The width the sidebar or the rail takes from the left of the window, with its gap.
+    private var sidebarFootprint: CGFloat {
+        (model.showsSidebar ? SidebarPanel.width : SidebarRail.width) + PrismWindowLayout.gap
+    }
+
     private var library: some View {
-        let sidebarWidth = model.showsSidebar ? SidebarPanel.width + 2 * SidebarPanel.inset : 0
-        let showsEditor = model.forwardEditor != nil || model.routeEditor != nil
-        let placement = EditorPlacement.of(windowWidth: libraryWidth, sidebarWidth: sidebarWidth)
+        let showsEditor = !model.showsTerminal && (model.forwardEditor != nil || model.routeEditor != nil)
+        let placement = EditorPlacement.of(windowWidth: libraryWidth, sidebarWidth: sidebarFootprint + PrismWindowLayout.gap)
         let isCovered = showsEditor && placement == .over
         return ZStack(alignment: .topLeading) {
             DetailView(model: model)
-                .ignoresSafeArea(.container, edges: model.showsSidebar && !isFullScreen ? .top : [])
-                .safeAreaPadding(.leading, sidebarWidth)
+                .ignoresSafeArea(.container, edges: isFullScreen ? [] : .top)
+                .safeAreaPadding(.leading, sidebarFootprint)
                 .safeAreaPadding(.trailing, showsEditor && placement == .beside ? EditorPlacement.panelWidth + EditorPlacement.inset : 0)
                 .accessibilityHidden(isCovered)
             if isCovered {
@@ -129,27 +134,21 @@ struct MainWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
-            if model.showsSidebar {
-                SidebarPanel(model: model, preservesTopSafeArea: isFullScreen)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+            Group {
+                if model.showsSidebar {
+                    SidebarPanel(model: model, preservesTopSafeArea: isFullScreen)
+                } else {
+                    SidebarRail(model: model, preservesTopSafeArea: isFullScreen, revealsWindowButtons: $railRevealsWindowButtons)
+                }
             }
+            .transition(.opacity)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { libraryWidth = $0 }
         .animation(.smooth(duration: 0.2), value: showsEditor)
-        .animation(.smooth(duration: 0.25), value: model.showsSidebar)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                PrismIconButton(
-                    systemImage: "sidebar.leading",
-                    accessibilityLabel: l(model.showsSidebar ? .menuHideSidebar : .menuShowSidebar),
-                    style: .plain, diameter: 30
-                ) {
-                    model.showsSidebar.toggle()
-                }
-                .padding(.leading, model.showsSidebar ? SidebarPanel.expandedToggleInset : 0)
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showsSidebar)
+        // The toolbar has no items; it gives the title bar the height of a unified toolbar,
+        // which centers the window buttons on the sidebar header row.
+        .toolbar { ToolbarSpacer(.flexible) }
         .navigationTitle(Text(verbatim: title))
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -174,7 +173,8 @@ struct MainWindow: View {
     }
 
     private var title: String {
-        switch model.selection {
+        if model.showsTerminal { return l(.sidebarSessions) }
+        return switch model.selection {
         case .home: l(.sidebarHome)
         case .sessions: l(.sidebarSessions)
         case .forwards: l(.sidebarForwards)
@@ -267,6 +267,14 @@ struct DetailView: View {
     @Bindable var model: WindowModel
 
     var body: some View {
+        if model.showsTerminal {
+            TerminalScreen(window: model)
+        } else {
+            library
+        }
+    }
+
+    @ViewBuilder private var library: some View {
         switch model.selection {
         case .home: HomeView(window: model)
         case .sessions: SessionsView(window: model)

@@ -2,12 +2,14 @@ import SwiftUI
 import TermosDesign
 import TermosStore
 
-/// The row list is one focus stop; the arrow keys move the selection as in a source list.
+/// The navigation of the main window: screens, then all hosts and the host folders. Expanded
+/// it lists rows; collapsed it is a rail of icon buttons with the same items.
+///
+/// The items are one focus stop; the arrow keys move the selection as in a source list.
 struct SidebarView: View {
     @Bindable var model: WindowModel
+    var isCollapsed = false
     @Environment(\.localizer) private var l
-    @Environment(\.prismAppearance) private var appearance
-    @Environment(\.openSettings) private var openSettings
     @FocusState private var listFocused: Bool
     /// The list takes focus at launch without any key press. The ring shows only
     /// once the keyboard is in use: after an arrow key, or when focus comes back.
@@ -18,47 +20,57 @@ struct SidebarView: View {
     private var environment: AppEnvironment { model.environment }
     private var library: Library { environment.library }
 
+    /// The item shown as selected: the terminal belongs to Sessions.
+    private var current: SidebarItem { model.showsTerminal ? .sessions : model.selection }
+
     var body: some View {
         VStack(spacing: 0) {
+            VStack(alignment: isCollapsed ? .center : .leading, spacing: isCollapsed ? PrismSpacing.s4 : 2) {
+                item(.home, title: l(.sidebarHome), icon: .symbol("square.grid.2x2"))
+                item(.sessions, title: l(.sidebarSessions), icon: .symbol("apple.terminal"), trailing: sessionsTrailing)
+                item(.forwards, title: l(.sidebarForwards), icon: .symbol("arrow.left.arrow.right"), trailing: forwardsTrailing)
+                item(.routes, title: l(.sidebarRoutes), icon: .symbol("arrow.triangle.branch"), trailing: routesTrailing)
+                item(.transfers, title: l(.sidebarTransfers), icon: .symbol("arrow.up.arrow.down"), trailing: transfersTrailing)
+                item(.aiAccess, title: l(.sidebarAgents), icon: .symbol("sparkles"), trailing: aiTrailing)
+            }
+            .padding(.horizontal, isCollapsed ? 0 : 10)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            SidebarDivider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    row(.home, title: l(.sidebarHome), icon: .symbol("square.grid.2x2"))
-                    row(.sessions, title: l(.sidebarSessions), icon: .symbol("apple.terminal"), trailing: sessionsTrailing)
-                    row(.forwards, title: l(.sidebarForwards), icon: .symbol("arrow.left.arrow.right"), trailing: forwardsTrailing)
-                    row(.routes, title: l(.sidebarRoutes), icon: .symbol("arrow.triangle.branch"), trailing: routesTrailing)
-                    row(.transfers, title: l(.sidebarTransfers), icon: .symbol("arrow.up.arrow.down"), trailing: transfersTrailing)
-                    row(.aiAccess, title: l(.sidebarAgents), icon: .symbol("sparkles"), trailing: aiTrailing)
-                    SidebarSectionHeader(l(.sidebarFolders))
-                    row(.allHosts, title: l(.sidebarAllHosts), icon: .symbol("square.stack.3d.up"), trailing: count(library.hosts.count))
+                VStack(alignment: isCollapsed ? .center : .leading, spacing: isCollapsed ? PrismSpacing.s4 : 2) {
+                    item(.allHosts, title: l(.sidebarAllHosts), icon: .symbol("square.stack.3d.up"), trailing: count(library.hosts.count))
                         .dropDestination(for: LibraryItemReference.self) { items, _ in
                             return drop(items, onFolder: nil)
                         }
                     ForEach(library.hostFolders) { folder in
-                        folderRow(folder)
+                        folderItem(folder)
                     }
-                    newFolderRow
+                    if !isCollapsed {
+                        newFolderRow
+                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 8)
+                .padding(.horizontal, isCollapsed ? 0 : 10)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.never)
-            // The focus stop sits behind the rows: rows inside a focused view all read
-            // isFocused as true and would each draw a focus ring.
-            .background {
-                Color.clear
-                    .focusable()
-                    .focused($listFocused)
-                    .focusEffectDisabled()
-                    .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
-                    .onKeyPress(.downArrow) { moveSelection(1); return .handled }
-                    .onChange(of: listFocused) { _, focused in
-                        if !focused { focusLeftOnce = true } else if focusLeftOnce { ringArmed = true }
-                    }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(Text(verbatim: l(.sidebarAccessibilityLabel)))
-            footer
         }
+        // The focus stop sits behind the items: items inside a focused view all read
+        // isFocused as true and would each draw a focus ring.
+        .background {
+            Color.clear
+                .focusable()
+                .focused($listFocused)
+                .focusEffectDisabled()
+                .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
+                .onKeyPress(.downArrow) { moveSelection(1); return .handled }
+                .onChange(of: listFocused) { _, focused in
+                    if !focused { focusLeftOnce = true } else if focusLeftOnce { ringArmed = true }
+                }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: l(.sidebarAccessibilityLabel)))
     }
 
     private var order: [SidebarItem] {
@@ -68,12 +80,21 @@ struct SidebarView: View {
     private func moveSelection(_ offset: Int) {
         ringArmed = true
         let items = order
-        guard let index = items.firstIndex(of: model.selection) else {
-            model.selection = .home
+        guard let index = items.firstIndex(of: current) else {
+            select(.home)
             return
         }
-        let next = min(max(index + offset, 0), items.count - 1)
-        model.selection = items[next]
+        select(items[min(max(index + offset, 0), items.count - 1)])
+    }
+
+    /// Sessions shows the terminal when the window has tabs; every other item shows its screen.
+    private func select(_ item: SidebarItem) {
+        model.selection = item
+        if item == .sessions {
+            model.showTerminal()
+        } else {
+            model.showLibrary()
+        }
     }
 
     /// Requests that wait for the user come first, then running agent sessions.
@@ -85,18 +106,30 @@ struct SidebarView: View {
         return active > 0 ? .live(active.formatted(.number.locale(l.locale))) : .none
     }
 
-    private func row(_ item: SidebarItem, title: String, icon: SidebarRow.Icon, trailing: SidebarRow.Trailing = .none) -> some View {
-        SidebarRow(title, icon: icon, trailing: trailing, isSelected: model.selection == item) {
-            model.selection = item
+    @ViewBuilder
+    private func item(_ item: SidebarItem, title: String, icon: SidebarRow.Icon, trailing: SidebarRow.Trailing = .none) -> some View {
+        let isSelected = current == item
+        let ring = ringArmed && listFocused && isSelected
+        let shape = RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous)
+        Group {
+            if isCollapsed {
+                SidebarRailButton(title, icon: icon, badge: trailing, isSelected: isSelected, side: SidebarRail.tile) {
+                    select(item)
+                }
+            } else {
+                SidebarRow(title, icon: icon, trailing: trailing, isSelected: isSelected) {
+                    select(item)
+                }
+            }
         }
         .focusable(false)
-        .prismFocusRing(ringArmed && listFocused && model.selection == item, in: RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous))
+        .prismFocusRing(ring, in: shape)
     }
 
-    private func folderRow(_ folder: FolderSnapshot) -> some View {
+    private func folderItem(_ folder: FolderSnapshot) -> some View {
         let color = Presentation.folderColor(folder)
         let hostCount = library.hosts(in: folder.id).count
-        return row(.folder(folder.id), title: folder.name, icon: .folder(.system(folder.symbol), color), trailing: count(hostCount))
+        return item(.folder(folder.id), title: folder.name, icon: .folder(.system(folder.symbol), color), trailing: count(hostCount))
             .overlay {
                 if dropTarget == folder.id {
                     RoundedRectangle(cornerRadius: PrismRadius.sidebarItem, style: .continuous)
@@ -112,7 +145,7 @@ struct SidebarView: View {
             }
             .contextMenu {
                 Button { model.editFolder(folder.id) } label: { Text(verbatim: l(.folderEdit)) }
-                Button { model.selection = .folder(folder.id); model.newHost() } label: { Text(verbatim: l(.folderNewHostHere)) }
+                Button { select(.folder(folder.id)); model.newHost() } label: { Text(verbatim: l(.folderNewHostHere)) }
                 Divider()
                 Button { Task { await model.actions.stepFolder(folder.id, by: -1, kind: .hosts) } } label: { Text(verbatim: l(.commonMoveUp)) }
                     .disabled(library.hostFolders.first?.id == folder.id)
@@ -144,29 +177,6 @@ struct SidebarView: View {
         .buttonStyle(.plain)
         .focusable(false)
         .help(Text(verbatim: l(.sidebarNewFolder)))
-    }
-
-    private var footer: some View {
-        VStack(spacing: 0) {
-            PrismHairline()
-            HStack(spacing: 10) {
-                BrandMark(size: 28, tileColor: PrismColorToken.accentMark.rgba(in: appearance))
-                    .accessibilityHidden(true)
-                Text(verbatim: "Termos")
-                    .font(.system(size: 14, weight: .bold))
-                    .tracking(-0.14)
-                    .foregroundStyle(PrismColorToken.inkPrimary)
-                Spacer()
-                PrismIconButton(systemImage: "gearshape", accessibilityLabel: l(.sidebarSettings), style: .plain, diameter: 26) {
-                    openSettings()
-                }
-                .help(Text(verbatim: l(.sidebarSettings)))
-            }
-            .padding(.leading, 18)
-            // The gear glyph ends on the same line as the row counts above it.
-            .padding(.trailing, 12)
-            .padding(.vertical, 10)
-        }
     }
 
     private func count(_ value: Int) -> SidebarRow.Trailing {
@@ -219,25 +229,123 @@ struct SidebarView: View {
     }
 }
 
-/// The sidebar as a glass panel inset from the window edge, over the window backdrop.
+/// A hairline between groups of the sidebar.
+private struct SidebarDivider: View {
+    var body: some View {
+        PrismHairline().padding(.horizontal, PrismSpacing.s12)
+    }
+}
+
+/// The expanded sidebar: a glass panel with the window buttons and the app name in its header
+/// row, the navigation, and the collapse and settings buttons at the bottom.
 struct SidebarPanel: View {
     static let width: CGFloat = 240
-    static let inset = PrismRadius.windowPanelInset
-    // The first unified navigation item is centered 108 points from the window edge.
-    static let expandedToggleInset = inset + width - 10 - 15 - 108
 
     @Bindable var model: WindowModel
     let preservesTopSafeArea: Bool
+    @Environment(\.localizer) private var l
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         GlassPanel(padding: 0) {
             VStack(spacing: 0) {
-                Color.clear.frame(height: 44)
+                header
+                SidebarDivider()
                 SidebarView(model: model)
+                SidebarDivider()
+                footer
             }
         }
         .frame(width: Self.width)
-        .padding(Self.inset)
+        .padding(PrismWindowLayout.gap)
         .ignoresSafeArea(.container, edges: preservesTopSafeArea ? .bottom : [.top, .bottom])
+    }
+
+    /// The window buttons sit at the leading end of this row, placed by AppKit.
+    private var header: some View {
+        HStack {
+            Spacer()
+            Text(verbatim: "Termos")
+                .font(.system(size: 15, weight: .bold))
+                .tracking(-0.15)
+                .foregroundStyle(PrismColorToken.inkPrimary)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, PrismSpacing.s16)
+        .frame(height: PrismWindowLayout.barHeight)
+        .background(BarDragArea())
+    }
+
+    private var footer: some View {
+        HStack(spacing: PrismSpacing.s8) {
+            Button { model.showsSidebar = false } label: {
+                Label { Text(verbatim: l(.sidebarCollapse)) } icon: { Image(systemName: "sidebar.leading") }
+            }
+            .buttonStyle(.prism(.secondary, size: .large, fullWidth: true))
+            .help(Text(verbatim: l(.sidebarCollapse)))
+            TopBarIconButton(systemImage: "gearshape", title: l(.sidebarSettings)) { openSettings() }
+        }
+        .padding(10)
+    }
+}
+
+/// The collapsed sidebar: a rail of icon buttons under the logo. The window buttons are shown
+/// over the logo only while the pointer is over it or it has keyboard focus.
+struct SidebarRail: View {
+    static let width: CGFloat = 64
+    static let tile: CGFloat = 40
+
+    @Bindable var model: WindowModel
+    let preservesTopSafeArea: Bool
+    /// True while the window buttons are shown over the logo.
+    @Binding var revealsWindowButtons: Bool
+    @State private var isPointerInside = false
+    @FocusState private var logoFocused: Bool
+    @Environment(\.localizer) private var l
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.prismAppearance) private var appearance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GlassPanel(padding: 0) {
+            VStack(spacing: 0) {
+                logo
+                SidebarDivider()
+                SidebarView(model: model, isCollapsed: true)
+                SidebarDivider()
+                VStack(spacing: PrismSpacing.s8) {
+                    TopBarIconButton(systemImage: "gearshape", title: l(.sidebarSettings)) { openSettings() }
+                    TopBarIconButton(systemImage: "sidebar.leading", title: l(.sidebarExpand)) { model.showsSidebar = true }
+                }
+                .padding(.vertical, 10)
+            }
+        }
+        .frame(width: Self.width)
+        .padding(PrismWindowLayout.gap)
+        .ignoresSafeArea(.container, edges: preservesTopSafeArea ? .bottom : [.top, .bottom])
+        .onChange(of: isPointerInside || logoFocused) { _, reveals in revealsWindowButtons = reveals }
+        .onDisappear { revealsWindowButtons = false }
+    }
+
+    /// The logo row has the height of the expanded header row, so the window buttons are
+    /// centered on it. Its pointer region reaches one gap past the rail, where the zoom
+    /// button ends.
+    private var logo: some View {
+        BrandMark(size: 32, tileColor: PrismColorToken.accentMark.rgba(in: appearance))
+            .opacity(revealsWindowButtons ? 0 : 1)
+            .animation(reduceMotion ? nil : .easeInOut(duration: WindowButtonsVisibility.fadeDuration), value: revealsWindowButtons)
+            .prismFocusRing(logoFocused, in: RoundedRectangle(cornerRadius: PrismRadius.tile(32), style: .continuous))
+            .frame(maxWidth: .infinity)
+            .frame(height: PrismWindowLayout.barHeight)
+            .contentShape(Rectangle())
+            .focusable()
+            .focused($logoFocused)
+            .focusEffectDisabled()
+            .accessibilityLabel(Text(verbatim: "Termos"))
+            .background(BarDragArea())
+            .background {
+                PointerRegion { isPointerInside = $0 }
+                    .padding(.trailing, -PrismWindowLayout.gap)
+            }
     }
 }

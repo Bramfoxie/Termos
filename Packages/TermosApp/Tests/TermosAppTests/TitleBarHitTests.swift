@@ -127,6 +127,24 @@ private final class TitleBarWindow {
         return CGRect(x: frame.minX, y: window.frame.height - frame.maxY, width: frame.width, height: frame.height)
     }
 
+    /// Whether each window button can be seen: not hidden and opaque.
+    func buttonsShown() -> [Bool] {
+        WindowButtonsVisibility.kinds.map {
+            guard let button = window.standardWindowButton($0) else { return false }
+            return !button.isHidden && button.alphaValue == 1
+        }
+    }
+
+    /// The pointer region over the logo of the sidebar rail.
+    func pointerRegion() -> PointerRegion.RegionView? {
+        func find(_ view: NSView) -> PointerRegion.RegionView? {
+            if let region = view as? PointerRegion.RegionView { return region }
+            for subview in view.subviews { if let found = find(subview) { return found } }
+            return nil
+        }
+        return find(host)
+    }
+
     func close() {
         window.contentView = nil
         window.close()
@@ -136,31 +154,74 @@ private final class TitleBarWindow {
 @MainActor
 @Suite("Title bar hit testing", .serialized, .removesDefaultsSuites)
 struct TitleBarHitTests {
-    private static let navigationStrip = stride(from: 90.0, through: 150.0, by: 1.0).map { CGPoint(x: $0, y: 26) }
-
-    @Test func sidebarToggleTakesClicksInBothStates() async throws {
+    @Test func windowButtonsSitInTheSidebarHeaderRow() async throws {
         let environment = try await makeEnvironment()
         let model = WindowModel(environment: environment)
         let window = TitleBarWindow(model: model)
         defer { window.close() }
         await window.settle()
         #expect(model.showsSidebar)
-        let close = try #require(window.buttonFrame(.closeButton))
-        let sidebar = CGPoint(x: SidebarPanel.inset + SidebarPanel.width - 25, y: close.midY)
         try checkWindowButtons(in: window)
-        await window.click(at: sidebar)
-        try #require(!model.showsSidebar, "The toggle inside the sidebar hides it")
+        #expect(window.buttonsShown() == [true, true, true])
+    }
 
-        let hidden = try #require(window.firstToolbarItemSpan(in: Self.navigationStrip), "No control beside the window buttons")
+    @Test func theRailShowsTheWindowButtonsOnlyOverItsLogo() async throws {
+        let environment = try await makeEnvironment()
+        let model = WindowModel(environment: environment)
+        let window = TitleBarWindow(model: model)
+        defer { window.close() }
+        await window.settle()
+        let expanded = try #require(window.buttonFrame(.closeButton))
+        let height = window.window.frame.height
+        // The collapse button fills the bottom row of the sidebar, beside the settings button.
+        await window.click(at: CGPoint(x: PrismWindowLayout.gap + 60, y: height - PrismWindowLayout.gap - 28))
+        try #require(!model.showsSidebar, "The collapse button hides the sidebar")
+        await window.settle()
+        #expect(window.buttonsShown() == [false, false, false])
+        #expect(window.buttonFrame(.closeButton) == expanded, "The buttons keep their AppKit place")
+
+        let region = try #require(window.pointerRegion(), "No pointer region over the logo")
+        let regionFrame = region.convert(region.bounds, to: nil)
         let zoom = try #require(window.buttonFrame(.zoomButton))
+        let close = try #require(window.buttonFrame(.closeButton))
+        let regionTop = height - regionFrame.maxY
+        #expect(regionFrame.minX <= close.minX && regionFrame.maxX >= zoom.maxX)
+        #expect(regionTop <= close.minY && regionTop + regionFrame.height >= close.maxY)
+        // The top bar starts after the zoom button, so the shown buttons cover no control.
+        #expect(PrismWindowLayout.gap + SidebarRail.width + PrismWindowLayout.gap >= zoom.maxX)
+
+        region.mouseEntered(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: close.midX, y: close.midY)))
+        await window.settle()
+        #expect(window.buttonsShown() == [true, true, true])
+        region.mouseExited(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: 300, y: 300)))
+        await window.settle()
+        #expect(window.buttonsShown() == [false, false, false])
+
+        // The expand button is the last tile of the rail.
+        await window.click(at: CGPoint(x: PrismWindowLayout.gap + SidebarRail.width / 2, y: height - PrismWindowLayout.gap - 28))
+        #expect(model.showsSidebar, "The expand button shows the sidebar again")
+        await window.settle()
+        #expect(window.buttonsShown() == [true, true, true])
         try checkWindowButtons(in: window)
-        #expect(window.buttonFrame(.closeButton) == close)
-        #expect(hidden.lowerBound > zoom.maxX)
-        #expect(hidden.upperBound < sidebar.x)
-        await window.click(at: CGPoint(x: (hidden.lowerBound + hidden.upperBound) / 2, y: close.midY))
-        #expect(model.showsSidebar, "The toggle shows the sidebar again")
-        await window.click(at: sidebar)
-        #expect(!model.showsSidebar)
+    }
+
+    @Test func hiddenWindowButtonsStillZoomAndCloseTheWindow() async throws {
+        let window = NSWindow(
+            contentRect: CGRect(x: -30000, y: -30000, width: 400, height: 300),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        let visibility = WindowButtonsVisibility()
+        let reader = WindowButtonsReader.ReaderView(visibility: visibility)
+        window.contentView?.addSubview(reader)
+        visibility.setShown(false, animated: false)
+        #expect(window.standardWindowButton(.closeButton)?.isHidden == true)
+        let frame = window.frame
+        window.performZoom(nil)
+        #expect(window.frame != frame)
+        window.performClose(nil)
+        #expect(!window.isVisible)
     }
 
 #if DEBUG
@@ -232,9 +293,11 @@ struct TitleBarHitTests {
         let close = try #require(window.buttonFrame(.closeButton))
         let miniaturize = try #require(window.buttonFrame(.miniaturizeButton))
         let zoom = try #require(window.buttonFrame(.zoomButton))
-        #expect(close.minX - SidebarPanel.inset >= 8)
+        #expect(close.minX - PrismWindowLayout.gap >= 8)
         #expect(close.minX == close.minY)
         #expect(close.midY == miniaturize.midY && miniaturize.midY == zoom.midY)
+        // Centered on the header row of the sidebar and on the top bar.
+        #expect(close.midY == PrismWindowLayout.gap + PrismWindowLayout.barHeight / 2)
         #expect(zoom.maxX < SidebarPanel.width)
     }
 
@@ -308,8 +371,8 @@ struct TitleBarHitTests {
         #expect(window.reachesContent(at: files))
         await window.click(at: files)
         #expect(handle.showsFiles)
-        // The home button follows the 84 point room for the window buttons.
-        let home = CGPoint(x: 84 + 15, y: 26)
+        // The home button follows the 84 point room for the window buttons, right of the sidebar.
+        let home = CGPoint(x: PrismWindowLayout.gap + SidebarPanel.width + 84 + 15, y: 26)
         #expect(window.reachesContent(at: home))
         await window.click(at: home)
         #expect(!model.showsTerminal)

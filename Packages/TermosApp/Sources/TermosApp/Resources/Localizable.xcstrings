@@ -18646,6 +18646,40 @@
         }
       }
     },
+    "sidebar.collapse" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse sidebar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Свернуть панель"
+          }
+        }
+      }
+    },
+    "sidebar.expand" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand sidebar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Развернуть панель"
+          }
+        }
+      }
+    },
     "sidebar.folders" : {
       "extractionState" : "manual",
       "localizations" : {

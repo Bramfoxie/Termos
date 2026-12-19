@@ -258,7 +258,7 @@ struct TermosCommands: Commands {
         CommandGroup(replacing: .sidebar) {
             Button(localizer(actions?.showsSidebar == false ? .menuShowSidebar : .menuHideSidebar)) { actions?.toggleSidebar() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
-                .disabled(actions == nil || actions?.showsTerminal == true)
+                .disabled(actions == nil)
         }
         ToolbarCommands()
         InspectorCommands()
