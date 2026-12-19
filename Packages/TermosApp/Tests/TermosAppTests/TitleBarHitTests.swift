@@ -28,8 +28,8 @@ private final class OffscreenTestWindow: NSWindow {
 
 #if DEBUG
 @MainActor
-private final class TitleBoundsObservation {
-    var values: [ScreenTitleBounds] = []
+private final class TopBarObservation {
+    var parts: [TopBarPartFrame] = []
 }
 #endif
 
@@ -226,33 +226,20 @@ struct TitleBarHitTests {
 
 #if DEBUG
     @Test(arguments: [AppLanguage.russian, .english])
-    func pageTitlesFitA940PointWindow(language: AppLanguage) async throws {
+    func topBarsFitA940PointWindow(language: AppLanguage) async throws {
         let environment = try await makeEnvironment()
         let localizer = Localizer(language: language)
         let model = WindowModel(environment: environment)
-        let titles = TitleBoundsObservation()
+        let observation = TopBarObservation()
         let root = MainWindow(model: model)
-            .onPreferenceChange(ScreenTitleBoundsKey.self) { bounds in
-                MainActor.assumeIsolated { titles.values = bounds }
+            .onPreferenceChange(TopBarPartsKey.self) { parts in
+                MainActor.assumeIsolated { observation.parts = parts }
             }
         let size = CGSize(width: 940, height: 740)
         let window = TitleBarWindow(root, size: size, localizer: localizer) { $0.toolbarStyle = .unified }
         defer { window.close() }
-        await window.settle()
 
-        func checkTitle(_ title: String) throws {
-            try #require(titles.values.count == 1)
-            let frame = try #require(titles.values.first { $0.title == title }?.frame, "Missing bounds for \(title)")
-            let fullWidth = NSHostingView(rootView: Text(verbatim: title).prismText(.title).fixedSize()).fittingSize.width
-            #expect(frame.width >= fullWidth - 1, "Truncated title: \(title)")
-            #expect(frame.maxX <= size.width - PrismRadius.windowPanelInset + 1, "Title extends outside the page: \(title)")
-        }
-
-        try checkTitle(localizer(.homeTitle))
-
-        let folder = try await addFolder(environment, name: "Production")
-        let mediumFolder = try await addFolder(environment, name: "Основные серверы")
-        let longFolder = try await addFolder(
+        let folder = try await addFolder(
             environment, name: "Основные серверы приложений и баз данных для внутренней сети и региональных команд"
         )
         let host = try await addHost(environment, label: "Example", hostname: "192.0.2.1", folder: folder.id)
@@ -262,30 +249,34 @@ struct TitleBarHitTests {
         ))
         await environment.library.reload()
 
-        let screens: [(SidebarItem, String)] = [
-            (.home, localizer(.homeTitle)), (.allHosts, localizer(.sidebarAllHosts)), (.folder(folder.id), folder.name),
-            (.forwards, localizer(.sidebarForwards)),
-            (.routes, localizer(.sidebarRoutes)), (.transfers, localizer(.sidebarTransfers)), (.aiAccess, localizer(.sidebarAgents)),
-        ]
-        for (selection, title) in screens {
-            model.selection = selection
-            await window.settle()
-            try checkTitle(title)
+        // Routes, transfers and agents have no filter, so their bars have no leading part.
+        // Transfers shows no action before a transfer finishes.
+        func checkBar(_ screen: String) throws {
+            if screen.hasPrefix("transfers"), observation.parts.isEmpty { return }
+            let trailing = try #require(observation.parts.first { $0.part == .trailing }, "No top bar actions on \(screen)")
+            let leading = observation.parts.first { $0.part == .leading }
+            #expect(observation.parts.count == (leading == nil ? 1 : 2), "\(screen) shows \(observation.parts.count) top bar parts")
+            #expect(trailing.presentation != .overflow, "\(screen) top bar overflows")
+            #expect(trailing.frame.maxX <= size.width - PrismWindowLayout.gap + 1, "\(screen) top bar leaves the window")
+            #expect(abs(trailing.frame.midY - (PrismWindowLayout.gap + PrismWindowLayout.barHeight / 2)) <= 1, "\(screen) top bar is off the button row")
+            let sidebar = (model.showsSidebar ? SidebarPanel.width : SidebarRail.width) + PrismWindowLayout.gap
+            if let leading {
+                #expect(leading.frame.minX >= sidebar + PrismWindowLayout.gap - 1, "\(screen) top bar runs under the sidebar")
+                #expect(leading.frame.maxX <= trailing.frame.minX, "\(screen) top bar parts overlap")
+            } else {
+                #expect(trailing.frame.minX >= sidebar + PrismWindowLayout.gap - 1, "\(screen) top bar runs under the sidebar")
+            }
         }
 
-        model.selection = .folder(mediumFolder.id)
-        await window.settle()
-        try checkTitle(mediumFolder.name)
-        let medium = try #require(titles.values.first { $0.title == mediumFolder.name })
-        #expect(medium.presentation == .compactSearch)
-
-        model.selection = .folder(longFolder.id)
-        await window.settle()
-        try #require(titles.values.count == 1)
-        let long = try #require(titles.values.first { $0.title == longFolder.name })
-        #expect(long.presentation == .icons)
-        #expect(long.frame.height > PrismTextStyle.title.size * 1.5)
-        #expect(long.frame.maxX <= size.width - PrismRadius.windowPanelInset + 1)
+        let screens: [SidebarItem] = [.home, .allHosts, .folder(folder.id), .forwards, .routes, .transfers, .aiAccess, .sessions]
+        for showsSidebar in [true, false] {
+            model.showsSidebar = showsSidebar
+            for selection in screens {
+                if selection == .sessions { model.showTerminal() } else { model.showLibrary(); model.selection = selection }
+                await window.settle()
+                try checkBar("\(selection), sidebar \(showsSidebar)")
+            }
+        }
     }
 #endif
 
@@ -309,10 +300,12 @@ struct TitleBarHitTests {
         defer { window.close() }
         await window.settle()
 
-        await window.click(at: CGPoint(x: 1000, y: 22))
+        // The search field starts the top bar, New host ends it.
+        let row = PrismWindowLayout.gap + PrismWindowLayout.barHeight / 2
+        await window.click(at: CGPoint(x: SidebarPanel.width + 2 * PrismWindowLayout.gap + 60, y: row))
         #expect(window.window.firstResponder is NSTextView)
 
-        await window.click(at: CGPoint(x: 1225, y: 22))
+        await window.click(at: CGPoint(x: 1280 - PrismWindowLayout.gap - 30, y: row))
         #expect(model.sheet != nil)
     }
 
@@ -330,7 +323,8 @@ struct TitleBarHitTests {
         defer { window.close() }
         await window.settle()
 
-        await window.click(at: CGPoint(x: 800, y: 109))
+        // The first list row starts one gap below the top bar.
+        await window.click(at: CGPoint(x: 800, y: PrismWindowLayout.gap * 2 + PrismWindowLayout.barHeight + 28))
         #expect(pasteboard.contents == "198.51.100.192:65535")
         #expect(environment.sessions.handles.isEmpty)
         #expect(host.listAddress == pasteboard.contents)
@@ -350,6 +344,12 @@ struct TitleBarHitTests {
         hit.mouseDown(with: window.mouseEvent(.leftMouseDown, at: emptyHeader, count: 2))
         #expect(window.window.zoomRequests == 1)
         #expect(window.window.dragRequests == 1)
+
+        // The header row of the sidebar moves the window as well.
+        let sidebarHeader = CGPoint(x: SidebarPanel.width - 20, y: 24)
+        let sidebarHit = try #require(window.hitView(at: sidebarHeader))
+        sidebarHit.mouseDown(with: window.mouseEvent(.leftMouseDown, at: sidebarHeader))
+        #expect(window.window.dragRequests == 2)
 
         NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: window.window)
         await window.settle()
