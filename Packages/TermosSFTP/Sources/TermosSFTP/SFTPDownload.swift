@@ -184,9 +184,11 @@ extension SFTPClient {
         do {
             tracker.advance(bytes: startOffset)
             written = try await pull(
-                handle: handle, from: startOffset, total: remoteSize, file: file, io: io,
-                depth: depth, chunk: chunk, tracker: tracker
-            )
+                handle: handle, from: startOffset, total: remoteSize, depth: depth, chunk: chunk
+            ) { position, data in
+                try await io.run { try file.write(offset: position, data: data) }
+                tracker.advance(bytes: UInt64(data.count))
+            }
             if let remoteSize, written != remoteSize {
                 throw SFTPError.sizeMismatch(path: display, expected: remoteSize, actual: written)
             }
@@ -372,17 +374,16 @@ extension SFTPClient {
     /// Reads the remote file with pipelined requests and writes the chunks in
     /// order. Requests stop while the oldest unwritten byte is a window
     /// behind the newest requested one, so a late reply cannot make staged
-    /// data grow without bound. Returns the offset after the last byte
-    /// written.
-    private func pull(
+    /// data grow without bound. `willRead` runs before each request. Returns
+    /// the offset after the last byte written.
+    func pull(
         handle: SFTPHandle,
         from startOffset: UInt64,
         total: UInt64?,
-        file: LocalFileHandle,
-        io: LocalIO,
         depth: Int,
         chunk: Int,
-        tracker: TransferTracker
+        willRead: @Sendable () async throws -> Void = {},
+        write: @Sendable (_ offset: UInt64, _ data: Data) async throws -> Void
     ) async throws -> UInt64 {
         let window = UInt64(depth) * UInt64(chunk)
         let limit = total ?? UInt64.max
@@ -399,6 +400,7 @@ extension SFTPClient {
                     let offset = nextOffset
                     nextOffset += UInt64(length)
                     inFlight += 1
+                    try await willRead()
                     group.addTask {
                         let bytes = try await self.read(handle, offset: offset, length: length)
                         return ReadChunk(offset: offset, requested: length, bytes: bytes)
@@ -422,6 +424,7 @@ extension SFTPClient {
                         let missing = received.requested - received.bytes.count
                         let offset = received.offset + UInt64(received.bytes.count)
                         inFlight += 1
+                        try await willRead()
                         group.addTask {
                             let bytes = try await self.read(handle, offset: offset, length: missing)
                             return ReadChunk(offset: offset, requested: missing, bytes: bytes)
@@ -429,10 +432,8 @@ extension SFTPClient {
                     }
                 }
                 while let data = staged.removeValue(forKey: nextWrite) {
-                    let position = nextWrite
-                    try await io.run { try file.write(offset: position, data: data) }
+                    try await write(nextWrite, data)
                     nextWrite += UInt64(data.count)
-                    tracker.advance(bytes: UInt64(data.count))
                 }
             }
         }
