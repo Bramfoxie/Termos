@@ -9,7 +9,10 @@ let package = Package(
         .executable(name: "termos-design-gallery", targets: ["termos-design-gallery"]),
     ],
     targets: [
-        .target(name: "TermosDesign"),
+        .target(
+            name: "TermosDesign",
+            resources: [.copy("Resources/OSMarks-LICENSE.txt")]
+        ),
         .target(
             name: "TermosDesignGallery",
             dependencies: ["TermosDesign"]

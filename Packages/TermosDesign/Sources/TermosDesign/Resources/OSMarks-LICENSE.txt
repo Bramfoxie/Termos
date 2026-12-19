@@ -1,0 +1,36 @@
+OS mark path data
+
+Retrieved 2026-12-19.
+
+Most marks are single-path 24x24 SVG icons from the Simple Icons
+project (https://github.com/simple-icons/simple-icons, retrieved from
+the develop branch). Simple Icons distributes its icon data under CC0;
+the trademarks in the marks belong to their owners and stay subject to
+each owner's brand guidelines. The marks are used only to name the
+operating system a host runs.
+
+Slugs taken from Simple Icons, by mark: ubuntu, debian, centos,
+almalinux, rockylinux, redhat (RHEL), fedora, opensuse (openSUSE), suse
+(SLES), alpinelinux, archlinux, manjaro, gentoo, nixos, kalilinux,
+linuxmint, raspberrypi, proxmox, openwrt, synology, truenas, unraid,
+vmware, mikrotik, linux (generic Linux), freebsd, openbsd, netbsd,
+apple (macOS), android.
+
+oracle (Oracle Linux): the Oracle ring mark from Simple Icons release
+13.0.0, the last release that carried it. Icon data under CC0, as above.
+
+windows (Windows): "Windows logo - 2021 (Black).svg" from Wikimedia
+Commons (https://commons.wikimedia.org/wiki/File:Windows_logo_-_2021_
+(Black).svg), a PD-textlogo file: simple geometric shapes only, no
+copyright; the Windows mark is a Microsoft trademark.
+
+flatcar (Flatcar): the black icon from the CNCF artwork repository
+(https://github.com/cncf/artwork/tree/main/projects/flatcar/icon/black),
+retrieved from the main branch. CNCF artwork is made available under
+Linux Foundation trademark usage rules
+(https://www.linuxfoundation.org/trademark-usage).
+
+unknown: a generic ring with a dot, drawn for this package. No logo.
+
+Amazon Linux and BusyBox have no distinct mark: no icon under a free
+license was found for either, so both fall back to generic Linux.
