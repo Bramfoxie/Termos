@@ -190,7 +190,7 @@ public struct GlassPanel<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous), level: .regular)
+            .prismGlass(in: RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous), level: .regular, shadow: .contact)
             .containerShape(RoundedRectangle(cornerRadius: PrismRadius.windowPanel, style: .continuous))
     }
 }
