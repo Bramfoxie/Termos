@@ -509,37 +509,29 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             return .failed(Self.category(error))
         }
         defer { Task { await client.close() } }
-        let path = SFTPPath(request.remotePath)
         do {
-            let attributes = try await client.stat(path)
-            if attributes.isDirectory { return .failed(.remoteRejected) }
-            if let limit = sink.maximumByteCount, let size = attributes.size, size > UInt64(max(limit, 0)) {
-                return .failed(.limitExceeded)
-            }
-            let handle = try await client.open(path, flags: [.read])
-            var offset: UInt64 = 0
-            do {
-                while true {
+            let bytes = try await client.download(
+                remotePath: SFTPPath(request.remotePath),
+                willStart: { @MainActor size in
+                    if let limit = sink.maximumByteCount, let size, size > UInt64(max(limit, 0)) {
+                        throw AITransferStop.failed(.limitExceeded)
+                    }
+                },
+                willRead: { @MainActor in
                     try Task.checkCancellation()
-                    guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
-                    let chunk = try await client.read(handle, offset: offset, length: 255 * 1024)
-                    if chunk.isEmpty { break }
-                    guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
+                    guard self.isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
+                },
+                into: { @MainActor chunk in
+                    guard self.isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
                     do {
                         try await sink.write(chunk)
                     } catch {
                         throw AITransferStop.failed(.limitExceeded)
                     }
-                    offset += UInt64(chunk.count)
-                }
-            } catch {
-                try? await client.closeHandle(handle)
-                throw error
-            }
-            try? await client.closeHandle(handle)
-            guard isCurrent(watch, revision: request.revision) else { throw AITransferStop.stale }
+                })
+            guard isCurrent(watch, revision: request.revision) else { return .stale }
             await watch.feed.push(Self.noticeLine("\u{2193} \(shown)"))
-            return .completed(bytes: Int64(offset))
+            return .completed(bytes: Int64(bytes))
         } catch AITransferStop.stale {
             return .stale
         } catch AITransferStop.failed(let failure) {

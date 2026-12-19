@@ -617,6 +617,26 @@ struct AIAccessTests {
         await rig.stop()
     }
 
+    @Test func downloadsFollowLinksAndRefuseDirectoriesAndOversizedContent() async throws {
+        let rig = try await AIRig.make()
+        let host = try await rig.host("web", confirmation: .neverConfirm)
+        let content = String(repeating: "line of a log\n", count: 8000)
+        rig.transport.sftp.setFile("/home/tester/app.log", Data(content.utf8))
+        rig.transport.sftp.setSymlink("/home/tester/latest.log", to: "app.log")
+        rig.transport.sftp.setFile("/home/tester/huge.bin", Data(repeating: 1, count: 9_000_000))
+        let session = try await rig.connect(host)
+        func download(_ path: String) async throws -> AIMCPClient.ToolResult {
+            try await rig.client.call("ssh_download", ["session_id": session.uuidString, "remote_path": path])
+        }
+        let linked = try await download("/home/tester/latest.log")
+        #expect(linked.string("content") == content, "\(linked.text.prefix(200))")
+        let directory = try await download("/home/tester")
+        #expect(directory.text == "The remote host refused the operation." && directory.isError, "\(directory.text)")
+        let huge = try await download("/home/tester/huge.bin")
+        #expect(huge.isError && huge.text == "The size limit was exceeded.", "\(huge.text)")
+        await rig.stop()
+    }
+
     @Test func autoRunHostTransfersLocalFilesWithoutACardAndLogsBothPaths() async throws {
         let rig = try await AIRig.make()
         let host = try await rig.host("web", confirmation: .neverConfirm)
