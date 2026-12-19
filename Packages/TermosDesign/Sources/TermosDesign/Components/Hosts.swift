@@ -4,18 +4,21 @@ import SwiftUI
 public struct OSLabel: View {
     var glyph: OSGlyph
     var text: String
+    var lineLimit: Int?
 
-    public init(_ text: String, glyph: OSGlyph) {
+    public init(_ text: String, glyph: OSGlyph, lineLimit: Int? = 1) {
         self.text = text
         self.glyph = glyph
+        self.lineLimit = lineLimit
     }
 
     public var body: some View {
-        HStack(spacing: 5) {
+        HStack(alignment: .top, spacing: 5) {
             OSGlyphView(glyph, size: 14)
             Text(verbatim: text)
                 .font(.system(size: 12))
-                .lineLimit(1)
+                .lineLimit(lineLimit)
+                .fixedSize(horizontal: false, vertical: true)
                 .truncationMode(.middle)
         }
         .foregroundStyle(PrismColorToken.inkSecondary)
@@ -186,10 +189,7 @@ public struct PinnedHostCard: View {
     var pinLabel: String?
     var action: () -> Void
 
-    /// - Parameters:
-    ///   - statusText: shown instead of the OS line when set, for a failed host.
-    ///   - pinLabel: the VoiceOver name of the pin mark; nil hides the mark, for a card of a
-    ///     host that is not pinned.
+    /// `pinLabel` names the pin mark for VoiceOver. Passing nil hides the mark.
     public init(host: HostSummary, status: ConnectionStatus, statusText: String? = nil, lastSeen: String? = nil, pinLabel: String?, action: @escaping () -> Void) {
         self.host = host
         self.status = status
@@ -205,44 +205,47 @@ public struct PinnedHostCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
                     HostTile(symbol: host.symbol, color: host.color, size: 44)
-                        .statusRing(status, tileSize: 44)
-                    Spacer()
-                    if let pinLabel {
-                        Image(systemName: "pin")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(PrismColorToken.inkTertiary)
-                            .accessibilityLabel(Text(verbatim: pinLabel))
+                        .overlay { StatusRing(status: status, tileSize: 44) }
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if let pinLabel {
+                            Image(systemName: "pin")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(PrismColorToken.inkTertiary)
+                                .accessibilityLabel(Text(verbatim: pinLabel))
+                        }
+                        if let statusText {
+                            StatusLabel(statusText, status: status, size: .small)
+                        }
                     }
                 }
-                Spacer(minLength: 8)
+                .padding(.bottom, 12)
                 Text(verbatim: host.name)
                     .font(.system(size: 15, weight: .semibold))
                     .tracking(-0.15)
                     .foregroundStyle(PrismColorToken.inkPrimary)
+                    .lineLimit(1)
                 Text(verbatim: host.address)
                     .font(PrismTextStyle.monoSmall.font)
                     .foregroundStyle(PrismColorToken.inkSecondary)
+                    .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.top, 2)
-                HStack(spacing: 0) {
-                    if let statusText {
-                        StatusLabel(statusText, status: status)
-                    } else if let os = host.os, let osName = host.osName {
-                        OSLabel(osName, glyph: os)
+                VStack(alignment: .leading, spacing: 4) {
+                    if let os = host.os, let osName = host.osName {
+                        OSLabel(osName, glyph: os, lineLimit: nil)
                     }
-                    Spacer(minLength: 8)
-                    if let lastSeen, statusText == nil {
+                    if let lastSeen {
                         Text(verbatim: lastSeen)
                             .font(.system(size: 12))
                             .foregroundStyle(PrismColorToken.inkTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.top, 8)
             }
-            .lineLimit(1)
             .padding(16)
-            .frame(height: 150)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 172, alignment: .topLeading)
             .background {
                 CornerWash(color: host.color).clipShape(shape)
             }
