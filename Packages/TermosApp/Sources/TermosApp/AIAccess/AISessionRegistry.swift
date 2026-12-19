@@ -215,7 +215,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
             let failure = Self.category(error)
             recorder.record(.connect, from: mark, hostID: hostID, hostLabel: host.label, result: .failed(failure))
             if session(id) != nil {
-                await watch.feed.push(Self.noticeLine(Self.failureText))
+                await watch.feed.push(AITerminalLines.noticeLine(AITerminalLines.failureText))
                 end(watch, notify: true)
             }
             return .failed(failure)
@@ -283,7 +283,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         let sudoPassword = request.primesSudo ? password : nil
         let shown = AIRedaction.redact(request.command, secrets: redaction)
         let entry = watch.begin(.command, text: shown, at: mark.date)
-        await watch.feed.push(Self.promptLine(shown))
+        await watch.feed.push(AITerminalLines.promptLine(shown))
         let fanout = AIOutputFanout(sink: sink, feed: watch.feed, secrets: redaction)
         let outcome: AIRunOutcome
         var stopUnconfirmed = false
@@ -308,7 +308,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         case .finished(let code):
             let status = code ?? 0
             watch.end(entry, outcome: .exited(status), duration: duration)
-            if status != 0 { await watch.feed.push(Self.statusLine(status)) }
+            if status != 0 { await watch.feed.push(AITerminalLines.statusLine(status)) }
             recorder.record(.command, from: mark, hostID: watch.hostID, hostLabel: watch.hostLabel, detail: shown,
                             result: status == 0 ? .succeeded : .exited(status))
         case .failed where stopUnconfirmed:
@@ -462,7 +462,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
                     }
                     return chunk
                 })
-            await watch.feed.push(Self.noticeLine("\u{2191} \(shown)"))
+            await watch.feed.push(AITerminalLines.noticeLine("\u{2191} \(shown)"))
             return .completed(bytes: Int64(uploaded.bytes))
         } catch AITransferStop.stale {
             return .stale
@@ -506,7 +506,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
                     }
                 })
             guard isCurrent(watch, revision: request.revision) else { return .stale }
-            await watch.feed.push(Self.noticeLine("\u{2193} \(shown)"))
+            await watch.feed.push(AITerminalLines.noticeLine("\u{2193} \(shown)"))
             return .completed(bytes: Int64(bytes))
         } catch AITransferStop.stale {
             return .stale
@@ -782,7 +782,7 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         watch.cancelOperations()
         endedCount += 1
         watch.endedSequence = endedCount
-        Task { await watch.feed.push(Self.noticeLine(Self.failureText)) }
+        Task { await watch.feed.push(AITerminalLines.noticeLine(AITerminalLines.failureText)) }
         onSessionEnded?(id)
         let ended = sessions.filter(\.hasEnded).sorted { ($0.endedSequence ?? 0) < ($1.endedSequence ?? 0) }
         for watch in ended.prefix(max(0, ended.count - endedLimit)) { end(watch, notify: false) }
@@ -850,21 +850,6 @@ public final class AISessionRegistry: AISessionService, AITransferService {
         case .sessionFailed, .forwardFailed, .localPortInUse: .remoteRejected
         default: .unavailable
         }
-    }
-
-    static let failureText = "-- disconnected --"
-
-    static func promptLine(_ command: String) -> Data {
-        let clean = String(String.UnicodeScalarView(command.unicodeScalars.map { $0.value < 0x20 && $0 != "\n" ? "\u{FFFD}" : $0 }))
-        return Data("\u{1B}[0m\u{1B}[35m$\u{1B}[0m \u{1B}[1m\(clean)\u{1B}[0m\n".utf8)
-    }
-
-    static func statusLine(_ status: Int) -> Data {
-        Data("\u{1B}[31m\u{2717} \(status)\u{1B}[0m\n".utf8)
-    }
-
-    static func noticeLine(_ text: String) -> Data {
-        Data("\u{1B}[36m\(text)\u{1B}[0m\n".utf8)
     }
 }
 

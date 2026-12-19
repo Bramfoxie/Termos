@@ -379,7 +379,7 @@ struct AIAccessTests {
         #expect(await eventually { watch.terminal.appearance.fontSize == 17 })
         #expect(watch.terminal.policy == AIAccessCenter.watchPolicy)
         // Notices are colored, not faint: SGR 2 would fade them toward the background.
-        let notice = String(decoding: AISessionRegistry.noticeLine("\u{2191} /tmp/a"), as: UTF8.self)
+        let notice = String(decoding: AITerminalLines.noticeLine("\u{2191} /tmp/a"), as: UTF8.self)
         #expect(!notice.contains("\u{1B}[2m"))
         await rig.stop()
     }
