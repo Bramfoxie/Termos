@@ -29,6 +29,8 @@ public final class TransferEngine {
     @ObservationIgnored private var runners: [UUID: TransferRunner] = [:]
     @ObservationIgnored private var tracked: [UUID: TrackedTransfer] = [:]
     /// Held while data moves. Without it App Nap throttles a hidden app and its transfers.
+    /// An app that already naps when the transfer starts, as one an agent calls often does,
+    /// stays at utility priority unless the activity is also latency critical.
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
     var keepsAppNapAway: Bool { activity != nil }
     @ObservationIgnored private var batchPolicies: [UUID: TransferConflictPolicy] = [:]
@@ -121,7 +123,8 @@ public final class TransferEngine {
         let moving = items.contains { $0.state.movesData }
         if moving, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(
-                options: .userInitiatedAllowingIdleSystemSleep, reason: "Transferring files")
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "Transferring files")
         } else if !moving, let held = activity {
             ProcessInfo.processInfo.endActivity(held)
             activity = nil
