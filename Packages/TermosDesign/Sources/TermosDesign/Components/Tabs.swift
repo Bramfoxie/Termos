@@ -296,8 +296,8 @@ public struct TabStripLabels: Sendable {
     }
 }
 
-/// The custom tab strip of a session window: a home button, the tab capsules, a new tab
-/// button, and an overflow menu when the tabs do not fit.
+/// The custom tab strip of a session window: an optional home button, the tab capsules, a
+/// new tab button, and an overflow menu when the tabs do not fit.
 ///
 /// Reordering is a hook: dragging a tab over another calls `onMove(dragged, target)` and the
 /// caller moves the item in its own array.
@@ -305,7 +305,7 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
     var tabs: [TabItem<ID>]
     @Binding var selection: ID?
     var labels: TabStripLabels
-    var onHome: () -> Void
+    var onHome: (() -> Void)?
     var onNewTab: () -> Void
     var onClose: (ID) -> Void
     var onMove: ((ID, ID) -> Void)?
@@ -327,7 +327,7 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
         tabs: [TabItem<ID>],
         selection: Binding<ID?>,
         labels: TabStripLabels,
-        onHome: @escaping () -> Void,
+        onHome: (() -> Void)? = nil,
         onNewTab: @escaping () -> Void,
         onClose: @escaping (ID) -> Void,
         onMove: ((ID, ID) -> Void)? = nil
@@ -343,7 +343,9 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
 
     public var body: some View {
         HStack(spacing: 8) {
-            PrismIconButton(systemImage: "square.grid.2x2", accessibilityLabel: labels.home, diameter: 36, action: onHome)
+            if let onHome {
+                PrismIconButton(systemImage: "square.grid.2x2", accessibilityLabel: labels.home, diameter: 36, action: onHome)
+            }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -351,7 +353,7 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
                             capsule(tab)
                                 .id(tab.id)
                         }
-                        PrismIconButton(systemImage: "plus", accessibilityLabel: labels.newTab, style: .toolbar, diameter: 30, action: onNewTab)
+                        PrismIconButton(systemImage: "plus", accessibilityLabel: labels.newTab, diameter: 36, action: onNewTab)
                             .id(Self.newTabID)
                     }
                     .padding(.vertical, 12)
@@ -388,7 +390,7 @@ public struct TabStrip<ID: Hashable & Sendable>: View {
             }
             .padding(.vertical, -12)
             if overflow.hasHiddenTabs {
-                let size = PrismControlSize.regular
+                let size = PrismControlSize.large
                 let flags = InteractionFlags(
                     hovered: isOverflowHovered, pressed: false, focused: isOverflowFocused,
                     enabled: isEnabled, forced: forced

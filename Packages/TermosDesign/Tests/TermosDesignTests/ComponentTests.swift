@@ -64,11 +64,12 @@ private func components(selected: Bool) -> [(String, AnyView)] {
     add("AgentEdge", Color.clear.frame(width: 200, height: 100).agentEdge(true, cornerRadius: 18))
     add("TabCapsule", TabCapsule(item: tab, isActive: selected, closeLabel: "Close", agentLabel: "Agent", onSelect: {}, onClose: {}))
     add("TabStrip", TabStrip(tabs: [tab], selection: .constant(selected ? "a" : nil), labels: labels, onHome: {}, onNewTab: {}, onClose: { _ in }, onMove: { _, _ in }).frame(width: 500))
+    add("TabStrip without home", TabStrip(tabs: [tab], selection: .constant(selected ? "a" : nil), labels: labels, onNewTab: {}, onClose: { _ in }).frame(width: 500))
     add("SidebarRow", SidebarRow("Production", icon: .folder(.rack, .coral), trailing: .count("4"), isSelected: selected) {})
     add("SidebarRow host", SidebarRow("api-eu-1", icon: .host(.bolt, .coral), trailing: .live("Live"), isSelected: selected) {})
-    add("SectionHeader", SectionHeader("Recent", actionTitle: "Show all") {})
     add("SidebarRailButton", SidebarRailButton("Sessions", icon: .symbol("apple.terminal"), badge: .live("2"), isSelected: selected) {})
     add("SidebarRailButton folder", SidebarRailButton("Production", icon: .folder(.rack, .coral), badge: .attention("3"), isSelected: selected) {})
+    add("SectionHeader", SectionHeader("Recent", actionTitle: "Show all") {})
     add("PrismSearchField", PrismSearchField(text: .constant("prod"), prompt: "Search", clearLabel: "Clear").frame(width: 240))
     add("QuickConnectField", QuickConnectField(text: .constant(""), prompt: Text(verbatim: "Connect"), accessibilityLabel: "Quick connect", onSubmit: {}).frame(width: 400))
     add("Fields with caller focus", CallerFocusedFields())
@@ -77,15 +78,15 @@ private func components(selected: Bool) -> [(String, AnyView)] {
     }
     add("PrismIconButton", PrismIconButton(systemImage: "plus", accessibilityLabel: "Add", isActive: selected) {})
     add("PrismSegmentedControl", PrismSegmentedControl(selection: .constant(selected ? 1 : 0), segments: [PrismSegment(0, title: "One"), PrismSegment(1, title: "Two")]))
-    add("ToggleRow", ToggleRow("Keep alive", isOn: .constant(selected)))
-    add("MenuRow", MenuRow("Connect", systemImage: "bolt", shortcut: "\u{21A9}", isChecked: selected) {})
-    add("PrismTextField", PrismTextField("Port", text: .constant("70000"), error: "Out of range").frame(width: 300))
     add("Top bar controls", HStack {
         PrismSearchField(text: .constant(""), prompt: "Search", clearLabel: "Clear", size: PrismWindowLayout.barControl)
         PrismSegmentedControl(selection: .constant(0), segments: [PrismSegment(0, title: "All"), PrismSegment(1, title: "Local")], size: PrismWindowLayout.barControl)
         ToolbarTextButton("New", systemImage: "plus", size: PrismWindowLayout.barControl) {}
         ToolbarMenuButton(accessibilityLabel: "More", systemImage: "ellipsis", size: PrismWindowLayout.barControl) { Text(verbatim: "Item") }
     }.frame(width: 700))
+    add("ToggleRow", ToggleRow("Keep alive", isOn: .constant(selected)))
+    add("MenuRow", MenuRow("Connect", systemImage: "bolt", shortcut: "\u{21A9}", isChecked: selected) {})
+    add("PrismTextField", PrismTextField("Port", text: .constant("70000"), error: "Out of range").frame(width: 300))
     add("PrismTextField secure", PrismTextField("Password", text: .constant("secret"), error: "Rejected", isSecure: true).frame(width: 300))
     add("SecretField", SecretField("Password", value: .constant("secret"), isRevealed: selected, labels: secretLabels, onToggleReveal: {}, onCopy: {}).frame(width: 360))
     add("ColorSwatchPicker", ColorSwatchPicker(selection: .constant(.coral)) { $0.rawValue })

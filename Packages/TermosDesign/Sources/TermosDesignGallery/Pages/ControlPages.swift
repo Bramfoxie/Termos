@@ -99,8 +99,10 @@ struct NavigationPage: View {
                     TabCapsule(item: Sample.tabs()[0], isActive: false, compact: true, closeLabel: "Close tab", onSelect: {})
                 }
             }
-            CatalogSection(title: "Tab strip", note: "Scrolls when full; the overflow menu lists every tab. Tabs reorder by drag.") {
+            CatalogSection(title: "Tab strip", note: "Scrolls when full; the overflow menu lists every tab. Tabs reorder by drag. In the top bar of the main window the strip has no home button.") {
                 VStack(alignment: .leading, spacing: 14) {
+                    TabStrip(tabs: Sample.tabs(), selection: $selectedTab, labels: Sample.tabLabels, onNewTab: {}, onClose: { _ in }, onMove: { _, _ in })
+                        .frame(width: 1000)
                     TabStrip(tabs: Sample.tabs(), selection: $selectedTab, labels: Sample.tabLabels, onHome: {}, onNewTab: {}, onClose: { _ in }, onMove: { _, _ in })
                         .frame(width: 1000)
                     TabStrip(tabs: Sample.tabs(agent: true) + Sample.tabs().map { tab in
@@ -147,14 +149,14 @@ struct NavigationPage: View {
                         StatesRow(title: "host", states: [.normal, .selected], spacing: 10) { state in
                             SidebarRow("api-eu-1", icon: .host(.bolt, .coral), trailing: .live("Live"), isSelected: state.isSelected) {}.frame(width: 190)
                         }
-                    }
-                }
                         StatesRow(title: "rail", states: [.normal, .hover, .pressed, .focused, .selected], spacing: 10) { state in
                             SidebarRailButton("Sessions", icon: .symbol("apple.terminal"), badge: .live("2"), isSelected: state.isSelected) {}
                         }
                         StatesRow(title: "", states: [.normal, .selected, .disabled], spacing: 10) { state in
                             SidebarRailButton("Production", icon: .folder(.rack, .coral), badge: .attention("3"), isSelected: state.isSelected) {}
                         }
+                    }
+                }
                 CatalogSection(title: "Headers") {
                     VStack(alignment: .leading, spacing: 16) {
                         SidebarSectionHeader("Folders")
