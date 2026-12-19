@@ -10,8 +10,8 @@ struct WelcomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                ScreenHeader(title: l(.homeTitle)) {
-                    NewHostButton(window: window)
+                ScreenHeader(title: l(.homeTitle)) { presentation in
+                    NewHostButton(window: window, presentation: presentation)
                 }
                 .padding(.bottom, 32)
                 StorageWarningBanner()

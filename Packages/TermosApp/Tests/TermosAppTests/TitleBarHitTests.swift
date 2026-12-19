@@ -26,6 +26,13 @@ private final class OffscreenTestWindow: NSWindow {
     }
 }
 
+#if DEBUG
+@MainActor
+private final class TitleBoundsObservation {
+    var values: [ScreenTitleBounds] = []
+}
+#endif
+
 /// A window as the app shows it: full size content under a transparent title bar.
 @MainActor
 private final class TitleBarWindow {
@@ -42,7 +49,10 @@ private final class TitleBarWindow {
         self.init(SettingsWindow(environment: environment), size: CGSize(width: 940, height: 680), configure: AuxiliaryWindowPlacer.configure)
     }
 
-    init(_ root: some View, size: CGSize, configure: (NSWindow) -> Void) {
+    init(
+        _ root: some View, size: CGSize, localizer: Localizer = Localizer(language: .english),
+        configure: (NSWindow) -> Void
+    ) {
         window = OffscreenTestWindow(
             contentRect: CGRect(origin: CGPoint(x: -30000, y: -30000), size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -52,7 +62,7 @@ private final class TitleBarWindow {
         window.ignoresMouseEvents = true
         window.titlebarAppearsTransparent = true
         configure(window)
-        let hosting = NSHostingView(rootView: root.environment(\.localizer, Localizer(language: .english)))
+        let hosting = NSHostingView(rootView: root.environment(\.localizer, localizer))
         hosting.sceneBridgingOptions = [.toolbars, .title]
         window.contentView = hosting
         host = hosting
@@ -152,6 +162,71 @@ struct TitleBarHitTests {
         await window.click(at: sidebar)
         #expect(!model.showsSidebar)
     }
+
+#if DEBUG
+    @Test(arguments: [AppLanguage.russian, .english])
+    func pageTitlesFitA940PointWindow(language: AppLanguage) async throws {
+        let environment = try await makeEnvironment()
+        let localizer = Localizer(language: language)
+        let model = WindowModel(environment: environment)
+        let titles = TitleBoundsObservation()
+        let root = MainWindow(model: model)
+            .onPreferenceChange(ScreenTitleBoundsKey.self) { bounds in
+                MainActor.assumeIsolated { titles.values = bounds }
+            }
+        let size = CGSize(width: 940, height: 740)
+        let window = TitleBarWindow(root, size: size, localizer: localizer) { $0.toolbarStyle = .unified }
+        defer { window.close() }
+        await window.settle()
+
+        func checkTitle(_ title: String) throws {
+            try #require(titles.values.count == 1)
+            let frame = try #require(titles.values.first { $0.title == title }?.frame, "Missing bounds for \(title)")
+            let fullWidth = NSHostingView(rootView: Text(verbatim: title).prismText(.title).fixedSize()).fittingSize.width
+            #expect(frame.width >= fullWidth - 1, "Truncated title: \(title)")
+            #expect(frame.maxX <= size.width - PrismRadius.windowPanelInset + 1, "Title extends outside the page: \(title)")
+        }
+
+        try checkTitle(localizer(.homeTitle))
+
+        let folder = try await addFolder(environment, name: "Production")
+        let mediumFolder = try await addFolder(environment, name: "Основные серверы")
+        let longFolder = try await addFolder(
+            environment, name: "Основные серверы приложений и баз данных для внутренней сети и региональных команд"
+        )
+        let host = try await addHost(environment, label: "Example", hostname: "192.0.2.1", folder: folder.id)
+        _ = try await environment.forwards.create(NewForward(
+            name: "Example", hostID: host.id, kind: .local,
+            rules: [ForwardRule(bindAddress: "127.0.0.1", listenPort: 15432, destinationHost: "localhost", destinationPort: 5432)]
+        ))
+        await environment.library.reload()
+
+        let screens: [(SidebarItem, String)] = [
+            (.home, localizer(.homeTitle)), (.allHosts, localizer(.sidebarAllHosts)), (.folder(folder.id), folder.name),
+            (.sessions, localizer(.sidebarSessions)), (.forwards, localizer(.sidebarForwards)),
+            (.routes, localizer(.sidebarRoutes)), (.transfers, localizer(.sidebarTransfers)), (.aiAccess, localizer(.sidebarAgents)),
+        ]
+        for (selection, title) in screens {
+            model.selection = selection
+            await window.settle()
+            try checkTitle(title)
+        }
+
+        model.selection = .folder(mediumFolder.id)
+        await window.settle()
+        try checkTitle(mediumFolder.name)
+        let medium = try #require(titles.values.first { $0.title == mediumFolder.name })
+        #expect(medium.presentation == .compactSearch)
+
+        model.selection = .folder(longFolder.id)
+        await window.settle()
+        try #require(titles.values.count == 1)
+        let long = try #require(titles.values.first { $0.title == longFolder.name })
+        #expect(long.presentation == .icons)
+        #expect(long.frame.height > PrismTextStyle.title.size * 1.5)
+        #expect(long.frame.maxX <= size.width - PrismRadius.windowPanelInset + 1)
+    }
+#endif
 
     private func checkWindowButtons(in window: TitleBarWindow) throws {
         let close = try #require(window.buttonFrame(.closeButton))

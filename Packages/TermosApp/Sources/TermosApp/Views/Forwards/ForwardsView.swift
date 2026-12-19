@@ -36,13 +36,13 @@ struct ForwardsView: View {
     }
 
     private var header: some View {
-        ScreenHeader(overline: l(.forwardsEnabledOverline, model.enabledCount), title: l(.sidebarForwards)) {
+        ScreenHeader(overline: l(.forwardsEnabledOverline, model.enabledCount), title: l(.sidebarForwards)) { presentation in
             HStack(spacing: 8) {
-                filterControl
+                filterControl(presentation)
                 HStack(spacing: 4) {
-                    ToolbarTextButton(l(.forwardsNew), systemImage: "plus") { window.newForward() }
-                        .fixedSize()
-                        .help(Text(verbatim: l(.forwardsNewHelp)))
+                    HeaderActionButton(
+                        title: l(.forwardsNew), systemImage: "plus", presentation: presentation, tooltip: l(.forwardsNewHelp)
+                    ) { window.newForward() }
                     ToolbarMenuButton(accessibilityLabel: l(.forwardsNewFolder)) {
                         Button { window.newFolder(.forwards) } label: { Text(verbatim: l(.forwardsNewFolder)) }
                     }
@@ -52,16 +52,17 @@ struct ForwardsView: View {
         }
     }
 
-    @ViewBuilder private var filterControl: some View {
+    @ViewBuilder private func filterControl(_ presentation: HeaderActionsPresentation) -> some View {
         if !environment.library.forwards.isEmpty {
-            ViewThatFits(in: .horizontal) {
+            if presentation == .expanded {
                 PrismSegmentedControl(selection: $model.filter, segments: ForwardsViewModel.Filter.allCases.map { filter in
                     PrismSegment(filter, title: filterTitle(filter))
                 })
-                .fixedSize()
+            } else {
                 ToolbarMenuButton(
                     accessibilityLabel: filterTitle(model.filter),
-                    systemImage: "line.3.horizontal.decrease", title: filterTitle(model.filter)
+                    systemImage: "line.3.horizontal.decrease",
+                    title: presentation == .icons ? nil : filterTitle(model.filter)
                 ) {
                     Picker(selection: $model.filter) {
                         ForEach(ForwardsViewModel.Filter.allCases) { filter in
@@ -70,7 +71,6 @@ struct ForwardsView: View {
                     } label: { EmptyView() }
                     .pickerStyle(.inline)
                 }
-                .fixedSize()
             }
         }
     }

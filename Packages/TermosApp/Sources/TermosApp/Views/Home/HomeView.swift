@@ -34,10 +34,10 @@ struct HomeView: View {
             let wide = width >= 1060
             VStack(alignment: .leading, spacing: 0) {
                 TimelineView(.everyMinute) { context in
-                    ScreenHeader(overline: Presentation.homeDate(context.date, localizer: l), title: l(.homeTitle)) {
+                    ScreenHeader(overline: Presentation.homeDate(context.date, localizer: l), title: l(.homeTitle)) { presentation in
                         HStack(spacing: 8) {
                             LayoutPicker(layout: Bindable(environment.settings).homeLayout)
-                            NewHostButton(window: window)
+                            NewHostButton(window: window, presentation: presentation)
                         }
                         .fixedSize()
                     }

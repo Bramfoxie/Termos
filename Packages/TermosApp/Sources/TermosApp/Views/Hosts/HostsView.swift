@@ -50,7 +50,6 @@ struct HostsView: View {
             .pageInsets()
         }
         .background(WindowBackdrop(colors: folderColor.map { [$0] } ?? [.violet, .teal], intensity: 0.8))
-        .onChange(of: window.searchFocusRequest) { _, _ in searchFocused = true }
     }
 
     private var folderColor: HostColor? {
@@ -62,11 +61,16 @@ struct HostsView: View {
             overline: l(.hostsCount, model.members.count),
             title: model.folder?.name ?? l(.sidebarAllHosts),
             folderBadge: folderBadge
-        ) {
+        ) { presentation in
             HStack(spacing: 8) {
-                PrismSearchField(text: $model.searchText, prompt: l(.hostsSearchShortPrompt), clearLabel: l(.commonClear), focus: $searchFocused)
-                    .frame(minWidth: 140, idealWidth: 200, maxWidth: 240)
-                    .help(Text(verbatim: l(.hostsSearchPrompt)))
+                if presentation == .expanded {
+                    PrismSearchField(text: $model.searchText, prompt: l(.hostsSearchShortPrompt), clearLabel: l(.commonClear), focus: $searchFocused)
+                        .frame(width: 140)
+                        .help(Text(verbatim: l(.hostsSearchPrompt)))
+                        .onChange(of: window.searchFocusRequest) { _, _ in searchFocused = true }
+                } else {
+                    CompactHostSearch(text: $model.searchText, focusRequest: window.searchFocusRequest)
+                }
                 sortMenu
                 LayoutPicker(layout: Bindable(environment.settings).homeLayout)
                     .fixedSize()
@@ -75,7 +79,7 @@ struct HostsView: View {
                         window.editFolder(folder.id)
                     }
                 }
-                NewHostButton(window: window)
+                NewHostButton(window: window, presentation: presentation)
             }
         }
     }
@@ -117,6 +121,31 @@ struct HostsView: View {
         ) {
             Button { window.newHost() } label: { Text(verbatim: l(.toolbarNewHost)) }
                 .buttonStyle(.prismPrimary)
+        }
+    }
+}
+
+private struct CompactHostSearch: View {
+    @Binding var text: String
+    var focusRequest: Int
+    @State private var isPresented = false
+    @FocusState private var isFocused: Bool
+    @Environment(\.localizer) private var l
+
+    var body: some View {
+        PrismIconButton(systemImage: "magnifyingglass", accessibilityLabel: l(.hostsSearchShortPrompt), isActive: !text.isEmpty) {
+            isPresented = true
+        }
+        .help(Text(verbatim: l(.hostsSearchPrompt)))
+        .onChange(of: focusRequest) { _, _ in
+            isPresented = true
+            isFocused = true
+        }
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            PrismSearchField(text: $text, prompt: l(.hostsSearchShortPrompt), clearLabel: l(.commonClear), focus: $isFocused)
+                .frame(width: 240)
+                .padding(12)
+                .defaultFocus($isFocused, true)
         }
     }
 }

@@ -11,8 +11,8 @@ struct SessionsView: View {
         let handles = window.environment.sessions.handles
         let live = window.environment.sessions.liveHandles.count
         ServiceScreen(colors: [.green, .teal]) {
-            ScreenHeader(overline: l(.sessionsOverline, handles.count), title: l(.sidebarSessions)) {
-                NewHostButton(window: window)
+            ScreenHeader(overline: l(.sessionsOverline, handles.count), title: l(.sidebarSessions)) { presentation in
+                NewHostButton(window: window, presentation: presentation)
             }
         } content: {
             if handles.isEmpty {

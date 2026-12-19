@@ -14,10 +14,11 @@ struct TransfersView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 StorageWarningBanner().padding(.bottom, 16)
-                ScreenHeader(overline: l(.transfersOverline, center.activeCount), title: l(.sidebarTransfers)) {
+                ScreenHeader(overline: l(.transfersOverline, center.activeCount), title: l(.sidebarTransfers)) { presentation in
                     if center.hasFinished {
-                        Button { center.engine.clearFinished() } label: { Text(verbatim: l(.transfersClearFinished)) }
-                            .buttonStyle(.prism(.secondary, size: .small))
+                        HeaderActionButton(title: l(.transfersClearFinished), systemImage: "trash", presentation: presentation) {
+                            center.engine.clearFinished()
+                        }
                     }
                 }
                 .padding(.bottom, 20)

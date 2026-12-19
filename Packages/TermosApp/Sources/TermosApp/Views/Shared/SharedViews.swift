@@ -80,13 +80,28 @@ struct PanelRows<Content: View>: View {
 
 typealias PanelEmptyState = PrismEmptyState<EmptyView>
 
+enum HeaderActionsPresentation: Sendable {
+    case expanded
+    case compactSearch
+    case icons
+}
+
 struct ScreenHeader<Trailing: View>: View {
     var overline: String?
     var title: String
     var folderBadge: FolderBadge?
-    @ViewBuilder var trailing: Trailing
+    @ViewBuilder var trailing: (HeaderActionsPresentation) -> Trailing
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(.expanded)
+            row(.compactSearch)
+            row(.icons)
+            row(.icons, wrapsTitle: true)
+        }
+    }
+
+    private func row(_ presentation: HeaderActionsPresentation, wrapsTitle: Bool = false) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 if let overline {
@@ -94,23 +109,55 @@ struct ScreenHeader<Trailing: View>: View {
                         .prismText(.overline)
                         .foregroundStyle(PrismColorToken.inkTertiary)
                 }
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     folderBadge
                     Text(verbatim: title)
                         .prismText(.title)
                         .foregroundStyle(PrismColorToken.inkPrimary)
-                        .lineLimit(1)
+                        .lineLimit(wrapsTitle ? (folderBadge == nil ? nil : 2) : 1)
+                        .fixedSize(horizontal: !wrapsTitle, vertical: true)
+#if DEBUG
+                        .background {
+                            GeometryReader { geometry in
+                                Color.clear.preference(
+                                    key: ScreenTitleBoundsKey.self,
+                                    value: [ScreenTitleBounds(
+                                        title: title, frame: geometry.frame(in: .global), presentation: presentation
+                                    )]
+                                )
+                            }
+                        }
+#endif
+                        .layoutPriority(1)
                         .accessibilityAddTraits(.isHeader)
                 }
             }
+            .layoutPriority(1)
             HeaderDragArea()
                 .frame(height: PrismControlSize.regular.height)
                 .frame(maxWidth: .infinity)
                 .accessibilityHidden(true)
-            trailing
+            trailing(presentation)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 }
+
+#if DEBUG
+struct ScreenTitleBounds: Equatable, Sendable {
+    var title: String
+    var frame: CGRect
+    var presentation: HeaderActionsPresentation
+}
+
+struct ScreenTitleBoundsKey: PreferenceKey {
+    static let defaultValue: [ScreenTitleBounds] = []
+
+    static func reduce(value: inout [ScreenTitleBounds], nextValue: () -> [ScreenTitleBounds]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+#endif
 
 private struct HeaderDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> DragView { DragView() }
@@ -135,7 +182,7 @@ private struct HeaderDragArea: NSViewRepresentable {
 
 extension ScreenHeader where Trailing == EmptyView {
     init(overline: String? = nil, title: String) {
-        self.init(overline: overline, title: title) { EmptyView() }
+        self.init(overline: overline, title: title) { _ in EmptyView() }
     }
 }
 
@@ -146,16 +193,37 @@ extension View {
     }
 }
 
+struct HeaderActionButton: View {
+    var title: String
+    var systemImage: String
+    var presentation: HeaderActionsPresentation
+    var tooltip: String?
+    var action: () -> Void
+
+    var body: some View {
+        Group {
+            if presentation == .icons {
+                PrismIconButton(systemImage: systemImage, accessibilityLabel: title, action: action)
+            } else {
+                ToolbarTextButton(title, systemImage: systemImage, action: action)
+            }
+        }
+        .fixedSize()
+        .help(Text(verbatim: tooltip ?? title))
+    }
+}
+
 struct NewHostButton: View {
     let window: WindowModel
+    var presentation: HeaderActionsPresentation
     @Environment(\.localizer) private var l
 
     var body: some View {
-        ToolbarTextButton(l(.toolbarNewHost), systemImage: "plus") {
+        HeaderActionButton(
+            title: l(.toolbarNewHost), systemImage: "plus", presentation: presentation, tooltip: l(.toolbarNewHostHelp)
+        ) {
             window.newHost()
         }
-        .fixedSize()
-        .help(Text(verbatim: l(.toolbarNewHostHelp)))
     }
 }
 

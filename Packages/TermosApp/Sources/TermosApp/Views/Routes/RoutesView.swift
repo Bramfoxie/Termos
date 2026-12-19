@@ -15,10 +15,10 @@ struct RoutesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ScreenHeader(overline: l(.routesEnabledOverline, enabledCount), title: l(.sidebarRoutes)) {
-                    ToolbarTextButton(l(.routesNew), systemImage: "plus") { window.newRoute() }
-                        .fixedSize()
-                        .help(Text(verbatim: l(.routesNewHelp)))
+                ScreenHeader(overline: l(.routesEnabledOverline, enabledCount), title: l(.sidebarRoutes)) { presentation in
+                    HeaderActionButton(
+                        title: l(.routesNew), systemImage: "plus", presentation: presentation, tooltip: l(.routesNewHelp)
+                    ) { window.newRoute() }
                 }
                 .padding(.bottom, 20)
                 StorageWarningBanner().padding(.bottom, 16)

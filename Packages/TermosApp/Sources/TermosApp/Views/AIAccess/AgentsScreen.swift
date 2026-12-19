@@ -53,12 +53,10 @@ struct AgentsScreen: View {
             ScreenHeader(
                 overline: l(.agentSessionsCount, center.sessions.sessions.count),
                 title: l(.sidebarAgents)
-            ) {
-                Button(action: showSettings) {
-                    Label { Text(verbatim: l(.agentScreenSettings)) } icon: { Image(systemName: "gearshape") }
-                }
-                .buttonStyle(.prism(.secondary, size: .small))
-                .fixedSize()
+            ) { presentation in
+                HeaderActionButton(
+                    title: l(.agentScreenSettings), systemImage: "gearshape", presentation: presentation, action: showSettings
+                )
             }
             .padding(.bottom, 20)
             StorageWarningBanner().padding(.bottom, 16)
