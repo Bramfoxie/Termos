@@ -21,10 +21,13 @@ private struct FieldValue<Editor: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityHidden(masksValue)
             }
-            if text.isEmpty, let prompt {
+            if let prompt {
+                // Kept in the layout while a value is typed, so the field does not change its
+                // ideal width with the first keystroke.
                 prompt
                     .foregroundStyle(isEnabled ? PrismColorToken.inkTertiary : .disabledInk)
                     .lineLimit(1)
+                    .opacity(text.isEmpty ? 1 : 0)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
