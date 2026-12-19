@@ -79,9 +79,4 @@ enum Presentation {
         }
         return date.formatted(.dateTime.day().month(.abbreviated).locale(localizer.locale))
     }
-
-    /// The date above the home title, such as "Saturday, 12 December".
-    static func homeDate(_ date: Date, localizer: Localizer) -> String {
-        date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(localizer.locale))
-    }
 }
