@@ -32,7 +32,7 @@ struct HostsView: View {
                 } else {
                     TimelineView(.everyMinute) { context in
                         if environment.settings.homeLayout == .grid {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 16)], spacing: 16) {
+                            HostTileGrid(minimumColumnWidth: 190) {
                                 ForEach(hosts) { host in
                                     HostCard(host: host, window: window, reorderScope: scope, now: context.date)
                                 }

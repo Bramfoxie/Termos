@@ -219,7 +219,7 @@ public struct PinnedHostCard: View {
                         }
                     }
                 }
-                .padding(.bottom, 12)
+                .padding(.bottom, 10)
                 Text(verbatim: host.name)
                     .font(.system(size: 15, weight: .semibold))
                     .tracking(-0.15)
@@ -242,10 +242,10 @@ public struct PinnedHostCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.top, 8)
+                .padding(.top, 6)
             }
             .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 172, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
                 CornerWash(color: host.color).clipShape(shape)
             }

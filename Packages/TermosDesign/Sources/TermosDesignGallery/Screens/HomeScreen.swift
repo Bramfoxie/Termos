@@ -74,11 +74,11 @@ struct HomeWindowContent: View {
             SectionHeader("Pinned", actionTitle: "Edit", action: {})
                 .padding(.top, 28)
                 .padding(.bottom, 12)
-            HStack(spacing: 16) {
-                PinnedHostCard(host: Sample.apiEU, status: .connected, pinLabel: "Pinned", action: {})
+            HostTileGrid(minimumColumnWidth: 180) {
+                PinnedHostCard(host: Sample.apiEU, status: .connected, lastSeen: "Just now", pinLabel: "Pinned", action: {})
                 PinnedHostCard(host: Sample.edgeProxy, status: .idle, lastSeen: "1 h ago", pinLabel: "Pinned", action: {})
                 PinnedHostCard(host: Sample.buildMac, status: .idle, lastSeen: "Yesterday", pinLabel: "Pinned", action: {})
-                PinnedHostCard(host: Sample.nas, status: .failed, statusText: "Unreachable", pinLabel: "Pinned", action: {})
+                PinnedHostCard(host: Sample.nas, status: .failed, statusText: "Unreachable", lastSeen: "Not connected yet", pinLabel: "Pinned", action: {})
             }
 
             SectionHeader("Recent", actionTitle: "All hosts", action: {})

@@ -64,7 +64,7 @@ struct HostCard: View {
             host: summary,
             status: status.status,
             statusText: status.status == .idle ? nil : status.text,
-            lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l),
+            lastSeen: Presentation.lastSeen(host.lastConnectedAt, now: now, localizer: l) ?? l(.hostNotConnectedYet),
             pinLabel: host.isPinned ? l(.hostPinned) : nil,
             action: { window.actions.connect(.host(host.id)) }
         )

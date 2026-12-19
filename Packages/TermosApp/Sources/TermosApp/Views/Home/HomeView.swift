@@ -103,7 +103,7 @@ struct HomeView: View {
                 PanelEmptyState(systemImage: "pin", title: l(.homePinnedEmptyTitle), message: l(.homePinnedEmptyMessage))
             }
         } else if environment.settings.homeLayout == .grid {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16)], spacing: 16) {
+            HostTileGrid(minimumColumnWidth: 180) {
                 ForEach(pinned) { host in
                     HostCard(host: host, window: window, now: now)
                         .overlay(alignment: .topTrailing) { unpinBadge(host) }

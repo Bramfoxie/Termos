@@ -8864,6 +8864,23 @@
         }
       }
     },
+    "host.notConnectedYet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not connected yet"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё не подключались"
+          }
+        }
+      }
+    },
     "host.pin" : {
       "extractionState" : "manual",
       "localizations" : {

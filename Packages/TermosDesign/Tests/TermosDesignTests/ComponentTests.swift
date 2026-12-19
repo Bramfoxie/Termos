@@ -178,6 +178,20 @@ struct ComponentTests {
         }
     }
 
+    @Test func hostGridUsesTheTallestTileForEachRow() throws {
+        let grid = HostTileGrid(minimumColumnWidth: 100) {
+            Color.red.frame(minHeight: 24)
+            Color.green.frame(minHeight: 28)
+            Color.blue.frame(minHeight: 40)
+        }
+        let renderer = ImageRenderer(content: grid)
+        renderer.proposedSize = ProposedViewSize(width: 216, height: nil)
+
+        let image = try #require(renderer.cgImage)
+        #expect(image.width == 216)
+        #expect(image.height == 96)
+    }
+
     @Test("Host tile clamps its size to 20...96")
     func tileClamp() {
         #expect(HostTile.sizeRange == 20...96)

@@ -480,6 +480,7 @@ public enum L10n: String, CaseIterable, Sendable {
     case hostMoveToFolder = "host.moveToFolder"
     case hostNeverConnected = "host.neverConnected"
     case hostNoFolder = "host.noFolder"
+    case hostNotConnectedYet = "host.notConnectedYet"
     case hostPin = "host.pin"
     case hostPinned = "host.pinned"
     case hostUnpin = "host.unpin"
