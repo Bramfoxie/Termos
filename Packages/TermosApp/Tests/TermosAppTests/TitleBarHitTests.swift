@@ -187,8 +187,8 @@ struct TitleBarHitTests {
         let regionTop = height - regionFrame.maxY
         #expect(regionFrame.minX <= close.minX && regionFrame.maxX >= zoom.maxX)
         #expect(regionTop <= close.minY && regionTop + regionFrame.height >= close.maxY)
-        // The top bar starts after the zoom button, so the shown buttons cover no control.
-        #expect(PrismWindowLayout.gap + SidebarRail.width + PrismWindowLayout.gap >= zoom.maxX)
+        // The shown buttons stay on the rail, so they cover no control of the top bar.
+        #expect(close.minX >= PrismWindowLayout.gap + 8 && zoom.maxX <= PrismWindowLayout.gap + SidebarRail.width - 8)
 
         region.mouseEntered(with: window.mouseEvent(.mouseMoved, at: CGPoint(x: close.midX, y: close.midY)))
         await window.settle()

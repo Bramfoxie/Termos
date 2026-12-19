@@ -292,8 +292,10 @@ struct SidebarPanel: View {
 /// The collapsed sidebar: a rail of icon buttons under the logo. The window buttons are shown
 /// over the logo only while the pointer is over it or it has keyboard focus.
 struct SidebarRail: View {
-    static let width: CGFloat = 64
-    static let tile: CGFloat = 40
+    /// Wide enough to hold the three window buttons, which AppKit places 19 to 79 points from
+    /// the window edge, so they stay on the rail and clear of the top bar.
+    static let width: CGFloat = 80
+    static let tile: CGFloat = 44
 
     @Bindable var model: WindowModel
     let preservesTopSafeArea: Bool
