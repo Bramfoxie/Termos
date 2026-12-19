@@ -18,3 +18,13 @@ func singleEmojiArePreserved(_ input: String) {
 func nonEmojiFolderValuesAreRejected(_ input: String) {
     #expect(FolderIcon.emoji(in: input) == nil)
 }
+
+@MainActor
+@Test func suggestedEmojiAreValidFolderIcons() {
+    let suggestions = EmojiPickerGrid.suggestions
+    #expect(suggestions.count == 40)
+    #expect(Set(suggestions).count == suggestions.count)
+    for emoji in suggestions {
+        #expect(FolderIcon.emoji(in: emoji) == emoji)
+    }
+}

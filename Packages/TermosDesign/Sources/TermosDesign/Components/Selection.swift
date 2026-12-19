@@ -276,6 +276,69 @@ public struct SymbolPickerGrid: View {
     }
 }
 
+/// A grid of emoji to pick from.
+public struct EmojiPickerGrid: View {
+    public static let suggestions = [
+        "🖥️", "💻", "🗄️", "💾", "📡", "🛰️", "🌐", "☁️", "🔌", "📦",
+        "🛠️", "🔧", "⚙️", "🧪", "🚀", "🔒", "🔑", "🛡️", "🔥", "⚡️",
+        "🏠", "🏢", "🏭", "🌍", "📍", "🏁", "🚩", "🏴‍☠️", "🇪🇺", "🇺🇸",
+        "🐳", "🐧", "🐙", "🦊", "🐝", "🔴", "🟢", "🔵", "⭐️", "❤️",
+    ]
+
+    @Binding var selection: String
+    var emoji: [String]
+    var columns: Int
+
+    @FocusState private var isFocused: Bool
+    @State private var hovered: String?
+    @Environment(\.isEnabled) private var isEnabled
+
+    public init(selection: Binding<String>, emoji: [String] = Self.suggestions, columns: Int = 10) {
+        self._selection = selection
+        self.emoji = emoji
+        self.columns = columns
+    }
+
+    public var body: some View {
+        let selectedIndex = emoji.firstIndex(of: selection)
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(PrismControlSize.large.height), spacing: PrismSpacing.s8), count: columns), alignment: .leading, spacing: PrismSpacing.s8) {
+            ForEach(emoji, id: \.self) { item in
+                cell(item, isSelected: item == selection, showsFocus: item == (selectedIndex == nil ? emoji.first : selection))
+            }
+        }
+        .padding(PrismSpacing.s4)
+        .modifier(ArrowSelection(count: emoji.count, columns: columns, index: selectedIndex) { selection = emoji[$0] })
+        .focused($isFocused)
+        .focusEffectDisabled()
+        .accessibilityElement(children: .contain)
+    }
+
+    private func cell(_ item: String, isSelected: Bool, showsFocus: Bool) -> some View {
+        let size = PrismControlSize.large
+        let tile = PrismControlSize.small.height
+        let flags = InteractionFlags(hovered: hovered == item, pressed: false, focused: isFocused && showsFocus, enabled: isEnabled, forced: nil)
+        return Text(verbatim: item)
+            .font(.system(size: tile * 0.65))
+            .frame(width: tile, height: tile)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: PrismRadius.tile(tile), style: .continuous)
+                        .fill(PrismColorToken.emojiTile)
+                }
+            }
+            .saturation(isEnabled ? 1 : 0.35)
+            .frame(width: size.height, height: size.height)
+            .controlChrome(size: size, flags: flags, solid: isSelected ? .accentFill : nil)
+            .onTapGesture { if isEnabled { selection = item } }
+            .onHover { hovered = $0 ? item : (hovered == item ? nil : hovered) }
+            .accessibilityElement(children: .ignore)
+            // VoiceOver reads an emoji by its name.
+            .accessibilityLabel(Text(verbatim: item))
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { if isEnabled { selection = item } }
+    }
+}
+
 /// The Prism switch: green track when on.
 public struct PrismSwitchToggleStyle: ToggleStyle {
     public init() {}

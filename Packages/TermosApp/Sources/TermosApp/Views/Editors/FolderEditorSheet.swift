@@ -148,6 +148,8 @@ struct FolderEditorSheet: View {
 
     private var emojiPicker: some View {
         VStack(alignment: .leading, spacing: PrismSpacing.s8) {
+            EmojiPickerGrid(selection: $emoji)
+                .accessibilityLabel(l(.folderEditorEmoji))
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: PrismSpacing.s8) {
                     emojiField
