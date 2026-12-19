@@ -164,8 +164,20 @@ public struct FolderBadge: View {
     }
 
     public var body: some View {
-        SymbolTile(symbol: symbol, color: color, size: size)
-            .accessibilityHidden(true)
+        Group {
+            if case .system(let name) = symbol, let emoji = FolderIcon.emoji(in: name) {
+                Text(verbatim: emoji)
+                    .font(.system(size: size * 0.60))
+                    .frame(width: size, height: size)
+                    .background {
+                        RoundedRectangle(cornerRadius: PrismRadius.tile(size), style: .continuous)
+                            .fill(PrismColorToken.emojiTile)
+                    }
+            } else {
+                SymbolTile(symbol: symbol, color: color, size: size)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

@@ -255,10 +255,14 @@ struct BackupSettingsPane: View {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(sortedRecords(records).enumerated()), id: \.offset) { _, record in
                             HStack(spacing: 8) {
-                                Image(systemName: record.kind.symbol)
-                                    .foregroundStyle(PrismColorToken.inkTertiary)
-                                    .frame(width: 15)
-                                    .accessibilityHidden(true)
+                                if record.kind == .folder, let symbol = record.folderSymbol, FolderIcon.emoji(in: symbol) != nil {
+                                    FolderBadge(symbol: .system(symbol), color: Presentation.defaultColor(for: record.id), size: 18)
+                                } else {
+                                    Image(systemName: record.kind.symbol)
+                                        .foregroundStyle(PrismColorToken.inkTertiary)
+                                        .frame(width: 18)
+                                        .accessibilityHidden(true)
+                                }
                                 Text(verbatim: record.name.isEmpty ? l(record.kind.label) : record.name)
                                     .foregroundStyle(PrismColorToken.inkPrimary)
                                 Spacer(minLength: 4)

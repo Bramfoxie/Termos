@@ -24,6 +24,7 @@ public enum PrismColorToken: String, CaseIterable, Sendable, ShapeStyle {
     case onAccent
     case accentSoft
     case accentMark
+    case emojiTile
     case glassSurface
     case glassFill
     case glassStrong
@@ -174,6 +175,8 @@ enum PrismColorTable {
             PrismColorEntry(light: c(0x5033CF, 0.12), dark: c(0xB5A4FF, 0.18), lightContrast: c(0x4425CD, 0.16), darkContrast: c(0xBDADFF, 0.24))
         case .accentMark:
             PrismColorEntry(light: c(0xB59BFF), dark: c(0xB59BFF))
+        case .emojiTile:
+            PrismColorEntry(light: c(0xEFEFF1), dark: c(0x303134), lightContrast: c(0xE0E0E2), darkContrast: c(0x3B3B3D))
         case .glassSurface:
             PrismColorEntry(light: c(0xFFFFFF, 0.845), dark: c(0x272139, 0.91))
         case .glassFill:
