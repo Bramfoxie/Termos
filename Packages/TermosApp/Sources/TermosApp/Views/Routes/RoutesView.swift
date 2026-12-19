@@ -13,34 +13,38 @@ struct RoutesView: View {
     private var routing: RouteController { environment.routing }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ScreenHeader(overline: l(.routesEnabledOverline, enabledCount), title: l(.sidebarRoutes)) { presentation in
-                    HeaderActionButton(
-                        title: l(.routesNew), systemImage: "plus", presentation: presentation, tooltip: l(.routesNewHelp)
-                    ) { window.newRoute() }
-                }
-                .padding(.bottom, 20)
-                StorageWarningBanner().padding(.bottom, 16)
-                if library.routes.isEmpty {
-                    emptyState
-                } else {
-                    RouteAccessCard(window: window, enabledCount: enabledCount)
-                        .padding(.bottom, 20)
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(library.routes) { route in
-                            RouteCard(route: route, window: window)
-                        }
-                    }
-                    Label { Text(verbatim: l(.routesVPNNote)) } icon: { Image(systemName: "info.circle") }
-                        .font(PrismTextStyle.caption.font)
-                        .foregroundStyle(PrismColorToken.inkTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 16)
-                        .padding(.horizontal, 4)
-                }
+        ScreenScaffold {
+            TopBar { _ in
+                EmptyView()
+            } trailing: { presentation in
+                HeaderActionButton(
+                    title: l(.routesNew), systemImage: "plus", presentation: presentation, tooltip: l(.routesNewHelp)
+                ) { window.newRoute() }
             }
-            .pageInsets()
+        } content: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    StorageWarningBanner().padding(.bottom, 16)
+                    if library.routes.isEmpty {
+                        emptyState
+                    } else {
+                        RouteAccessCard(window: window, enabledCount: enabledCount)
+                            .padding(.bottom, 20)
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(library.routes) { route in
+                                RouteCard(route: route, window: window)
+                            }
+                        }
+                        Label { Text(verbatim: l(.routesVPNNote)) } icon: { Image(systemName: "info.circle") }
+                            .font(PrismTextStyle.caption.font)
+                            .foregroundStyle(PrismColorToken.inkTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 16)
+                            .padding(.horizontal, 4)
+                    }
+                }
+                .screenContentInsets()
+            }
         }
         .background(WindowBackdrop(colors: [.blue, .violet, .teal], intensity: 0.8))
     }

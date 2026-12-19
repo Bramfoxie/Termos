@@ -11,32 +11,34 @@ struct TransfersView: View {
     var body: some View {
         let center = window.environment.transfers
         let groups = center.groups
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                StorageWarningBanner().padding(.bottom, 16)
-                ScreenHeader(overline: l(.transfersOverline, center.activeCount), title: l(.sidebarTransfers)) { presentation in
-                    if center.hasFinished {
-                        HeaderActionButton(title: l(.transfersClearFinished), systemImage: "trash", presentation: presentation) {
-                            center.engine.clearFinished()
-                        }
-                    }
-                }
-                .padding(.bottom, 20)
-                if groups.isEmpty {
-                    ServiceEmptyCard(systemImage: "arrow.up.arrow.down", title: l(.transfersEmptyTitle), message: l(.transfersEmptyMessage)) {
-                        EmptyView()
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 24) {
-                        ForEach(groups) { group in
-                            TransferGroupSection(group: group, center: center)
-                        }
+        ScreenScaffold {
+            TopBar { _ in
+                EmptyView()
+            } trailing: { presentation in
+                if center.hasFinished {
+                    HeaderActionButton(title: l(.transfersClearFinished), systemImage: "trash", presentation: presentation) {
+                        center.engine.clearFinished()
                     }
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 32)
+        } content: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    StorageWarningBanner().padding(.bottom, 16)
+                    if groups.isEmpty {
+                        ServiceEmptyCard(systemImage: "arrow.up.arrow.down", title: l(.transfersEmptyTitle), message: l(.transfersEmptyMessage)) {
+                            EmptyView()
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 24) {
+                            ForEach(groups) { group in
+                                TransferGroupSection(group: group, center: center)
+                            }
+                        }
+                    }
+                }
+                .screenContentInsets()
+            }
         }
         .background(WindowBackdrop(colors: [.blue, .indigo], intensity: 0.8))
     }

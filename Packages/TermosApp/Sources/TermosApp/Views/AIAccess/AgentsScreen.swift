@@ -22,21 +22,31 @@ struct AgentsScreen: View {
     var body: some View {
         let state = model.state
         let log = environment.aiAccess.activity
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                top(state)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topHeight = $0 }
-                if state == .activity || !log.entries.isEmpty {
-                    // The log reaches the bottom of the window while it is short.
-                    AIActivitySection(
-                        log: log, library: environment.library,
-                        minHeight: max(220, viewportHeight - topHeight - Self.bottomPadding - PrismRadius.windowPanelInset))
-                }
+        ScreenScaffold {
+            TopBar { _ in
+                EmptyView()
+            } trailing: { presentation in
+                HeaderActionButton(
+                    title: l(.agentScreenSettings), systemImage: "gearshape", presentation: presentation, action: showSettings
+                )
             }
-            .pageInsets(bottom: Self.bottomPadding)
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
-            viewportHeight = height
+        } content: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    top(state)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topHeight = $0 }
+                    if state == .activity || !log.entries.isEmpty {
+                        // The log reaches the bottom of the window while it is short.
+                        AIActivitySection(
+                            log: log, library: environment.library,
+                            minHeight: max(220, viewportHeight - topHeight - Self.bottomPadding - PrismWindowLayout.gap))
+                    }
+                }
+                .screenContentInsets(bottom: Self.bottomPadding)
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
+                viewportHeight = height
+            }
         }
         .background(WindowBackdrop(colors: [.pink, .violet], intensity: 0.8))
         .agentStopConfirmation(
@@ -50,15 +60,6 @@ struct AgentsScreen: View {
     private func top(_ state: AgentsScreenState) -> some View {
         let center = environment.aiAccess
         return VStack(alignment: .leading, spacing: 0) {
-            ScreenHeader(
-                overline: l(.agentSessionsCount, center.sessions.sessions.count),
-                title: l(.sidebarAgents)
-            ) { presentation in
-                HeaderActionButton(
-                    title: l(.agentScreenSettings), systemImage: "gearshape", presentation: presentation, action: showSettings
-                )
-            }
-            .padding(.bottom, 20)
             StorageWarningBanner().padding(.bottom, 16)
             if !center.approvals.pending.isEmpty {
                 GroupLabel(l(.agentPendingTitle, center.approvals.pending.count)).padding(.bottom, 8)
