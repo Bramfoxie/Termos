@@ -122,6 +122,7 @@ public struct StatusLabel: View {
     public var body: some View {
         HStack(spacing: 6) {
             StatusGlyph(status: status)
+                .foregroundStyle(status == .connected ? PrismColorToken.statusOkRing : status.textToken)
             Text(verbatim: text)
                 .font(.system(size: size == .regular ? 12 : 11.5, weight: .semibold))
                 .lineLimit(1)
