@@ -426,8 +426,10 @@ struct FolderTests {
         let edit = FolderEditorModel(editing: folder, environment: environment)
         #expect(edit.color == .amber)
         edit.name = "Customers"
+        edit.symbol = "\u{1F469}\u{200D}\u{1F4BB}"
         let renamed = try #require(await edit.save())
         #expect(renamed.name == "Customers")
+        #expect(environment.library.folder(folder.id)?.symbol == edit.symbol)
         #expect(environment.library.hostFolders.map(\.name) == ["Customers"])
     }
 

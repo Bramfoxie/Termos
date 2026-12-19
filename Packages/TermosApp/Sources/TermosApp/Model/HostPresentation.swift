@@ -13,13 +13,6 @@ enum Presentation {
     static let defaultHostSymbol = HostSymbol.rack
     static let defaultFolderSymbol = "folder.fill"
 
-    /// Symbols offered for folders, as SF Symbol names.
-    static let folderSymbols: [String] = [
-        "folder.fill", "server.rack", "cloud", "cpu", "network", "shippingbox",
-        "flame", "leaf", "bolt", "globe", "lock", "hammer",
-        "flask", "cylinder.split.1x2", "house", "briefcase", "building.2", "person.2",
-    ]
-
     static func color(tint: TintName?, id: UUID) -> HostColor {
         tint.flatMap { HostColor(rawValue: $0.rawValue) } ?? defaultColor(for: id)
     }
