@@ -196,6 +196,7 @@ enum AIPresentation {
         case .unreachable: l(.agentFailureUnreachable)
         case .timedOut: l(.agentFailureTimedOut)
         case .cancelled: l(.agentFailureCancelled)
+        case .cancelledByUser: l(.agentFailureCancelledByUser)
         case .remoteRejected: l(.agentFailureRemote)
         case .limitExceeded: l(.agentFailureLimit)
         case .localIO: l(.agentFailureLocal)

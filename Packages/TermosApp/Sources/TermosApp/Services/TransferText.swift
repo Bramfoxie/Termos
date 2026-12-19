@@ -14,6 +14,17 @@ extension Localizer {
         case .entries(let failed, let first, let path): self(.transferErrorEntries, failed, path, message(for: first))
         case .reconnectGaveUp(let error): self(.transferErrorReconnectGaveUp, message(for: error))
         case .routeChanged: self(.transferErrorRouteChanged)
+        case .stopped(let reason): message(for: reason)
+        }
+    }
+
+    func message(for reason: TransferStopReason) -> String {
+        switch reason {
+        case .accessChanged: self(.transferErrorAccessChanged)
+        case .sessionEnded: self(.transferErrorSessionEnded)
+        case .localFile: self(.transferErrorLocalFile)
+        case .tooLarge: self(.transferErrorTooLarge)
+        case .replacementInterrupted(let name): self(.transferErrorReplacementInterrupted, name)
         }
     }
 
@@ -35,6 +46,13 @@ extension Localizer {
         case .connection: return self(.transferShortConnect)
         case .sftpUnavailable: return self(.transferShortNoSftp)
         case .routeChanged: return self(.transferShortRouteChanged)
+        case .stopped(let reason):
+            switch reason {
+            case .accessChanged: return self(.transferShortAccessChanged)
+            case .sessionEnded: return self(.transferShortSessionEnded)
+            case .localFile: return self(.transferShortLocalFile)
+            case .tooLarge, .replacementInterrupted: return self(.transferShortFailed)
+            }
         case .entries(let failed, _, _): return self(.transferShortEntries, failed)
         case .reconnectGaveUp(let underlying): error = underlying
         case .sftp(let underlying): error = underlying

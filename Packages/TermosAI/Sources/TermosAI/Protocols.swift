@@ -129,6 +129,10 @@ public protocol AITransferService: Sendable {
     /// `sink.maximumByteCount`.
     func download(_ request: AIDownloadRequest, sink: any AIByteSink) async -> AITransferOutcome
 
+    /// Ends a download to a local file that `download` completed: the package saved the file,
+    /// or `failure` says why it did not.
+    func saved(_ id: UUID, failure: AIServiceFailure?) async
+
     /// Records a transfer the user would otherwise not learn about.
     func abandon(_ transfer: AIAbandonedTransfer) async
 }

@@ -1212,6 +1212,23 @@
         }
       }
     },
+    "agent.failureCancelledByUser" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cancelled in the app"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "отменено в приложении"
+          }
+        }
+      }
+    },
     "agent.failureHostKey" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20129,6 +20146,23 @@
         }
       }
     },
+    "transfer.error.accessChanged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI access to this host changed during the transfer, so it was stopped."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Во время передачи изменился доступ ИИ к этому хосту, поэтому она остановлена."
+          }
+        }
+      }
+    },
     "transfer.error.entries" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20178,6 +20212,23 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "transfer.error.localFile" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file on this Mac could not be read or written, or it changed during the transfer."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать или записать файл на этом Mac, либо он изменился во время передачи."
           }
         }
       }
@@ -20233,6 +20284,23 @@
         }
       }
     },
+    "transfer.error.replacementInterrupted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replacing the file was interrupted. The previous version is kept on the server as %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Замена файла прервана. Прежняя версия сохранена на сервере под именем %@."
+          }
+        }
+      }
+    },
     "transfer.error.routeChanged" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20250,6 +20318,23 @@
         }
       }
     },
+    "transfer.error.sessionEnded" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent session ended before the transfer finished."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеанс агента завершился до окончания передачи."
+          }
+        }
+      }
+    },
     "transfer.error.sftpUnavailable" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20263,6 +20348,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Сервер не предоставляет SFTP. Для передачи файлов нужна подсистема sftp в sshd_config сервера."
+          }
+        }
+      }
+    },
+    "transfer.error.tooLarge" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file is larger than the limit for a transfer without a file on this Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Файл превышает предел для передачи без файла на этом Mac."
           }
         }
       }
@@ -20473,6 +20575,23 @@
         }
       }
     },
+    "transfer.short.accessChanged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access changed"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доступ изменён"
+          }
+        }
+      }
+    },
     "transfer.short.connect" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20611,6 +20730,23 @@
         }
       }
     },
+    "transfer.short.localFile" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local file error"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ошибка файла на Mac"
+          }
+        }
+      }
+    },
     "transfer.short.lost" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20709,6 +20845,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Настройки хоста изменились"
+          }
+        }
+      }
+    },
+    "transfer.short.sessionEnded" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session ended"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеанс завершён"
           }
         }
       }

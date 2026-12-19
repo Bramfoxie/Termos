@@ -18,6 +18,10 @@ public final class TransferItem: Identifiable {
     public let isDirectory: Bool
     public let policy: TransferConflictPolicy
     public let createdAt: Date
+    /// Set for a transfer another part of the app runs, such as one an agent asked for.
+    public let requester: TransferRequester?
+    /// False when the content of a tracked transfer is not a file on this Mac.
+    public let hasLocalFile: Bool
 
     /// The name the item has at its destination. Keep both changes it to a free name.
     public internal(set) var destinationName: String
@@ -42,7 +46,7 @@ public final class TransferItem: Identifiable {
     init(
         id: UUID = UUID(), batchID: UUID, target: ConnectTarget, direction: TransferDirection, localURL: URL,
         remotePath: SFTPPath, destinationName: String, isDirectory: Bool, policy: TransferConflictPolicy,
-        size: UInt64?, createdAt: Date
+        size: UInt64?, createdAt: Date, requester: TransferRequester? = nil, hasLocalFile: Bool = true
     ) {
         self.id = id
         self.batchID = batchID
@@ -54,6 +58,8 @@ public final class TransferItem: Identifiable {
         self.isDirectory = isDirectory
         self.policy = policy
         self.createdAt = createdAt
+        self.requester = requester
+        self.hasLocalFile = hasLocalFile
         if !isDirectory, let size {
             progress.totalBytes = size
             progress.totalFiles = 1
@@ -67,7 +73,8 @@ public final class TransferItem: Identifiable {
 
     /// The name of the source.
     public var name: String {
-        switch direction {
+        if !hasLocalFile { return destinationName }
+        return switch direction {
         case .upload: localURL.lastPathComponent
         case .download: remotePath.lastComponent.string
         }

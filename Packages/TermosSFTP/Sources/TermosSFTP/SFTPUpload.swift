@@ -31,13 +31,15 @@ extension SFTPClient {
     /// or link. The data is staged beside the target and published only when complete. A
     /// replaced file keeps its mode and a new one gets `newFileMode`.
     ///
-    /// `next` is asked for at most `maximumLength` bytes at a time. `willPublish` receives the
-    /// size of the staged file and can still stop the upload. Errors of both are rethrown.
+    /// `next` is asked for at most `maximumLength` bytes at a time. `didWrite` receives the size
+    /// of each piece the server confirmed. `willPublish` receives the size of the staged file and
+    /// can still stop the upload. Errors of `next` and `willPublish` are rethrown.
     @discardableResult
     public func upload(
         to remotePath: some SFTPPathConvertible,
         newFileMode: UInt32 = 0o644,
         willPublish: @Sendable (_ size: UInt64) async throws -> Void = { _ in },
+        didWrite: @Sendable (_ bytes: Int) -> Void = { _ in },
         from next: @Sendable (_ maximumLength: Int) async throws -> Data
     ) async throws -> (bytes: UInt64, attributeError: SFTPError?) {
         let remote = remotePath.sftpPath
@@ -63,7 +65,7 @@ extension SFTPClient {
             appliesCreationMask: false, times: nil, replacing: true, keepsPartial: false
         )
         let written = try await writeStaged(staged, willPublish: willPublish) { handle in
-            try await push(handle: handle, depth: options.pipelineDepth, chunk: chunk, from: next)
+            try await push(handle: handle, depth: options.pipelineDepth, chunk: chunk, didWrite: didWrite, from: next)
         }
         return (written.size, written.attributeError)
     }
@@ -542,25 +544,28 @@ extension SFTPClient {
     }
 
     private func push(
-        handle: SFTPHandle, depth: Int, chunk: Int, from next: (Int) async throws -> Data
+        handle: SFTPHandle, depth: Int, chunk: Int, didWrite: (Int) -> Void, from next: (Int) async throws -> Data
     ) async throws -> UInt64 {
         var offset: UInt64 = 0
-        try await withThrowingTaskGroup(of: Void.self) { group in
+        try await withThrowingTaskGroup(of: Int.self) { group in
             var inFlight = 0
             while true {
-                if inFlight == depth {
-                    try await group.next()
+                if inFlight == depth, let written = try await group.next() {
+                    didWrite(written)
                     inFlight -= 1
                 }
                 let data = try await next(chunk)
                 if data.isEmpty { break }
                 guard data.count <= chunk else { throw SFTPError.requestTooLarge(length: data.count) }
                 let position = offset
-                group.addTask { try await self.write(handle, offset: position, data: data) }
+                group.addTask {
+                    try await self.write(handle, offset: position, data: data)
+                    return data.count
+                }
                 inFlight += 1
                 offset += UInt64(data.count)
             }
-            while try await group.next() != nil {}
+            while let written = try await group.next() { didWrite(written) }
         }
         return offset
     }

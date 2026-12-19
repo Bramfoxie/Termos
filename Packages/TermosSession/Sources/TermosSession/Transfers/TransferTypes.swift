@@ -96,13 +96,15 @@ public enum TransferFailure: Error, Sendable, Equatable {
     case reconnectGaveUp(SFTPError)
     /// The host's route changed after the item was queued. A new transfer is needed.
     case routeChanged
+    /// A tracked transfer that whoever ran it could not complete.
+    case stopped(TransferStopReason)
 
     /// The SFTP error behind the failure, if one.
     public var sftpError: SFTPError? {
         switch self {
         case .sftp(let error), .reconnectGaveUp(let error): error
         case .entries(_, let first, _): first
-        case .connection, .sftpUnavailable, .routeChanged: nil
+        case .connection, .sftpUnavailable, .routeChanged, .stopped: nil
         }
     }
 }
@@ -116,6 +118,7 @@ extension TransferFailure: DomainError {
         case .entries: "transfer.entries"
         case .reconnectGaveUp: "transfer.reconnectGaveUp"
         case .routeChanged: "transfer.routeChanged"
+        case .stopped: "transfer.stopped"
         }
     }
 
@@ -127,6 +130,28 @@ extension TransferFailure: DomainError {
         case .entries: "transfer.error.entries"
         case .reconnectGaveUp: "transfer.error.reconnectGaveUp"
         case .routeChanged: "transfer.error.routeChanged"
+        case .stopped(let reason): reason.messageKey
+        }
+    }
+}
+
+/// Why a tracked transfer ended early, apart from an SFTP error or a lost connection.
+public enum TransferStopReason: Sendable, Equatable {
+    /// The settings or the route of the host changed, or the session was taken over.
+    case accessChanged
+    case sessionEnded
+    case localFile
+    case tooLarge
+    /// A replacement was interrupted. The previous file may be kept under `backupName`.
+    case replacementInterrupted(backupName: String)
+
+    var messageKey: String {
+        switch self {
+        case .accessChanged: "transfer.error.accessChanged"
+        case .sessionEnded: "transfer.error.sessionEnded"
+        case .localFile: "transfer.error.localFile"
+        case .tooLarge: "transfer.error.tooLarge"
+        case .replacementInterrupted: "transfer.error.replacementInterrupted"
         }
     }
 }

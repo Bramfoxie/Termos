@@ -350,6 +350,8 @@ public enum AIRunOutcome: Sendable, Equatable {
 }
 
 public struct AIUploadRequest: Sendable, Equatable {
+    /// Names this transfer in later calls to the service.
+    public var id: UUID
     public var sessionID: UUID
     public var remotePath: String
     public var revision: UInt64
@@ -357,7 +359,11 @@ public struct AIUploadRequest: Sendable, Equatable {
     /// The resolved path on this Mac when the source is a local file, nil for inline content.
     public var localPath: String?
 
-    public init(sessionID: UUID, remotePath: String, revision: UInt64, byteCount: Int64?, localPath: String? = nil) {
+    public init(
+        sessionID: UUID, remotePath: String, revision: UInt64, byteCount: Int64?, localPath: String? = nil,
+        id: UUID = UUID()
+    ) {
+        self.id = id
         self.sessionID = sessionID
         self.remotePath = remotePath
         self.revision = revision
@@ -367,13 +373,16 @@ public struct AIUploadRequest: Sendable, Equatable {
 }
 
 public struct AIDownloadRequest: Sendable, Equatable {
+    /// Names this transfer in later calls to the service.
+    public var id: UUID
     public var sessionID: UUID
     public var remotePath: String
     public var revision: UInt64
     /// The resolved path on this Mac when the destination is a local file, nil for inline content.
     public var localPath: String?
 
-    public init(sessionID: UUID, remotePath: String, revision: UInt64, localPath: String? = nil) {
+    public init(sessionID: UUID, remotePath: String, revision: UInt64, localPath: String? = nil, id: UUID = UUID()) {
+        self.id = id
         self.sessionID = sessionID
         self.remotePath = remotePath
         self.revision = revision

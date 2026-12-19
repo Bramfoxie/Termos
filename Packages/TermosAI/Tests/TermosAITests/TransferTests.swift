@@ -82,6 +82,9 @@ private func approve(
     let downloaded = try object(try await call(harness, "ssh_download", download(session, local: destination)))
     #expect(downloaded["saved_to"] as? String == destination)
     #expect(scratch.contents("out") == Data("hello".utf8))
+    let saves = await harness.app.saves
+    let requested = await harness.app.downloads.first?.id
+    #expect(saves.map(\.id) == [requested].compactMap { $0 } && saves.first?.failure == nil)
     #expect(await harness.app.downloads.first?.localPath == destination)
     #expect(await harness.gate.received.isEmpty)
 }

@@ -26,6 +26,8 @@ public final class AISessionRegistry: AISessionService, AITransferService {
     /// Ended sessions kept with their terminals. Past it the oldest ended session is released.
     @ObservationIgnored var endedLimit = 20
     @ObservationIgnored private var endedCount: UInt64 = 0
+    /// Downloads read from the server whose local file is not saved yet.
+    @ObservationIgnored var unsaved: [UUID: TrackedTransfer] = [:]
     /// The hosts of released sessions, so a late transfer on one is logged under its host.
     @ObservationIgnored private(set) var released: [(session: UUID, hostID: UUID, hostLabel: String)] = []
     @ObservationIgnored let makeTerminal: (HostSnapshot, AIWatchFeed) -> TerminalSession
@@ -240,6 +242,10 @@ public final class AISessionRegistry: AISessionService, AITransferService {
 
     public func download(_ request: AIDownloadRequest, sink: any AIByteSink) async -> AITransferOutcome {
         await AITransfers(registry: self).download(request, sink: sink)
+    }
+
+    public func saved(_ id: UUID, failure: AIServiceFailure?) async {
+        AITransfers(registry: self).saved(id, failure: failure)
     }
 
     public func abandon(_ transfer: AIAbandonedTransfer) async {

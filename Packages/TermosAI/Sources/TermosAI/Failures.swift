@@ -9,6 +9,8 @@ public enum AIServiceFailure: Error, Sendable, Equatable {
     case unreachable
     case timedOut
     case cancelled
+    /// The user cancelled a transfer in the app.
+    case cancelledByUser
     case remoteRejected
     case limitExceeded
     case localIO
@@ -24,6 +26,7 @@ public enum AIServiceFailure: Error, Sendable, Equatable {
         case .unreachable: return "The host could not be reached."
         case .timedOut: return "The operation timed out."
         case .cancelled: return "The operation was cancelled."
+        case .cancelledByUser: return "The user cancelled the transfer in the app."
         case .remoteRejected: return "The remote host refused the operation."
         case .limitExceeded: return "The size limit was exceeded."
         case .localIO: return "A local file operation failed."
@@ -40,6 +43,7 @@ public enum AIServiceFailure: Error, Sendable, Equatable {
         case .unreachable: return "unreachable"
         case .timedOut: return "timed_out"
         case .cancelled: return "cancelled"
+        case .cancelledByUser: return "cancelled_by_user"
         case .remoteRejected: return "remote_rejected"
         case .limitExceeded: return "limit_exceeded"
         case .localIO: return "local_io"

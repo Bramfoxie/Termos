@@ -27,6 +27,7 @@ public final class TransferEngine {
 
     @ObservationIgnored let context: SessionContext
     @ObservationIgnored private var runners: [UUID: TransferRunner] = [:]
+    @ObservationIgnored private var tracked: [UUID: TrackedTransfer] = [:]
     @ObservationIgnored private var batchPolicies: [UUID: TransferConflictPolicy] = [:]
     @ObservationIgnored private var conflicts: [UUID: PendingConflict] = [:]
     @ObservationIgnored private var conflictTurns: [UUID: [CheckedContinuation<Void, Never>]] = [:]
@@ -117,9 +118,24 @@ public final class TransferEngine {
         }
     }
 
+    func add(_ transfer: TrackedTransfer) {
+        guard !shuttingDown else {
+            transfer.userCancelled()
+            transfer.item.state = .cancelled
+            return
+        }
+        tracked[transfer.item.id] = transfer
+        items.append(transfer.item)
+    }
+
+    func trackedEnded(_ transfer: TrackedTransfer, state: TransferState) {
+        guard tracked.removeValue(forKey: transfer.item.id) != nil else { return }
+        settle(transfer.item, state)
+    }
+
     /// Stops a running or queued item and keeps its partial files for resume.
     public func pause(_ id: UUID) {
-        guard let item = item(id), item.state.isActive else { return }
+        guard let item = item(id), item.requester == nil, item.state.isActive else { return }
         if let runner = runners[id] {
             Task { await stop(runner, as: .paused) }
         } else {
@@ -136,6 +152,10 @@ public final class TransferEngine {
     /// Stops an item for good and removes the partial files it left.
     public func cancel(_ id: UUID) {
         guard let item = item(id), !item.state.isSettled else { return }
+        if let transfer = tracked[id] {
+            transfer.userCancelled()
+            return
+        }
         if let runner = runners[id] {
             // Recorded now, so a shutdown that comes before the stop still removes the partials.
             runner.cleansUpOnStop = true
@@ -150,7 +170,7 @@ public final class TransferEngine {
 
     /// Queues a failed or cancelled item again. Files it finished before are not sent again.
     public func retry(_ id: UUID) {
-        guard let item = item(id), item.state.isSettled, !isFinished(item) else { return }
+        guard let item = item(id), item.requester == nil, item.state.isSettled, !isFinished(item) else { return }
         item.state = .queued
         item.finishedAt = nil
         item.failedEntries = []
@@ -161,7 +181,7 @@ public final class TransferEngine {
     /// Removes an item that is not running from the list, with the partial files a
     /// paused or failed item left.
     public func remove(_ id: UUID) {
-        guard let item = item(id), runners[id] == nil else { return }
+        guard let item = item(id), runners[id] == nil, tracked[id] == nil else { return }
         if item.state == .queued || item.state == .paused { item.state = .cancelled }
         let partials = item.memory.openPartials
         item.memory.forgetPartials()
@@ -297,7 +317,7 @@ public final class TransferEngine {
         schedule()
     }
 
-    private func settle(_ item: TransferItem, _ state: TransferState) {
+    func settle(_ item: TransferItem, _ state: TransferState) {
         item.state = state
         if state.isSettled {
             item.finishedAt = context.clock.now
@@ -424,6 +444,8 @@ public final class TransferEngine {
             runner.beginStopping()
             runner.item.state = .cancelled
         }
+        for transfer in tracked.values { transfer.userCancelled() }
+        tracked.removeAll()
         for item in items where item.state.isActive || item.state == .paused { item.state = .cancelled }
         let work = Task {
             await withTaskGroup(of: Void.self) { group in
@@ -495,10 +517,11 @@ final class TransferRunner {
         item.state = .connecting(nil)
         task = Task { [weak self] in await self?.run() }
         ticker = Task { [weak self] in
-            var last: (time: ContinuousClock.Instant, bytes: UInt64)?
+            var gauge = SpeedGauge()
             while !Task.isCancelled {
                 guard let self else { return }
-                last = self.tick(previous: last)
+                self.publish()
+                gauge.sample(self.item)
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
@@ -526,25 +549,6 @@ final class TransferRunner {
         // The progress shown stays where the run stopped instead of dropping by the
         // files that were cut off.
         item.bytesPerSecond = nil
-    }
-
-    private func tick(previous: (time: ContinuousClock.Instant, bytes: UInt64)?) -> (time: ContinuousClock.Instant, bytes: UInt64)? {
-        publish()
-        let now = ContinuousClock.now
-        let bytes = item.progress.completedBytes
-        guard case .running = item.state else {
-            if case .conflict = item.state { return (now, bytes) }
-            item.bytesPerSecond = nil
-            return nil
-        }
-        if let previous {
-            let seconds = (now - previous.time).seconds
-            if seconds > 0.05, bytes >= previous.bytes {
-                let rate = Double(bytes - previous.bytes) / seconds
-                item.bytesPerSecond = item.bytesPerSecond.map { $0 * 0.75 + rate * 0.25 } ?? rate
-            }
-        }
-        return (now, bytes)
     }
 
     private func publish() {
@@ -758,7 +762,7 @@ final class TransferRunner {
         case .connection(let session):
             guard let ssh = session.sshError else { return false }
             return ReconnectPolicy.isRetryable(ssh)
-        case .sftpUnavailable, .entries, .reconnectGaveUp, .routeChanged:
+        case .sftpUnavailable, .entries, .reconnectGaveUp, .routeChanged, .stopped:
             return false
         }
     }

@@ -245,7 +245,8 @@ public final class TransferCenter {
     private func settled(_ item: TransferItem) {
         lastSettled = item
         settledCount += 1
-        guard !notifier.appIsActive else { return }
+        // Agent transfers are reported to the agent and kept in its activity log.
+        guard item.requester == nil, !notifier.appIsActive else { return }
         let l = settings.localizer
         let host = summary(for: item.target).name
         switch item.state {

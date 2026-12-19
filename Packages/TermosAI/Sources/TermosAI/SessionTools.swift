@@ -317,39 +317,45 @@ extension AIToolExecutor {
             await abandon(request.sessionID, .download, request.remotePath, localPath: file.path, failure: .localIO)
             return .failure("Could not write the local file.")
         }
-        let result = await finishDownload(request, file: file, writer: writer, generation: generation, scope: scope)
+        let (result, failure) = await finishDownload(
+            request, file: file, writer: writer, generation: generation, scope: scope)
         await writer.discard()
+        await dependencies.transfers.saved(request.id, failure: failure)
         return result
     }
 
+    /// The result, and why the file was not saved when a completed download did not reach disk.
     private func finishDownload(
         _ request: AIDownloadRequest, file: AILocalFile, writer: AIFileWriter,
         generation: UInt64, scope: AIPublicationGate.Scope
-    ) async -> AIToolResult {
+    ) async -> (AIToolResult, AIServiceFailure?) {
         let outcome = await dependencies.transfers.download(request, sink: writer)
         switch outcome {
-        case .notFound: return Self.notFound("session")
-        case .stale: return .failure("The host settings changed. Call again.")
-        case .recoveryRequired(let backup): return Self.recoveryRequired(request.remotePath, backup: backup)
-        case .failed(let failure): return Self.failure(failure)
+        case .notFound: return (Self.notFound("session"), .unavailable)
+        case .stale: return (.failure("The host settings changed. Call again."), .unavailable)
+        case .recoveryRequired(let backup):
+            return (Self.recoveryRequired(request.remotePath, backup: backup), .remoteRejected)
+        case .failed(let failure): return (Self.failure(failure), failure)
         case .completed(let bytes):
-            guard bytes == writer.bytesWritten else { return Self.failure(.unavailable) }
+            guard bytes == writer.bytesWritten else { return (Self.failure(.unavailable), .localIO) }
             guard let current = await authority(for: request.sessionID), current.revision == request.revision else {
-                return .failure("The session changed. Nothing was saved.")
+                return (.failure("The session changed. Nothing was saved."), .unavailable)
             }
             do throws(AILocalFileError) {
                 try await writer.commit(gate: broker.publicationGate, generation: generation, scope: scope)
             } catch {
                 switch error {
-                case .changed: return .failure("The destination changed after approval. Nothing was saved.")
-                case .cancelled: return .failure("The download was cancelled. Nothing was saved.")
-                case .io, .unavailable: return .failure("Could not write the local file.")
+                case .changed:
+                    return (.failure("The destination changed after approval. Nothing was saved."), .localIO)
+                case .cancelled: return (.failure("The download was cancelled. Nothing was saved."), .cancelled)
+                case .io, .unavailable: return (.failure("Could not write the local file."), .localIO)
                 }
             }
-            return Self.ok([
+            let result = Self.ok([
                 "ok": true, "saved_to": .string(file.path), "bytes": .integer(bytes),
                 "replaced": .bool(file.replacesExisting),
             ])
+            return (result, nil)
         }
     }
 
