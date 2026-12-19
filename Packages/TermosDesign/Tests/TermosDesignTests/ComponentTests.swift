@@ -211,6 +211,30 @@ struct ComponentTests {
         #expect(large.cgImage.map { $0.width <= 140 } ?? false)
     }
 
+#if DEBUG
+    @Test func sidebarItemsReportTheFrameOfTheirSelection() {
+        final class Frames { var value: [SidebarItemFrame] = [] }
+        let frames = Frames()
+        let view = NSHostingView(rootView: VStack(spacing: 0) {
+            SidebarRow("Home", icon: .symbol("square.grid.2x2"), isSelected: true) {}
+            SidebarRailButton("Sessions", icon: .symbol("apple.terminal"), side: PrismWindowLayout.railItem) {}
+        }
+        .frame(width: 220)
+        .onPreferenceChange(SidebarItemFramesKey.self) { value in
+            MainActor.assumeIsolated { frames.value = value }
+        })
+        view.frame = CGRect(x: 0, y: 0, width: 220, height: 200)
+        view.layoutSubtreeIfNeeded()
+        let row = frames.value.first { $0.title == "Home" }
+        let rail = frames.value.first { $0.title == "Sessions" }
+        #expect(row?.kind == .row && row?.isSelected == true)
+        #expect(row?.frame.size == CGSize(width: 220, height: 32))
+        #expect(rail?.kind == .railButton && rail?.isSelected == false)
+        #expect(rail?.frame.size == CGSize(width: PrismWindowLayout.railItem, height: PrismWindowLayout.railItem))
+        #expect(rail?.frame.midX == 110)
+    }
+#endif
+
     @Test func aTransferRowWrapsItsDetailAndKeepsItsAction() {
         func size(name: String, detail: String, title: String?) -> CGSize {
             let action = TransferRow.Action(title: title, systemImage: "pause.fill", accessibilityLabel: "Pause") {}

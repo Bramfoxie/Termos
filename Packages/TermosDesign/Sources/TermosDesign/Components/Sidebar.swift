@@ -50,6 +50,7 @@ public struct SidebarRow: View {
         .buttonStyle(SidebarRowStyle(isSelected: isSelected))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityValue(accessibilityValue)
+        .reportsSidebarItemFrame(title, kind: .row, isSelected: isSelected)
     }
 
     private var iconView: some View {
@@ -148,6 +149,7 @@ public struct SidebarRailButton: View {
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityValue(accessibilityValue)
+        .reportsSidebarItemFrame(title, kind: .railButton, isSelected: isSelected)
     }
 
     @ViewBuilder private var badgeView: some View {
@@ -177,6 +179,46 @@ public struct SidebarRailButton: View {
         case .none: Text(verbatim: "")
         case .count(let text), .live(let text), .attention(let text): Text(verbatim: text)
         }
+    }
+}
+
+/// The frame of a `SidebarRow` or `SidebarRailButton` in the global coordinate space, which
+/// is also the frame of its selection. Only debug builds report it, for layout tests.
+public struct SidebarItemFrame: Equatable, Sendable {
+    public enum Kind: Sendable {
+        case row
+        case railButton
+    }
+
+    public var title: String
+    public var kind: Kind
+    public var isSelected: Bool
+    public var frame: CGRect
+}
+
+public struct SidebarItemFramesKey: PreferenceKey {
+    public static let defaultValue: [SidebarItemFrame] = []
+
+    public static func reduce(value: inout [SidebarItemFrame], nextValue: () -> [SidebarItemFrame]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+extension View {
+    @ViewBuilder
+    fileprivate func reportsSidebarItemFrame(_ title: String, kind: SidebarItemFrame.Kind, isSelected: Bool) -> some View {
+#if DEBUG
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(
+                    key: SidebarItemFramesKey.self,
+                    value: [SidebarItemFrame(title: title, kind: kind, isSelected: isSelected, frame: geometry.frame(in: .global))]
+                )
+            }
+        }
+#else
+        self
+#endif
     }
 }
 
