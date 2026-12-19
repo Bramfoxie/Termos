@@ -165,18 +165,23 @@ public final class RouteEditorModel: Identifiable {
                     _ = try await repository.update(routeID, edit)
                 }
             case .some(let addresses):
-                var remaining = addresses
-                if !isNew, let first = remaining.first {
-                    remaining.removeFirst()
+                if isNew {
+                    let inputs = addresses.enumerated().map { index, address in
+                        NewNetworkRoute(
+                            id: index == 0 ? routeID : UUID(), name: name, enabled: enabled,
+                            destinationKind: .address, address: address, via: viaKind, interface: interface)
+                    }
+                    if !inputs.isEmpty { _ = try await repository.create(inputs) }
+                } else if let first = addresses.first {
+                    let additional = addresses.dropFirst().map { address in
+                        NewNetworkRoute(
+                            name: name, enabled: enabled,
+                            destinationKind: .address, address: address, via: viaKind, interface: interface)
+                    }
                     _ = try await repository.update(routeID, NetworkRouteEdit(
-                        name: name, enabled: enabled, destinationKind: .address, address: first, via: viaKind, interface: interface))
+                        name: name, enabled: enabled, destinationKind: .address, address: first, via: viaKind, interface: interface),
+                        creating: additional)
                 }
-                let inputs = remaining.enumerated().map { index, address in
-                    NewNetworkRoute(
-                        id: isNew && index == 0 ? routeID : UUID(), name: name, enabled: enabled,
-                        destinationKind: .address, address: address, via: viaKind, interface: interface)
-                }
-                if !inputs.isEmpty { _ = try await repository.create(inputs) }
             }
             await environment.library.reload()
             return true

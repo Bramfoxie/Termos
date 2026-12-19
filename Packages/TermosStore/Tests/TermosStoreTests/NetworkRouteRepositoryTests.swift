@@ -79,6 +79,49 @@ private let vpn = RouteInterfaceIdentity(
     #expect(moved.interface == nil)
 }
 
+@Test func updatingOneRouteAndCreatingMoreIsAllOrNothing() async throws {
+    let store = try StoreFixture()
+    let route = try #require(try await store.routes.create([
+        NewNetworkRoute(name: "Printer", destinationKind: .address, address: "192.0.2.10", via: .direct),
+    ]).first)
+    _ = try await store.routes.setReplacesExisting(true, for: route.id)
+    let before = try await store.routes.get(route.id)
+
+    // The second additional route is invalid, so the edit and the first
+    // additional route must not be stored either.
+    await #expect(throws: StoreError.invalidRouteDestination) {
+        try await store.routes.update(route.id, NetworkRouteEdit(
+            name: "Renamed", destinationKind: .address, address: "192.0.2.11", via: .direct),
+            creating: [
+                NewNetworkRoute(name: "Renamed", destinationKind: .address, address: "192.0.2.12", via: .direct),
+                NewNetworkRoute(name: "Renamed", destinationKind: .address, address: "not an address", via: .direct),
+            ])
+    }
+    #expect(try await store.routes.list() == [before])
+
+    await #expect(throws: StoreError.saveFailed) {
+        try await store.routes.update(route.id, NetworkRouteEdit(
+            name: "Renamed", destinationKind: .address, address: "192.0.2.11", via: .direct),
+            creating: [
+                NewNetworkRoute(id: route.id, name: "Renamed", destinationKind: .address, address: "192.0.2.12", via: .direct),
+            ])
+    }
+    #expect(try await store.routes.list() == [before])
+
+    let saved = try await store.routes.update(route.id, NetworkRouteEdit(
+        name: "Renamed", destinationKind: .address, address: "192.0.2.11", via: .direct),
+        creating: [
+            NewNetworkRoute(name: "Renamed", destinationKind: .address, address: "192.0.2.12", via: .direct),
+        ])
+    #expect(saved.map(\.id) == [route.id] + saved.dropFirst().map(\.id))
+    #expect(saved.count == 2)
+    #expect(saved[0].name == "Renamed")
+    #expect(saved[0].address == "192.0.2.11")
+    #expect(!saved[0].replacesExisting)
+    #expect(saved[1].address == "192.0.2.12")
+    #expect(try await store.routes.list().map(\.id) == saved.map(\.id))
+}
+
 @Test func routesFollowEditsOfTheirHost() async throws {
     let store = try StoreFixture()
     let host = try await store.hosts.create(NewHost(label: "nas", hostname: "192.0.2.50"))

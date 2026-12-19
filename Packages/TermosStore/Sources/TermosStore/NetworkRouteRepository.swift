@@ -67,6 +67,8 @@ public protocol NetworkRouteRepository: Sendable {
     @StoreActor func create(_ inputs: [NewNetworkRoute]) throws -> [NetworkRouteSnapshot]
     /// Changing the destination or the way out clears the permission to replace a foreign route.
     @StoreActor func update(_ id: UUID, _ edit: NetworkRouteEdit) throws -> NetworkRouteSnapshot
+    /// Updates one route and creates the additional routes in the same save, or none.
+    @StoreActor func update(_ id: UUID, _ edit: NetworkRouteEdit, creating additional: [NewNetworkRoute]) throws -> [NetworkRouteSnapshot]
     @StoreActor func delete(_ id: UUID) throws
     @StoreActor func reorder(_ ids: [UUID]) throws -> [NetworkRouteSnapshot]
     @StoreActor func setEnabled(_ enabled: Bool, for id: UUID) throws -> NetworkRouteSnapshot
@@ -121,16 +123,52 @@ public struct LiveNetworkRouteRepository: NetworkRouteRepository {
         let fields = try Fields(
             name: edit.name, destinationKind: edit.destinationKind, hostID: edit.hostID,
             address: edit.address, via: edit.via, interface: edit.interface, context: context)
+        apply(fields, enabled: edit.enabled, to: route)
+        try StoreSupport.save(context)
+        return NetworkRouteSnapshot(route)
+    }
+
+    public func update(_ id: UUID, _ edit: NetworkRouteEdit, creating additional: [NewNetworkRoute]) throws -> [NetworkRouteSnapshot] {
+        let context = ModelContext(container)
+        let existing = try context.fetch(FetchDescriptor<NetworkRoute>())
+        guard let route = existing.first(where: { $0.id == id }) else {
+            throw StoreError.recordNotFound
+        }
+        var ids = Set(existing.map(\.id))
+        let editFields = try Fields(
+            name: edit.name, destinationKind: edit.destinationKind, hostID: edit.hostID,
+            address: edit.address, via: edit.via, interface: edit.interface, context: context)
+        var additions: [(input: NewNetworkRoute, fields: Fields)] = []
+        for input in additional {
+            guard ids.insert(input.id).inserted else { throw StoreError.saveFailed }
+            let fields = try Fields(
+                name: input.name, destinationKind: input.destinationKind, hostID: input.hostID,
+                address: input.address, via: input.via, interface: input.interface, context: context)
+            additions.append((input, fields))
+        }
+        apply(editFields, enabled: edit.enabled, to: route)
+        var sortIndex = StoreSupport.nextSortIndex(existing.map(\.sortIndex))
+        var created: [NetworkRoute] = [route]
+        for addition in additions {
+            let createdRoute = NetworkRoute(id: addition.input.id, enabled: addition.input.enabled, sortIndex: sortIndex)
+            addition.fields.apply(to: createdRoute)
+            context.insert(createdRoute)
+            created.append(createdRoute)
+            sortIndex += 1
+        }
+        try StoreSupport.save(context)
+        return created.map(NetworkRouteSnapshot.init)
+    }
+
+    private func apply(_ fields: Fields, enabled: Bool, to route: NetworkRoute) {
         let before = NetworkRouteSnapshot(route)
         fields.apply(to: route)
-        route.enabled = edit.enabled
+        route.enabled = enabled
         let after = NetworkRouteSnapshot(route)
         if before.destinationKind != after.destinationKind || before.hostID != after.hostID
             || before.address != after.address || before.via != after.via || before.interface != after.interface {
             route.replacesExisting = false
         }
-        try StoreSupport.save(context)
-        return NetworkRouteSnapshot(route)
     }
 
     public func delete(_ id: UUID) throws {
