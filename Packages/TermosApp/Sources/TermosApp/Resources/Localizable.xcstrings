@@ -9204,23 +9204,6 @@
         }
       }
     },
-    "hostEditor.editTitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Edit host"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Изменить хост"
-          }
-        }
-      }
-    },
     "hostEditor.endpointChanged" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9612,23 +9595,6 @@
         }
       }
     },
-    "hostEditor.newTitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "New host"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Новый хост"
-          }
-        }
-      }
-    },
     "hostEditor.noJumpHost" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9761,23 +9727,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Сохранённый пароль будет удалён при сохранении."
-          }
-        }
-      }
-    },
-    "hostEditor.passwordSaved" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saved"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сохранён"
           }
         }
       }
@@ -10496,23 +10445,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "key.new" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "New key…"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Новый ключ…"
           }
         }
       }
@@ -14074,40 +14006,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Некоторые VPN направляют весь трафик через свой туннель и не учитывают маршруты этого Mac. Если маршрут сообщает, что трафик идёт другим путём, поищите в приложении VPN настройку вроде отправки всего трафика через VPN."
-          }
-        }
-      }
-    },
-    "secret.agent" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH agent"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH-агент"
-          }
-        }
-      }
-    },
-    "secret.agentDetail" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nothing is stored"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ничего не хранится"
           }
         }
       }
